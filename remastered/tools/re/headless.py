@@ -142,7 +142,10 @@ class LogListener:
         self.thread = threading.Thread(target=run, daemon=True); self.thread.start(); ready.wait(5)
 
 class Game:
-    def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False):
+    def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
+                 text=False):
+        """text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed."""
+        self.want_text = text; self._text = None
         os.makedirs(RUNS, exist_ok=True)
         self.id = uuid.uuid4().hex[:8]; self.ini = os.path.join(RUNS, "run_%s.ini" % self.id)
         lines = [l for l in base_ini() if sound or not l.strip().lower().startswith("sounddll")]
@@ -215,8 +218,11 @@ class Game:
         code += b"\x05" + P(ring)                                    # add eax,ring
         code += bytes.fromhex("89c7")                                # mov edi,eax
         code += b"\x8B\x15" + P(gptr)                                # mov edx,[g_pSysInterface]
+        code += bytes.fromhex("85d2740a")                            # test edx,edx; jz zero  (not set up yet)
         code += bytes.fromhex("dd82c5370000")                        # fld qword [edx+0x37c5]
         code += bytes.fromhex("dd1f")                                # fstp qword [edi]
+        code += bytes.fromhex("eb0d")                                # jmp past zero
+        code += bytes.fromhex("c70700000000c7470400000000")          # zero: time = 0.0
         code += bytes.fromhex("83c708")                              # add edi,8
         code += bytes.fromhex("b937000000")                          # mov ecx,55
         code += bytes.fromhex("85f6") + bytes.fromhex("7408")        # test esi,esi; jz term
@@ -263,6 +269,8 @@ class Game:
             if not render:
                 for name in RENDER_FILES:
                     if name in mods: self._patch_render(name, mods[name]); render = True
+            if self.want_text and self._text is None and "locale.dll" in mods and "globals.dll" in mods:
+                self.capture_text()
             if self.hwnd is None:
                 for h, cls in windows_of(self.pid):
                     if cls.startswith("ZSystemClass"):

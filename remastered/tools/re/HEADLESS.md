@@ -11,6 +11,8 @@ from headless import Game
 g = Game("C1_4", cmds=["god 1"])     # ~5 s until the level's scripts are compiled and running
 g.speed(8)                           # game time runs 8x faster than wall time
 g.capture_log()                      # script System.print / ip.uprintf + engine log -> g.log / g.take_log()
+g.capture_text()                     # every shown text key (HUD warnings/info, prompts) -> g.take_text()
+                                     #   (or Game(..., text=True) to hook from the first frame)
 g.cmd("giveall")                     # console command
 g.hold("forward", 1.5); g.turn(200); g.press("action"); g.click()   # input, per instance
 print(g.time())                      # game time as scripts see it (System.GetTime)
@@ -25,6 +27,7 @@ Tools built on it:
 | `python re/compile_check.py all --errors` | every level: all AI scripts compiled at load (13 levels in 16 s). |
 | `python tests/test_tzun_warnings.py --speed 16` | automated behaviour test from the script log (2 s). |
 | `python re/headless_selftest.py` | background simulation, no focus stealing, two instances. |
+| `python tests/run_all.py [--compile] [--smoke]` | every `tests/test_*.py` in parallel (each on its own private level copy, `headless.private_level`) - 4 checks in 21 s. |
 
 ## How (all addresses at the DLLs' preferred bases; they load there)
 
@@ -41,6 +44,8 @@ Tools built on it:
 | game time | double at `sysinterface+0x37c5` |
 | faster than real time | System.dll `0xffb1010` (sysinterface vtable[35]): dt = ticks / freq (`+0xa61`), clamped to 1 s, smoothed (0.3/0.7), capped at 0.1 s, then x float `sysinterface+0x398d` (1.0) -> write 8.0 for 8x. Tested up to 16x: same AI behaviour (Tzun warning sequence) |
 | quit | `WM_CLOSE` (0.1 s). The `exit` console command does not end the process |
+| shown text | Locale.dll `ResourceTableAdapter` vtable (`0xfbe0148`) slot 0 `GetEntry(prefix, key)` -> stub storing (game time, key) in a 4096-entry ring, then the original. Catches HUD warnings/info and prompts; dialogue subtitles are resolved elsewhere (HitmanDlc parses resources.xml itself) - scripted speech prints `RRSAY <key>` instead |
+| private test levels | the engine loads a level zip under any name (`C1_HongKong/rrtest_<id>.zip`) -> tests never share files |
 | input | posted WM_KEYDOWN/UP with scan codes in lParam (bindings are by scan code), WM_MOUSEMOVE relative to the window centre (the game re-centres the cursor itself; that is stubbed), WM_LBUTTONDOWN/UP |
 
 Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per frame (demo playback mode;
@@ -48,8 +53,8 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
 `ip_timemultiplier` lives in the render DLL and does not change script time.
 
 ## Not done yet
-- Subtitles / HUD messages as text (Dialog.ShowText is a native interface implemented in HitmanDlc; the descriptor
-  table is in gsc.dll). Today: screenshots, or debug prints in test copies.
+- Dialogue subtitles as text for vanilla (non-RR) dialogue: Dialog.ShowText is a native interface implemented in
+  HitmanDlc (descriptor table in gsc.dll). Our scripted speech prints `RRSAY <key>`.
 - Reading object positions (47, NPCs) directly.
 - Truly no rendering (a null render DLL): not needed so far; a hidden 800x600 window costs little.
 - Dying in a DefaultScene boot ends in "Game Release only supports packed scenes": use `god 1`.

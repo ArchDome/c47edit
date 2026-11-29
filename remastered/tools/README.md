@@ -19,6 +19,11 @@ double-clicked). `installer/test_gui.py GAME_DIR [--uninstall-after]` drives the
 copy; `installer/test_exe_window.py` checks the packaged exe opens its window. Keep test copies of the game in
 `tools/_tmp_install` (delete afterwards).
 
+## Backups
+`python backup_to_fork.py "message"` mirrors our code and docs (never game files) to the c47edit fork
+https://github.com/ArchDome/c47edit, branch `remastered-restored`, folder `remastered/` (local clone
+`J:/GameDev/c47edit-archdome`). Run after every milestone.
+
 ## Fast testing
 **Headless (preferred):** `re/headless.py` runs the game off-screen, no focus or mouse grabbing, several at once,
 up to 16x speed, with console, input, script-log capture and screenshots. See `re/HEADLESS.md`.
