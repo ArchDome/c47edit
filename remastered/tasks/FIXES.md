@@ -6,6 +6,13 @@ Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a leve
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
 ## Done 2026-11-28 (all verified in game)
+- [x] **C1_4 enforcers** (2026-11-29, switch `disguise_enforcers`, `tools/rr_enforcers.py`): Lee Hong's personal
+      guards (C1_4_TriadLeaderGuard, 14 of them) see through a Red Dragon / bodyguard disguise if 47 lingers within
+      4 m: HUD hint after ~1.5 s, then they attack (~5 s). Lessons: ObjectVisible -> ValidateAttack is an EDGE event
+      (fires when 47 comes into view, not while he stays), and these guards' idle routine is blocking animations,
+      so suspicion is checked at the top of each idle round + in ValidateAttack and accumulates the time between
+      checks (max 3 s each); a check finding him out of sight / far clears it. Test: tests/test_enforcer.py (hint
+      10.9 s, spotted 21.1 s; the guard's suit check sees 'RedDragon_Test' in the test copy).
 - [x] **Options > Graphics during a mission** (2026-11-29, switch `ingame_graphics`, plugin `c47menu`): the game
       greys the entry out whenever a scene sits under the options (HitmanDlc 0xfd2bf8d: scene count > 1 ->
       button flag 0x10); `jle` -> `jmp`. Measured mid-mission: Ok keeps the mission running (47's position and the
