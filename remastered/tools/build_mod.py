@@ -346,6 +346,21 @@ def main():
             log("scripts/c47turn.asi (steady turning on the spot)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
+    if on("ingame_graphics") or on("laptop_keys"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
+        asi = os.path.join(ASSETS, "plugins", "c47menu.asi")
+        if os.path.exists(asi):
+            os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
+            shutil.copy2(asi, os.path.join(RELEASE, "scripts", "c47menu.asi"))
+            with open(os.path.join(RELEASE, "scripts", "c47menu.ini"), "w", newline="\r\n") as f:
+                f.write("; Remastered and Restored menu tweaks (needs the Ultimate ASI Loader, e.g. from the widescreen fix)\n"
+                        "; InGameGraphics=1: Options > Graphics also works during a mission (light settings apply and are\n"
+                        ";   saved; resolution, colour depth and display driver still change from the main menu only).\n"
+                        "; LaptopKeys=1: on the laptop Backspace = back a page, Esc = the power button (start the mission).\n"
+                        "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\n" % (on("ingame_graphics"), on("laptop_keys")))
+            log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
+                n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys")) if on(k)))
+        else:
+            log("  ingame_graphics / laptop_keys: mod/assets/plugins/c47menu.asi missing (run tools/build_plugins.py)")
     # drop files identical to fresh (nothing to ship)
     for d, ds, fs in os.walk(RELEASE):
         for f in fs:

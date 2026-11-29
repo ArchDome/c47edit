@@ -6,7 +6,7 @@ The built .asi files are kept in mod/assets/plugins so build_mod.py and the inst
 import os, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
 PLUGINS = os.path.join(C47, "plugins"); OUT = os.path.join(C47, "mod", "assets", "plugins")
-SHIP = ["c47hud", "c47turn"]                                   # crates that are part of the mod (hello32 is a template)
+SHIP = ["c47hud", "c47turn", "c47menu"]                                   # crates that are part of the mod (hello32 is a template)
 
 def cargo():
     c = shutil.which("cargo") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "cargo.exe")

@@ -476,6 +476,7 @@ class Game:
                     else: self.virtual_clock(self.deterministic)
                     t_sys = time.time()
                 focus = True
+                self._async_keys(mods["system.dll"])
                 for dll in self.plugins: self.load_plugin(dll, mods)
             for pt in [pt for pt in self.patches if pt[0] in mods]:     # memory patches, before the module runs
                 self.patch_memory(mods[pt[0]] + pt[1], pt[2]); self.patches.remove(pt)
@@ -659,14 +660,34 @@ class Game:
             "drop": (0x47, 0x22), "reload": (0x52, 0x13), "laptop": (0x42, 0x30), "map": (0x09, 0x0F),
             "ctrl": (0x11, 0x1D), "pageup": (0x21, 0x149), "pagedown": (0x22, 0x151),
             "arrowup": (0x26, 0x148), "arrowdown": (0x28, 0x150), "arrowleft": (0x25, 0x14B), "arrowright": (0x27, 0x14D),    # 0x1xx = extended
-            "minus": (0xBD, 0x0C), "equals": (0xBB, 0x0D), "enter": (0x0D, 0x1C), "esc": (0x1B, 0x01),
+            "minus": (0xBD, 0x0C), "equals": (0xBB, 0x0D), "enter": (0x0D, 0x1C), "esc": (0x1B, 0x01), "backspace": (0x08, 0x0E),
             "turnleft": (0x31, 0x02), "turnright": (0x32, 0x03)}      # keys 1 / 2 (TurnLeft/Right in this Hitman.cfg)
 
+    def _async_keys(self, base):
+        """system.dll's key query (ZSysInterface vtable +0x48, e.g. the briefing laptop's Esc check) is
+        GetAsyncKeyState = the PHYSICAL keyboard: posted keys never reach it, and the user's typing would. Point
+        system.dll's import at a stub that reads a private 256-byte table instead; key_down/key_up keep it current."""
+        from pe_util import Bin
+        if os.environ.get("RR_NO_KEYTAB") == "1": return          # experiments: physical keyboard as before
+        self.keytab = self.remote.alloc(bytes(256))
+        code = (b"\x8b\x44\x24\x04"                                  # mov eax,[esp+4]
+                b"\x25\xff\x00\x00\x00"                              # and eax,0xff
+                b"\x0f\xb6\x80" + struct.pack("<I", self.keytab) +   # movzx eax,byte [eax+keytab]
+                b"\xc1\xe0\x0f"                                      # shl eax,15  (down = 0x8000)
+                b"\xc2\x04\x00")                                     # ret 4
+        stub = self.remote.alloc(code)
+        b = Bin(os.path.join(GAME, "system.dll"))
+        for va, (dll, fn) in b.imports.items():
+            if fn == "GetAsyncKeyState": self._write_ptr(base + (va - b.base), stub)
+
+    def _keytab(self, vk, down):
+        if getattr(self, "keytab", None): self.p.write(self.keytab + (vk & 0xff), bytes([1 if down else 0]))
+
     def key_down(self, name):
-        vk, sc = self.KEYS[name]; u32.PostMessageW(self.hwnd, 0x0100, vk, 1 | (sc << 16))
+        vk, sc = self.KEYS[name]; self._keytab(vk, True); u32.PostMessageW(self.hwnd, 0x0100, vk, 1 | (sc << 16))
 
     def key_up(self, name):
-        vk, sc = self.KEYS[name]; u32.PostMessageW(self.hwnd, 0x0101, vk, 1 | (sc << 16) | (3 << 30))
+        vk, sc = self.KEYS[name]; self._keytab(vk, False); u32.PostMessageW(self.hwnd, 0x0101, vk, 1 | (sc << 16) | (3 << 30))
 
     def hold(self, name, secs, game_time=True):
         """Hold a game key for `secs` of GAME time (default; same distance walked at any speed or CPU load) or of
@@ -760,6 +781,24 @@ class Game:
         self.step(6); time.sleep(wall)                                # hover first (buttons need it)
         u32.PostMessageW(self.hwnd, 0x0201, 1, centre); self.step(4); time.sleep(wall)
         u32.PostMessageW(self.hwnd, 0x0202, 0, centre); self.step(6); time.sleep(wall)
+
+    def menu_drag(self, x0, y0, x1, y1, step_px=20):
+        """Lockstep: drag the menu cursor from screenshot pixel (x0, y0) to (x1, y1) with the left button held
+        (sliders: a click on the track does nothing, the knob must be dragged)."""
+        self.menu_point(x0, y0)
+        r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); cx, cy = r.right // 2, r.bottom // 2
+        centre = (cy << 16) | cx
+        if self.MENU_ACTIVATE: u32.PostMessageW(self.hwnd, 0x001C, 1, 0); u32.PostMessageW(self.hwnd, 0x0006, 1, 0)
+        self.step(6)
+        u32.PostMessageW(self.hwnd, 0x0201, 1, centre); self.step(4)
+        tx, ty = (x1 - x0) / self.MENU_SCALE, (y1 - y0) / self.MENU_SCALE
+        lim = max(1, int(step_px / self.MENU_SCALE))
+        while abs(tx) >= 1 or abs(ty) >= 1:          # MK_LBUTTON in wParam while moving
+            sx = max(-lim, min(lim, int(round(tx)))); sy = max(-lim, min(lim, int(round(ty))))
+            u32.PostMessageW(self.hwnd, 0x0200, 1, (((cy + sy) & 0xFFFF) << 16) | ((cx + sx) & 0xFFFF))
+            self.step(self.MENU_FRAMES); tx -= sx; ty -= sy
+        self.step(4)
+        u32.PostMessageW(self.hwnd, 0x0202, 0, centre); self.step(6)
 
     MENU_TO_LEVEL_LIST = "w3,esc,w3,esc,w4,esc,w4,esc,w4,enter,w4,enter,w4"   # Game(None): intros -> profile -> list
     LEVEL_ROWS = ["Training", "C1_1", "C1_2", "C1_3", "C1_4", "C4_1", "C4_2", "C4_3", "C3_1", "C2_1", "C2_2",

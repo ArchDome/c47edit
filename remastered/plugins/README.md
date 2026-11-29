@@ -17,6 +17,6 @@ Load paths:
 - development: inject into a running/headless game (`Game.remote.call(LoadLibraryA, path)`),
 - release: as an `.asi` plugin in `scripts\` (the widescreen fix already ships the Ultimate ASI Loader as dsound.dll).
 
-Shipped: c47hud (HUD scaling + Ctrl+=/- size), c47turn (steady turning on the spot, code cave in HitmanDlc).
+Shipped: c47hud (HUD scaling + Ctrl+=/- size), c47turn (steady turning on the spot, code cave in HitmanDlc), c47menu (Graphics in game + laptop keys: byte patch, code cave and a window subclass; switches in c47menu.ini).
 Planned plugins: Retro display mode (CRT post-process), keyboard level-list
 navigation, headless helpers.

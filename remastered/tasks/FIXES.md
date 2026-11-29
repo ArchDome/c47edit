@@ -6,6 +6,38 @@ Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a leve
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
 ## Done 2026-11-28 (all verified in game)
+- [x] **Options > Graphics during a mission** (2026-11-29, switch `ingame_graphics`, plugin `c47menu`): the game
+      greys the entry out whenever a scene sits under the options (HitmanDlc 0xfd2bf8d: scene count > 1 ->
+      button flag 0x10); `jle` -> `jmp`. Measured mid-mission: Ok keeps the mission running (47's position and the
+      clock carry on), light settings are written to the game's ini IN PLACE (e.g. `ShadowDetail 2` -> `0`,
+      `DisableLight` added, every other line untouched), Hitman.cfg is rewritten byte-identical. Resolution,
+      colour depth and display driver are ignored mid-mission (neither applied nor saved); from the main menu they
+      apply live but are never written to the ini either (stock behaviour). Test: `tests/test_ingame_graphics.py`.
+- [x] **Laptop keys** (2026-11-29, switch `laptop_keys`, plugin `c47menu`): Backspace = back a page, Esc = the
+      power button. Stock: Enter/Esc page forward/back (window messages; Backspace already went back too), the
+      power button's handler (0xfd39900) sends the state controller "StateExit". The laptop main state's update
+      (vtable +0x8c, 0xfd39970) is also the MAIN MENU's, so the hook only counts while more than one scene is
+      loaded; it stamps "laptop up" and runs StateExit on request; a window subclass swallows Esc (request) and
+      passes Backspace on as Esc. Also closes the F2 laptop in a mission. Main menu, options, mission Esc unchanged
+      (`scratch/try_menu_keys_regress.py`, stock vs plugin). Test: `tests/test_laptop_keys.py`.
+- [ ] **Menus by keyboard (asked 2026-11-29)**: stock menus are mouse-driven: Enter picks the default / next,
+      Esc goes back, arrows do nothing (level list ignores arrows, wheel and hover). Doable as a c47menu feature:
+      per screen (main menu, profile, level list, options) a list of hotspots, arrows move the menu cursor
+      between them, Enter clicks. Needs: the menu cursor's position variable and the active screen (state
+      controller's state name). Not started.
+- [ ] **In-mission save / load (asked 2026-11-29; BACK BURNER)**: the engine has no mid-mission save. What
+      exists: the profile (Hitman.sav: HitmanSave / LevelSave / CurrentSavegame = credits, level, clothes,
+      weapons, ammo between missions; StateSavegame.cpp) and a pathfinder cache ("Saved tree:"). A real save
+      means serialising every NPC's script VM state, AI/animation state, positions, doors, items, alarms - no
+      engine support. Most promising route: a same-session SNAPSHOT (quicksave/quickload) of the engine's own
+      heap (ZSysMem arena + GSC VM memory) while the level's GPU resources stay loaded; lockstep runs already
+      show level loads are deterministic, which may even allow restoring after a fresh load of the same level.
+      Research first: what lives outside ZSysMem (render objects, sound, DirectInput), and a headless test that
+      snapshots, plays on, restores and compares. Risky; weeks rather than days.
+- [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
+      underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
+      cutscene and 47 exists under the laptop). TODO: menu_smoke should also require game time to advance and 47
+      to be visible (no laptop on screen).
 - [x] **Fast test setup**: boot straight into any level or laptop scene in ~20 s; smoke test for all levels.
 - [x] **All 13 levels load and run** with the current build (incl. C2_2 and C5_1 with HiRes weapons,
       noted before as crashing). Screenshots: `tools/test-results/all_levels_sheet.png`.
@@ -408,6 +440,14 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   now that scripts can be changed, a guard-side check (e.g. in ValidateAttackForGuard) could do it.
 
 ## Future goals (big, later)
+- [ ] **First-person mode (asked 2026-11-29)**: walk around and shoot in first person, with 47's gun visible in
+      his hand. Pieces: (1) camera - the follow camera's offset/target (the engine already has a scope camera,
+      ZDEF `ScopeCamera`, and debug cameras) moved to 47's head bone, yaw/pitch from the mouse; (2) hide 47's own
+      head/body meshes (or near-clip them) so they don't fill the view; (3) the gun: keep the third-person
+      weapon model in the hand bone and let the camera see it, or a separate view-model attached to the camera;
+      (4) aiming: crosshair at screen centre and shots along the camera ray (the scope camera path may already
+      do this); (5) toggle key (plugin window hook) and a features.ini switch. Tier: plugin (big). Start by
+      finding the camera update and the scope camera code with headless + re/watch.py.
 - **Modern-Hitman controls and gameplay (reach goal, asked 2026-11-29).** Tiers = how deep we must go.
   Tools that make these possible now: Rust ASI plugins (in-process hooks), `re/watch.py` (who reads/writes X),
   headless runs with posted input + screenshots for before/after checks, script modding for AI-side changes.

@@ -75,3 +75,6 @@ escorting trespassers out (Hitman WoA-style), Ivan noticing bodies, guard small 
   Globals/hitman.exe. Verified: 41.7 KB C1_4_RestaurantGuard compiles and runs.
 - NIF calls are type-checked strictly: `Com.SetSceneFloat("x", System.GetTime() + f)` fails with "Signature mismatch
   for NIF call"; pass a float variable. A compile error in an #include'd change makes every dependent script fail.
+- `&&` / `||` do NOT short-circuit: every operand runs, so `if (a && SideEffect())` calls SideEffect() even when a
+  is false. Found when C1_4's escort started for guards who merely saw 47 outside restricted zones (2026-11-29). Put
+  calls with side effects (state switches, timers, HUD) in a nested `if`.

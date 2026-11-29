@@ -1,5 +1,5 @@
 """Run every headless test in tools/tests in parallel (each uses its own private level copy) and summarise.
-Tests with a line `RUN_ALONE = True` run afterwards, one at a time (none at the moment; for tests that can't share
+Tests with a line `RUN_ALONE = True` run afterwards, one at a time (menu-click tests that can't share
 the machine).
 
 python tests/run_all.py [--compile] [--smoke]

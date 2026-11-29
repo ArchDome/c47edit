@@ -158,3 +158,10 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
   these commands (they are ini/command-line only). A new process costs ~4.5 s, so tests just start one each.
 - Truly no rendering (a null render DLL): not needed so far; a hidden 800x600 window costs little.
 - Dying in a DefaultScene boot ends in "Game Release only supports packed scenes": use `god 1`.
+
+## Keys the engine polls (2026-11-29)
+system.dll's key query (ZSysInterface vtable +0x48) is `GetAsyncKeyState` - the physical keyboard. Posted
+messages never reached it, and the user's own typing did. Every Game now points system.dll's import at a stub
+reading a private 256-byte table that key_down/key_up keep current (`RR_NO_KEYTAB=1` = old behaviour). Most
+game input is message-based (keymaps, laptop pages); the polled path matters for e.g. the laptop main state.
+`g.menu_drag(x0, y0, x1, y1)` drags with the button held (sliders ignore clicks on the track).
