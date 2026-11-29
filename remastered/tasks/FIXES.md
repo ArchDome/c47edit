@@ -280,6 +280,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       Left for the Silverballer: a free 16-byte spot in HitmanDlc for the "GunSilverballer" name (e.g. reuse the
       unused 66-byte "WARNING TIO KOON ... pItem=NULL" message), the GunSilverballer item group in laptops + levels,
       its inventory-list button + monitor picture, the locale name, and the Hardballer back to its own model.
+      Spike (`tools/scratch/try_silverballer_shop.py`): DLL slot 7 -> "GunSilverballer" (name written over that
+      warning) + mask bit + a clone of GunHardBaller appended as a TOP-LEVEL object: no row, because the shop looks
+      items up by full path - "AllLevels/LaptopMain.zip\AllLevels/Items_Hires.zip\AllLevels/Items.zip\Items\" + name
+      (0xfd302f0). The clone must sit inside that Items group, i.e. be inserted mid-tree, which shifts the id of every
+      later object (ids are depth-first) - so c47spk needs an insert-with-renumbering of every object reference
+      (DBL ref types, scripts by name are fine), or the clone is made once per file in c47edit (duplicate object).
+      That is the one real blocker left; the DLL + mask half is proven.
 - [x] Patched files mirrored into `mods/Remastered and Restored` (C0_1, C1_1, C1_2, C1_3, plus new
       `Intro.zip` and `Setup/locale.zip`); changelog lines added to `C1_HongKong/BARCODE.txt`.
 
