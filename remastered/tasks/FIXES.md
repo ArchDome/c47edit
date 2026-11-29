@@ -75,6 +75,8 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       bodies' are available engine calls (to be made on the game thread from a plugin).
       Scene ints/floats: gsc.dll natives 0xfbf1dad / 0xfbf1dbc forward to the COM object's vfunc 0x30 (SetSceneInt) /
       0x14 (GetSceneInt) (0x34/0x38 the float pair); the storage to enumerate for a save is still to be found.
+      (`scratch/scene_vars_probe.py`: no pointer anywhere in private memory points at a scene variable's name string
+      - the store keys by hash or embeds names in its nodes; next: watch writes of a known value set by a script.)
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
