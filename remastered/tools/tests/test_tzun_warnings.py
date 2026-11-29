@@ -1,11 +1,11 @@
 """Automated headless test: Tzun warns 47 (in his suit) in the HQ, twice, then attacks.
 
-python tests/test_tzun_warnings.py [--speed 8]
-Builds the Tzun HQ test copy with debug prints (tools/test_tzun_copy.py --debug), runs it headless at N x speed,
+python tests/test_tzun_warnings.py
+Builds the Tzun HQ test copy with debug prints (tools/test_tzun_copy.py --debug), runs it headless,
 and checks the HUD messages (Locale GetEntry hook, installed from the first frame):
   "Tzun: leave this area." (ZunWarning1), at least ~8 s of game time later "Tzun: final warning!" (ZunWarning2),
   then at least ~8 s later "Tzun is attacking!" (ZunAttacks), within 60 s of game time.
-Runs on the virtual clock (fixed 1/30 s per frame) x2: about 11x real time, independent of CPU load. Restores the TEST install's C1_4.zip from build/release afterwards.
+Runs in lockstep (1/30 s per frame, uncapped, repeatable): about 20x real time. Restores the TEST install's C1_4.zip from build/release afterwards.
 Exit code 0 = pass.
 """
 import os, re, shutil, subprocess, sys, time
@@ -21,16 +21,16 @@ def main():
     subprocess.run([sys.executable, os.path.join(TOOLS, "test_tzun_copy.py"), "--debug", "--out", path], cwd=TOOLS, check=True, capture_output=True)
     ok = False; seen = []
     try:
-        g = headless.Game(rel, cmds=["god 1"], text=True)       # text hook from the first frame
+        g = headless.Game(rel, cmds=["god 1"], text=True, lock=True)    # text hook from frame 1; lockstep
         try:
-            g.virtual_clock(1 / 30); g.speed(speed)              # fixed 1/30 s steps x speed
-            t0 = g.time(); w0 = time.time()
-            while g.alive() and g.time() - t0 < 60 and not any(k == "ZunAttacks" for _, k in seen):
+            w0 = time.time()
+            for _ in range(120):                                 # up to 60 s of game time
+                g.advance(0.5)
                 for tm, key, txt in g.take_text():
                     k = key.rsplit("/", 1)[-1]
                     if k.startswith("Zun"): seen.append((round(tm, 1), k))
-                time.sleep(0.1)
-            wall = time.time() - w0
+                if any(k == "ZunAttacks" for _, k in seen): break
+            wall = time.time() - w0; speed = 0
         finally:
             g.close()
         t = {}
@@ -39,7 +39,7 @@ def main():
         ok = (order == ["ZunWarning1", "ZunWarning2", "ZunAttacks"] and t["ZunWarning2"] - t["ZunWarning1"] >= 7.5
               and t["ZunAttacks"] - t["ZunWarning2"] >= 7.5)
         print("HUD messages (game time, key):", seen)
-        print("%s  (%.1f s wall at %gx)" % ("PASS" if ok else "FAIL", wall, speed))
+        print("%s  (%.1f s wall, lockstep)" % ("PASS" if ok else "FAIL", wall))
     finally:
         if os.path.exists(path): os.remove(path)
     sys.exit(0 if ok else 1)
