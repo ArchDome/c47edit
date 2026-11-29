@@ -34,6 +34,12 @@ def main():
     out = (r.stdout + r.stderr).strip()
     if "Installed" not in out: sys.exit("install failed:\n" + out[-2000:])
     for name, data in kept.items(): open(os.path.join(DEST, name), "wb").write(data)
+    # GOG's shortcut points at C:\GOG Games (an unmodded game): repoint it, plus one in the C47 folder
+    exe = os.path.join(DEST, "hitman.exe")
+    for lnk in (os.path.join(DEST, "Launch Hitman Codename 47.lnk"), os.path.join(C47, "Play PLAYTEST.lnk")):
+        ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s');$s.TargetPath='%s';"
+              "$s.WorkingDirectory='%s';$s.Save()" % (lnk, exe, DEST))
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True, capture_output=True)
     asis = sorted(f for f in os.listdir(os.path.join(DEST, "scripts")) if f.lower().endswith(".asi"))
     print("playtest install ready in %.0f s: %s" % (time.time() - t0, DEST))
     print("  plugins: " + ", ".join(asis))

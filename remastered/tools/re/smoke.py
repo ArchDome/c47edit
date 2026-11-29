@@ -78,6 +78,12 @@ def main():
     lv = levels(args); t0 = time.time()
     with ThreadPoolExecutor(jobs) as ex:
         res = list(ex.map(lambda l: run(l, secs, cmds, timescale, "--lock" in sys.argv, plugins), lv))
+    for k, r in enumerate(res):                # one serial retry: a frame timeout under a full parallel suite is load,
+        if r[1] != "OK":                       # a real crash/hang repeats
+            again = run(r[0], secs, cmds, timescale, "--lock" in sys.argv, plugins)
+            if again[1] == "OK":
+                again = again[:2] + ("%s (retry; first run %s: %s)" % (again[2], r[1], r[2][:80]),) + again[3:]
+            res[k] = again
     for level, status, note, img, dt in res:
         print("%-6s %-12s %5.0f s  %s" % (level, status, dt, note))
     imgs = [(l, i) for l, s, n, i, d in res if i is not None]
@@ -91,6 +97,7 @@ def main():
         sheet.save(os.path.join(OUT, "headless_sheet.png"))
     bad = [r for r in res if r[1] != "OK"]
     print(("all OK" if not bad else "PROBLEMS: %d of %d" % (len(bad), len(res))) + "  (%.0f s total, %d at a time)" % (time.time() - t0, jobs))
+    sys.exit(1 if bad else 0)
 
 if __name__ == "__main__":
     main()

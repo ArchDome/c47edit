@@ -34,7 +34,8 @@ all). `--no-package`, `--no-install-check`, `--no-backup` for quicker iterations
 ## Playtest copy
 `python make_playtest.py [--check]`: fresh GOG copy + `../mod/setup` (widescreen fix, your ini/cfg) + the packaged
 installer -> `../Hitman Codename 47 PLAYTEST`, i.e. what a player gets. A refresh keeps that copy's `Hitman.sav` and
-`Hitman.cfg`. `--check` boots every level from it headless. Nothing automated touches this folder otherwise.
+`Hitman.cfg`; `../Play PLAYTEST.lnk` starts it (GOG's own shortcut there is repointed, it opened `C:\GOG Games`).
+`--check` boots every level from it headless. Nothing automated touches this folder otherwise.
 
 ## Fast testing
 **Headless (preferred):** `re/headless.py` runs the game off-screen, no focus or mouse grabbing, several at once,
