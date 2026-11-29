@@ -19,6 +19,8 @@
 //!                   level list rows, options, laptop - generic, from the engine's object table), Enter clicks it
 //!                   (button down on key-down, up on key-up). Only while a menu pointer is shown, so arrows still
 //!                   reach the game in missions. Enter without a fresh arrow choice works as before.
+//!   FirstPerson     V in a mission toggles a first-person camera (the gameplay camera's follow distance 150/100 cm
+//!                   -> 0, live; the game eases between them). Ignored while a menu pointer is shown.
 //! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
@@ -432,8 +434,36 @@ unsafe fn nav_click(h: usize) -> bool {
 }
 static CLICK_AT: AtomicUsize = AtomicUsize::new(0);
 
+// ---------------------------------------------------------------- FirstPerson: V toggles a first-person camera
+// The gameplay camera (MouseConCam update, HitmanDlc 0xfce714f / 0xfce7158) sets its follow distance [esi+0x55] to
+// 150.0 (or 100.0); the camera eases to it and sits that far behind its target at 47's eye height. 0.0 = the camera
+// stays at the target: a first-person view (no head in the way, the game's own aiming). Toggled by rewriting the
+// two immediates; only while no menu pointer is shown (in a mission).
+const FP_SITES: [(usize, [u8; 4]); 2] = [(0x0fce_7152, [0x00, 0x00, 0x16, 0x43]), (0x0fce_715b, [0x00, 0x00, 0xc8, 0x42])];
+static FP_READY: AtomicUsize = AtomicUsize::new(0);           // 1 = sites checked
+static NAV_LOOKUP_ONLY: AtomicUsize = AtomicUsize::new(0);    // NAV set up for the pointer check only (MenuKeys off)
+static FP_ON: AtomicUsize = AtomicUsize::new(0);
+static mut FP_DLC: usize = 0;
+static mut FP_VPROT: Option<FnVirtualProtect> = None;
+
+unsafe fn fp_set(on: bool) {
+    let vp = match FP_VPROT { Some(f) => f, None => return };
+    for (va, orig) in FP_SITES.iter() {
+        let p = (va - PREF_BASE + FP_DLC) as *mut u8;
+        let mut old = 0u32;
+        if vp(p, 4, 0x40, &mut old) == 0 { return; }
+        for i in 0..4 { *p.add(i) = if on { 0 } else { orig[i] }; }
+        vp(p, 4, old, &mut old);
+    }
+    FP_ON.store(on as usize, SeqCst);
+}
+
 unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
-    if NAV.is_some() && (msg == 0x0100 || msg == 0x0101) {
+    if msg == 0x0100 && wp == 0x56 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 {   // V
+        let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
+        if !menu { fp_set(FP_ON.load(SeqCst) == 0); return 0; }
+    }
+    if NAV.is_some() && NAV_LOOKUP_ONLY.load(SeqCst) == 0 && (msg == 0x0100 || msg == 0x0101) {
         let dir = match wp { 0x25 => Some((-1.0, 0.0)), 0x26 => Some((0.0, -1.0)), 0x27 => Some((1.0, 0.0)),
                              0x28 => Some((0.0, 1.0)), _ => None };
         if let Some((dx, dy)) = dir {
@@ -559,8 +589,23 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             state |= 8;
         }
     }
+    if on(b"FirstPerson\0") && FP_SITES.iter().all(|(va, orig)| same(at(*va), orig)) {
+        FP_DLC = dlc; FP_VPROT = Some(vprot);
+        // the toggle needs to know whether a menu is up: set up the menu pointer lookup even when MenuKeys is off
+        if NAV.is_none() {
+            let g = module(b"globals.dll"); let user = module(b"user32.dll");
+            let (si, sm, bad) = (export(g, b"?g_pSysInterface@@3PAVZSysInterface@@A"),
+                                 export(g, b"?g_pSysMem@@3PAVZSysMem@@A"), export(k, b"IsBadReadPtr"));
+            if si != 0 && sm != 0 && bad != 0 { NAV_LOOKUP_ONLY.store(1, SeqCst);
+                NAV = Some(Nav { dlc, sysi_var: si, sysmem_var: sm, bad: Some(core::mem::transmute(bad)),
+                                 post: Some(core::mem::transmute(export(user, b"PostMessageA"))),
+                                 rect: Some(core::mem::transmute(export(user, b"GetClientRect"))),
+                                 tx: 0.0, ty: 0.0, valid: false, k: (0.0, 0.0) }); }
+        }
+        FP_READY.store(1, SeqCst); state |= 16;
+    }
     STATE = state;
-    if state & (2 | 8) == 0 { return 0; }
+    if state & (2 | 8 | 16) == 0 { return 0; }
     if TICKS.is_none() && gtc != 0 { TICKS = Some(core::mem::transmute(gtc)); }
     // keep the window hooked (it can be recreated, e.g. on a resolution or driver change); run slider drags
     let mut hooked = 0usize;

@@ -346,7 +346,7 @@ def main():
             log("scripts/c47turn.asi (steady turning on the spot)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
-    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
+    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
         asi = os.path.join(ASSETS, "plugins", "c47menu.asi")
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
@@ -357,10 +357,11 @@ def main():
                         ";   saved; resolution, colour depth and display driver still change from the main menu only).\n"
                         "; LaptopKeys=1: on the laptop Backspace = back a page, Esc = the power button (start the mission).\n"
                         "; MenuKeys=1: arrow keys move between the buttons of any menu / laptop screen, Enter clicks.\n"
-                        "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\n"
-                        % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys")))
+                        "; FirstPerson=1: V in a mission toggles a first-person camera (eye height, mouse turns 47).\n"
+                        "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
+                        % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
-                n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys")) if on(k)))
+                n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys"), ("first person", "first_person")) if on(k)))
         else:
             log("  ingame_graphics / laptop_keys: mod/assets/plugins/c47menu.asi missing (run tools/build_plugins.py)")
     # drop files identical to fresh (nothing to ship)

@@ -447,7 +447,15 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 
 ## Future goals (big, later)
 - [ ] **First-person mode (asked 2026-11-29)**: walk around and shoot in first person, with 47's gun visible in
-      his hand. Pieces: (1) camera - the follow camera's offset/target (the engine already has a scope camera,
+      his hand. STEP 1 DONE (switch `first_person`, c47menu, key V): the gameplay camera's update (MouseConCam,
+      HitmanDlc 0xfce7000..0xfce7ec9) eases its follow distance [esi+0x51] to [esi+0x55] = 150.0 / 100.0
+      (immediates at 0xfce7152 / 0xfce715b), then raycasts and sets pos = target + offset via [cam+8]->vfunc
+      0x160(matrix, pos). Distance 0 = camera at the target, 181 cm above 47's feet: no head in view, turning,
+      walking and the game's aiming all work (tests/test_first_person.py). NOT YET: (a) up/down look - the stock
+      camera has a fixed pitch (vertical mouse unused; view dir [esi+0x2d] from 0xfce6300 with mouse x only);
+      (b) the gun in view - 47 holds it low, the game has no view model: next try = in first person, set the
+      held weapon object's world matrix each frame to camera matrix x offset (after the camera set call at
+      0xfce7eb1), or a camera-attached copy of the weapon mesh. Original notes: Pieces: (1) camera - the follow camera's offset/target (the engine already has a scope camera,
       ZDEF `ScopeCamera`, and debug cameras) moved to 47's head bone, yaw/pitch from the mouse; (2) hide 47's own
       head/body meshes (or near-clip them) so they don't fill the view; (3) the gun: keep the third-person
       weapon model in the hand bone and let the camera see it, or a separate view-model attached to the camera;
