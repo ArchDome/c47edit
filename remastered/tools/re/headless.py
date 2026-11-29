@@ -539,6 +539,23 @@ class Game:
         """Facing in degrees (atan2 of the first matrix row in the horizontal plane)."""
         import math
         m = struct.unpack("<9f", self.p.read(ptr + 0x8c4, 36)); return math.degrees(math.atan2(m[2], m[0]))
+    # Other characters: every scripted character has a track-link object (HitmanDlc vtable RVA 0x20a998; a script's
+    # TrackLinkObj.Ref() resolves to it). [track-link + 0x44] points to its geometry, whose position is at +0x8.
+    TLO_VTABLE = 0x20a998
+    def characters(self):
+        """Track-link object pointers of all scripted characters in the level."""
+        import numpy as np
+        vt = self.p.modules()["hitmandlc.dlc"] + self.TLO_VTABLE
+        raw = np.frombuffer(self.p.read(self.p.u32(self._sysmem() + 0xd), 0x40000 * 4), dtype="<u4")
+        out = []
+        for p in raw[(raw != 0) & (raw != 0xffffffff)]:
+            try:
+                if self.p.u32(int(p)) == vt: out.append(int(p))
+            except OSError: pass
+        return out
+    def char_pos(self, tlo):
+        """Position (x, y, z) of a character given its track-link object (or a script ref: use obj(ref) first)."""
+        return struct.unpack("<3f", self.p.read(self.p.u32(tlo + 0x44) + 8, 12))
     def hero_pos(self): return self.obj_pos(self.hero())
     def hero_yaw(self): return self.obj_yaw(self.hero())
 

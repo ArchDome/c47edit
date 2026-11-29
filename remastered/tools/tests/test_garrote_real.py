@@ -3,7 +3,8 @@
 Private copy of the built C1_4: 47 starts right behind the Red Dragon guard at the top of the HQ stairs, facing the
 same way. In game: "giveall", PageDown x14 + click picks the Fibre wire from the item menu, then the fire button is
 held, then released (the kill finishes ~5 s later with the strangle animation). Pass = the victim's script went
-through the strangle (RRDRAG printed by the garrote_drag patch) and 1 s later TrackLinkObj.IsDraggingBody(47) is true
+through the strangle (RRDRAG printed by the garrote_drag patch), 1 s later TrackLinkObj.IsDraggingBody(47) is true,
+and when 47 walks the body comes along (positions read from memory: headless.hero_pos, char_pos)
 (test-only RRDRAGGING print).
 python tests/test_garrote_real.py [--behind 60] [--forward]   (47's start: 60 cm behind the guard)
 """
@@ -74,16 +75,25 @@ def main():
                 if any("RRDRAGGING" in l for l in lines): break
             g.advance(1.2); lines += collect()
             shots.append(g.shot())
+            refs = [int(m.group(1)) for m in (re.search(r"RRDRAG (\d+)", l) for l in lines) if m]
+            body = g.obj(refs[0]) if refs else 0                  # the victim's track-link object
+            body_moved = []
             for way in ("back", "forward", "left", "right"):
-                h0 = np.array(g.hero_pos()); g.hold(way, 1.5); h1 = np.array(g.hero_pos())
-                lines.append("after the kill: '%s' moved 47 %.0f cm" % (way, float(np.linalg.norm((h1 - h0)[[0, 2]]))))
+                h0 = np.array(g.hero_pos()); b0 = np.array(g.char_pos(body)) if body else None
+                g.hold(way, 1.5)
+                h1 = np.array(g.hero_pos()); b1 = np.array(g.char_pos(body)) if body else None
+                dh = float(np.linalg.norm((h1 - h0)[[0, 2]]))
+                db = float(np.linalg.norm((b1 - b0)[[0, 2]])) if body else -1
+                gap = float(np.linalg.norm((b1 - h1)[[0, 2]])) if body else -1
+                lines.append("after the kill: '%s' moved 47 %.0f cm, the body %.0f cm (%.0f cm from 47)" % (way, dh, db, gap))
+                if dh > 20: body_moved.append(db > 0.5 * dh and gap < 250)
             shots.append(g.shot())
         finally:
             g.close()
         for l in lines: print(l)
         # (behind 47 is the stairwell: 'back' is blocked here with or without the drag)
-        free = [l for l in lines if l.startswith("after the kill") and float(l.split()[-2]) > 20]
-        ok = any("RRDRAG " in l for l in lines) and any("RRDRAGGING 1" in l for l in lines) and len(free) >= 2
+        ok = any("RRDRAG " in l for l in lines) and any("RRDRAGGING 1" in l for l in lines) and \
+             len(body_moved) >= 2 and all(body_moved)
         print("PASS" if ok else "FAIL")
     finally:
         if os.path.exists(path): os.remove(path)

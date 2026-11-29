@@ -48,6 +48,9 @@ Objects: `g.hero_pos()` (x, y, z in cm, Y up) and `g.hero_yaw()` (degrees) read 
 `g.hero()` finds his object by scanning the ZSysMem object table ([sysmem+0xd], refs are (serial << 18) | index
 with serials at [sysmem+0x9]) for the player class vtable (HitmanDlc 0xfec9eb4, only 47 has it); character objects
 keep a 3x3 rotation at +0x8c4 and the position at +0x8e8. `g.obj(ref)` resolves any script ref.
+Other characters: `g.characters()` lists every scripted character's track-link object (vtable RVA 0x20a998 - what a
+script's TrackLinkObj.Ref() resolves to) and `g.char_pos(tlo)` reads its position at [[tlo + 0x44] + 0x8] (checked:
+110 in C1_4, patrolling ones move 4-9 m in 8 s; a dragged body follows 47 at 20-40 cm, `tests/test_garrote_real.py`).
 
 Reverse-engineering helpers (`re/watch.py`): `watch(pid, addr, size, kind, secs)` = who reads/writes an address
 (hardware data breakpoint; DR addresses are aligned down to the size, so a 4-byte watch at +0x21 also catches
@@ -94,11 +97,7 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
 ## Not done yet
 - Dialogue subtitles as text for vanilla (non-RR) dialogue: Dialog.ShowText is a native interface implemented in
   HitmanDlc (descriptor table in gsc.dll). Our scripted speech prints `RRSAY <key>`.
-- NPC positions: a script ref (TrackLinkObj.Ref()) resolves to the track-link object (HitmanDlc vtable RVA
-  0x20a998), not the character body, and a ragdolled body's position isn't at +0x8e8. 47 works (below). Only 47's
-  class (0x209eb4) has the +0x8c4 matrix / +0x8e8 position layout; of the 17k table objects (181 classes) the float
-  triples near a standing C1_4 guard sit in generic classes (0x2046c8 +0x8, 0x1ffe48 +0x8, 0x1fc95c +0x250) that
-  are not character-specific. Next idea: from the track-link object follow pointers to its linked geometry.
+- NPC facing (positions work, below).
 - Switching levels inside one process: the engine's reload path (sysinterface+0x3bca = 1, what the ini command
   `reloadengine` sets; `startscene` only stores the DefaultScene setting via [sysinterface+0x59]->vt[0x44](2, name, 0))
   shuts the engine down cleanly and then the process exits (code 1) instead of restarting. Console text never reaches
