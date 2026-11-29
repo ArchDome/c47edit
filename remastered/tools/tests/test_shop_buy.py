@@ -14,7 +14,6 @@ import headless
 from test_menu_click import TO_LEVEL_LIST, ROW_Y
 
 OUT = os.path.join(TOOLS, "test-results")
-RUN_ALONE = True        # run_all: after the parallel batch (under 7+ concurrent games the laptop misses the clicks)
 CHECKBOX_X = 150                                         # Equipment page, 640x480 screenshot pixels
 ROWS = {"knife": 130, "wire": 145, "loud_silverballer": 160, "desert_eagle": 175, "silverballer": 190}
 

@@ -49,12 +49,11 @@ intros and the cinematic each need an Esc; Enter -> profile -> level list), rows
 through Briefing / Mission / Target / Location / Equipment; Equipment checkboxes at x 150, rows y 130, 145, 160 ...
 (C1_2); Enter on Equipment starts the mission. `tests/test_shop_buy.py` ticks / unticks two items and checks the
 mission loadout from the log ("Inv pic not initialized yet for AmmoX" per starting item); the profile file
-`Hitman.sav` keeps the loadout between runs, so that test restores it. With 7+ games running at once the laptop
-misses the moves, so run_all runs it (and test_menu_click) alone (`RUN_ALONE = True`). Narrowed down: CPU load is
-not it (3/3 pass beside 10 smoke games); `tests/test_garrote_real.py` running at the same time is enough to break
-the laptop clicks, although it only posts messages to its own window (`tools/scratch/bisect_shop.py`,
-`load_menu.py`). Not the shared cursor via DDrawCompat either: its ddraw.dll SetCursorPos / ClipCursor imports are
-now stubbed like the render DLL's (`CURSOR_FILES`), and the menu game doesn't even load it at that point.
+`Hitman.sav` keeps the loadout between runs, so that test restores it. Parallel runs: a game window that started
+at the same time can leave ours "inactive", and an inactive game ignores the menu/laptop mouse (no cursor drawn,
+clicks lost - flaky with run_all's 18 jobs, never solo). `menu_point` therefore posts WM_ACTIVATEAPP + WM_ACTIVATE
+(active) first (`MENU_ACTIVATE`); since then the click tests run in the parallel batch again. ddraw.dll's cursor
+imports are stubbed too (`CURSOR_FILES`), so D3D runs never warp or clip the real cursor.
 
 `Game(None)` boots normally to the main menu (no DefaultScene): Esc skips the intro, then Enter goes menu -> profile
 -> level list -> loads the selected level (Kowloon by default) - the way to test real level transitions.

@@ -675,6 +675,7 @@ class Game:
         u32.PostMessageW(self.hwnd, down, 1, 0); time.sleep(0.1); u32.PostMessageW(self.hwnd, up, 0, 0)
 
     MENU_FRAMES = 5          # frames per posted menu move (2 loses moves when 7+ games run at once)
+    MENU_ACTIVATE = os.environ.get("RR_MENU_ACTIVATE", "1") == "1"   # WM_ACTIVATEAPP / WM_ACTIVATE before menu input
     MENU_WALL = float(os.environ.get("RR_MENU_WALL", "0"))   # optional real-time pause per move (experiments)
     MENU_SCALE = 0.32        # menu/laptop cursor pixels (screenshot coords) per posted pixel (measured, linear)
 
@@ -683,6 +684,8 @@ class Game:
         deltas from the window centre (x 0.32, linear; one move per MENU_FRAMES frames), so slam it into the
         top-left corner, then walk it over in moves of at most 150 px."""
         r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); cx, cy = r.right // 2, r.bottom // 2
+        if self.MENU_ACTIVATE:                 # another game window starting up can leave ours "inactive" (no mouse)
+            u32.PostMessageW(self.hwnd, 0x001C, 1, 0); u32.PostMessageW(self.hwnd, 0x0006, 1, 0); self.step(2)
         def post(dx, dy):
             u32.PostMessageW(self.hwnd, 0x0200, 0, (((cy + dy) & 0xFFFF) << 16) | ((cx + dx) & 0xFFFF)); self.step(self.MENU_FRAMES)
             if self.MENU_WALL: time.sleep(self.MENU_WALL)
