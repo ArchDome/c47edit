@@ -39,6 +39,9 @@ Test level copies: `headless.cached_level(chapter, build, key, depends)` builds 
 (cache in `re/headless_runs/cache/`, keyed on the build arguments and the size/mtime of the source zip and builder
 scripts, so a rebuild of the mod invalidates it): a single behaviour test now takes 4-9 s instead of 10-35 s.
 
+Menu shortcuts (lockstep, `Game(None)`): `g.menu_level_list()` boots to the level list; `g.menu_start_level("C2_1",
+laptop_pages=4)` clicks that level (`LEVEL_ROWS`, the list's order: C1, C4, C3, C2, C5), Enter, waits for its briefing
+laptop and pages on (4 Enters = Equipment in C1_2). Verified rows: C1_2, C2_1, C5_2 (no laptop: the mission).
 Menu and laptop by mouse (lockstep): `g.menu_point(x, y)` / `g.menu_click(x, y)` put the cursor tip on a 640x480
 screenshot pixel and click. The menu cursor moves by posted deltas from the window centre, linearly (0.32 cursor px
 per posted px, `MENU_SCALE`), so the helpers slam it into the top-left corner and walk it over, one move per

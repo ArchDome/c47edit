@@ -696,14 +696,32 @@ class Game:
             post(sx, sy); tx -= sx; ty -= sy
         self.step(2)
 
-    def menu_click(self, x, y, wall=0.2):
-        """Lockstep: left-click the menu / laptop at screenshot pixel (x, y)."""
+    def menu_click(self, x, y, wall=0.0):
+        """Lockstep: left-click the menu / laptop at screenshot pixel (x, y). wall = optional real-time pauses."""
         self.menu_point(x, y)
         r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r))
         centre = ((r.bottom // 2) << 16) | (r.right // 2)            # button messages carry a position too: zero delta
         self.step(6); time.sleep(wall)                                # hover first (buttons need it)
         u32.PostMessageW(self.hwnd, 0x0201, 1, centre); self.step(4); time.sleep(wall)
         u32.PostMessageW(self.hwnd, 0x0202, 0, centre); self.step(6); time.sleep(wall)
+
+    MENU_TO_LEVEL_LIST = "w3,esc,w3,esc,w4,esc,w4,esc,w4,enter,w4,enter,w4"   # Game(None): intros -> profile -> list
+    LEVEL_ROWS = ["Training", "C1_1", "C1_2", "C1_3", "C1_4", "C4_1", "C4_2", "C4_3", "C3_1", "C2_1", "C2_2",
+                  "C5_1", "C5_2"]                                     # level list order as shown (row 0 = Training)
+
+    def menu_level_list(self):
+        """Lockstep, Game(None): from boot to the level list (two intros and the cinematic each need an Esc)."""
+        for s in self.MENU_TO_LEVEL_LIST.split(","):
+            if s.startswith("w"): self.advance(float(s[1:]))
+            else: self.press(s)
+
+    def menu_start_level(self, level, laptop_pages=0):
+        """Lockstep, Game(None): level list -> click `level` (a LEVEL_ROWS name or row number) -> Enter -> wait for
+        its briefing laptop; then press Enter `laptop_pages` times (4 = the C1_2 Equipment page)."""
+        row = self.LEVEL_ROWS.index(level) if isinstance(level, str) else level
+        self.menu_level_list()
+        self.menu_click(120, 190 + 18 * row); self.step(10); self.press("enter"); self.advance(10)
+        for _ in range(laptop_pages): self.press("enter"); self.advance(1.5)
 
     def shot(self, path=None):
         """Screenshot of the game window even when it is off-screen or covered (PrintWindow).

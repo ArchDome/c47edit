@@ -14,11 +14,7 @@ def main():
     g = headless.Game(None, lock=True, timeout=120)
     try:
         g.capture_log()
-        for s in TO_LEVEL_LIST.split(","):
-            if s.startswith("w"): g.advance(float(s[1:]))
-            else: g.press(s)
-        g.menu_click(120, ROW_Y(2)); g.step(10)
-        g.press("enter"); g.advance(8)
+        g.menu_start_level("C1_2")
         pushed = [l for l in g.take_log() if "Push Scene" in l]
     finally:
         g.close()

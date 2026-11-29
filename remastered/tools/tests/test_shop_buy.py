@@ -11,7 +11,6 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
-from test_menu_click import TO_LEVEL_LIST, ROW_Y
 
 OUT = os.path.join(TOOLS, "test-results")
 CHECKBOX_X = 150                                         # Equipment page, 640x480 screenshot pixels
@@ -29,11 +28,7 @@ def main():
         g = headless.Game(None, lock=True, timeout=120)
         try:
             g.capture_log()
-            for s in TO_LEVEL_LIST.split(","):
-                if s.startswith("w"): g.advance(float(s[1:]))
-                else: g.press(s)
-            g.menu_click(120, ROW_Y(2)); g.step(10); g.press("enter"); g.advance(10)   # C1_2 -> its laptop
-            for _ in range(4): g.press("enter"); g.advance(1.5)                         # briefing .. Equipment
+            g.menu_start_level("C1_2", laptop_pages=4)                                   # .. Equipment page
             g.advance(2)
             before = ticked(g, "before")
             g.menu_click(CHECKBOX_X, ROWS["knife"]); g.advance(1)
