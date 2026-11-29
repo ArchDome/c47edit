@@ -132,6 +132,7 @@ Tools built on it:
 | window visible | moved to (-4000,-4000) without activation |
 | 3+ instances crash (0xc0000005) | Sound.dll: headless runs leave `SoundDll` out of the ini (`sound=True` keeps it). 6 together start in 5.5 s. NOTE: without Sound.dll the AI hears nothing (no Msg_Sound events: footsteps, shots, impacts) - tests of AI hearing need `sound=True` (and RUN_ALONE) |
 | A posted key press does nothing | a `plugin_call()` (remote thread) between presses in lockstep makes the next posted key press get lost: in input tests read plugin exports only at the end (shot() is fine) |
+| `remote call timed out` while loading plugins | remote calls suspend every game thread; a plugin worker caught inside the loader lock (e.g. c47menu loading user32 at start) deadlocks the next remote LoadLibrary. Load c47menu (any plugin with a start-up worker) LAST. Harness-only: the real game never suspends threads |
 | console input | `ZSysCom` vtable[14] `AddCmdText(fmt, ...)` called with a remote thread (cdecl) |
 | script prints | `System.print` (gsc `0xfbf6bc1`) logs only if `sysinterface+0x398a` is set (ScriptDebugPrint); `ZSysCom::LogMessage` sends WM_COPYDATA to the ZDebug viewer hwnd at `syscom+0x1F` once `syscom+0x12` is 1 and the float `sysinterface+0xa75` (EnableDebugOptions) is non-zero. Each Game gets its own message-only listener window |
 | game time | double at `sysinterface+0x37c5` |

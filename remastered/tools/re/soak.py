@@ -9,7 +9,9 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 from headless import u32, wintypes, ctypes
 PLUG = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
-PLUGINS = [os.path.join(PLUG, n) for n in ("c47hud.asi", "c47menu.asi", "c47turn.asi")]
+# c47menu LAST: remote calls suspend every game thread, and a plugin worker suspended inside the loader lock (it
+# loads user32 at start) would deadlock the next remote LoadLibrary (harness only - the real game never suspends)
+PLUGINS = [os.path.join(PLUG, n) for n in ("c47hud.asi", "c47turn.asi", "c47menu.asi")]
 WIDE = "--wide" in sys.argv          # + the third-party widescreen fix (h1w.asi + h47.ini, private copy), 1280x720
 args = [a for a in sys.argv[1:] if a != "--wide"]
 if WIDE:
