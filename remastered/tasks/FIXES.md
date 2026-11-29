@@ -289,9 +289,9 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] **Display modes** (later goal): "Sharp" = full resolution, HiRes textures and models; "Retro" = lower render
       resolution upscaled with a CRT effect (scanlines / curvature / bloom). Pieces: render resolution vs window
       size in the render DLL, a post-process pass (OpenGL renderer, or a dgVoodoo/ReShade-style wrapper), a switch.
-- [ ] Keyboard selection in the **level list** (arrows don't move the highlight). Needs engine code: an
-      ASI plugin like `scripts/h1w.asi` (no C compiler on this PC yet; Visual Studio Build Tools or
-      MinGW would do), or a key-to-click helper.
+- [x] Keyboard selection in the **level list** (arrows don't move the highlight). DONE 2026-11-29 by the generic
+      MenuKeys feature (c47menu): the rows are shown ZBUTTONs, arrows move the cursor (ZWindows root +0xd6/+0xde)
+      between them, Enter selects, Enter again starts (tests/test_menu_keys.py). Older notes:
       2026-11-29: the Rust plugin can now hook the game window (c47hud does, on the game thread). Findings: the list
       is a `ZListBox2` window (class registration `_ZListBox2_PointerList` 0xfd173e0, message handler 0xfd17410,
       helper vtable 0xfeb3b08) inside the menu's window group state `StateSelectLevel` (set at 0xfd3c92b). Input reaches
@@ -463,7 +463,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       in front of the camera) follows, so stock "aiming up" = a higher, still level view. In first person (distance
       0) that does nothing. Real pitch = rotate the view matrix [ebp-0x104] about row 2 in the 0xfce7ea1 hook (sin/cos
       from accumulated mouse y, computed by the worker) AND check shots follow the camera ray (CrossHair position /
-      the game's aim raycast) - not started.
+      the game's aim raycast) - spike 2026-11-29: CrossHair (the visible one) is written by 0xfe270f9 / 0xfe26230
+      (its placement code, via the generic SetPosition 0xfd629c1/d5) and read only by 0xfd6ca2b / 0xfd6e0c3
+      (render-side) while 47 fires: the firing code doesn't read it, so shots use their own aim. Next: watch the
+      projectile / hit code (who reads 47's weapon matrix, or the camera's +0xeb0 world copy, on a shot).
       NOT YET: (a) up/down look - the stock
       camera has a fixed pitch (vertical mouse unused; view dir [esi+0x2d] from 0xfce6300 with mouse x only);
       (b) the gun in view - 47 holds it low, the game has no view model: next try = in first person, set the
