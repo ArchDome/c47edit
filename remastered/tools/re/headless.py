@@ -701,6 +701,7 @@ class Game:
         self.menu_point(x, y)
         r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r))
         centre = ((r.bottom // 2) << 16) | (r.right // 2)            # button messages carry a position too: zero delta
+        if self.MENU_ACTIVATE: u32.PostMessageW(self.hwnd, 0x001C, 1, 0); u32.PostMessageW(self.hwnd, 0x0006, 1, 0)
         self.step(6); time.sleep(wall)                                # hover first (buttons need it)
         u32.PostMessageW(self.hwnd, 0x0201, 1, centre); self.step(4); time.sleep(wall)
         u32.PostMessageW(self.hwnd, 0x0202, 0, centre); self.step(6); time.sleep(wall)

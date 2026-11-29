@@ -3,8 +3,8 @@ its briefing laptop -> click the laptop's power button (skips straight to the mi
 running with 47 in it.  Catches broken laptop -> mission transitions that direct-boot smoke runs never see.
 
 python re/menu_smoke.py [C1_2 C4_3 ...] [--jobs 1]      (default: every level in the list but Training and C5_1)
-Serial by default: with several menu games at once some clicks are still lost (the wrong level starts - the check
-below catches it). C5_1 "The Setup" can't be selected in the list with the test profile (clicking its row keeps the
+Serial by default: with several menu games at once some start the level ANOTHER game just played - the shared
+profile Hitman.sav is rewritten by every game leaving a laptop (the check below catches it). C5_1 "The Setup" can't be selected in the list with the test profile (clicking its row keeps the
 previous highlight), so it is left out unless named.
 Screens -> test-results/menu_smoke/<level>.png"""
 import os, shutil, sys, time
