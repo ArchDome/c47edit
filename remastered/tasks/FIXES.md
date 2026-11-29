@@ -481,6 +481,12 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [x] Applied as switches: `one_hit_sniper` (R93 DamageMul 2 -> 24/20) and `one_hit_knives` (DamageMul 7 -> 21).
   Damage = ammo NearDamage/FarDamage x weapon DamageMul; NPCs have 20 HP. Shotguns left as is (range falloff).
 - [ ] "Make bomb/suit illegal": legality is decided in engine code (`DoesObjectCarryWeapon`), not in data;
+  (Your Levels.xlsx: "Make suit illegal" is a C4_1 task; CONTRACTS.xlsx: "Make Bomb Illegal item" - which suit in
+  C4_1, and should a visible bomb make guards hostile like a gun?)
+- [ ] Your CONTRACTS.xlsx task "Fix crash by freezing player when pulling out bomb remote": NOT reproduced
+  (2026-11-29, `scratch/bomb_remote_crash.py`): C1_2 + giveall, each of BombRemote, BombRemoteControl,
+  BombCarTrigger, BombCar taken via the item menu, held, walked with, fire button pressed - no crash (the remote
+  control / trigger set off the car bomb cutscene). Which level / situation crashed for you?
   now that scripts can be changed, a guard-side check (e.g. in ValidateAttackForGuard) could do it.
 
 ## Future goals (big, later)
