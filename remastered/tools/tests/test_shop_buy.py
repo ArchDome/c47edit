@@ -25,7 +25,7 @@ def main():
     sav = os.path.join(headless.GAME, "Hitman.sav"); bak = sav + ".rrtest"
     shutil.copy2(sav, bak)
     try:
-        g = headless.Game(None, lock=True, timeout=120)
+        g = headless.Game(None, lock=True, timeout=120, own_profile=True)
         try:
             g.capture_log()
             g.menu_start_level("C1_2", laptop_pages=4)                                   # .. Equipment page

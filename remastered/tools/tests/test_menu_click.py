@@ -11,7 +11,7 @@ TO_LEVEL_LIST = "w3,esc,w3,esc,w4,esc,w4,esc,w4,enter,w4,enter,w4"
 ROW_Y = lambda i: 190 + 18 * i          # level list rows in 640x480 screenshot pixels (0 = Training)
 
 def main():
-    g = headless.Game(None, lock=True, timeout=120)
+    g = headless.Game(None, lock=True, timeout=120, own_profile=True)
     try:
         g.capture_log()
         g.menu_start_level("C1_2")

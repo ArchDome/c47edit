@@ -65,6 +65,18 @@ RENDER_FILES = {"renderopengl.dll": "RenderOpenGL.dll", "renderd3d.dll": "Render
 # warps the shared system cursor and another game's menu or laptop misses its clicks
 CURSOR_FILES = {"ddraw.dll": "ddraw.dll"}
 
+_PROFILE_RVA = None
+def profile_name_rva():
+    """RVA of the "Hitman.sav" file name string in HitmanDlc.dlc (the player profile, opened relative to the game dir)."""
+    global _PROFILE_RVA
+    if _PROFILE_RVA is None:
+        import pefile
+        d = open(os.path.join(GAME, "HitmanDlc.dlc"), "rb").read()
+        off = d.index(b"\0Hitman.sav\0") + 1
+        assert d.count(b"\0Hitman.sav\0") == 1
+        pe = pefile.PE(data=d, fast_load=True); _PROFILE_RVA = pe.get_rva_from_offset(off); pe.close()
+    return _PROFILE_RVA
+
 class _JOB_LIMITS(ctypes.Structure):          # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
     _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
                 ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
@@ -196,7 +208,8 @@ class LogListener:
 
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
-                 text=False, plugins=(), deterministic=None, lock=False, drop_ini=(), patches=(), crash=None, crash_hook=None, crash_bp=None, keep=False):
+                 text=False, plugins=(), deterministic=None, lock=False, drop_ini=(), patches=(), crash=None, crash_hook=None, crash_bp=None, keep=False,
+                 own_profile=False):
         """keep=True: the game may outlive this Python process (otherwise it is killed with it, via a job object).
         text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed.
         plugins: DLL paths (e.g. our Rust .asi builds) loaded with LoadLibraryA as soon as System.dll is mapped, i.e.
@@ -205,6 +218,12 @@ class Game:
         (SEED_PATCH), so a run depends only on game time and input, not on frame rate or wall clock."""
         self.want_text = text; self._text = None; self.plugins = list(plugins); self.plugin_handles = {}
         self.patches = [(m.lower(), rva, data) for m, rva, data in patches]   # applied when each module maps
+        self.profile = None
+        if own_profile:                  # a private copy of the profile: the game rewrites Hitman.sav when it leaves a
+            self.profile = "rr%s.sav" % uuid.uuid4().hex[:4]          # laptop, so parallel menu games would race on it
+            src = os.path.join(GAME, "Hitman.sav")
+            if os.path.exists(src): shutil.copy2(src, os.path.join(GAME, self.profile))
+            self.patches.append(("hitmandlc.dlc", profile_name_rva(), self.profile.encode()))   # same length (10)
         self.lock = lock                          # lock=True: lockstep from the first frame (implies deterministic)
         self.deterministic = deterministic or (1.0 / 30 if lock else None)
         os.makedirs(RUNS, exist_ok=True)
@@ -674,7 +693,7 @@ class Game:
         down, up = (0x0201, 0x0202) if button == "left" else (0x0204, 0x0205)
         u32.PostMessageW(self.hwnd, down, 1, 0); time.sleep(0.1); u32.PostMessageW(self.hwnd, up, 0, 0)
 
-    MENU_FRAMES = 5          # frames per posted menu move (2 loses moves when 7+ games run at once)
+    MENU_FRAMES = int(os.environ.get("RR_MENU_FRAMES", "5"))   # frames per posted menu move
     MENU_ACTIVATE = os.environ.get("RR_MENU_ACTIVATE", "1") == "1"   # WM_ACTIVATEAPP / WM_ACTIVATE before menu input
     MENU_WALL = float(os.environ.get("RR_MENU_WALL", "0"))   # optional real-time pause per move (experiments)
     MENU_SCALE = 0.32        # menu/laptop cursor pixels (screenshot coords) per posted pixel (measured, linear)
@@ -776,6 +795,9 @@ class Game:
         k32.CloseHandle(self.hproc)
         try: os.remove(self.ini)
         except OSError: pass
+        if getattr(self, "profile", None):
+            try: os.remove(os.path.join(GAME, self.profile))
+            except OSError: pass
 
 if __name__ == "__main__":
     import argparse
