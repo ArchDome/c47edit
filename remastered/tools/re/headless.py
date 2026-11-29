@@ -241,8 +241,17 @@ class Game:
             sleep = self.p.modules()["kernel32.dll"] + Game._sleep_rva
             self._budget = self.remote.alloc(struct.pack("<i", 0))
             self._sleep_ptr = self.remote.alloc(struct.pack("<I", sleep))
+            self._gt_call = self.remote.alloc(bytes(8))                          # [fn, arg]: one stdcall on the game thread
             stub = bytearray()
             stub += b"\x50"                                                       # push eax
+            stub += b"\xA1" + struct.pack("<I", self._gt_call)                    # mov eax, [fn]
+            stub += b"\x85\xC0"                                                   # test eax, eax
+            stub += b"\x74\x16"                                                   # jz +22 (skip)
+            stub += b"\x51\x52"                                                   # push ecx; push edx
+            stub += b"\xFF\x35" + struct.pack("<I", self._gt_call + 4)            # push dword [arg]
+            stub += b"\xFF\xD0"                                                   # call eax
+            stub += b"\xC7\x05" + struct.pack("<I", self._gt_call) + bytes(4)     # mov dword [fn], 0
+            stub += b"\x5A\x59"                                                   # pop edx; pop ecx
             loop = len(stub)
             stub += b"\xA1" + struct.pack("<I", self._budget)                     # mov eax, [budget]
             stub += b"\x85\xC0"                                                   # test eax, eax
@@ -269,6 +278,22 @@ class Game:
             if time.time() - t0 > timeout: raise TimeoutError("game did not finish %d frames" % frames)
             if not self.alive(): raise RuntimeError("game process has exited")
             time.sleep(0.001)
+
+    def game_thread_call(self, fn, arg=0):
+        """Lockstep: call stdcall fn(arg) on the game thread at the start of the next frame (runs that frame)."""
+        self.p.write(self._gt_call + 4, struct.pack("<I", arg & 0xffffffff))
+        self.p.write(self._gt_call, struct.pack("<I", fn))
+        self.step(1)
+
+    def no_vsync(self):
+        """Lockstep + OpenGL renderer: wglSwapIntervalEXT(0). The renderer looks the function up (stored at
+        RenderOpenGL 0xfbbd6ec) but never calls it, so the driver's default vsync caps headless runs at the monitor
+        refresh rate. Returns True if called."""
+        base = self.p.modules().get("renderopengl.dll")
+        if not base: return False
+        fn = self.p.u32(base + (0x0fbbd6ec - 0x0fb70000))
+        if not fn: return False
+        self.game_thread_call(fn, 0); return True
 
     def advance(self, secs):
         """Lockstep: advance `secs` of game time (whole frames of the lockstep dt)."""
@@ -375,6 +400,17 @@ class Game:
                         self.hwnd = h
                         if not self.visible:
                             u32.SetWindowPos(h, 0, self.pos[0], self.pos[1], 0, 0, 0x0001 | 0x0004 | 0x0010)
+            if render and self.hwnd and self.lock:
+                # lockstep: the level loads during engine init (before the first frame), so wait for frame 1, then
+                # run a FIXED number of frames - readiness must not depend on when we happened to look
+                self.step(1, timeout=max(30, timeout - (time.time() - t0)))
+                self.step(64)
+                try:
+                    comp = self.p.u32(gsc.COMP); self.scripts = self.p.u32(comp + 0x5bd) if comp else 0
+                except OSError:
+                    self.scripts = 0
+                self.no_vsync()                            # uncapped frame rate (lockstep keeps game time exact)
+                return
             if render and self.hwnd:
                 try:
                     comp = self.p.u32(gsc.COMP); n = self.p.u32(comp + 0x5bd) if comp else 0
@@ -386,8 +422,7 @@ class Game:
                     if not hasattr(self, "_t_win"): self._t_win = time.time()
                     if time.time() - self._t_win > 6:      # scenes without scripts (laptop, menus): ready after 6 s
                         self.scripts = 0; return
-                if self.lock: self.step(8)                 # lockstep: readiness after a fixed number of frames
-                else: time.sleep(0.25)
+                time.sleep(0.25)
             else:
                 if self.lock and focus and time.time() - t_sys > 10 and \
                         struct.unpack("<i", self.p.read(self._budget, 4))[0] == 0:

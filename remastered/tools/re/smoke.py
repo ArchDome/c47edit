@@ -3,6 +3,7 @@ ERROR-DIALOG. Replaces the windowed c47test.py run for routine checks (no mouse,
 
 python re/smoke.py all|C1_4 C4_3 ... [--secs 20] [--jobs 6] [--cmd "god 1"] [--speed 4]
   --secs is GAME time; --speed N runs the game N x faster than real time (engine dt scale).
+  --lock: lockstep (1/30 s per frame, vsync off, as fast as the machine renders; --speed is ignored).
 Screenshots: tools/test-results/<LEVEL>_headless.png (+ a contact sheet test-results/headless_sheet.png).
 """
 import glob, os, sys, time, ctypes
@@ -19,14 +20,14 @@ def levels(args):
         return sorted(os.path.basename(p)[:-4] for p in glob.glob(os.path.join(headless.GAME, "C*", "C?_?.zip")))
     return args
 
-def run(level, secs, cmds, timescale):
+def run(level, secs, cmds, timescale, lock=False):
     t0 = time.time()
     try:
-        g = Game(level, cmds=cmds)
+        g = Game(level, cmds=cmds, lock=lock)
     except Exception as e:
         return level, "CRASH" if "exited" in str(e) else "FAIL", "start: %s" % e, None, time.time() - t0
     try:
-        if timescale: g.speed(timescale)
+        if timescale and not lock: g.speed(timescale)
         boot = time.time() - t0
         status = "OK"; note = "%d scripts, up in %.1f s" % (g.scripts, boot)
         gt0 = g.time(); wall_end = time.time() + secs * 2 + 30
@@ -45,6 +46,11 @@ def run(level, secs, cmds, timescale):
                     return True
                 u32.EnumChildWindows(dlg[0], cb, 0)
                 status, note = "ERROR-DIALOG", " | ".join(texts)[:200]; break
+            if lock:                                   # lockstep: frames on demand; a frame that never ends = hang
+                try: g.step(15, timeout=20)
+                except TimeoutError: status, note = "HANG", "frame did not finish within 20 s"; break
+                except RuntimeError: continue          # exited: reported by the alive() check above
+                continue
             if g.hwnd and u32.IsHungAppWindow(g.hwnd):
                 status, note = "HANG", "window not responding"; break
             time.sleep(0.5)
@@ -70,7 +76,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     lv = levels(args); t0 = time.time()
     with ThreadPoolExecutor(jobs) as ex:
-        res = list(ex.map(lambda l: run(l, secs, cmds, timescale), lv))
+        res = list(ex.map(lambda l: run(l, secs, cmds, timescale, "--lock" in sys.argv), lv))
     for level, status, note, img, dt in res:
         print("%-6s %-12s %5.0f s  %s" % (level, status, dt, note))
     imgs = [(l, i) for l, s, n, i, d in res if i is not None]

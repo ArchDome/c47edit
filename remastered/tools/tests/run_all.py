@@ -2,7 +2,7 @@
 
 python tests/run_all.py [--compile] [--smoke]
   --compile  also run re/compile_check.py all
-  --smoke    also run re/smoke.py all --secs 30 --speed 8
+  --smoke    also run re/smoke.py all --secs 30 --lock (lockstep, uncapped)
 """
 import glob, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +17,7 @@ def run(cmd):
 def main():
     jobs = [[os.path.relpath(p, TOOLS)] for p in sorted(glob.glob(os.path.join(HERE, "test_*.py")))]
     if "--compile" in sys.argv: jobs.append([os.path.join("re", "compile_check.py"), "all", "--jobs", "4"])
-    if "--smoke" in sys.argv: jobs.append([os.path.join("re", "smoke.py"), "all", "--secs", "30", "--speed", "8", "--jobs", "4", "--cmd", "god 1"])
+    if "--smoke" in sys.argv: jobs.append([os.path.join("re", "smoke.py"), "all", "--secs", "30", "--lock", "--jobs", "4", "--cmd", "god 1"])
     t0 = time.time()
     with ThreadPoolExecutor(len(jobs)) as ex:
         res = list(ex.map(run, jobs))

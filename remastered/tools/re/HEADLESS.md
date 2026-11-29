@@ -22,8 +22,13 @@ g.close()                            # WM_CLOSE, 0.1 s
 **Lockstep (frame-exact, repeatable):** `Game(level, lock=True)` - every frame waits for Python, advances exactly 1/30 s
 and draws its random numbers from game time. `g.step(frames)`, `g.advance(secs)`, and `hold()` / `press()` count
 frames; input posted between steps is read by the next frame. Two runs with the same inputs end identical (47's
-position and facing to the centimetre; `tests/test_lockstep.py`); only the level load may finish one 8-frame startup
-chunk apart. It also runs as fast as the machine renders (~165 fps in C1_4 = 5.5x real time). In lock mode never
+position and facing to the centimetre; `tests/test_lockstep.py`). Startup is frame-exact too: the level loads during
+engine init (before frame 1), then exactly 64 frames run before the game counts as ready (game time 2.2 s every
+time) - readiness must not depend on when Python looks, because 47's 30 Hz turn logic keeps its own phase.
+Uncapped: the OpenGL renderer looks up wglSwapIntervalEXT but never calls it, so the driver's vsync held every
+headless run to the monitor refresh (165 fps here at any resolution); lock mode calls wglSwapIntervalEXT(0) on the
+game thread (`game_thread_call`, a slot in the lockstep stub) -> ~600 fps in C1_4 = 20x real time.
+`re/smoke.py ... --lock`: all 13 levels x 30 s of game time in ~18 s. In lock mode never
 wait with time.sleep for game events - the game is paused until you step it. `shot()` works in lock mode (PrintWindow
 needs the game thread, so frames run with dt = 0 meanwhile: nothing moves). Lockstep also made the behaviour tests
 2-3x faster (real wire kill 35 -> 13 s): no wall-clock waiting at all.
