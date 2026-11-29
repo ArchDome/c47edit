@@ -294,7 +294,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       In game (C1_4, headless, `tools/scratch/try_insert_boot.py`): MAIN-tree inserts work, even with ~7900 later ids
       shifted (empty group under C1-4__ExitBoxes: level runs) and at the end (last child of "Sound"). CLIP-tree inserts
       (the PLCP library the item groups live in: MainSetup.zip/.../Items) make the level exit while loading - even an
-      empty ZGROUP, with refs renumbered, scripts recompiled, headers rewritten in tree order. Also not valid parents:
+      empty ZGROUP, with refs renumbered, scripts recompiled, headers rewritten in tree order, and even as the last
+      child of the last clip group (no clip id shifts at all). The scene header has no clip count (words: 10,
+      textured faces); PLCP's count is raised. Next idea: compare with a level c47edit itself saved after adding a
+      clip object, or watch where loading exits (trace the exit path). Also not valid parents:
       a sound object, C1-4_BackDrop. Ruled out: header order, the tag state byte (now copied from a sibling: 1 =
       clip, 2 = included scene), PSCR, the pathfinder (rooms by name), AllLevels/*.zip (fonts only). Found on the way:
       a clip root and its main-tree instance SHARE one object header (e.g. AllLevels/MainSetup.zip ids 64 and 2284),

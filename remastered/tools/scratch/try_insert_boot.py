@@ -27,6 +27,12 @@ def run(mode):
             top = [o for o in lv.objects if o.path == []][-1]
             print("   parent", top.name, top.classname)
             lv.insert_object(top, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16))
+        elif mode == "cliplast":                    # last child of the last top-level CLIP group: no clip id shifts
+            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries][0]
+            tops = [o for o in lv.objects if o.path == ["<clip>"] and o.chunk.subchunks and o.classname == "ZGROUP"]
+            par = tops[-1]
+            print("   parent", par.id, par.name, "(clip has", sum(1 for o in lv.objects if o.path[:1] == ["<clip>"]), "objects)")
+            lv.insert_object(par, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16))
         elif mode in ("exitboxes", "checkinside"):  # plain main-tree groups (not inside an included scene)
             z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries][0]
             par = lv.find("C1-4__ExitBoxes" if mode == "exitboxes" else "CheckInsideBoxes")
