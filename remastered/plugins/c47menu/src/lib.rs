@@ -256,9 +256,37 @@ unsafe fn for_objects(nv: &Nav, f: &mut dyn FnMut(usize)) {
 }
 
 /// The shown menu pointer: (pointer object, its absolute position, ZWindows root).
+/// The shown menu pointer. Cheap on the common paths: the last one found is re-checked directly (still a shown
+/// MousePointer?), and while none is shown (a mission: arrows may be movement keys, with key repeat) the full scan of
+/// the object table runs at most every 300 ms.
+static PTR_CACHE: AtomicUsize = AtomicUsize::new(0);
+static PTR_MISS_AT: AtomicUsize = AtomicUsize::new(0);
 unsafe fn pointer(nv: &Nav) -> Option<(usize, f32, f32, usize)> {
-    let mut found = None;
     let vt = rl(nv, VT_POINTER);
+    let is_ptr = |p: usize| -> bool {
+        if !ok(p, 0x48) || u32at(p) != vt { return false; }
+        let nm = u32at(p + 0x34);
+        ok(nm, 12) && core::slice::from_raw_parts(nm as *const u8, 12) == b"MousePointer"
+    };
+    let c = PTR_CACHE.load(SeqCst);
+    if c != 0 && is_ptr(c) {
+        if u32at(c + 0x3c) & SHOWN != 0 {
+            let (ox, oy, root) = ancestry(nv, c);
+            if root != 0 { return Some((c, f32at(c + 8) + ox, f32at(c + 0xc) + oy, root)); }
+        }
+    }
+    if let Some(t) = TICKS {
+        let now = t() as usize; let miss = PTR_MISS_AT.load(SeqCst);
+        if miss != 0 && now.wrapping_sub(miss) < 300 { return None; }
+    }
+    let found = pointer_scan(nv, vt);
+    match found { Some(f) => { PTR_CACHE.store(f.0, SeqCst); PTR_MISS_AT.store(0, SeqCst); }
+                  None => { if let Some(t) = TICKS { PTR_MISS_AT.store(t() as usize | 1, SeqCst); } } }
+    found
+}
+
+unsafe fn pointer_scan(nv: &Nav, vt: usize) -> Option<(usize, f32, f32, usize)> {
+    let mut found = None;
     for_objects(nv, &mut |p| {
         if found.is_some() || u32at(p) != vt || u32at(p + 0x3c) & SHOWN == 0 { return; }
         let nm = u32at(p + 0x34);
