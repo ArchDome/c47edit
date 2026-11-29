@@ -40,6 +40,16 @@ def menu(g):
                   if v[0] == VT_BUTTON + rb and v[2] == lst and v[3] & 0x100000)
     return lst, rows
 
+def pictures_up(g):
+    """Shown objects among MonitorPics and its children (the item menu's picture panel)."""
+    raw = np.frombuffer(g.p.read(g.p.u32(g._sysmem() + 0xd), 0x40000 * 4), dtype="<u4"); objs = {}
+    for p in raw[(raw != 0) & (raw != 0xffffffff)]:
+        p = int(p)
+        try: objs[p] = (g.p.cstr(g.p.u32(p + 0x34), 40), g.p.u32(p + 0x44), g.p.u32(p + 0x3c))
+        except OSError: pass
+    mp = [p for p, v in objs.items() if v[0] == "MonitorPics"]
+    return [v[0] for p, v in objs.items() if (p in mp or v[1] in mp) and v[2] & 0x100000]
+
 def held(g):
     """The item in hand: open the menu, read the bar's row, click to close (same item)."""
     g.press("pagedown"); g.step(3)
@@ -78,11 +88,15 @@ def main():
             g.press(key); settle(g, 2.0)
             lst, _ = menu(g)
             closed = not g.p.u32(lst + 0x3c) & 0x100000
+            # no item-menu picture left on screen (the monitor picture under the weapon box): a pick that set the
+            # selection without the game's own highlight calls left the opening row's picture up
+            g.advance(1.5)
+            closed = closed and not pictures_up(g)
             name, _ = held(g)
             results.append((key, name, closed))
             g.shot(os.path.join(TOOLS, "test-results", "quick_%d_%s.png" % (len(results), key)))
         print("start: %s, after '3' in the console: %s" % (start, console))
-        for k, n, c in results: print("key %s -> %s (menu %s)" % (k, n, "closed" if c else "STILL OPEN"))
+        for k, n, c in results: print("key %s -> %s (menu %s)" % (k, n, "closed, no picture left" if c else "STILL OPEN or picture left"))
         names = [r[1] for r in results]
         ok = (none_closed and none_same and start == "InvNothing" and console == "InvNothing" and all(r[2] for r in results)
               and names[0] == "CloseCombatPianoWire" and names[1].lower().startswith("closecombatknife")

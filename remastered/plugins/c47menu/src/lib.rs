@@ -484,6 +484,9 @@ const VT_INVLIST: usize = 0x0feb_41c8;
 const VT_SELCTL: usize = 0x0feb_3a3c;
 const SELCTL_UPDATE: usize = 0x0fd1_5b00;
 static QI_CTL: AtomicUsize = AtomicUsize::new(0);
+static QI_REQ: AtomicUsize = AtomicUsize::new(0);                 // jump request: target row button (0 = none)
+static QI_REQ_UNTIL: AtomicUsize = AtomicUsize::new(0);           // give the stub until then
+static QI_HOOKED: AtomicUsize = AtomicUsize::new(0);              // 1 = the stub is in place
 static mut QI_SELBAR: usize = 0;                                   // the menu's Inventory_Select highlight
 
 /// Stub for the selection object's slot +0x1c: mov [QI_CTL], ecx ; jmp original.
@@ -491,9 +494,32 @@ unsafe fn qi_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) -> bool {
     let slot = (VT_SELCTL + 0x1c - PREF_BASE + dlc) as *mut u32;
     let orig = SELCTL_UPDATE - PREF_BASE + dlc;
     if slot.read_unaligned() as usize != orig { return false; }
+    let req = QI_REQ.as_ptr() as usize;
     let mut c = Code { b: [0; 512], n: 0 };
-    c.put(&[0x89, 0x0d]); c.u32(QI_CTL.as_ptr() as usize);
-    c.put(&[0xe9]); let at = mem as usize + c.n; c.u32(0);
+    c.put(&[0x89, 0x0d]); c.u32(QI_CTL.as_ptr() as usize);           // mov [QI_CTL],ecx
+    c.put(&[0x83, 0x3d]); c.u32(req); c.put(&[0x00]);                // cmp dword [QI_REQ],0
+    c.put(&[0x74, 0x00]); let j_none = c.n;                          // je orig
+    c.put(&[0x56, 0x8b, 0xf1]);                                      // push esi ; mov esi,ecx
+    c.put(&[0x80, 0x7e, 0x24, 0x00]);                                // cmp byte [esi+0x24],0  (menu active, as the step checks)
+    c.put(&[0x74, 0x00]); let j_off = c.n;                           // je done (request stays pending)
+    c.put(&[0x8b, 0x4e, 0x50, 0x85, 0xc9]);                          // mov ecx,[esi+0x50] ; test ecx,ecx
+    c.put(&[0x74, 0x00]); let j_noold = c.n;                         // je set
+    c.put(&[0x8b, 0x01, 0x6a, 0x00, 0x6a, 0x00]);                    // mov eax,[ecx] ; push 0 ; push 0
+    c.put(&[0xff, 0xb6, 0xd8, 0x00, 0x00, 0x00]);                    // push dword [esi+0xd8]
+    c.put(&[0xff, 0x90, 0x68, 0x02, 0x00, 0x00]);                    // call [eax+0x268]   old row off
+    c.b[j_noold - 1] = (c.n - j_noold) as u8;
+    c.put(&[0x8b, 0x0d]); c.u32(req);                                // mov ecx,[QI_REQ]
+    c.put(&[0x89, 0x4e, 0x50]);                                      // mov [esi+0x50],ecx
+    c.put(&[0x8b, 0x01, 0x6a, 0x00, 0x6a, 0x01]);                    // mov eax,[ecx] ; push 0 ; push 1
+    c.put(&[0xff, 0xb6, 0xd8, 0x00, 0x00, 0x00]);                    // push dword [esi+0xd8]
+    c.put(&[0xff, 0x90, 0x68, 0x02, 0x00, 0x00]);                    // call [eax+0x268]   new row on
+    c.put(&[0x8b, 0x06, 0x8b, 0xce]);                                // mov eax,[esi] ; mov ecx,esi
+    c.put(&[0xff, 0x90, 0xa4, 0x00, 0x00, 0x00]);                    // call [eax+0xa4]    (as the step ends)
+    c.put(&[0xc7, 0x05]); c.u32(req); c.u32(0);                      // mov dword [QI_REQ],0
+    c.b[j_off - 1] = (c.n - j_off) as u8;
+    c.put(&[0x8b, 0xce, 0x5e]);                                      // done: mov ecx,esi ; pop esi
+    c.b[j_none - 1] = (c.n - j_none) as u8;
+    c.put(&[0xe9]); let at = mem as usize + c.n; c.u32(0);           // orig: jmp original
     let rel = (orig as i32).wrapping_sub((at + 4) as i32);
     c.b[c.n - 4..c.n].copy_from_slice(&rel.to_le_bytes());
     for i in 0..c.n { *mem.add(i) = c.b[i]; }
@@ -654,22 +680,16 @@ unsafe fn qi_tick(now: u32) {
             let target = qi_pick(slot - 1, held).unwrap_or(held);    // none owned: take what's in hand (closes)
             QI_TARGET.store(QI_ROWS[target].0.to_bits() as usize, SeqCst);
             QI_LAST.store(QI_NROWS, SeqCst);
-            // fast path: point the selection at the target and click at once (no visible stepping). The bar and the
-            // highlight go to that row too, as stepping would leave them (the next opening starts from the bar).
-            // Only if the selection object looks right: its vtable, and +0x50 holding one of this menu's rows.
+            // fast path: ask the stub to move the selection to the target on the game thread (what a PageDown step
+            // does, in one go), then click. Only if the selection object looks right: its vtable, and +0x50 holding
+            // one of this menu's rows. Target = item in hand: no jump, the click below takes it.
             let c = QI_CTL.load(SeqCst);
-            if c != 0 && ok(c, 0x60) && u32at(c) == rl(nv, VT_SELCTL) {
+            if target != held && QI_HOOKED.load(SeqCst) == 1 && c != 0 && ok(c, 0x60) && u32at(c) == rl(nv, VT_SELCTL) {
                 let cur = u32at(c + 0x50);
                 if (0..QI_NROWS).any(|i| QI_ROWS[i].1 == cur) {
-                    ((c + 0x50) as *mut u32).write_unaligned(QI_ROWS[target].1 as u32);
-                    let by = QI_ROWS[target].0 + 4.0;
-                    ((list + 0xd4) as *mut f32).write_unaligned(by);
-                    if QI_SELBAR != 0 && ok(QI_SELBAR, 0x10) { ((QI_SELBAR + 0xc) as *mut f32).write_unaligned(by); }
-                    let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
-                    let cc = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
-                    (nv.post.unwrap())(h, 0x0201, 1, cc); CLICK_AT.store(cc as usize, SeqCst);
-                    QI_LAST.store(QI_NROWS | (target << 8) | 0x4000_0000 | 0x8000_0000, SeqCst);   // bit 30 = fast
-                    QI_PHASE.store(5, SeqCst); QI_AT.store(now.wrapping_add(50) as usize, SeqCst);
+                    QI_REQ.store(QI_ROWS[target].1, SeqCst);
+                    QI_REQ_UNTIL.store(now.wrapping_add(500) as usize, SeqCst);
+                    QI_PHASE.store(6, SeqCst); QI_AT.store(now.wrapping_add(10) as usize, SeqCst);
                     return;
                 }
             }
@@ -698,6 +718,27 @@ unsafe fn qi_tick(now: u32) {
         // (a press the game missed - down and up in one frame - costs a retry: the bar is re-read every step)
         4 => { let d = QI_DIR.swap(0, SeqCst); if d != 0 { qi_key(h, d, true); }
                QI_PHASE.store(3, SeqCst); QI_AT.store(now.wrapping_add(25) as usize, SeqCst); }
+        6 => {                                                   // jump done on the game thread? then click
+            if QI_REQ.load(SeqCst) != 0 {
+                if !open || now.wrapping_sub(QI_REQ_UNTIL.load(SeqCst) as u32) < 0x8000_0000 {
+                    QI_REQ.store(0, SeqCst);                         // not taken: step the bar instead
+                    QI_PHASE.store(if open { 3 } else { 0 }, SeqCst);
+                    if !open { stop(false); }
+                    return;
+                }
+                QI_AT.store(now.wrapping_add(10) as usize, SeqCst); return;
+            }
+            let ty = f32::from_bits(QI_TARGET.load(SeqCst) as u32);
+            let ti = (0..QI_NROWS).find(|&i| QI_ROWS[i].0 == ty).unwrap_or(0);
+            let by = QI_ROWS[ti].0 + 4.0;
+            ((list + 0xd4) as *mut f32).write_unaligned(by);
+            if QI_SELBAR != 0 && ok(QI_SELBAR, 0x10) { ((QI_SELBAR + 0xc) as *mut f32).write_unaligned(by); }
+            let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
+            let cc = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
+            (nv.post.unwrap())(h, 0x0201, 1, cc); CLICK_AT.store(cc as usize, SeqCst);
+            QI_LAST.store(QI_NROWS | (ti << 8) | 0x4000_0000 | 0x8000_0000, SeqCst);   // bit 30 = jumped
+            QI_PHASE.store(5, SeqCst); QI_AT.store(now.wrapping_add(50) as usize, SeqCst);
+        }
         _ => {                                                   // release the click
             (nv.post.unwrap())(h, 0x0202, 0, CLICK_AT.load(SeqCst) as isize);
             stop(false);
@@ -1156,7 +1197,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if NAV.is_some() {
             QI_READY.store(1, SeqCst); state |= 32;
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);      // fast path (else the bar is stepped)
-            if !mem.is_null() && qi_hook(mem, dlc, vprot) { state |= 64; }
+            if !mem.is_null() && qi_hook(mem, dlc, vprot) { QI_HOOKED.store(1, SeqCst); state |= 64; }
         }
     }
     STATE = state;

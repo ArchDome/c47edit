@@ -631,14 +631,17 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     All 13 levels checked (`scratch/quick_all_levels.py`, giveall, 3 3 4 4 6 6): right category every time, menu
     closed; C5_1 has no wire/knife: slot 1 also takes its `PoisonInjection` and `Stun Gun` (names can have spaces).
     HitmanDlc loads at another base in C2_1 / C5_1: the plugin relocates its vtables (tests must too).
-    Faster picks (2026-11-29, shipped): the menu's selection object (vtable 0xfeb3a3c; slot +0x1c = its per-frame
-    update while shown, 0xfd15b00) has +0x50 = the selected row's ZBUTTON. A stub in that slot records the object;
-    a pick writes the target button there (plus the bar / Inventory_Select highlight, as stepping would leave them)
-    and clicks: the menu shows for ~11 frames instead of 16-65 while the bar stepped. Stepping stays as the fallback.
-    Checked with a clean harness (`scratch/quick_clean.py`: only key presses + memory reads, the item in hand from
-    hero +0x4c -> held Item +0x70 mesh name): same items as the stepping build in C1_1, C1_2, C1_3, C1_4, C3_1,
-    C4_1-C4_3, incl. a double tap 0.8 s apart and after holstering. Game rules seen (same with stepping): no switch
-    while carrying C1_1's suitcase or C4_3's starting M16, keys ignored during C1_2's limo cutscene.
+    Faster picks (2026-11-29): the menu's selection object (vtable 0xfeb3a3c; slot +0x1c = its per-frame update
+    while shown, 0xfd15b00) has +0x50 = the selected row's ZBUTTON. A stub in that slot records the object and, on a
+    request from the worker, does what the game's step (slot +0x7c, 0xfd16a90) does - old row ->vfunc 0x268(color
+    [+0xd8], 0, 0), +0x50 = target, target ->vfunc 0x268(color, 1, 0), this ->vfunc 0xa4 - on the game thread;
+    then the worker clicks. Menu up ~9-13 frames instead of 16-65. First version wrote +0x50 from the worker: the
+    monitor picture of the row the menu opened on (follows the row highlight) stayed on screen under the weapon box
+    - caught on a screenshot; tests/test_quick_items.py now checks MonitorPics is hidden after every pick (fails on
+    that build). Stepping stays as the fallback. Checked with `scratch/quick_clean.py` (key presses + memory reads
+    only, item in hand = hero +0x4c -> held Item +0x70 mesh): same items as the stepping build in C1_3, C1_4, C3_1,
+    C4_1, incl. a 0.8 s double tap and after holstering. Game rules (same with stepping): no switch while carrying
+    C1_1's suitcase or C4_3's starting M16; keys ignored during C1_2's limo cutscene.
     LOCKSTEP PITFALL found on the way: `g.plugin_call()` (remote thread) between presses makes the NEXT posted key
     press do nothing - never call plugin exports mid-sequence in input tests (shot() is fine).
     Soak 2026-11-29 (`re/soak.py 120`, all 13 levels, ~1500 seeded random actions with every shipped plugin: views,
