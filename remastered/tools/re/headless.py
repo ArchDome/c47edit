@@ -731,7 +731,7 @@ class Game:
             if abs(ex) <= 2 and abs(ey) <= 2: break
             walk(ex, ey); self.step(2)
 
-    MENU_VERIFY = int(os.environ.get("RR_MENU_VERIFY", "2"))   # correction rounds in menu_point (0 = open loop)
+    MENU_VERIFY = int(os.environ.get("RR_MENU_VERIFY", "0"))   # correction rounds in menu_point (opt-in; 0 = open loop)
 
     def menu_cursor(self):
         """Lockstep: where the menu cursor's tip is (screenshot pixels), or None: two frozen screenshots around a
@@ -746,6 +746,7 @@ class Game:
         u32.PostMessageW(self.hwnd, 0x0200, 0, ((cy & 0xFFFF) << 16) | ((cx + 10) & 0xFFFF)); self.step(self.MENU_FRAMES)
         b = grab()
         u32.PostMessageW(self.hwnd, 0x0200, 0, ((cy & 0xFFFF) << 16) | ((cx - 10) & 0xFFFF)); self.step(self.MENU_FRAMES)
+        if a.shape != b.shape: return None                                    # the window resized in between
         ys, xs = np.nonzero(np.abs(a - b) > 40)
         if not len(xs) or xs.max() - xs.min() > 40 or ys.max() - ys.min() > 40: return None   # not a cursor-sized change
         return int(xs.min()), int(ys.min())

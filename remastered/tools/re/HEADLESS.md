@@ -48,7 +48,7 @@ can't be selected in the list with the test profile. `Game(..., own_profile=True
 the profile: HitmanDlc's "Hitman.sav" name string is patched per run to `rrXXXX.sav` (copied from Hitman.sav,
 deleted on close), so laptop exits never rewrite the shared profile - the menu tests and menu_smoke use it.
 Serial by default: with 4 menu games at once 2-5 start a level ANOTHER game picked. Not the cursor (`menu_point`
-now finds the drawn cursor via `menu_cursor()` and corrects, `MENU_VERIFY`), not files (none change), not shared
+can find the drawn cursor via `menu_cursor()` and correct, opt-in `MENU_VERIFY` - it cost the laptop test a click, so off by default), not files (none change), not shared
 DLL sections: every game's window class is the same "ZSystemClass  0" (system.dll formats a number into its
 "ZSystemClass000" buffer - 0 in every instance, also when started one after another), and system.dll passes
 start-scene commands with FindWindowA + global atoms (GlobalAddAtomA / RegisterWindowMessageA) - so a pick can
