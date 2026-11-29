@@ -709,11 +709,38 @@ class Game:
             u32.PostMessageW(self.hwnd, 0x0200, 0, (((cy + dy) & 0xFFFF) << 16) | ((cx + dx) & 0xFFFF)); self.step(self.MENU_FRAMES)
             if self.MENU_WALL: time.sleep(self.MENU_WALL)
         for _ in range(16): post(-cx + 1, -cy + 1)
-        tx, ty = x / self.MENU_SCALE, y / self.MENU_SCALE
-        while abs(tx) >= 1 or abs(ty) >= 1:
-            sx = max(-150, min(150, int(round(tx)))); sy = max(-150, min(150, int(round(ty))))
-            post(sx, sy); tx -= sx; ty -= sy
+        def walk(dxp, dyp):                    # move by (dxp, dyp) cursor pixels
+            tx, ty = dxp / self.MENU_SCALE, dyp / self.MENU_SCALE
+            while abs(tx) >= 1 or abs(ty) >= 1:
+                sx = max(-150, min(150, int(round(tx)))); sy = max(-150, min(150, int(round(ty))))
+                post(sx, sy); tx -= sx; ty -= sy
+        walk(x, y)
         self.step(2)
+        for _ in range(self.MENU_VERIFY):     # closed loop: find the drawn cursor, correct the error
+            at = self.menu_cursor()
+            if at is None: break
+            ex, ey = x - at[0], y - at[1]
+            if abs(ex) <= 2 and abs(ey) <= 2: break
+            walk(ex, ey); self.step(2)
+
+    MENU_VERIFY = int(os.environ.get("RR_MENU_VERIFY", "2"))   # correction rounds in menu_point (0 = open loop)
+
+    def menu_cursor(self):
+        """Lockstep: where the menu cursor's tip is (screenshot pixels), or None: two frozen screenshots around a
+        one-pixel nudge to the right; the changed area's top-left is the tip (the nudge is undone afterwards)."""
+        import numpy as np
+        from PIL import Image
+        r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); cx, cy = r.right // 2, r.bottom // 2
+        def grab():
+            p = os.path.join(RUNS, "cursor_%s.png" % self.id); self.shot(p)
+            a = np.asarray(Image.open(p).convert("L"), dtype=np.int16); os.remove(p); return a
+        a = grab()
+        u32.PostMessageW(self.hwnd, 0x0200, 0, ((cy & 0xFFFF) << 16) | ((cx + 10) & 0xFFFF)); self.step(self.MENU_FRAMES)
+        b = grab()
+        u32.PostMessageW(self.hwnd, 0x0200, 0, ((cy & 0xFFFF) << 16) | ((cx - 10) & 0xFFFF)); self.step(self.MENU_FRAMES)
+        ys, xs = np.nonzero(np.abs(a - b) > 40)
+        if not len(xs) or xs.max() - xs.min() > 40 or ys.max() - ys.min() > 40: return None   # not a cursor-sized change
+        return int(xs.min()), int(ys.min())
 
     def menu_click(self, x, y, wall=0.0):
         """Lockstep: left-click the menu / laptop at screenshot pixel (x, y). wall = optional real-time pauses."""

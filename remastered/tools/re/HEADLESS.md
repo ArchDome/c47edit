@@ -47,9 +47,12 @@ button -> mission running with 47, and the scene pushed must be the clicked leve
 can't be selected in the list with the test profile. `Game(..., own_profile=True)` gives a game a private copy of
 the profile: HitmanDlc's "Hitman.sav" name string is patched per run to `rrXXXX.sav` (copied from Hitman.sav,
 deleted on close), so laptop exits never rewrite the shared profile - the menu tests and menu_smoke use it.
-Serial by default: with 4 menu games at once 2-3 clicks still land a row or two short or miss the list (cursor
-moves lost under load; more frames per move did not help) - next step: find the drawn cursor in a screenshot and
-correct before clicking.
+Serial by default: with 4 menu games at once 2-5 start a level ANOTHER game picked. Not the cursor (`menu_point`
+now finds the drawn cursor via `menu_cursor()` and corrects, `MENU_VERIFY`), not files (none change), not shared
+DLL sections: every game's window class is the same "ZSystemClass  0" (system.dll formats a number into its
+"ZSystemClass000" buffer - 0 in every instance, also when started one after another), and system.dll passes
+start-scene commands with FindWindowA + global atoms (GlobalAddAtomA / RegisterWindowMessageA) - so a pick can
+reach another game's window. Next: find where the number is formatted and make it per process.
 Menu and laptop by mouse (lockstep): `g.menu_point(x, y)` / `g.menu_click(x, y)` put the cursor tip on a 640x480
 screenshot pixel and click. The menu cursor moves by posted deltas from the window centre, linearly (0.32 cursor px
 per posted px, `MENU_SCALE`), so the helpers slam it into the top-left corner and walk it over, one move per
