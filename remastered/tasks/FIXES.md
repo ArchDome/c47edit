@@ -307,6 +307,9 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   Screenshots (2026-11-29): `python tools/nexus_shots.py` takes 1920x1080 shots headless with the HUD plugin into
   `build/nexus/screenshots/` (HUD at 1080p with the Silverballer, laptop Equipment page, in-world guard warning,
   restored small talk; `garrote` on request - its only scripted spot is a cramped stairwell). ~15 s for all.
+  Clip: `python tools/nexus_shots.py clip` records 47 walking up to the C1_2 door guard until his remark, one shot per
+  lockstep frame (exact 30 fps): `smalltalk_clip.webp` (640 wide, 7 MB), `.gif` (480 wide, 15 fps), frames in
+  `build/nexus/clip_smalltalk/`. A real video (MP4 for YouTube) needs an encoder such as ffmpeg - not installed.
   Don't bundle the widescreen fix (third-party); link to it instead.
 - **Safehouse between missions**: 47's hideout with a shooting range; weapon racks showing every weapon
   taken from missions (like Hitman 2/Contracts); collected weapons can be brought into later missions.

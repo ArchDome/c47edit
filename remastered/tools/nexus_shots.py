@@ -134,13 +134,51 @@ def shot_garrote():
     finally:
         if os.path.exists(path): os.remove(path)
 
-SHOTS = {"hud": shot_hud, "laptop": shot_laptop, "warning": shot_warning, "smalltalk": shot_smalltalk,
+def clip_smalltalk():
+    """Animated clip (WebP 640 wide 30 fps + GIF 480 wide 15 fps): 47 walks up to the C1_2 door guard, who makes a remark.
+    Lockstep: one shot per game frame, so the pacing is exact whatever the capture speed. Frames are kept in
+    build/nexus/clip_smalltalk/ for a real video encode later (no encoder installed here)."""
+    from PIL import Image
+    def build(path):
+        subprocess.run([sys.executable, os.path.join(HERE, "re", "place_near_post.py"), "C1_HongKong/C1_2.zip",
+                        "RedDragonMember#door0", "--dist", "350", "--dx", "0", "--dz", "-1", "--out", path],
+                       check=True, capture_output=True)
+    path, rel = private("C1_HongKong", build)
+    fdir = os.path.join(C47, "build", "nexus", "clip_smalltalk"); shutil.rmtree(fdir, ignore_errors=True); os.makedirs(fdir)
+    frames = []
+    try:
+        g = game(rel, cmds=("god 1",))
+        try:
+            g.capture_log()
+            vk, sc = g.KEYS["forward"]; said_at = None
+            g.key_down("forward")
+            for f in range(30 * 12):
+                if f == 36: g.key_up("forward")                      # 1.2 s of walking
+                elif f < 36 and f % 3 == 2: headless.u32.PostMessageW(g.hwnd, 0x0100, vk, 1 | (sc << 16) | (1 << 30))
+                g.step(1)
+                if said_at is None and any("RRSAY" in l for l in g.take_log()): said_at = f
+                im = g.shot().convert("RGB")                          # (the log capture's stats line: cropped off)
+                im = im.crop((0, 0, im.width, im.height - 32)).resize((960, 524), Image.LANCZOS)
+                im.save(os.path.join(fdir, "%04d.png" % f)); frames.append(im)
+                if said_at is not None and f > said_at + 30 * 4: break   # 4 s after the remark starts
+        finally: done(g)
+    finally:
+        if os.path.exists(path): os.remove(path)
+    start = max(0, (said_at or 0) - 30 * 6) if said_at else 0      # keep the last 6 s before the remark + 4 s after
+    sel = frames[start:]
+    web = [im.resize((640, 349), Image.LANCZOS) for im in sel]
+    web[0].save(os.path.join(OUT, "smalltalk_clip.webp"), save_all=True, append_images=web[1:], duration=33, loop=0, quality=60, method=4)
+    small = [im.resize((480, 262), Image.LANCZOS) for im in sel[::2]]
+    small[0].save(os.path.join(OUT, "smalltalk_clip.gif"), save_all=True, append_images=small[1:], duration=66, loop=0)
+    print("clip: %d frames (remark at frame %s)" % (len(sel), said_at))
+
+SHOTS = {"hud": shot_hud, "clip": clip_smalltalk, "laptop": shot_laptop, "warning": shot_warning, "smalltalk": shot_smalltalk,
          "garrote": shot_garrote}
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     # garrote: works, but the only scripted spot is a cramped stairwell - ask for it by name
-    names = [a for a in sys.argv[1:] if not a.startswith("--") and a != RES] or [n for n in SHOTS if n != "garrote"]
+    names = [a for a in sys.argv[1:] if not a.startswith("--") and a != RES] or [n for n in SHOTS if n not in ("garrote", "clip")]
     for n in names:
         t = time.time(); SHOTS[n](); print("%-14s %.1f s" % (n, time.time() - t))
     for f in os.listdir(OUT):                       # a miss that a retry fixed
