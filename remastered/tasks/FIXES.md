@@ -343,6 +343,26 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       does not work either: each level's Items group only holds that level's items (Luger in 2 of 24 files).
       `c47spk.clone_subtree` (item group + its 13 parts, refs kept like c47edit's Duplicate) is ready for when the
       crash is understood; c47edit itself only appends at the end of the main tree, which is why its edits load.
+      SOLVED (2026-11-29): not a clip problem at all. Bisecting insert positions in C1_4 (`tools/scratch/
+      try_insert_boot.py under=#ID@CHILD`) showed ANY insert (clip or main tree) that shifts MouseConCam (2286) kills
+      the level, while shifts starting one object later are fine. Two side tables hold ABSOLUTE object ids that
+      insert_object did not renumber:
+        * ZDEF chunk (`FEDZ`): the scene globals (HitmanGround, CrossHair, MainCamera -> CameraControlList,
+          DialogCamera, CUI, Items_Group, ScopeCamera ...) as a names list + a normal DBL with T_REFs. After a shift
+          the engine's SelectNotify routine (StdRouts.cpp "CamFollowGeom", HitmanDlc 0xfe34060, msg 16 -> 0xfe33d70)
+          runs on MouseConCam instead of CameraControlList and reads its +0x54 as a list -> the access violation.
+          Found by a deep stack at the crash (`tools/scratch/try_camstack.py`) -> switch table -> routine strings.
+        * Pack.LGT (zip member): "TGL\0", size, chunk count, ABGR chunk, then 2792 NLAP chunks {tag, size, object
+          id, data} sorted by id - per-object records for groups, cameras, meshes.
+      `c47spk.insert_object` now renumbers both (ZDEF in the chunk, Pack.LGT on save via `remap_lgt`), and takes
+      `index=` to insert at any child position. Result: clip-tree inserts, the 14-object GunHardBaller subtree clone
+      and inserts before the cameras all run (`tests/test_clip_insert.py`, in game; `tests/test_insert_object.py`
+      now also checks every ZDEF ref and LGT record keeps its target - it fails without the LGT remap).
+      End to end in a MISSION level (`tools/scratch/try_silverballer_mission.py`, C1_4 + HitmanDlc slot-7 patch):
+      giveall lists "Silverballer" as its own item next to "Loud Silverballer"; selected, the HUD shows
+      "Silverballer", Clip 7, and it fires (7 -> 4). It shares the .45 ammo pool (Total 1003). Remaining for the
+      feature: the user's naming choice, then per level: clone + LocaleID + Silverballer mesh on the clone, laptop
+      mask bit, DLL table patch in build_mod.
       Still to do, needs your call on the naming first (today: Hardballer slot = "Loud Silverballer", Beretta SD slot =
       "Silverballer"): the item group in every mission level (+ its model children), inventory-list button and
       monitor picture, locale name, and which slots go back to their original guns.

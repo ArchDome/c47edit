@@ -210,6 +210,21 @@ class Obj:
         if e[0] in (T_INT, T_MSG, T_REF, T_SND) and not isinstance(value, int): raise TypeError("int member")
         e[2] = value; self.lv.dirty.add(self)
 
+def remap_lgt(data, remaps):
+    """Pack.LGT ("TGL\0", flags|size, size, chunk count, then ABGR + NLAP chunks {tag, size incl. header, object id,
+    data}) holds per-object records keyed by the ABSOLUTE depth-first object id. An insert shifts ids, so the records
+    must follow (else e.g. MouseConCam's record lands on another object and the level crashes in camera code)."""
+    out = bytearray(data); p = 16
+    while p < len(out):
+        tag = bytes(out[p:p + 4]); sz = struct.unpack_from("<I", out, p + 4)[0]
+        if sz < 8: raise ValueError("bad LGT chunk at %d" % p)
+        if tag == b"NLAP":
+            i = struct.unpack_from("<I", out, p + 8)[0]
+            for m in remaps: i = m.get(i, i)
+            struct.pack_into("<I", out, p + 8, i)
+        p += sz
+    return bytes(out)
+
 class Level:
     def __init__(self, zpath):
         self.zpath = zpath
@@ -230,6 +245,7 @@ class Level:
             for sc in clp.subchunks: visit(sc, ["<clip>"])
         for sc in self.root.find("TORP").subchunks: visit(sc, [])
         self.byid = {o.id: o for o in self.objects}
+        self.id_remaps = []                     # one old->new id dict per insert (applied to Pack.LGT on save)
     def header(self, off):
         n = max(0, min(15, (len(self.phea.maindata) - off) // 4))
         return struct.unpack_from("<%dI" % n, self.phea.maindata, off) + (0,) * (15 - n)
@@ -268,8 +284,8 @@ class Level:
             for k in order: one(k, new, k.name)
             return new
         return one(src, parent or parent_of(src), name or src.name)
-    def insert_object(self, parent, name, header, dbl, pos, mtx16, keep_exc=False):
-        """Insert a new object as the LAST child of `parent` (anywhere in the clip or main tree). Object ids are
+    def insert_object(self, parent, name, header, dbl, pos, mtx16, keep_exc=False, index=None):
+        """Insert a new object as the LAST child of `parent` (or at child position `index`) (anywhere in the clip or main tree). Object ids are
         depth-first, so every later object's id shifts by one: all object references (T_REF / T_REFTAB, also inside
         nested script DBLs) are renumbered, as c47edit does when it saves. `dbl` may hold refs in the OLD numbering
         (e.g. a copy of an existing object's DBL). Returns the new Obj."""
@@ -290,7 +306,9 @@ class Level:
         # else like the parent's - without it the engine exits while loading
         state = (parent.chunk.subchunks[-1].tag if parent.chunk.subchunks else parent.chunk.tag) & 0xFF000000
         c = Chunk(); c.tag = hoff | state; c.has_sub = c.has_multi = False; c.subchunks = []; c.multidata = []; c.maindata = b""
-        parent.chunk.subchunks.append(c); parent.chunk.has_sub = True
+        if index is None: parent.chunk.subchunks.append(c)
+        else: parent.chunk.subchunks.insert(index, c)
+        parent.chunk.has_sub = True
         tree = R("PLCP") if parent.path[:1] == ["<clip>"] else R("TORP")
         if not getattr(self, "no_count_on_insert", False):
             tree.maindata = struct.pack("<I", struct.unpack_from("<I", tree.maindata, 0)[0] + 1) + tree.maindata[4:]
@@ -320,8 +338,16 @@ class Level:
             return changed
         for o in order:
             if remap(o.dbl) or o is new_obj: self.dirty.add(o)
+        # ZDEF = the scene's global settings (names list + a DBL): refs to HitmanGround, CrossHair, CameraControlList,
+        # DialogCamera, MainCamera, CUI, Items_Group, ScopeCamera ... must follow too, or e.g. the engine's
+        # SelectNotify routine runs on whatever object now has CameraControlList's old id (crash in camera code)
+        zdef = R("FEDZ")
+        if zdef is not None and len(zdef.multidata or []) > 1:
+            zd = DBL.parse(bytes(zdef.multidata[1]), 0)
+            if remap(zd): zdef.multidata[1] = zd.serialize()
         for i, o in enumerate(order, 1): o.id = i
         self.objects = order; self.byid = {o.id: o for o in order}
+        self.id_remaps.append(newid)
         self._needs_reorder = getattr(self, "reorder_on_insert", False)
         return new_obj
     def add_ftx_faces(self, n):
@@ -378,5 +404,7 @@ class Level:
             for info in zin.infolist():
                 zi = zipfile.ZipInfo(info.filename, info.date_time); zi.compress_type = info.compress_type
                 zi.external_attr = info.external_attr
-                zout.writestr(zi, spk if info.filename == self.spkname else zin.read(info.filename))
+                data = spk if info.filename == self.spkname else zin.read(info.filename)
+                if info.filename.lower() == "pack.lgt" and self.id_remaps: data = remap_lgt(data, self.id_remaps)
+                zout.writestr(zi, data)
         zin.close()

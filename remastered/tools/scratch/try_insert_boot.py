@@ -45,6 +45,11 @@ def run(mode):
                    and o.id < len(lv.objects) - 500][0]
             print("   last included id", last_inc, "parent", par.id, par.name, "of", len(lv.objects))
             lv.insert_object(par, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16))
+        elif mode.startswith("under="):             # empty group as first-listed... child of any named object
+            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries and o.get("Routs") == "" and o.get("Create") == 0][0]
+            par = [o for o in lv.objects if o.id == int(mode[7:].split("@")[0])][0] if mode.startswith("under=#") else lv.find(mode[6:])
+            print("   parent", par.id, par.name, "children", len(par.chunk.subchunks))
+            lv.insert_object(par, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16), index=int(mode.split("@")[1]) if "@" in mode else None)
         elif mode == "last":                 # insert as last object of the main tree (ids of others unchanged)
             top = lv.objects[-1]
             lv.append_object("RRDummy", list(lv.header(g.hoff)), copy.deepcopy(g.dbl), (0.0, 0.0, 0.0), bytes(16))

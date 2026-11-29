@@ -1,6 +1,7 @@
 """Offline check for c47spk.Level.insert_object: insert a clone of an item group mid-tree, save, reload, and verify
 that every object reference in the level still points at the same named object as before (ids shift, targets must
-not). python tests/test_insert_object.py [LEVEL_ZIP] [ITEM]   exit 0 = pass"""
+not) - also the scene globals in ZDEF and the per-object records in Pack.LGT (both keyed by absolute id; missing
+them made inserts before MouseConCam / CameraControlList crash in camera code). python tests/test_insert_object.py [LEVEL_ZIP] [ITEM]   exit 0 = pass"""
 import copy, os, struct, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
@@ -20,11 +21,31 @@ def refs(lv):
     for o in lv.objects: walk(o, o.dbl, ())
     return out
 
+def side_refs(lv):
+    """{key: target path/name} for the ZDEF scene globals and the Pack.LGT records."""
+    import zipfile
+    out = {}
+    z = lv.root.find("FEDZ")
+    if z is not None and len(z.multidata or []) > 1:
+        for k, e in enumerate(S.DBL.parse(bytes(z.multidata[1]), 0).entries):
+            if e[0] == S.T_REF and e[2]:
+                t = lv.byid.get(e[2]); out[("ZDEF", k)] = t and "/".join(t.path + [t.name])
+    with zipfile.ZipFile(lv.zpath) as zf:
+        n = [x for x in zf.namelist() if x.lower() == "pack.lgt"]
+        d = zf.read(n[0]) if n else b""
+    p, k = 16, 0
+    while p < len(d):
+        sz = struct.unpack_from("<I", d, p + 4)[0]
+        if d[p:p + 4] == b"NLAP":
+            t = lv.byid.get(struct.unpack_from("<I", d, p + 8)[0]); out[("LGT", k)] = t and "/".join(t.path + [t.name]); k += 1
+        p += sz
+    return out
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     src = args[0] if args else os.path.join(C47, "Hitman Codename 47 GOG FRESH", "C1_HongKong", "C1_1_Laptop.zip")
     item = args[1] if len(args) > 1 else "GunHardBaller"
-    lv = S.Level(src); before = refs(lv); n0 = len(lv.objects)
+    lv = S.Level(src); before = refs(lv); side0 = side_refs(lv); n0 = len(lv.objects)
     g = [o for o in lv.objects if o.name == item and o.classname.startswith("ZITEMGROUP")][0]
     parent = [o for o in lv.objects if o.chunk is not g.chunk and any(sc is g.chunk for sc in o.chunk.subchunks)][0]
     n_sub = len([o for o in lv.objects if o.path[:len(g.path) + 1] == g.path + [g.name]])
@@ -41,9 +62,14 @@ def main():
     lost = [(o, k, t, a.get((o, k))) for o, k, t in before if a.get((o, k)) != t]
     for x in lost[:10]: print("ref changed:", x)
     ok = ok and not lost
+    side1 = side_refs(lv2)
+    side_lost = [(k, v, side1.get(k)) for k, v in side0.items() if side1.get(k) != v]
+    for x in side_lost[:10]: print("ZDEF/LGT target changed:", x)
+    ok = ok and not side_lost
     clone = lv2.find(item + "_Copy")
-    print("inserted %s as id %d under %s; %d references checked; %s" % (
-        clone and clone.name, clone.id if clone else -1, "/".join(parent.path + [parent.name])[-60:], len(before), "PASS" if ok else "FAIL"))
+    print("inserted %s as id %d under %s; %d references + %d ZDEF/LGT records checked; %s" % (
+        clone and clone.name, clone.id if clone else -1, "/".join(parent.path + [parent.name])[-60:], len(before), len(side0),
+        "PASS" if ok else "FAIL"))
     os.remove(out)
     sys.exit(0 if ok else 1)
 
