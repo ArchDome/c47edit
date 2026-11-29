@@ -162,6 +162,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] C1_4 "Change Tzun voice preset": it's his `SoundSet` property (1290). Tell me which character's voice.
 - [ ] C1_4 render distance: gameplay camera far clip is 40 m (`NewFollowCamera` Far 4000); your widescreen fix
       also has `Draw_Distance = 6.0` in scripts/h47.ini. Raising either may fix seeing Lee Hong from the garden.
+      Measured headless 2026-11-29 (`tools/scratch/try_render_distance.py X Z Y`, test install WITHOUT the widescreen
+      fix): 47 turned towards Lee Hong's floor (110, 715, 12402) from two garden corners (80 m and 54 m away) - the
+      view is identical with the gameplay cameras' Far at 4000 and at 10000 (the stilt house ~54 m away is fully drawn
+      at 4000), so that camera value is NOT what hides him. From the far corner (-4260, -709, 5909) the garden wall
+      blocks the view anyway. Likely limiter on your setup: the widescreen fix's Draw_Distance (try 12.0 in
+      scripts/h47.ini - it's your third-party file, not part of the mod). To go further I need the exact spot (a
+      screenshot or "stand here" description), or OK to test with the widescreen fix in the test install.
 ### Customisation
 - [x] (done 2026-11-29: switches hires_weapons / hires_suit / restored_crosswalks / no_invisible_walls / level_edits,
       see "Hand-made split" above; history below)
