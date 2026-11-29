@@ -1,7 +1,7 @@
 """Automated headless test: camera views (features first_person / over-the-shoulder, scripts\\c47menu.asi, key V).
 
 C1_2 with c47menu loaded. The gameplay camera (MouseConCam, found by name in the engine's object table, world
-position at +8) normally sits ~1.5 m behind 47. V cycles: over the shoulder (camera 80-140 cm behind, 30-60 cm to
+position at +8) normally sits ~1.5 m behind 47. V cycles: over the shoulder (camera 80-140 cm behind, 20-50 cm to
 his right) -> first person (camera within 40 cm of 47 horizontally, 120-170 cm up; 47 still walks) -> stock again.
 Screens: test-results/fps/view_<n>.png. `--stock`: without the plugin (expected to FAIL: V does nothing).
 """
@@ -44,7 +44,7 @@ def main():
         fmt = lambda v: "(behind %.0f, right %.0f, up %.0f)" % v
         print("stock %s, shoulder %s, first %s, back %s; walked %.0f cm in first person"
               % (fmt(stock_v), fmt(shoulder), fmt(first), fmt(back), walked))
-        ok = (stock_v[0] > 100 and 80 < shoulder[0] < 140 and 30 < shoulder[1] < 60 and 110 < shoulder[2] < 170
+        ok = (stock_v[0] > 100 and 80 < shoulder[0] < 140 and 20 < shoulder[1] < 50 and 110 < shoulder[2] < 170
               and abs(first[0]) < 40 and 120 < first[2] < 170 and back[0] > 100 and walked > 50)
     finally:
         g.close()

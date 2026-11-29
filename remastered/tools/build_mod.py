@@ -362,7 +362,7 @@ def main():
                         ";   FirstPersonForward / FirstPersonDrop: camera cm ahead of / below the stock eye point\n"
                         ";   (less forward or drop can show the inside of 47's head while he walks).\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
-                        "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=45\n"
+                        "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
                         "ShoulderDrop=40\n"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(

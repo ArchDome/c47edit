@@ -7,6 +7,7 @@ Shots (all with the HUD scaling plugin, like a player's install):
   warning        C1_4 lobby: a guard's in-world "leave" warning (no dialog cutscene)
   smalltalk      C1_2: a door guard's restored small talk
   garrote        C1_4 HQ stairs: fibre-wire kill straight into dragging
+  views          C1_4 street: over-the-shoulder view, first person mid-shot (c47menu, V)
 Game files stay local: the screenshots are for the user to pick from, nothing is uploaded.
 """
 import os, re, shutil, subprocess, sys, time, uuid
@@ -18,14 +19,18 @@ OUT = os.path.join(C47, "build", "nexus", "screenshots")
 RES = sys.argv[sys.argv.index("--res") + 1] if "--res" in sys.argv else "1920x1080"
 ASI = os.path.join(C47, "mod", "assets", "plugins", "c47hud.asi")
 
+MENU_ASI = os.path.join(C47, "mod", "assets", "plugins", "c47menu.asi")
+
 def plugin_dir():
     d = os.path.join(headless.RUNS, "shots_" + uuid.uuid4().hex[:6]); os.makedirs(d)
     shutil.copy2(ASI, d); open(os.path.join(d, "c47hud.ini"), "w").write("[HUD]\nScale=auto\n")
+    shutil.copy2(MENU_ASI, d)                                           # camera views (V), menu keys
     return d
 
 def game(level, cmds=("god 1", "invisible 1"), **kw):
     d = plugin_dir()
-    g = headless.Game(level, cmds=list(cmds), res=RES, lock=True, plugins=[os.path.join(d, "c47hud.asi")], timeout=120, **kw)
+    g = headless.Game(level, cmds=list(cmds), res=RES, lock=True, timeout=120,
+                      plugins=[os.path.join(d, "c47hud.asi"), os.path.join(d, "c47menu.asi")], **kw)
     g._plugdir = d
     return g
 
@@ -172,8 +177,25 @@ def clip_smalltalk():
     small[0].save(os.path.join(OUT, "smalltalk_clip.gif"), save_all=True, append_images=small[1:], duration=66, loop=0)
     print("clip: %d frames (remark at frame %s)" % (len(sel), said_at))
 
+def shot_views():
+    """C1_4 street, Silverballer drawn: over the shoulder (V once) and first person mid-shot (V twice, firing)."""
+    g = game("C1_4", cmds=("god 1", "invisible 1", "giveall"))
+    try:
+        g.advance(1.0)
+        select_item(g, 3); g.advance(1.5)
+        g.press("v"); g.advance(2.0)
+        shot(g, "view_shoulder")
+        g.press("v"); g.advance(2.0)
+        u32 = headless.u32
+        r = headless.wintypes.RECT(); u32.GetClientRect(g.hwnd, headless.ctypes.byref(r))
+        c = ((r.bottom // 2) << 16) | (r.right // 2)
+        u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(6)             # mid-shot: gun raised, muzzle flash
+        shot(g, "view_first_person")
+        u32.PostMessageW(g.hwnd, 0x0202, 0, c); g.step(3)
+    finally: done(g)
+
 SHOTS = {"hud": shot_hud, "clip": clip_smalltalk, "laptop": shot_laptop, "warning": shot_warning, "smalltalk": shot_smalltalk,
-         "garrote": shot_garrote}
+         "garrote": shot_garrote, "views": shot_views}
 
 def main():
     os.makedirs(OUT, exist_ok=True)

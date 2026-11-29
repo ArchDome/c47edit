@@ -10,8 +10,8 @@ DLL = os.path.join(TOOLS, "..", "plugins", "c47menu", "target", "i686-pc-windows
 tiles = []
 for a in sys.argv[1:]:
     d, s, r = map(int, a.split(","))
-    open(DLL[:-4] + ".ini", "w").write("[Menu]\nShoulderDistance=%d\nShoulderSide=%d\nShoulderRaise=%d\n" % (d, s, r))
-    g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1"], plugins=[DLL])
+    open(DLL[:-4] + ".ini", "w").write("[Menu]\nShoulderDistance=%d\nShoulderSide=%d\nShoulderDrop=%d\n" % (d, s, r))
+    g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1"], plugins=[DLL], res=os.environ.get("RES", "640x480"))
     try:
         g.advance(2); g.press("v"); g.advance(2)
         for tag in ("stand", "walk"):

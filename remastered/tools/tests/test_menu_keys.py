@@ -7,7 +7,7 @@ Real menu route with c47menu loaded:
      -> C1_2's laptop is pushed
 `--stock`: without the plugin (expected to FAIL: arrows do nothing).
 """
-import os, struct, sys
+import os, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
@@ -30,6 +30,11 @@ def pointer(g):
 def keys(g, seq):
     for s in seq.split(","):
         if s.startswith("w"): g.advance(float(s[1:]))
+        elif s in ("arrowleft", "arrowright"):
+            # a slider drag is timed in wall-clock ms by the plugin (press ~50 ms after the key, move, release after
+            # the key-up): lockstep frames can outrun that, so let real time pass while frames run
+            g.press(s)
+            for _ in range(12): g.advance(0.05); time.sleep(0.03)
         else: g.press(s); g.advance(0.4)
 
 def scenes(g): return [l.split(")", 1)[-1].strip() for l in g.take_log() if "Scene" in l]

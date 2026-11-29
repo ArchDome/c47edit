@@ -456,8 +456,14 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       and 40 cm down: no head/body in view in any movement, 47's hand + pistol show at the bottom when drawn and
       firing (ini FirstPersonForward / FirstPersonDrop; 15/15 clips the head, 20/25 shows the gun only when
       firing, a negative follow distance breaks the look-at = grey screen). Over-the-shoulder view added (V
-      cycles shoulder -> first -> stock): distance 110, 45 cm right (view row 2), 40 cm lower; raising the
+      cycles shoulder -> first -> stock): distance 110, 35 cm right (view row 2; 45 looks right at 4:3 only), 40 cm lower; raising the
       camera pushes 47 out of frame because the view direction is computed before the offset.
+      Up/down research (2026-11-29): the stock camera never pitches; with a weapon drawn, vertical mouse moves
+      the orbit camera's HEIGHT (+-45 cm, sysinterface mouse y +0xa99) and the 3D CrossHair object (attached ~10 cm
+      in front of the camera) follows, so stock "aiming up" = a higher, still level view. In first person (distance
+      0) that does nothing. Real pitch = rotate the view matrix [ebp-0x104] about row 2 in the 0xfce7ea1 hook (sin/cos
+      from accumulated mouse y, computed by the worker) AND check shots follow the camera ray (CrossHair position /
+      the game's aim raycast) - not started.
       NOT YET: (a) up/down look - the stock
       camera has a fixed pitch (vertical mouse unused; view dir [esi+0x2d] from 0xfce6300 with mouse x only);
       (b) the gun in view - 47 holds it low, the game has no view model: next try = in first person, set the

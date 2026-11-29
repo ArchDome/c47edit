@@ -667,11 +667,11 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         // no head or body in view while walking, running, strafing, sneaking; 47's hand and pistol show at the
         // bottom with the gun drawn and when firing (20/25 shows the gun only when firing; 15/15 clips the head).
         // View matrix row 0 = forward (scratch/fps_axis_measure.py).
-        // Over the shoulder (view row 2 = right, measured; scratch/try_shoulder.py): 110 cm behind, 45 cm to the right,
+        // Over the shoulder (view row 2 = right, measured; scratch/try_shoulder.py): 110 cm behind, 35 cm to the right (45 at 4:3 is too far left at 16:9),
         // 40 cm lower = 47's head and shoulders on the left third (raising it pushes him out of frame: the view
         // direction is computed before the offset).
         VIEWS[2] = (0.0, ini_int(b"FirstPersonForward\0", 30), 0.0, ini_int(b"FirstPersonDrop\0", 40));
-        VIEWS[1] = (ini_int(b"ShoulderDistance\0", 110), 0.0, ini_int(b"ShoulderSide\0", 45), ini_int(b"ShoulderDrop\0", 40));
+        VIEWS[1] = (ini_int(b"ShoulderDistance\0", 110), 0.0, ini_int(b"ShoulderSide\0", 35), ini_int(b"ShoulderDrop\0", 40));
         SHOULDER = ini_int(b"ShoulderView\0", 1) != 0.0;
         if same(at(FP_HOOK), &FP_HOOK_ORIG) {
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
