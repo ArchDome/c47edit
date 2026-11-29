@@ -655,6 +655,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   30 Hz). Ragdolls: an uncontrolled Uzi kill moved the body ~3 m at 30-144 fps but 0.55 m at 300 fps - not a
   fair comparison (different hits per run; the aiming harness picks the wrong door guard up close). If bodies
   do behave differently at high fps, an optional frame cap in c47menu would fix it cheaply.
+- [ ] **HUD messages from the plugins** (research 2026-11-29, would allow quick-key feedback like "no pistol",
+  an instinct-style target hint, objective reminders): scripts' `Ctrl.DisplayWarning` / `DisplayInfo` natives
+  (0xfd93a50 / 0xfd93a70) tail-jump to Ctrl->vfunc 0x394 / 0x398 with the native's argument block (msg, type, x, y,
+  z); `TrackLinkObj.DisplayWarning` (0xfe036e0) gets the scene object "rIngameBriefer" ([sysi+0x59]->vfunc 0x30
+  -> scene->vfunc 0x9c(name, &out); out = an object REF id, e.g. 0x409ec) and calls actor->vfunc 0x26c(briefer,
+  actor+0x865, msg). Not ZSysInterface (its vtable is shorter). Next: resolve the briefer ref to its object and
+  check it for the 0x394 slot, or call 47's vfunc 0x26c on the game thread (window hook) with a locale id.
 - **Nexus release**: `build/release` is the upload folder; draft notes in
   `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
   Screenshots (2026-11-29): `python tools/nexus_shots.py` takes 1920x1080 shots headless with the HUD plugin into
