@@ -2,7 +2,7 @@
 its briefing laptop -> click the laptop's power button (skips straight to the mission) -> the mission must be
 running with 47 in it.  Catches broken laptop -> mission transitions that direct-boot smoke runs never see.
 
-python re/menu_smoke.py [C1_2 C4_3 ...] [--jobs 1] [--plugin X.asi ...]      (default: every level in the list but Training and C5_1)
+python re/menu_smoke.py [C1_2 C4_3 ...] [--jobs 1] [--plugin X.asi ... | --shipped]      (default: every level in the list but Training and C5_1)
 Serial by default: with several menu games at once some clicks land a row short or miss (cursor moves lost under
 load; the check below catches it). Each game uses a private profile copy (own_profile). C5_1 "The Setup" can't be selected in the list with the test profile (clicking its row keeps the
 previous highlight), so it is left out unless named.
@@ -15,7 +15,10 @@ import headless
 
 OUT = os.path.join(TOOLS, "test-results", "menu_smoke")
 POWER = (503, 413)                                     # laptop power button, 640x480 screenshot pixels
-PLUGINS = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--plugin"]   # e.g. the shipped .asi files
+PLUGINS = [sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--plugin"]   # e.g. the shipped .asi files
+if "--shipped" in sys.argv:                                  # all shipped plugins, c47menu last (harness loader lock)
+    PLUGINS += [os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mod", "assets", "plugins", n)
+                for n in ("c47hud.asi", "c47turn.asi", "c47menu.asi")]
 
 def run(level):
     t0 = time.time()
