@@ -266,6 +266,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       the next ones (~1500 cells), so diff runs 2-4 of a series next time. A plugin-side "Up/Down = move the cursor
       one row (56 posted px) + click" would work without knowing the index, but clicks outside the list hit
       Cancel/Ok, so it needs the list's screen rectangle first.
+      Also checked (`tools/scratch/try_list_wheel.py`): hover, WM_MOUSEWHEEL, arrow keys and PageDown leave the highlight
+      alone; only a click selects, and the highlighted row at start is the profile's last level (from Hitman.sav).
+      So a keyboard plugin = own row counter (seeded from the profile) + cursor walk + click, with the list rectangle
+      and the cursor scale at the player's resolution (0.32 px/px measured at 800x600).
 - [ ] **Retro mode needs your choice**: the stock GOG install renders with RenderD3D.dll (DirectDraw/D3D7 through
       DDrawCompat), the OpenGL renderer is optional. A CRT pass means either hooking DirectDraw in our plugin
       (works with any setup, more work), or recommending dgVoodoo2 + ReShade (CRT shaders exist; third-party
