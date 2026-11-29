@@ -451,7 +451,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       HitmanDlc 0xfce7000..0xfce7ec9) eases its follow distance [esi+0x51] to [esi+0x55] = 150.0 / 100.0
       (immediates at 0xfce7152 / 0xfce715b), then raycasts and sets pos = target + offset via [cam+8]->vfunc
       0x160(matrix, pos). Distance 0 = camera at the target, 181 cm above 47's feet: no head in view, turning,
-      walking and the game's aiming all work (tests/test_first_person.py). NOT YET: (a) up/down look - the stock
+      walking and the game's aiming all work (tests/test_first_person.py). STEP 2 DONE (gun in hand): a hook
+      before the camera set call (0xfce7ea1) moves the camera 30 cm along view-matrix row 0 (forward, measured)
+      and 40 cm down: no head/body in view in any movement, 47's hand + pistol show at the bottom when drawn and
+      firing (ini FirstPersonForward / FirstPersonDrop; 15/15 clips the head, 20/25 shows the gun only when
+      firing, a negative follow distance breaks the look-at = grey screen). NOT YET: (a) up/down look - the stock
       camera has a fixed pitch (vertical mouse unused; view dir [esi+0x2d] from 0xfce6300 with mouse x only);
       (b) the gun in view - 47 holds it low, the game has no view model: next try = in first person, set the
       held weapon object's world matrix each frame to camera matrix x offset (after the camera set call at

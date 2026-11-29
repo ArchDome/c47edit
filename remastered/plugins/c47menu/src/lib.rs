@@ -446,7 +446,45 @@ static FP_ON: AtomicUsize = AtomicUsize::new(0);
 static mut FP_DLC: usize = 0;
 static mut FP_VPROT: Option<FnVirtualProtect> = None;
 
+// Lower the first-person camera a little so the gun shows when 47 raises it: a hook just before the camera's
+// set call (0xfce7ea1: mov ecx,[esi+8] ; mov edx,[ecx] ; lea eax,[ebp-0x68]) subtracts DROP from the position's y
+// ([ebp-0x64]) while first person is on.
+const FP_HOOK: usize = 0x0fce_7ea1;
+const FP_HOOK_ORIG: [u8; 8] = [0x8b, 0x4e, 0x08, 0x8b, 0x11, 0x8d, 0x45, 0x98];
+static mut FP_DATA: *mut u32 = core::ptr::null_mut();        // [0] first person on, [1] drop (f32, cm)
+static mut FP_FORWARD: f32 = 0.0;                             // cm in front of the target (ini FirstPersonForward)
+
+unsafe fn fp_hook(mem: *mut u8, dlc: usize, drop: f32, fwd: f32, axis: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
+    let d = mem as usize; let code = d + 16;
+    *(mem as *mut u32) = 0; *((d + 4) as *mut f32) = drop; *((d + 8) as *mut f32) = fwd;
+    let site = FP_HOOK - PREF_BASE + dlc;
+    let mut c = Code { b: [0; 128], n: 0 };
+    c.put(&[0x83, 0x3d]); c.u32(d); c.put(&[0x00]);                  // cmp dword [on],0
+    c.put(&[0x74, 0x00]); let j = c.n;                               // je orig
+    // pos[i] += fwd * view matrix element (3x3 at [ebp-0x104]; axis 0-2 = row, 3-5 = column)
+    for i in 0..3usize {
+        let el = if axis < 3 { 3 * axis + i } else { 3 * i + (axis - 3) };
+        let disp = (-0x104i32 + 4 * el as i32) as u32;
+        c.put(&[0xd9, 0x85]); c.u32(disp as usize);                   // fld dword [ebp+disp32]
+        c.put(&[0xd8, 0x0d]); c.u32(d + 8);                           // fmul dword [fwd]
+        c.put(&[0xd8, 0x45, (0x98 + 4 * i) as u8]);                   // fadd dword [ebp-0x68+4i]
+        c.put(&[0xd9, 0x5d, (0x98 + 4 * i) as u8]);                   // fstp dword [ebp-0x68+4i]
+    }
+    c.put(&[0xd9, 0x45, 0x9c, 0xd8, 0x25]); c.u32(d + 4);            // fld [ebp-0x64] ; fsub [drop]
+    c.put(&[0xd9, 0x5d, 0x9c]);                                      // fstp [ebp-0x64]
+    c.b[j - 1] = (c.n - j) as u8;
+    c.put(&FP_HOOK_ORIG); c.put(&[0xe9]);
+    let at = code + c.n; c.u32(0);
+    let v = (site + 8) as i32 - (at + 4) as i32; c.b[c.n - 4..c.n].copy_from_slice(&v.to_le_bytes());
+    for i in 0..c.n { *mem.add(16 + i) = c.b[i]; }
+    let mut jmp = [0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x90];
+    jmp[1..5].copy_from_slice(&((code as i32) - (site as i32 + 5)).to_le_bytes());
+    FP_DATA = mem as *mut u32;
+    write(site as *mut u8, &jmp, vprot, fic)
+}
+
 unsafe fn fp_set(on: bool) {
+    if !FP_DATA.is_null() { *FP_DATA = on as u32; }
     let vp = match FP_VPROT { Some(f) => f, None => return };
     for (va, orig) in FP_SITES.iter() {
         let p = (va - PREF_BASE + FP_DLC) as *mut u8;
@@ -601,6 +639,22 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
                                  post: Some(core::mem::transmute(export(user, b"PostMessageA"))),
                                  rect: Some(core::mem::transmute(export(user, b"GetClientRect"))),
                                  tx: 0.0, ty: 0.0, valid: false, k: (0.0, 0.0) }); }
+        }
+        let ini_int = |key: &[u8], def: i32| -> f32 {
+            if gpi == 0 { return def as f32; }
+            let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+            f(b"Menu\0".as_ptr(), key.as_ptr(), def, core::ptr::addr_of!(INI) as *const u8) as i32 as f32
+        };
+        // placement measured headless (tools/scratch/try_fps_combo.py): 30 cm ahead / 40 cm down (eye ~141 cm) =
+        // no head or body in view while walking, running, strafing, sneaking; 47's hand and pistol show at the
+        // bottom with the gun drawn and when firing (20/25 shows the gun only when firing; 15/15 clips the head).
+        // View matrix row 0 = forward (scratch/fps_axis_measure.py).
+        FP_FORWARD = ini_int(b"FirstPersonForward\0", 30);
+        if same(at(FP_HOOK), &FP_HOOK_ORIG) {
+            let drop = ini_int(b"FirstPersonDrop\0", 40);
+            let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+            let axis = ini_int(b"FirstPersonAxis\0", 0) as usize;
+            if !mem.is_null() { fp_hook(mem, dlc, drop, FP_FORWARD, if axis > 5 { 5 } else { axis }, vprot, fic); }
         }
         FP_READY.store(1, SeqCst); state |= 16;
     }
