@@ -66,7 +66,7 @@ def main():
     ok = False
     try:
         cmds = ["god 1", "giveall"] + (["invisible 1"] if os.environ.get("LURE_INVISIBLE", "1") == "1" else [])
-        g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=cmds, plugins=[ASI], sound=True)   # sound events need Sound.dll
+        g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=cmds, sound=True)   # sound events need Sound.dll (which also brings the ASI loader: the installed plugins load, no injection)
         try:
             g.capture_log(); g.advance(2)
             guard, fire = aim(g); heading_err = aim.heading_err

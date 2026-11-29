@@ -32,8 +32,9 @@ def plugin_dir():
 
 def game(level, cmds=("god 1", "invisible 1"), **kw):
     d = plugin_dir()
-    g = headless.Game(level, cmds=list(cmds), res=RES, lock=True, timeout=120,
-                      plugins=[os.path.join(d, "c47hud.asi"), os.path.join(d, "c47menu.asi")], **kw)
+    # with sound, Sound.dll brings the ASI loader and the TEST install's own plugins load: don't inject them twice
+    plugins = [] if kw.get("sound") else [os.path.join(d, "c47hud.asi"), os.path.join(d, "c47menu.asi")]
+    g = headless.Game(level, cmds=list(cmds), res=RES, lock=True, timeout=120, plugins=plugins, **kw)
     g._plugdir = d
     return g
 
