@@ -1,0 +1,3 @@
+2143321aa9ff0cf56b4fa2ac9b0adbaa *../../build/Hitman Codename 47 TEST/C1_HongKong/C1_2.zip
+1a03a2c51b0d95d379ea8ee6905836ff *../../build/Hitman Codename 47 TEST/C1_HongKong/C1_2_Laptop.zip
+262353265c22427df3f50999bf8d34b3 *../../build/Hitman Codename 47 TEST/Hitman.sav

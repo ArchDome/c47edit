@@ -370,6 +370,12 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       "Silverballer", Clip 7, and it fires (7 -> 4). It shares the .45 ammo pool (Total 1003). Remaining for the
       feature: the user's naming choice, then per level: clone + LocaleID + Silverballer mesh on the clone, laptop
       mask bit, DLL table patch in build_mod.
+      Through the REAL shop too (`tools/scratch/try_silverballer_e2e.py`, test install patched temporarily and
+      restored byte-identical): main menu -> C1_2 -> briefing laptop shows a "GunSilverballer $550" row; clicking it
+      charges $550; the C1_2 mission then creates the item for 47 (log: "Inv pic not initialized yet for
+      GunSilverballer"). Still missing for a release: locale strings `/AllLevels/Items/LongNames/GunSilverballer` and
+      `/ShortNames/GunSilverballer` (Setup/locale.zip; the log asks for both), its own inventory/shop picture, and the
+      clone's mesh (the clone shares GunHardBaller's).
       Still to do, needs your call on the naming first (today: Hardballer slot = "Loud Silverballer", Beretta SD slot =
       "Silverballer"): the item group in every mission level (+ its model children), inventory-list button and
       monitor picture, locale name, and which slots go back to their original guns.
