@@ -259,6 +259,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       lazily on the first list message), and a snapshot diff found no clean int/float cursor cell (moves look
       coalesced/accelerated). Next: crash_bp on the list handler 0xfd17410 logging message ids ([esi+0x14]) while
       clicking/pressing keys, to find the select message and the selected-index field.
+      Tried next (same day): crash_bp on 0xfd17410 never fires while the list takes keys/mouse (not its input path);
+      Up/Down/PageDown/Right do nothing in the list. Mouse now works headless (`menu_click`, linear 0.32 px/px), so
+      clicking rows is automated; a 3-run memory diff (rows 2/3/5, `tools/scratch/try_levellist.py`,
+      `try_listindex.py`) found no index or per-item flag cell - the first run of a series is not byte-identical to
+      the next ones (~1500 cells), so diff runs 2-4 of a series next time. A plugin-side "Up/Down = move the cursor
+      one row (56 posted px) + click" would work without knowing the index, but clicks outside the list hit
+      Cancel/Ok, so it needs the list's screen rectangle first.
 - [ ] **Retro mode needs your choice**: the stock GOG install renders with RenderD3D.dll (DirectDraw/D3D7 through
       DDrawCompat), the OpenGL renderer is optional. A CRT pass means either hooking DirectDraw in our plugin
       (works with any setup, more work), or recommending dgVoodoo2 + ReShade (CRT shaders exist; third-party
