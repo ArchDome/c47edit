@@ -151,7 +151,7 @@ class LogListener:
 
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
-                 text=False, plugins=(), deterministic=None, lock=False):
+                 text=False, plugins=(), deterministic=None, lock=False, drop_ini=()):
         """text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed.
         plugins: DLL paths (e.g. our Rust .asi builds) loaded with LoadLibraryA as soon as System.dll is mapped, i.e.
         before the renderer and the level - like the ASI loader does for a normal install.
@@ -163,6 +163,7 @@ class Game:
         os.makedirs(RUNS, exist_ok=True)
         self.id = uuid.uuid4().hex[:8]; self.ini = os.path.join(RUNS, "run_%s.ini" % self.id)
         lines = [l for l in base_ini() if sound or not l.strip().lower().startswith("sounddll")]
+        lines = [l for l in lines if not any(l.strip().lower().startswith(k.lower()) for k in drop_ini)]
         lines += ["Window", "Resolution " + res] + (["DefaultScene " + level_rel(level)] if level else [])   # None = menu
         lines += ["ConsoleCmd " + c for c in cmds] + list(extra_ini)
         open(self.ini, "w", encoding="latin-1", newline="\r\n").write("\n".join(lines) + "\n")

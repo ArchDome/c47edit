@@ -220,6 +220,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
         the next level/scene load, right-anchored boxes (weapon box) sit off their corner (they were laid out with the
         old size); a forced HUD re-layout would need calling CIngameDisplay methods on the game thread (vtable
         `0xfeb3908`, e.g. weapon box slot 0x19c at `0xfd163b0`).
+        Traced in play: the weapon box re-lays itself out (x = width - 175) whenever the shown weapon changes (message
+        handler 0xfd15be0 -> vtable +0x68 -> 0xfd163b0), so switching/holstering puts it back at once. The ammo labels
+        (width - 73, 0xfd16510) and centred menus (width / 2, 0xfd142b0) are laid out by setup code that also CREATES
+        their text objects, so re-running it from the plugin would duplicate them - not done.
       - Laptop at 1.5x: 960x720, centred, all pages fine (briefing text types out over ~8 s, same as vanilla).
       - Mouse: the cursor clamps at the logical screen edge and every resolution read during laptop mouse use is the
         logical one (watch.py on +0x19/+0x1d), so cursor drawing and hit tests share the HUD space; the crosshair stays
@@ -300,6 +304,9 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     over-the-shoulder aim camera, cover system, instinct-style target highlight. Each needs its own spike.
 - **Nexus release**: `build/release` is the upload folder; draft notes in
   `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
+  Screenshots (2026-11-29): `python tools/nexus_shots.py` takes 1920x1080 shots headless with the HUD plugin into
+  `build/nexus/screenshots/` (HUD at 1080p with the Silverballer, laptop Equipment page, in-world guard warning,
+  restored small talk; `garrote` on request - its only scripted spot is a cramped stairwell). ~15 s for all.
   Don't bundle the widescreen fix (third-party); link to it instead.
 - **Safehouse between missions**: 47's hideout with a shooting range; weapon racks showing every weapon
   taken from missions (like Hitman 2/Contracts); collected weapons can be brought into later missions.
