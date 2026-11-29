@@ -19,7 +19,8 @@ def build_laptop(p):
     i = [k for k, e in enumerate(dbl.entries) if isinstance(e[2], str) and e[2] == "GunHardBaller"]
     for k in i: dbl.entries[k][2] = "GunSilverballer"
     hdr = list(lv.header(g.hoff))
-    new = lv.append_object("GunSilverballer", hdr, dbl, (0.0, 0.0, 0.0), struct.pack("<4i", 0, 0, 0, 0))
+    parent = [o for o in lv.objects if any(sc is g.chunk for sc in o.chunk.subchunks)][0]
+    new = lv.insert_object(parent, "GunSilverballer", hdr, dbl, (0.0, 0.0, 0.0), bytes(16))
     o = [x for x in lv.objects if x.name == "StateEquipment"][0]
     names = [e[0] for e in (o.props() if not isinstance(o.props(), dict) else list(o.props().items()))]
     end = names.index("<end ZWINGROUP_StateEquipment>")

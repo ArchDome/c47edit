@@ -287,6 +287,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       later object (ids are depth-first) - so c47spk needs an insert-with-renumbering of every object reference
       (DBL ref types, scripts by name are fine), or the clone is made once per file in c47edit (duplicate object).
       That is the one real blocker left; the DLL + mask half is proven.
+      Blocker solved (2026-11-29): `c47spk.Level.insert_object(parent, ...)` inserts an object anywhere and renumbers
+      every T_REF / T_REFTAB (also in nested script DBLs), like c47edit's save (`tests/test_insert_object.py`: all 62
+      refs of the C1_1 laptop and 2351 of C1_4 still hit the same objects). With it the spike shows a new
+      "GunSilverballer $550" row in the C1_1 shop next to the Loud Silverballer (`test-results/silverballer_shop.png`).
+      Still to do, needs your call on the naming first (today: Hardballer slot = "Loud Silverballer", Beretta SD slot =
+      "Silverballer"): the item group in every mission level (+ its model children), inventory-list button and
+      monitor picture, locale name, and which slots go back to their original guns.
 - [x] Patched files mirrored into `mods/Remastered and Restored` (C0_1, C1_1, C1_2, C1_3, plus new
       `Intro.zip` and `Setup/locale.zip`); changelog lines added to `C1_HongKong/BARCODE.txt`.
 

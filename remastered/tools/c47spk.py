@@ -252,6 +252,56 @@ class Level:
         torp.maindata = struct.pack("<I", struct.unpack_from("<I", torp.maindata, 0)[0] + 1) + torp.maindata[4:]   # main-tree object count
         o = Obj(self, c, []); self.objects.append(o); o.id = len(self.objects); self.byid[o.id] = o
         return o
+    def insert_object(self, parent, name, header, dbl, pos, mtx16):
+        """Insert a new object as the LAST child of `parent` (anywhere in the clip or main tree). Object ids are
+        depth-first, so every later object's id shifts by one: all object references (T_REF / T_REFTAB, also inside
+        nested script DBLs) are renumbered, as c47edit does when it saves. `dbl` may hold refs in the OLD numbering
+        (e.g. a copy of an existing object's DBL). Returns the new Obj."""
+        R = lambda t: self.root.find(t)
+        old = list(self.objects)
+        names = bytearray(R("MANP").maindata); noff = len(names); names += name.encode("latin-1") + b"\0"
+        sopp = bytearray(R("SOPP").maindata); poff = len(sopp); sopp += struct.pack("<3f", *pos)
+        xtmp = bytearray(R("XTMP").maindata); midx = len(xtmp) // 16; xtmp += mtx16
+        dblb = bytearray(self.pdbl.maindata); doff = len(dblb); dblb += dbl.serialize()
+        heads = bytearray(self.phea.maindata); hoff = len(heads)
+        h = list(header); h[0], h[1], h[2], h[3], h[4] = doff, 0, noff, midx, poff
+        heads += struct.pack("<15I", *h)
+        R("MANP").maindata, R("SOPP").maindata, R("XTMP").maindata = bytes(names), bytes(sopp), bytes(xtmp)
+        self.pdbl.maindata = bytes(dblb); self.phea.maindata = bytes(heads)
+        self.names, self.dblbuf = R("MANP").maindata, self.pdbl.maindata
+        c = Chunk(); c.tag = hoff; c.has_sub = c.has_multi = False; c.subchunks = []; c.multidata = []; c.maindata = b""
+        parent.chunk.subchunks.append(c); parent.chunk.has_sub = True
+        tree = R("PLCP") if parent.path[:1] == ["<clip>"] else R("TORP")
+        tree.maindata = struct.pack("<I", struct.unpack_from("<I", tree.maindata, 0)[0] + 1) + tree.maindata[4:]
+        # new depth-first order (same rule as __init__): keep the existing Obj instances, add the new one
+        by_chunk = {id(o.chunk): o for o in old}
+        new_obj = Obj(self, c, parent.path + [parent.name]); new_obj.dbl = dbl
+        by_chunk[id(c)] = new_obj
+        order = []
+        def visit(ch, path):
+            o = by_chunk[id(ch)]; o.path = path; order.append(o)
+            for sc in ch.subchunks: visit(sc, path + [o.name])
+        clp = R("PLCP")
+        if clp is not None:
+            for sc in clp.subchunks: visit(sc, ["<clip>"])
+        for sc in R("TORP").subchunks: visit(sc, [])
+        newid = {}                                   # old id -> new id
+        for i, o in enumerate(order, 1):
+            if o is not new_obj: newid[o.id] = i
+        def remap(d):
+            changed = False
+            for e in d.entries:
+                if e[0] == T_REF and e[2] in newid and newid[e[2]] != e[2]: e[2] = newid[e[2]]; changed = True
+                elif e[0] == T_REFTAB:
+                    v = [newid.get(x, x) for x in e[2]]
+                    if v != e[2]: e[2] = v; changed = True
+                elif e[0] == T_SCRIPT: changed = remap(e[2]) or changed
+            return changed
+        for o in order:
+            if remap(o.dbl) or o is new_obj: self.dirty.add(o)
+        for i, o in enumerate(order, 1): o.id = i
+        self.objects = order; self.byid = {o.id: o for o in order}
+        return new_obj
     def add_ftx_faces(self, n):
         """Scene header word 1 = total textured faces (c47edit keeps it in sync); raise it for appended faces."""
         a, b = struct.unpack_from("<2I", self.root.maindata, 0)
