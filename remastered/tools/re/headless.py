@@ -38,6 +38,14 @@ except Exception: pass
 
 MUTEX_PATCH = (0x401062, bytes.fromhex("0f846e010000"), bytes(6) .replace(bytes(1), b"\x90"))   # je -> 6 nops
 FOCUS_PATCH = (0x0ffae12e - 0x0ffa0000, bytes.fromhex("7529"), bytes.fromhex("eb29"))         # jne -> jmp
+# Engine RNG: ZSysInterface vtable[0xf4] is an LCG (state * 69069 + 1, returns (state >> 8) & 0x7fff) on the dword
+# at sysinterface+0x3a37. Every frame System.dll 0xffb17bb reseeds it (vtable[0xf0]) from vtable[0x128](file, line), a
+# millisecond clock. SEED_PATCH replaces those 16 bytes (push 0x998; push file; call [edx+0x128]) with
+# "mov eax, [ecx+0x37c9]" + 10 NOPs: the seed becomes the high dword of game time (changes every frame), so with the
+# virtual clock from the first frame the random numbers are a pure function of game time -> repeatable runs.
+SEED_PATCH = (0x0ffb17bb - 0x0ffa0000, bytes.fromhex("68980900006868a2fd0fff9228010000"),
+              bytes.fromhex("8b81c9370000") + b"\x90" * 10)
+RNG_STATE = 0x3a37
 
 # stdcall stubs for the render DLL's focus / cursor imports
 STUB_CODE = {
@@ -143,11 +151,14 @@ class LogListener:
 
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
-                 text=False, plugins=()):
+                 text=False, plugins=(), deterministic=None):
         """text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed.
         plugins: DLL paths (e.g. our Rust .asi builds) loaded with LoadLibraryA as soon as System.dll is mapped, i.e.
-        before the renderer and the level - like the ASI loader does for a normal install."""
+        before the renderer and the level - like the ASI loader does for a normal install.
+        deterministic=dt (e.g. 1/30): virtual clock from the first frame + random numbers seeded from game time
+        (SEED_PATCH), so a run depends only on game time and input, not on frame rate or wall clock."""
         self.want_text = text; self._text = None; self.plugins = list(plugins); self.plugin_handles = {}
+        self.deterministic = deterministic
         os.makedirs(RUNS, exist_ok=True)
         self.id = uuid.uuid4().hex[:8]; self.ini = os.path.join(RUNS, "run_%s.ini" % self.id)
         lines = [l for l in base_ini() if sound or not l.strip().lower().startswith("sounddll")]
@@ -289,6 +300,10 @@ class Game:
             if not focus and "system.dll" in mods:
                 rva, old, new = FOCUS_PATCH; a = mods["system.dll"] + rva
                 if self.p.read(a, 2) == old: self.p.write(a, new)
+                if self.deterministic:
+                    rva, old, new = SEED_PATCH; a = mods["system.dll"] + rva
+                    if self.p.read(a, len(old)) == old: self.p.write(a, new)
+                    self.virtual_clock(self.deterministic)
                 focus = True
                 for dll in self.plugins: self.load_plugin(dll, mods)
             if not render:

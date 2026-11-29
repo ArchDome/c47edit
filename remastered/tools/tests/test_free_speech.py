@@ -17,7 +17,7 @@ def main():
                     "AsianBodyguard_YoungLobby4", "--dist", "130", "--dx", "1", "--dz", "0", "--out", path], check=True, capture_output=True)
     said = []; ok = False
     try:
-        g = headless.Game(rel, cmds=["god 1"])
+        g = headless.Game(rel, cmds=["god 1"], deterministic=1 / 30.0)
         try:
             g.capture_log()
             t0 = g.time(); tries = 0
