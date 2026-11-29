@@ -27,7 +27,8 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       knobs); the cursor lives in the ZWindows root (0xfeb86e8) as doubles +0xd6/+0xde (window px; 0xfd45550
       clamps, moves MousePointer_* (0xfeb3ce0), hover test). Writing them + Enter -> button down, key-up ->
       button up = a real click. Only while a MousePointer is shown: in missions arrows still steer 47 (the
-      user's Hitman.cfg maps them to run / back / turn). Sliders still need the mouse. Test:
+      user's Hitman.cfg maps them to run / back / turn). Left/Right on a selected slider knob drag it (press on the
+      knob, step 1/8 of the slider ~50 ms later, release after the key-up; spread over frames). Test:
       `tests/test_menu_keys.py`.
 - [ ] **In-mission save / load (asked 2026-11-29; BACK BURNER)**: the engine has no mid-mission save. What
       exists: the profile (Hitman.sav: HitmanSave / LevelSave / CurrentSavegame = credits, level, clothes,

@@ -2,6 +2,7 @@
 
 Real menu route with c47menu loaded:
   1. main menu: Right x3 lands the pointer on Options (~497, 409); Enter opens OptionsScreen
+  3. Options: Down x2 + Enter = Graphics, Right = Shadows knob, Left x2 drags it, Ok -> ShadowDetail changes
   2. new game: level list: Down x3 = Training, C1_1, C1_2 (rows 18 px apart); Enter selects, Enter again starts it
      -> C1_2's laptop is pushed
 `--stock`: without the plugin (expected to FAIL: arrows do nothing).
@@ -44,6 +45,13 @@ def main():
         keys(g, "arrowright,arrowright,arrowright"); at = pointer(g)
         keys(g, "enter,w1.5"); opt = any("OptionsScreen" in s for s in scenes(g))
         print("main menu: pointer after Right x3 %s, Enter opened Options %s" % (at, opt))
+        # 3. Options: Down x2 = Graphics, Enter; Right = the Shadows knob; Left x2 drags it; Ok -> ini changed
+        before = [l for l in open(g.ini, encoding="latin-1").read().splitlines() if l.startswith("ShadowDetail")]
+        keys(g, "arrowdown,arrowdown,enter,w1,arrowright,arrowleft,w0.6,arrowleft,w0.6")
+        g.menu_click(567, 387); g.advance(2)
+        after = [l for l in open(g.ini, encoding="latin-1").read().splitlines() if l.startswith("ShadowDetail")]
+        slid = before != after
+        print("graphics: Shadows by arrows %s -> %s" % (before, after))
     finally:
         g.close()
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins)
@@ -56,7 +64,7 @@ def main():
         print("level list: pointer after Down x3 %s, Enter Enter -> %s" % (row, pushed[-1:] if pushed else []))
     finally:
         g.close()
-    ok = (at is not None and abs(at[0] - 497) < 4 and abs(at[1] - 409) < 4 and opt
+    ok = (at is not None and abs(at[0] - 497) < 4 and abs(at[1] - 409) < 4 and opt and slid
           and row is not None and abs(row[1] - 225) < 4 and laptop)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

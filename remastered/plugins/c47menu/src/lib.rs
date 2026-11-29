@@ -282,14 +282,94 @@ unsafe fn put_cursor(nv: &mut Nav, root: usize, px: f32, py: f32, tx: f32, ty: f
     nv.tx = tx; nv.ty = ty; nv.valid = true;
 }
 
+// sliders: Left/Right on a selected slider knob drag it (button down on the knob now, the cursor moves a step
+// ~50 ms later, more steps on key repeat, button up ~50 ms after the key-up) - spread over frames, because the
+// game must see the button go down while the cursor is still on the knob
+const VT_SLIDER: usize = 0x0feb_bab0;
+static SLIDE_ROOT: AtomicUsize = AtomicUsize::new(0);
+static SLIDE_STEPS: AtomicIsize = AtomicIsize::new(0);        // pending cursor steps (signed)
+static SLIDE_PX: AtomicUsize = AtomicUsize::new(0);           // one step in window pixels x 1000
+static SLIDE_UP_AT: AtomicUsize = AtomicUsize::new(0);        // GetTickCount when to release (0 = not yet)
+static SLIDE_HWND: AtomicUsize = AtomicUsize::new(0);
+static SLIDER_SEL: AtomicUsize = AtomicUsize::new(0);         // the slider whose knob the arrows selected
+static SLIDE_DOWN_AT: AtomicUsize = AtomicUsize::new(0);      // when to press (cursor placed first)
+static SLIDE_MOVE_AT: AtomicUsize = AtomicUsize::new(0);      // when moves may start (press registered)
+
+unsafe fn knob_of(nv: &Nav, slider: usize, root: usize) -> Option<(f32, f32)> {
+    let vt = rl(nv, VT_BUTTON);
+    let mut out = None;
+    for_objects(nv, &mut |b| {
+        if out.is_some() || u32at(b) != vt || u32at(b + 0x44) != slider || u32at(b + 0x3c) & SHOWN == 0 { return; }
+        let (ox, oy, r) = ancestry(nv, b);
+        if r == root { out = Some((f32at(b + 8) + ox + f32at(b + 0x20), f32at(b + 0xc) + oy + f32at(b + 0x24))); }
+    });
+    out
+}
+
+/// Left/Right while a slider knob is selected: start or extend a drag. true = handled.
+unsafe fn slide(h: usize, dx: f32, repeat: bool, px: f32, py: f32, root: usize) -> bool {
+    let nv = match &mut NAV { Some(n) => n, None => return false };
+    let s = SLIDER_SEL.load(SeqCst);
+    if s == 0 || !ok(s, 0x48) || u32at(s) != rl(nv, VT_SLIDER) { return false; }
+    let (kx, ky) = match knob_of(nv, s, root) { Some(k) => k, None => return false };
+    let step = { let w = f32at(s + 0x20) * 2.0 / 8.0; if w < 4.0 { 4.0 } else { w } };
+    if SLIDE_ROOT.load(SeqCst) == 0 {                // new drag: cursor onto the knob now, button down ~50 ms later
+        if repeat { return true; }
+        put_cursor(nv, root, px, py, kx, ky);
+        let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
+        let c = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
+        if let Some(t) = TICKS { SLIDE_DOWN_AT.store(t().wrapping_add(50) as usize, SeqCst); }
+        CLICK_AT.store(c as usize, SeqCst); SLIDE_HWND.store(h, SeqCst);
+        SLIDE_PX.store((step as f64 * nv.k.0 * 1000.0) as usize, SeqCst);
+        SLIDE_ROOT.store(root, SeqCst);
+    }
+    SLIDE_UP_AT.store(0, SeqCst);
+    SLIDE_STEPS.fetch_add(if dx < 0.0 { -1 } else { 1 }, SeqCst);
+    true
+}
+
+/// Worker side of a drag: apply pending steps, then release.
+unsafe fn slide_tick(now: u32) {
+    let root = SLIDE_ROOT.load(SeqCst);
+    if root == 0 { return; }
+    let due = |at: usize| at != 0 && now.wrapping_sub(at as u32) < 0x8000_0000;
+    let down = SLIDE_DOWN_AT.load(SeqCst);
+    if down != 0 {                                                   // 1. press on the (now hovered) knob
+        if !due(down) { return; }
+        if let Some(nv) = &NAV {
+            (nv.post.unwrap())(SLIDE_HWND.load(SeqCst), 0x0201, 1, CLICK_AT.load(SeqCst) as isize);
+        }
+        SLIDE_DOWN_AT.store(0, SeqCst); SLIDE_MOVE_AT.store(now.wrapping_add(50) as usize, SeqCst);
+        return;
+    }
+    if !due(SLIDE_MOVE_AT.load(SeqCst)) { return; }                  // 2. let the press register first
+    let n = SLIDE_STEPS.swap(0, SeqCst);
+    if n != 0 {
+        let cx = (root + 0xd6) as *mut f64;
+        cx.write_unaligned(cx.read_unaligned() + n as f64 * SLIDE_PX.load(SeqCst) as f64 / 1000.0);
+        return;
+    }
+    let up = SLIDE_UP_AT.load(SeqCst);
+    if up != 0 && now.wrapping_sub(up as u32) < 0x8000_0000 {
+        if let Some(nv) = &mut NAV {
+            (nv.post.unwrap())(SLIDE_HWND.load(SeqCst), 0x0202, 0, CLICK_AT.load(SeqCst) as isize);
+            nv.valid = false;
+        }
+        SLIDE_ROOT.store(0, SeqCst); SLIDE_UP_AT.store(0, SeqCst); SLIDE_MOVE_AT.store(0, SeqCst);
+    }
+}
+
 /// Arrow key: move to the nearest shown button in that direction. false = no menu up (key goes to the game).
-unsafe fn nav_step(dx: f32, dy: f32) -> bool {
+unsafe fn nav_step(h: usize, dx: f32, dy: f32, repeat: bool) -> bool {
     let nv = match &mut NAV { Some(n) => n, None => return false };
     let (_, px, py, root) = match pointer(nv) { Some(v) => v, None => return false };
+    if dx != 0.0 && slide(h, dx, repeat, px, py, root) { return true; }
+    if SLIDE_ROOT.load(SeqCst) != 0 { return true; }                 // mid-drag: ignore Up/Down
+    let nv = match &mut NAV { Some(n) => n, None => return false };
     let (sx, sy) = if nv.valid { (nv.tx, nv.ty) } else { (px, py) };
     let vt = rl(nv, VT_BUTTON);
-    let mut best: Option<(f32, f32, f32)> = None;
-    let mut nearest: Option<(f32, f32, f32)> = None;
+    let mut best: Option<(f32, f32, f32, usize)> = None;
+    let mut nearest: Option<(f32, f32, f32, usize)> = None;
     for_objects(nv, &mut |b| {
         if u32at(b) != vt || u32at(b + 0x3c) & SHOWN == 0 { return; }
         let (ox, oy, r) = ancestry(nv, b);
@@ -300,7 +380,7 @@ unsafe fn nav_step(dx: f32, dy: f32) -> bool {
         if !(bx >= 0.0 && bx <= 640.0 && by >= 0.0 && by <= 480.0) { return; }
         let (rx, ry) = (bx - sx, by - sy);
         let d = rx * rx + ry * ry;
-        if nearest.map_or(true, |n| d < n.0) { nearest = Some((d, bx, by)); }
+        if nearest.map_or(true, |n| d < n.0) { nearest = Some((d, bx, by, b)); }
         let along = rx * dx + ry * dy;
         // sideways: distance from the cursor to the button's extent (0 inside it), so left-aligned rows of
         // different widths (level list) count as straight below each other
@@ -308,12 +388,16 @@ unsafe fn nav_step(dx: f32, dy: f32) -> bool {
         let perp = if dx != 0.0 { if ay > hy { ay - hy } else { 0.0 } } else { if ax > hx { ax - hx } else { 0.0 } };
         if along > 2.0 {
             let score = along + 2.0 * perp;
-            if best.map_or(true, |c| score < c.0) { best = Some((score, bx, by)); }
+            if best.map_or(true, |c| score < c.0) { best = Some((score, bx, by, b)); }
         }
     });
     // first press with the cursor away from every button: go to the nearest one
     let pick = if !nv.valid && nearest.map_or(false, |n| n.0 > 100.0) { nearest } else { best };
-    if let Some((_, bx, by)) = pick { put_cursor(nv, root, px, py, bx, by); }
+    if let Some((_, bx, by, b)) = pick {
+        put_cursor(nv, root, px, py, bx, by);
+        let par = u32at(b + 0x44);
+        SLIDER_SEL.store(if ok(par, 0x48) && u32at(par) == rl(nv, VT_SLIDER) { par } else { 0 }, SeqCst);
+    }
     true
 }
 
@@ -353,7 +437,11 @@ unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) ->
         let dir = match wp { 0x25 => Some((-1.0, 0.0)), 0x26 => Some((0.0, -1.0)), 0x27 => Some((1.0, 0.0)),
                              0x28 => Some((0.0, 1.0)), _ => None };
         if let Some((dx, dy)) = dir {
-            if msg == 0x0100 { if nav_step(dx, dy) { return 0; } }
+            if msg == 0x0100 { if nav_step(h, dx, dy, lp & (1 << 30) != 0) { return 0; } }
+            else if SLIDE_ROOT.load(SeqCst) != 0 {
+                if let Some(t) = TICKS { SLIDE_UP_AT.store(t().wrapping_add(60) as usize, SeqCst); }
+                return 0;
+            }
             else { nav_settle(); }
         }
         if wp == 0x0D {
@@ -473,11 +561,15 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     }
     STATE = state;
     if state & (2 | 8) == 0 { return 0; }
-    // keep the window hooked (it can be recreated, e.g. on a resolution or driver change)
+    if TICKS.is_none() && gtc != 0 { TICKS = Some(core::mem::transmute(gtc)); }
+    // keep the window hooked (it can be recreated, e.g. on a resolution or driver change); run slider drags
     let mut hooked = 0usize;
+    let mut n = 0u32;
     loop {
-        if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; }
-        sleep(500);
+        if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
+        if let Some(t) = TICKS { slide_tick(t()); }
+        n = n.wrapping_add(1);
+        sleep(10);
     }
 }
 
