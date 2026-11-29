@@ -1,0 +1,42 @@
+PLAYTEST CHECKLIST - what changed recently and how to try it
+=============================================================
+(Copied into the playtest folder by tools/make_playtest.py. Tell me what feels wrong, with the level and roughly where.)
+
+1. Trespassing (C1_4, Lee Hong's restaurant)
+   - Walk in from the street: a guard warns you and walks you out; leave and you're fine.
+   - Come back within 10 s = same warning; stay away 2 minutes and it's forgiven.
+   - Expected: no shooting on the first entry.
+
+2. Graphics in a mission
+   - Esc > Options > Graphics now works mid-mission (shadows, texture quality, filtering, vertex lighting).
+   - Resolution / colour depth / driver still only change from the main menu.
+
+3. Laptop keys
+   - Backspace = back a page, Esc = the power button (closes the laptop / starts the mission).
+
+4. Menus by keyboard
+   - Arrow keys + Enter in the main menu, level list, options (Left/Right move a slider) and on the laptop.
+
+5. Camera views (key V in a mission)
+   - Over the shoulder -> first person -> classic. In first person: walk, sneak, shoot, look up/down (shots follow).
+
+6. Quick item keys (NEW)
+   - 3 = fibre wire, then knives / syringe / stun gun (press again for the next one).
+   - 4 = pistols (silenced Silverballer first), 6 = SMGs / rifles / shotguns.
+   - The item menu flashes up for a moment and takes the item. Keys and item lists: scripts\c47menu.ini.
+   - Known game rules: no switching while carrying C1_1's sniper suitcase or C4_3's starting M16.
+
+7. Distractions / noise lure (NEW, World of Assassination style)
+   - Silenced pistol, stay out of sight, shoot a wall or the floor 4-12 m from an idle guard.
+   - Expected: he walks over with his gun up, looks around ~10 s, then goes back to his post.
+   - Easy spot: C1_2, the two guards at the red front door - shoot the street a few metres in front of them.
+
+8. Enforcers (C1_4)
+   - In a Red Dragon or bodyguard disguise, stand right next to one of Lee Hong's personal guards:
+     a hint after ~1.5 s ("keep your distance"), he sees through you after ~5 s.
+
+9. Steady turning, HUD size (Ctrl+= / Ctrl+-), small talk, in-world guard warnings - as before.
+
+Still waiting for your call (see tasks/FIXES.md): Silverballer naming, whether steady turning fixed "the jitter",
+Retro mode, the C1_4 garden spot for render distance, Tzun's voice, "bomb/suit illegal", enforcers in every level,
+and whether to start the "checkpoint lite" save system.

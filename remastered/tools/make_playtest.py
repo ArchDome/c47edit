@@ -42,6 +42,8 @@ def main():
         subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True, capture_output=True)
     readme = os.path.join(PKG, "README.txt")                  # what's new + new controls, for playtesting
     if os.path.exists(readme): shutil.copy2(readme, os.path.join(DEST, "README - Remastered and Restored.txt"))
+    checklist = os.path.join(C47, "tasks", "PLAYTEST CHECKLIST.txt")         # what to try (kept current by hand)
+    if os.path.exists(checklist): shutil.copy2(checklist, os.path.join(DEST, "PLAYTEST CHECKLIST.txt"))
     asis = sorted(f for f in os.listdir(os.path.join(DEST, "scripts")) if f.lower().endswith(".asi"))
     print("playtest install ready in %.0f s: %s" % (time.time() - t0, DEST))
     print("  plugins: " + ", ".join(asis))
