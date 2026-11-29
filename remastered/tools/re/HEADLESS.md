@@ -52,7 +52,11 @@ now finds the drawn cursor via `menu_cursor()` and corrects, `MENU_VERIFY`), not
 DLL sections: every game's window class is the same "ZSystemClass  0" (system.dll formats a number into its
 "ZSystemClass000" buffer - 0 in every instance, also when started one after another), and system.dll passes
 start-scene commands with FindWindowA + global atoms (GlobalAddAtomA / RegisterWindowMessageA) - so a pick can
-reach another game's window. Next: find where the number is formatted and make it per process.
+reach another game's window. The number: system.dll 0xffb0a00 loops n = 0..999, sprintf("%3d") (format at VA
+0xffdaa70, used only there) into the buffer and takes the first n with no class registered IN THIS PROCESS
+(GetClassInfoExA) -> always 0. Fix: replace "%3d" with 3 per-run characters - but it must be patched before
+system.dll runs its window setup; the startup polling loop is too late (tried: class stays "  0"). Patch it at
+the debugger's LOAD_DLL event (watch.catch_crash already sees those) or via a CREATE_SUSPENDED + LdrLoadDll hook.
 Menu and laptop by mouse (lockstep): `g.menu_point(x, y)` / `g.menu_click(x, y)` put the cursor tip on a 640x480
 screenshot pixel and click. The menu cursor moves by posted deltas from the window centre, linearly (0.32 cursor px
 per posted px, `MENU_SCALE`), so the helpers slam it into the top-left corner and walk it over, one move per
