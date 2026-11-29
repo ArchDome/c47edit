@@ -154,7 +154,8 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       groups cached in `tools/handmade_groups.json`). Most former "level edits" were c47edit float artefacts
       (-0.0 vs 0.0) and are gone; real ones left: C1_3 pedestrian pose. C3_1 Terrorist_Guard_03 mesh (skinned
       character) can't be grafted (crashed the level) - skipped. All 13 levels boot and compile (headless).
-      Not yet: installer packaging of the split (needs handmade_groups.json + Repeat.PAL/DXT from the game folder).
+      Installer packaging done: groups cache + split modules bundled, Repeat.PAL/DXT taken from the player's game
+      folder; fresh-copy install equals build/release (24 files).
 
 ## Open
 ### From your Levels list: data found, needs your choice
@@ -201,6 +202,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] **HUD scaling** (asked 2026-11-29): the HUD shrinks as the resolution goes up (it is drawn in pixels). Make it
       keep the same on-screen size at any resolution, and add an in-game HUD size setting (options menu or console
       command, saved).
+      HUD findings 2026-11-29 (headless experiments): the 2D layer's glOrtho size comes from ZSysInterface
+      +0x19/+0x1d (m_resWidth/Height) every frame - halving them at runtime draws the HUD 2x (top-left anchored
+      elements correct), but right-anchored elements (holster box) use another cached width and go off-screen.
+      57 reads of +0x19/+0x1d in HitmanDlc; needs Ghidra-level analysis to find the layout source. PFResMultiplier
+      on ZWINGROUPs is not a layout scale. Plan: Rust ASI that sets the 2D size + patches the layout width source.
 - [ ] **Display modes** (later goal): "Sharp" = full resolution, HiRes textures and models; "Retro" = lower render
       resolution upscaled with a CRT effect (scanlines / curvature / bloom). Pieces: render resolution vs window
       size in the render DLL, a post-process pass (OpenGL renderer, or a dgVoodoo/ReShade-style wrapper), a switch.

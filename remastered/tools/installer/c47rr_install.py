@@ -121,6 +121,7 @@ def install(game, uninstall=False):
         import build_mod as B
         if hasattr(B, "LOG"): del B.LOG[:]                    # fresh build log when run twice from the window
         B.FRESH, B.HANDMADE, B.ASSETS = backup, hm_out, assets
+        B.REPEAT_DIR = game                                    # global Repeat.PAL/.DXT live in the game folder
         B.LOUD_ICON = os.path.join(assets, "icons", "Weapons_Monitor_Silverballer.png")
         B.SD_ICON = os.path.join(assets, "icons", "Weapons_Monitor_SilverballerSilenced.png")
         B.FENCE_MOD = os.path.join(assets, "fence", "C4_3.zip")

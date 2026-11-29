@@ -72,7 +72,7 @@ def main():
     cmd = [sys.executable, "-m", "PyInstaller", "--onefile", "--console", "--noconfirm", "--name", NAME,
            "--distpath", OUT, "--workpath", work, "--specpath", work,
            "--paths", HERE, "--paths", os.path.join(C47, "..", "mind palace", "tools"),
-           "--add-data", os.path.join(HERE, "classes.json") + os.pathsep + ".", "--hidden-import", "build_mod", "--hidden-import", "c47_menu_logo", "--hidden-import", "c47_fence", "--hidden-import", "pscr", "--hidden-import", "rr_trespass", "--hidden-import", "rr_free_speech", "--hidden-import", "rr_small_talk",
+           "--add-data", os.path.join(HERE, "classes.json") + os.pathsep + ".", "--add-data", os.path.join(HERE, "handmade_groups.json") + os.pathsep + ".", "--hidden-import", "build_mod", "--hidden-import", "c47_menu_logo", "--hidden-import", "c47_fence", "--hidden-import", "pscr", "--hidden-import", "rr_trespass", "--hidden-import", "rr_free_speech", "--hidden-import", "rr_small_talk", "--hidden-import", "c47_handmade_split", "--hidden-import", "c47_unrepeat", "--hidden-import", "c47_transplant", "--hidden-import", "c47mesh",
            os.path.join(HERE, "installer", "c47rr_install.py")]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode: print(r.stdout[-3000:], r.stderr[-3000:]); raise SystemExit("PyInstaller failed")
