@@ -76,7 +76,7 @@ def _bp_hit(pid, hp, tid, addr, fn, out):
     if h: k32.CloseHandle(h)
     return ours
 
-def catch_crash(pid, out, secs=120.0, stack=24, on_exception=None, breakpoint=None):
+def catch_crash(pid, out, secs=120.0, stack=24, on_exception=None, breakpoint=None, on_load=None):
     """Debugger loop for a whole run: appends every exception the game raises to `out` as dicts
     {code, addr, first_chance, esp, stack: [u32...], regs}, plus {"exit": code} when the process ends.
     First-chance exceptions are passed back to the game (its own handlers run). Run it in a thread that attached
@@ -94,6 +94,9 @@ def catch_crash(pid, out, secs=120.0, stack=24, on_exception=None, breakpoint=No
             status = 0x00010002
             if ev.dwDebugEventCode == 2 and breakpoint:     # CREATE_THREAD: arm it too
                 _set_dr(ev.dwThreadId, breakpoint[0], 1, "x")
+            if ev.dwDebugEventCode == 6 and on_load:        # LOAD_DLL: the module is mapped, none of its code ran yet
+                try: on_load(pid, _s.unpack_from("<Q", bytes(ev.u), 8)[0])
+                except Exception as ex: out.append({"error": "on_load: %s" % ex})
             if ev.dwDebugEventCode == 1:
                 rec = EXCEPTION_RECORD.from_buffer_copy(bytes(ev.u)[:ctypes.sizeof(EXCEPTION_RECORD)])
                 c = rec.ExceptionCode

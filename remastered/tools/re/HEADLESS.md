@@ -55,8 +55,10 @@ start-scene commands with FindWindowA + global atoms (GlobalAddAtomA / RegisterW
 reach another game's window. The number: system.dll 0xffb0a00 loops n = 0..999, sprintf("%3d") (format at VA
 0xffdaa70, used only there) into the buffer and takes the first n with no class registered IN THIS PROCESS
 (GetClassInfoExA) -> always 0. Fix: replace "%3d" with 3 per-run characters - but it must be patched before
-system.dll runs its window setup; the startup polling loop is too late (tried: class stays "  0"). Patch it at
-the debugger's LOAD_DLL event (watch.catch_crash already sees those) or via a CREATE_SUSPENDED + LdrLoadDll hook.
+system.dll runs its window setup; the startup polling loop is too late. DONE: `Game(..., unique_class=True)` writes
+a per-run suffix at the debugger's LOAD_DLL event (`watch.catch_crash(on_load=...)`) -> classes like
+"ZSystemClassd70", and parallel menu games no longer start each other's levels (menu_smoke uses it). Left with 4 at
+once: 1-2 clicks still miss (the profile's default level starts) - menu_smoke stays serial by default.
 Menu and laptop by mouse (lockstep): `g.menu_point(x, y)` / `g.menu_click(x, y)` put the cursor tip on a 640x480
 screenshot pixel and click. The menu cursor moves by posted deltas from the window centre, linearly (0.32 cursor px
 per posted px, `MENU_SCALE`), so the helpers slam it into the top-left corner and walk it over, one move per

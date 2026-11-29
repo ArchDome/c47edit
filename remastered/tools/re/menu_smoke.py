@@ -19,7 +19,7 @@ POWER = (503, 413)                                     # laptop power button, 64
 def run(level):
     t0 = time.time()
     try:
-        g = headless.Game(None, lock=True, timeout=120, own_profile=True)
+        g = headless.Game(None, lock=True, timeout=120, own_profile=True, unique_class=True)
     except Exception as e:
         return level, "FAIL", "start: %s" % e, time.time() - t0
     try:

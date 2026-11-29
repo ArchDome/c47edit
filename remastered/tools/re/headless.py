@@ -209,7 +209,7 @@ class LogListener:
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
                  text=False, plugins=(), deterministic=None, lock=False, drop_ini=(), patches=(), crash=None, crash_hook=None, crash_bp=None, keep=False,
-                 own_profile=False):
+                 own_profile=False, unique_class=False):
         """keep=True: the game may outlive this Python process (otherwise it is killed with it, via a job object).
         text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed.
         plugins: DLL paths (e.g. our Rust .asi builds) loaded with LoadLibraryA as soon as System.dll is mapped, i.e.
@@ -246,10 +246,18 @@ class Game:
         if self.p.read(addr, len(old)) == old: self.p.write(addr, new)
         self.remote = inject.Remote(self.p)
         self.stubs = {n: self.remote.alloc(c) for n, c in STUB_CODE.items()}
+        on_load = None
+        if unique_class:                         # system.dll window class "ZSystemClass" + sprintf("%3d", 0) is the same in
+            tag = uuid.uuid4().hex[:3].encode()  # every game; start-scene commands find it by name -> per-run suffix,
+            def on_load(pid, base, tag=tag):     # written while system.dll is mapped but has not run (LOAD_DLL event)
+                pp = Proc(pid)
+                if pp.read(base + 0x3aa70, 4) == b"%3d\0": pp.write(base + 0x3aa70, tag)
+            if crash is None: crash = []
         if crash is not None:                    # debugger thread from the very start (watch.catch_crash)
             import threading, watch
             self._crash_thread = threading.Thread(target=watch.catch_crash, args=(self.pid, crash),
-                                                  kwargs={"on_exception": crash_hook, "breakpoint": crash_bp}, daemon=True)
+                                                  kwargs={"on_exception": crash_hook, "breakpoint": crash_bp,
+                                                          "on_load": on_load}, daemon=True)
             self._crash_thread.start(); time.sleep(0.3)
         k32.ResumeThread(pi.hThread); k32.CloseHandle(pi.hThread)
         self.log = []; self._listener = None
