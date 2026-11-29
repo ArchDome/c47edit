@@ -327,7 +327,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       with +0x54 = 1 in both runs). So clip objects are not created at runtime, only main-tree file ids moved up by
       one, and the camera notify that normally never fires on MouseConCam now does. Leaving PLCP's count unchanged
       doesn't help. The mapping from file ids to runtime objects lives in the scene loader (EngineData/HitmanDlc,
-      not in the decomp yet) - that is where to look. Also not valid parents:
+      not in the decomp yet) - that is where to look.
+      Loader located: EngineData.dll ~0xff6c4c0 ("EngineData.cpp") walks the SPK, finds PROT (0xff6c4e9) and PCLP
+      (0xff6c529), reads their object counts and fills a stack table at [ebp-0x8258] (~8342 slots, asserts "INT3 in
+      %s at line %d" on overflow) while creating objects - the file-id -> object mapping to read next. Also not valid parents:
       a sound object, C1-4_BackDrop. Ruled out: header order, the tag state byte (now copied from a sibling: 1 =
       clip, 2 = included scene), PSCR, the pathfinder (rooms by name), AllLevels/*.zip (fonts only). Found on the way:
       a clip root and its main-tree instance SHARE one object header (e.g. AllLevels/MainSetup.zip ids 64 and 2284),
