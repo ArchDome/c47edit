@@ -540,6 +540,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     sneaking in place, and the push never runs during play - that handle isn't the sneak-still pose. Next: find
     which cached handle plays while sneaking still (watch reads of [esi+0xf5d..0x1100] during sneak), then try
     pointing it at an NPC crouch (if 47's animation set has them). Sneak itself works headless (71 vs 155 cm/s).
+    Follow-up: the set-up code caches ~48 animations in 0xa4-byte slots on the player object (map: Std_Pose
+    +0xae1, Stand_Rel* +0xe15, Drag_Ambient +0xf5d, Sneak_Ambient +0x1001, Walk_Forward* +0x1cd1, Turn*L* +0x20a9,
+    ...; `scratch/watch_anim_slots.py`). While sneaking in place the game reads the Sneak_Ambient slot (90 reads/s,
+    0 when standing) and Std_Pose. Renamed at load, "Hide_Crouch" resolves to a different animation (slot pointer
+    0x120133a0 vs 0x120063a0; "Crouch_Ambient" falls back to the stock one), yet the back view of 47 barely changes
+    (pixel diff 0.2) - the slot may be an overlay on the sneak base pose. Next: side view (debug camera) / head
+    bone height to see what that slot really drives.
   - [x] Fiber-wire kill flows straight into dragging the body (done 2026-11-29, switch `garrote_drag`,
     `tools/rr_garrote_drag.py`, test `tests/test_garrote_drag.py`). Turned out to be script-only: being.sdl (base of
     every character, identical in all levels) has `Strangulated()` (negative-damage instant kill = the wire's
