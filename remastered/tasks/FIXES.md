@@ -44,9 +44,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       objects (2 MB each, found via the object table) crash when restored alone (inconsistent with the rest);
       restoring every writable private region (83 MB, minus thread stacks + headless control memory) makes the game
       quit cleanly with exit code 1 a frame later (no exception). Region 0 alone rewinds the game clock (8.4 -> 4.4 s)
-      but not 47. Next, if picked up: breakpoint ExitProcess/exit after a full restore to see what check quits
-      (heap/allocator consistency?), then exclude or fix up that state; or go structured (save positions, script
-      states, inventory, alarms per object). Stays on the back burner.
+      but not 47. ExitProcess is never called after a full restore (traced, `scratch/snapshot_exit.py`): the
+      process is killed directly - a Windows heap fail-fast (corruption check), since rolling the NT heap's own
+      bookkeeping back is not safe and engine objects reference NT-heap memory. => raw memory snapshots are a dead
+      end; a save system has to be structured (per object: position/rotation, health, script state machine +
+      variables, inventory, alarms, doors, scene ints) and replayed into a fresh load of the level. Back burner.
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
