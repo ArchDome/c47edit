@@ -4,7 +4,7 @@ the machine).
 
 python tests/run_all.py [--compile] [--smoke]
   --compile  also run re/compile_check.py all
-  --smoke    also run re/smoke.py all --secs 30 --lock (lockstep, uncapped)
+  --smoke    also run re/smoke.py all --secs 30 --lock (lockstep, uncapped) with mod/assets/plugins/*.asi loaded
 """
 import glob, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +22,10 @@ def main():
              if any(l.startswith("RUN_ALONE = True") for l in open(f, encoding="utf-8").read().splitlines())]
     jobs = [[os.path.relpath(p, TOOLS)] for p in files if p not in alone]
     if "--compile" in sys.argv: jobs.append([os.path.join("re", "compile_check.py"), "all", "--jobs", "4"])
-    if "--smoke" in sys.argv: jobs.append([os.path.join("re", "smoke.py"), "all", "--secs", "30", "--lock", "--jobs", "4", "--cmd", "god 1"])
+    if "--smoke" in sys.argv:                  # with the shipped plugins loaded, like an install with the ASI loader
+        asis = sorted(glob.glob(os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "*.asi")))
+        jobs.append([os.path.join("re", "smoke.py"), "all", "--secs", "30", "--lock", "--jobs", "4", "--cmd", "god 1"]
+                    + [x for a in asis for x in ("--plugin", a)])
     t0 = time.time()
     with ThreadPoolExecutor(len(jobs)) as ex:
         res = list(ex.map(run, jobs))

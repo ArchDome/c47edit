@@ -1,7 +1,7 @@
 """Headless smoke test: boot levels off-screen in parallel, let them run, screenshot, report OK / CRASH / HANG /
 ERROR-DIALOG. Replaces the windowed c47test.py run for routine checks (no mouse, no focus, the PC stays usable).
 
-python re/smoke.py all|C1_4 C4_3 ... [--secs 20] [--jobs 6] [--cmd "god 1"] [--speed 4]
+python re/smoke.py all|C1_4 C4_3 ... [--secs 20] [--jobs 6] [--cmd "god 1"] [--speed 4] [--plugin X.asi ...]
   --secs is GAME time; --speed N runs the game N x faster than real time (engine dt scale).
   --lock: lockstep (1/30 s per frame, vsync off, as fast as the machine renders; --speed is ignored).
 Screenshots: tools/test-results/<LEVEL>_headless.png (+ a contact sheet test-results/headless_sheet.png).
@@ -20,10 +20,10 @@ def levels(args):
         return sorted(os.path.basename(p)[:-4] for p in glob.glob(os.path.join(headless.GAME, "C*", "C?_?.zip")))
     return args
 
-def run(level, secs, cmds, timescale, lock=False):
+def run(level, secs, cmds, timescale, lock=False, plugins=()):
     t0 = time.time()
     try:
-        g = Game(level, cmds=cmds, lock=lock)
+        g = Game(level, cmds=cmds, lock=lock, plugins=list(plugins))
     except Exception as e:
         return level, "CRASH" if "exited" in str(e) else "FAIL", "start: %s" % e, None, time.time() - t0
     try:
@@ -71,12 +71,13 @@ def main():
         return default
     secs = opt("--secs", 20.0, float); jobs = opt("--jobs", 6, int); timescale = opt("--speed", 0.0, float)
     cmds = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--cmd"]
-    for c in cmds:
+    plugins = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--plugin"]   # e.g. the shipped .asi files
+    for c in cmds + plugins:
         if c in args: args.remove(c)
     os.makedirs(OUT, exist_ok=True)
     lv = levels(args); t0 = time.time()
     with ThreadPoolExecutor(jobs) as ex:
-        res = list(ex.map(lambda l: run(l, secs, cmds, timescale, "--lock" in sys.argv), lv))
+        res = list(ex.map(lambda l: run(l, secs, cmds, timescale, "--lock" in sys.argv, plugins), lv))
     for level, status, note, img, dt in res:
         print("%-6s %-12s %5.0f s  %s" % (level, status, dt, note))
     imgs = [(l, i) for l, s, n, i, d in res if i is not None]
