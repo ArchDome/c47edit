@@ -61,7 +61,7 @@ def _set_dr(tid, addr, size, kind):
     finally:
         k32.ResumeThread(h); k32.CloseHandle(h)
 
-def catch_crash(pid, out, secs=120.0, stack=24):
+def catch_crash(pid, out, secs=120.0, stack=24, on_exception=None):
     """Debugger loop for a whole run: appends every exception the game raises to `out` as dicts
     {code, addr, first_chance, esp, stack: [u32...], regs}, plus {"exit": code} when the process ends.
     First-chance exceptions are passed back to the game (its own handlers run). Run it in a thread that attached
@@ -101,6 +101,9 @@ def catch_crash(pid, out, secs=120.0, stack=24):
                     except Exception: mods = {}
                     out.append({"code": c, "addr": rec.ExceptionAddress or 0, "info": info, "stack": stk, "regs": regs,
                                 "thread": ev.dwThreadId, "modules": mods})
+                    if on_exception:                                # inspect the stopped process
+                        try: out[-1]["extra"] = on_exception(pid, out[-1])
+                        except Exception as ex: out[-1]["extra"] = "on_exception failed: %s" % ex
                     status = 0x80010001                       # not handled: let the game's handlers see it
             elif ev.dwDebugEventCode == 5:
                 out.append({"exit": True}); k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status); break

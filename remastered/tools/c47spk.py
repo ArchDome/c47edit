@@ -292,7 +292,8 @@ class Level:
         c = Chunk(); c.tag = hoff | state; c.has_sub = c.has_multi = False; c.subchunks = []; c.multidata = []; c.maindata = b""
         parent.chunk.subchunks.append(c); parent.chunk.has_sub = True
         tree = R("PLCP") if parent.path[:1] == ["<clip>"] else R("TORP")
-        tree.maindata = struct.pack("<I", struct.unpack_from("<I", tree.maindata, 0)[0] + 1) + tree.maindata[4:]
+        if not getattr(self, "no_count_on_insert", False):
+            tree.maindata = struct.pack("<I", struct.unpack_from("<I", tree.maindata, 0)[0] + 1) + tree.maindata[4:]
         # new depth-first order (same rule as __init__): keep the existing Obj instances, add the new one
         by_chunk = {id(o.chunk): o for o in old}
         new_obj = Obj(self, c, parent.path + [parent.name]); new_obj.dbl = dbl

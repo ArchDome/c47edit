@@ -321,7 +321,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       The level data itself is consistent after the insert: ActiveCameraList (2288) lists MouseConCam (2286) in a
       T_REFTAB, which is renumbered. Runtime table indices are not file id + constant (47: 2223 -> 2887, MouseConCam:
       2286 -> 4566), so the loader creates objects in its own order and resolves something positionally - the
-      loader (how it turns file ids into runtime objects for the clip) is the thing to read next. Also not valid parents:
+      loader (how it turns file ids into runtime objects for the clip) is the thing to read next.
+      More (crash hook reading the object table while the game is stopped at the crash): the runtime object table is
+      IDENTICAL with and without the clip insert (Camera01 4565, MouseConCam 4566, NewFollowCamera 4567, ...; all
+      with +0x54 = 1 in both runs). So clip objects are not created at runtime, only main-tree file ids moved up by
+      one, and the camera notify that normally never fires on MouseConCam now does. Leaving PLCP's count unchanged
+      doesn't help. The mapping from file ids to runtime objects lives in the scene loader (EngineData/HitmanDlc,
+      not in the decomp yet) - that is where to look. Also not valid parents:
       a sound object, C1-4_BackDrop. Ruled out: header order, the tag state byte (now copied from a sibling: 1 =
       clip, 2 = included scene), PSCR, the pathfinder (rooms by name), AllLevels/*.zip (fonts only). Found on the way:
       a clip root and its main-tree instance SHARE one object header (e.g. AllLevels/MainSetup.zip ids 64 and 2284),

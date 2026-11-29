@@ -7,7 +7,7 @@ import headless, c47spk as S
 def run(mode):
     path, rel = headless.private_level("C1_HongKong")
     try:
-        lv = S.Level(os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")); lv.reorder_on_insert = "--reorder" in sys.argv
+        lv = S.Level(os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")); lv.reorder_on_insert = "--reorder" in sys.argv; lv.no_count_on_insert = "--nocount" in sys.argv
         g = [o for o in lv.objects if o.name == "GunHardBaller" and o.classname == "ZITEMGROUPWEAPON"][0]
         parent = [o for o in lv.objects if any(sc is g.chunk for sc in o.chunk.subchunks)][0]
         if mode == "single":
