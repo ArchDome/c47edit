@@ -652,6 +652,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     C1_1's suitcase or C4_3's starting M16; keys ignored during C1_2's limo cutscene.
     LOCKSTEP PITFALL found on the way: `g.plugin_call()` (remote thread) between presses makes the NEXT posted key
     press do nothing - never call plugin exports mid-sequence in input tests (shot() is fine).
+    Mouse wheel (2026-11-29, ini WheelItems, test `tests/test_wheel_items.py`): the game ignores WM_MOUSEWHEEL;
+    now the first notch opens the item menu, every notch steps a row (down = next), and a click takes the
+    highlighted item 0.7 s after the last notch - all through the game's own PageDown/PageUp. A step sent right
+    as the menu appears is lost, so the first one waits ~60 ms. Not while a quick key, menu, laptop or console is up.
     Soak 2026-11-29 (`re/soak.py 120`, all 13 levels, ~1500 seeded random actions with every shipped plugin: views,
     quick keys, firing, item menu, laptop Esc/Backspace, arrows): no crash.
     garrote_drag stress 2026-11-29 (`scratch/repeat_test.py tests/test_garrote_drag.py 12 4`): 12/12 PASS, identical runs -
@@ -672,6 +676,8 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   check it for the 0x394 slot, or call 47's vfunc 0x26c on the game thread (window hook) with a locale id.
   Tried (remote call, `scratch/briefer_probe.py`): 47->vfunc 0x26c(briefer ref, [47+0x865], "AllLevels/Warnings/
   AlertedByShooting") returns 1 but nothing shows (maybe needs the game thread, or 47 is not a valid sender). Parked.
+  The `Ctrl` interface entry (gsc.find_interfaces) holds no object pointer: Ctrl natives get `this` per call from
+  the calling script's context, so a plugin can't reach it without a script-side hook. Parked.
 - **Nexus release**: `build/release` is the upload folder; draft notes in
   `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
   Screenshots (2026-11-29): `python tools/nexus_shots.py` takes 1920x1080 shots headless with the HUD plugin into

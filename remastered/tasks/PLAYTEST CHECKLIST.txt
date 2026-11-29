@@ -24,6 +24,7 @@ PLAYTEST CHECKLIST - what changed recently and how to try it
    - 3 = fibre wire, then knives / syringe / stun gun (press again for the next one).
    - 4 = pistols (silenced Silverballer first), 6 = SMGs / rifles / shotguns.
    - The item menu flashes up for a moment and takes the item. Keys and item lists: scripts\c47menu.ini.
+   - Mouse wheel: steps through all your items; stop and the highlighted one is taken after ~0.7 s.
    - Known game rules: no switching while carrying C1_1's sniper suitcase or C4_3's starting M16.
 
 7. Distractions / noise lure (NEW, World of Assassination style)

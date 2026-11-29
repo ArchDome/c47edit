@@ -24,7 +24,8 @@
 //!   QuickItems      number keys in a mission (Quick1..4 / Quick1Key..4; default 3 = wire / knives, 4 = pistols,
 //!                   6 = SMGs / rifles / shotguns) pick the next carried item of that kind through the item menu
 //!                   (PageDown, then the selection set directly - or the bar stepped - and a click; see
-//!                   the QuickItems section).
+//!                   the QuickItems section). WheelItems: the mouse wheel steps through the item menu and takes
+//!                   the highlighted item 0.7 s after the last notch.
 //! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
@@ -746,6 +747,72 @@ unsafe fn qi_tick(now: u32) {
     }
 }
 
+// ---------------------------------------------------------------- WheelItems: the mouse wheel cycles items
+// The game ignores WM_MOUSEWHEEL. In a mission the wheel now steps through the item menu like modern Hitman: the first
+// notch opens it (PageDown - the bar starts on the item in hand) and every notch steps one row (down = PageDown =
+// next, up = PageUp); 0.7 s after the last notch a left click takes the highlighted item. The game's own keys do
+// all the work (posted to the window by the worker, one press per ~50 ms). Not while a quick key runs.
+static WHEEL_ON: AtomicUsize = AtomicUsize::new(0);
+static W_PEND: AtomicIsize = AtomicIsize::new(0);                 // notches not stepped yet (+ = down / next)
+static W_LAST: AtomicUsize = AtomicUsize::new(0);                 // last notch (GetTickCount)
+static W_STATE: AtomicUsize = AtomicUsize::new(0);                // 0 idle, 1 opening, 2 open, 3 key down, 4 click down
+static W_AT: AtomicUsize = AtomicUsize::new(0);
+static W_UNTIL: AtomicUsize = AtomicUsize::new(0);
+static W_DIR: AtomicUsize = AtomicUsize::new(0);
+static W_HWND: AtomicUsize = AtomicUsize::new(0);
+static W_OPEN_AT: AtomicUsize = AtomicUsize::new(0);              // when the menu was first seen open (0 = not yet)
+const WHEEL_TAKE_MS: u32 = 700;
+
+unsafe fn wheel_reset() { W_STATE.store(0, SeqCst); W_PEND.store(0, SeqCst); W_OPEN_AT.store(0, SeqCst); }
+
+unsafe fn wheel_tick(now: u32) {
+    let st = W_STATE.load(SeqCst);
+    if st == 0 && W_PEND.load(SeqCst) == 0 { return; }
+    let due = |at: usize| now.wrapping_sub(at as u32) < 0x8000_0000;
+    if !due(W_AT.load(SeqCst)) { return; }
+    let nv = match &NAV { Some(n) => n, None => { wheel_reset(); return } };
+    let h = W_HWND.load(SeqCst);
+    let list = qi_list(nv);
+    let open = list != 0 && u32at(list + 0x3c) & SHOWN != 0;
+    match st {
+        0 => {
+            W_UNTIL.store(now.wrapping_add(3000) as usize, SeqCst);
+            if open { W_STATE.store(2, SeqCst); W_OPEN_AT.store(now as usize | 1, SeqCst); return; }   // already open: no wait
+            W_OPEN_AT.store(0, SeqCst);
+            qi_key(h, 0x22, false); W_STATE.store(1, SeqCst); W_AT.store(now.wrapping_add(40) as usize, SeqCst);
+        }
+        1 => { qi_key(h, 0x22, true); W_STATE.store(2, SeqCst); W_AT.store(now.wrapping_add(30) as usize, SeqCst); }
+        2 => {
+            if !open {                                           // not open (yet), or closed by the player
+                if due(W_UNTIL.load(SeqCst)) || W_PEND.load(SeqCst) == 0 { wheel_reset(); }
+                W_AT.store(now.wrapping_add(10) as usize, SeqCst); return;
+            }
+            W_UNTIL.store(now.wrapping_add(3000) as usize, SeqCst);
+            // a step right after the menu appears is lost: let it run ~60 ms first
+            let oa = W_OPEN_AT.load(SeqCst);
+            if oa == 0 { W_OPEN_AT.store(now as usize | 1, SeqCst); W_AT.store(now.wrapping_add(60) as usize, SeqCst); return; }
+            let p = W_PEND.load(SeqCst);
+            if p != 0 {
+                let vk = if p > 0 { 0x22 } else { 0x21 };
+                W_PEND.fetch_sub(if p > 0 { 1 } else { -1 }, SeqCst);
+                qi_key(h, vk, false); W_DIR.store(vk, SeqCst);
+                W_STATE.store(3, SeqCst); W_AT.store(now.wrapping_add(25) as usize, SeqCst); return;
+            }
+            if now.wrapping_sub(W_LAST.load(SeqCst) as u32) >= WHEEL_TAKE_MS {   // quiet: take the highlighted item
+                let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
+                let c = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
+                (nv.post.unwrap())(h, 0x0201, 1, c); CLICK_AT.store(c as usize, SeqCst);
+                W_STATE.store(4, SeqCst); W_AT.store(now.wrapping_add(50) as usize, SeqCst);
+            } else { W_AT.store(now.wrapping_add(20) as usize, SeqCst); }
+        }
+        3 => { qi_key(h, W_DIR.load(SeqCst), true); W_STATE.store(2, SeqCst); W_AT.store(now.wrapping_add(25) as usize, SeqCst); }
+        _ => {
+            (nv.post.unwrap())(h, 0x0202, 0, CLICK_AT.load(SeqCst) as isize);
+            wheel_reset();
+        }
+    }
+}
+
 // ---------------------------------------------------------------- FirstPerson: V toggles a first-person camera
 // The gameplay camera (MouseConCam update, HitmanDlc 0xfce714f / 0xfce7158) sets its follow distance [esi+0x55] to
 // 150.0 (or 100.0); the camera eases to it and sits that far behind its target at 47's eye height. 0.0 = the camera
@@ -988,12 +1055,24 @@ unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) ->
             fp_set(next); return 0;
         }
     }
+    if msg == 0x020A && WHEEL_ON.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0 {   // mouse wheel: cycle items
+        let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+        if !menu && !laptop_up() && QI_SLOT.load(SeqCst) == 0 {
+            let delta = ((wp >> 16) & 0xffff) as u16 as i16;
+            if delta != 0 {
+                W_HWND.store(h, SeqCst);
+                if let Some(t) = TICKS { W_LAST.store(t() as usize, SeqCst); }
+                W_PEND.fetch_add(if delta < 0 { 1 } else { -1 }, SeqCst);
+                return 0;
+            }
+        }
+    }
     if (msg == 0x0100 || msg == 0x0101) && QI_READY.load(SeqCst) == 1 {    // quick item keys (never reach the game)
         if let Some(slot) = (0..QI_SLOTS).find(|&i| QI_KEY[i] != 0 && QI_KEY[i] == wp) {
             if msg == 0x0101 { return 0; }
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
             if menu || laptop_up() { return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp); }
-            if lp & (1 << 30) == 0 && QI_SLOT.load(SeqCst) == 0 {
+            if lp & (1 << 30) == 0 && QI_SLOT.load(SeqCst) == 0 && W_STATE.load(SeqCst) == 0 && W_PEND.load(SeqCst) == 0 {
                 QI_HWND.store(h, SeqCst); QI_PHASE.store(0, SeqCst);
                 if let Some(t) = TICKS { QI_AT.store(t() as usize, SeqCst); }
                 QI_SLOT.store(slot + 1, SeqCst);
@@ -1196,6 +1275,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         }
         if NAV.is_some() {
             QI_READY.store(1, SeqCst); state |= 32;
+            if gpi(b"Menu\0".as_ptr(), b"WheelItems\0".as_ptr(), 1, ini) != 0 { WHEEL_ON.store(1, SeqCst); state |= 128; }
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);      // fast path (else the bar is stepped)
             if !mem.is_null() && qi_hook(mem, dlc, vprot) { QI_HOOKED.store(1, SeqCst); state |= 64; }
         }
@@ -1208,7 +1288,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let mut n = 0u32;
     loop {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
-        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); }
         pitch_tick();
         n = n.wrapping_add(1);
         sleep(10);
