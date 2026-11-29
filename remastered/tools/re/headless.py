@@ -61,6 +61,29 @@ STUB_CODE = {
 SHOWWINDOW_PRE = bytes.fromhex("8b44240885c07408c744240804000000")
 RENDER_FILES = {"renderopengl.dll": "RenderOpenGL.dll", "renderd3d.dll": "RenderD3D.dll", "render3dfx.dll": "Render3DFX.dll"}
 
+class _JOB_LIMITS(ctypes.Structure):          # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD),
+                ("IoCounters", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+_JOB = None
+def _kill_with_us(hproc):
+    """Put a game process into a job that Windows kills when this Python process ends (any way: crash, timeout,
+    Ctrl+C), so no stray hitman.exe keeps the test install's DLLs locked."""
+    global _JOB
+    if _JOB is None:
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        job = k32.CreateJobObjectW(None, None)
+        info = _JOB_LIMITS(); info.LimitFlags = 0x2000              # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not job or not k32.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info)):
+            _JOB = 0; return False
+        _JOB = job
+    return bool(_JOB) and bool(k32.AssignProcessToJobObject(wintypes.HANDLE(_JOB), wintypes.HANDLE(hproc)))
+
 class STARTUPINFO(ctypes.Structure):
     _fields_ = [("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR), ("lpDesktop", wintypes.LPWSTR),
                 ("lpTitle", wintypes.LPWSTR), ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD), ("dwXSize", wintypes.DWORD),
@@ -169,8 +192,9 @@ class LogListener:
 
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
-                 text=False, plugins=(), deterministic=None, lock=False, drop_ini=(), patches=(), crash=None, crash_hook=None, crash_bp=None):
-        """text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed.
+                 text=False, plugins=(), deterministic=None, lock=False, drop_ini=(), patches=(), crash=None, crash_hook=None, crash_bp=None, keep=False):
+        """keep=True: the game may outlive this Python process (otherwise it is killed with it, via a job object).
+        text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed.
         plugins: DLL paths (e.g. our Rust .asi builds) loaded with LoadLibraryA as soon as System.dll is mapped, i.e.
         before the renderer and the level - like the ASI loader does for a normal install.
         deterministic=dt (e.g. 1/30): virtual clock from the first frame + random numbers seeded from game time
@@ -193,6 +217,7 @@ class Game:
         if not k32.CreateProcessW(None, cmdline, None, None, False, 0x4, None, GAME, ctypes.byref(si), ctypes.byref(pi)):
             raise OSError("CreateProcess failed %d" % k32.GetLastError())
         self.pid = pi.dwProcessId; self.hproc = pi.hProcess
+        if not keep: _kill_with_us(self.hproc)
         self.p = Proc(self.pid)
         addr, old, new = MUTEX_PATCH
         if self.p.read(addr, len(old)) == old: self.p.write(addr, new)

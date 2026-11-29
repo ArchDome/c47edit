@@ -71,6 +71,10 @@ the stack at each hit (return addresses when the access is inside a small helper
 `re/find_yaw.py` finds 47's orientation matrices (left-handed: det -1) and samples them per game frame;
 `re/turn_capture.py` / `re/turn_model_steps.py` capture slow-motion frames of a turn.
 
+Every game a `Game` starts sits in a Windows job object with kill-on-close: if the Python process dies without
+`close()` (exception before close, a `timeout` kill, a debugger left attached by `crash=`/`crash_bp=`), Windows ends
+the game too, so no stray hitman.exe keeps the test install's DLLs locked. `Game(..., keep=True)` opts out.
+
 Tools built on it:
 | Command | What |
 |---|---|
