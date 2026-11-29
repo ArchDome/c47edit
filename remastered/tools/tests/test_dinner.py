@@ -3,7 +3,9 @@
 Test copy (tools/test_dinner_copy.py --clear 0): Lee Hong and Tzun go to dinner 3 s after load, 47 (in his suit)
 2.5 m from Lee Hong's chair, every guard kept. Expected within 60 s of game time:
   - Tzun warns (ZunWarning1), then the final warning (ZunWarning2), then attacks (ZunAttacks), in that order
-  - in-world lines take turns: no two spoken lines (RRSAY) start within 2.5 s of each other
+  - in-world lines take turns: lines of different conversations (RRSAY) start >= 2.5 s apart (a reply in the same
+    conversation >= 1 s after its line). The restaurant guards' own "closed" warnings run here too since the
+    trespass fix (before it, a bogus escort blocked them).
 Lockstep; HUD keys from the Locale hook, spoken lines from the script log.
 """
 import os, re, subprocess, sys
@@ -38,8 +40,11 @@ def main():
         first = {}
         for tm, k in hud: first.setdefault(k, tm)
         order = sorted(first, key=first.get)
-        starts = sorted(t for t, _ in said)
-        gaps = [b - a for a, b in zip(starts, starts[1:])]
+        # different conversations must not overlap (>= 2.5 s apart); a reply within one conversation (same line
+        # prefix, e.g. .../RedDragonGuard/2/1RDM then .../2/2H) follows its line directly
+        lines = sorted(said)
+        gaps = [b[0] - a[0] for a, b in zip(lines, lines[1:]) if a[1].rsplit("/", 1)[0] != b[1].rsplit("/", 1)[0]]
+        gaps += [b[0] - a[0] + 1.5 for a, b in zip(lines, lines[1:]) if a[1].rsplit("/", 1)[0] == b[1].rsplit("/", 1)[0]]
         print("Tzun HUD:", [(first[k], k) for k in order])
         print("spoken lines:", said)
         ok = order[:3] == ["ZunWarning1", "ZunWarning2", "ZunAttacks"] and all(gp >= 2.5 for gp in gaps)

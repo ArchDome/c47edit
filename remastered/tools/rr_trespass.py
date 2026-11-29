@@ -7,6 +7,10 @@ Behaviour (restricted zones = C1_4 "NoGo" boxes, scene int HitmanNotAllowedHere)
   - weapons / bodies / changing clothes / known target: unchanged, instant hostility
   - 47 trespassing in a suit or the wrong disguise: one guard approaches, warns (voice + HUD) and escorts him,
     following until he leaves the zone (20 s limit). 2nd strike = final warning. Ignoring it, or coming back after it = hostile (scene int RR_TrespassWarnings = 3).
+    Stepping back in within 10 s of leaving is the same strike; 2 minutes out of all zones forgives the warnings
+    (scene float RR_LeftAt).
+  - GSC has no short-circuit &&: every operand runs, so RRTrespassHostile() (it starts escorts) sits in a nested if.
+    Before that fix any guard who merely saw 47 anywhere started warning -> final warning -> attack.
   - Lee Hong's HQ guards (C1_4_TriadLeaderGuard), tower guards, door guards: unchanged (hostile/door logic).
   - Takes turns with the restaurant guards' own dinner-time warnings (scene ints WarningPending, RR_Escorter,
     RR_RestaurantClosed) and with other in-world lines (scene float RR_SpeechUntil).
@@ -36,10 +40,15 @@ NEW_VALIDATE = """		// R&R: real threats first (weapon, body, clothes change, kn
 			NewTarget(tgt);
 			return tgt;
 		}
-		if (rObject == iRefHitman && !HeroDressedUp() && com.GetSceneInt("HitmanNotAllowedHere") && RRTrespassHostile())
+		// GSC evaluates every operand of && (no short-circuit): RRTrespassHostile() starts escorts, so it must only
+		// run once 47 really is in a restricted zone - a nested if, never "... && RRTrespassHostile()"
+		if (rObject == iRefHitman && !HeroDressedUp() && com.GetSceneInt("HitmanNotAllowedHere"))
 		{
-			NewTarget(iRefHitman);
-			return iRefHitman;
+			if (RRTrespassHostile())
+			{
+				NewTarget(iRefHitman);
+				return iRefHitman;
+			}
 		}
 		return 0;"""
 
@@ -78,7 +87,14 @@ STATES = """	// R&R: walk up to 47 and warn him
 	state RREscortApproach()
 	{
 		iStatus = 0;
-		int iWarn = Com.GetSceneInt("RR_TrespassWarnings") + 1;
+		// strikes: stepping straight back in (within 10 s of leaving) is the same strike, and 2 minutes out of
+		// every restricted zone forgives the warnings (not hostility)
+		int iWarn = Com.GetSceneInt("RR_TrespassWarnings");
+		float fRRAway = System.GetTime() - Com.GetSceneFloat("RR_LeftAt");
+		if (iWarn > 0 && iWarn < 3 && fRRAway > 120.0)
+			iWarn = 0;
+		if (iWarn == 0 || fRRAway > 10.0)
+			iWarn = iWarn + 1;
 		Com.SetSceneInt("RR_TrespassWarnings", iWarn);
 		if (iWarn >= 3)
 		{
@@ -164,6 +180,8 @@ STATES = """	// R&R: walk up to 47 and warn him
 			SwitchState(RREscortApproach);
 		}
 		TrackLinkObj.DisplayInfo("C1_4/Info/RRLeftArea", 1, 0.0, 0.0, 0.0);
+		float fRRLeft = System.GetTime();
+		Com.SetSceneFloat("RR_LeftAt", fRRLeft);
 		GoToGuardPoint();
 		SwitchAbsDerivedState(Guard);
 	}

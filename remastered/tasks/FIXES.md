@@ -97,6 +97,14 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       Weapons, bodies, changing clothes and Lee Hong's HQ / tower guards are unchanged (instant hostility).
       Verified in game: warning, escort, left-area, final warning, hostility. Warnings never reset during a
       mission (could decay later if it feels too strict). Patches AlarmGuard + 3 subclasses, recompiled at load.
+- [x] **Fixed: "warned, then shot" outside restricted zones** (2026-11-29, user report: walked into the C1_4
+      restaurant, got warned to leave, then shot). Cause: GSC evaluates every operand of `&&` (no short-circuit), so
+      `... && HitmanNotAllowedHere && RRTrespassHostile()` ran the escort logic whenever any AlarmGuard (incl. the
+      restaurant's balcony door guard) validated 47, restricted or not: warning -> "you left" -> final -> attack in
+      ~12 s. Now a nested if (`rr_trespass.py`); same fix for Tzun's `ZunShouldWarn()` (suspicion timer side
+      effects). Also kinder strikes: stepping back in within 10 s of leaving is the same strike, 2 minutes outside
+      every zone forgives the warnings. Rule for all R&R scripts: never put a call with side effects in an `&&`.
+      Test: `tests/test_no_false_trespass.py`; restaurant before dinner verified quiet (`scratch/try_restaurant.py`).
 - [x] **Fixed: mismatched script sources in hand-made C1_1-C1_3** (2026-11-29): those zips carry another mod's
       .sdl sources (renamed events like `SetMsn` / `CancelMission`, GuardDog.sdl, InitMod.sdl, ModMonitoring.sdl,
       AddKevlarVest.sdl...) but their precompiled code (PSCR) is the original game's (`C1_3_Person_SetMissionNr`).
