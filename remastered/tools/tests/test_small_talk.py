@@ -16,16 +16,16 @@ def main():
                     "RedDragonMember#door0", "--dist", "350", "--dx", "0", "--dz", "-1", "--out", path], check=True, capture_output=True)
     said = []; ok = False
     try:
-        g = headless.Game(rel, cmds=["god 1"])
+        g = headless.Game(rel, cmds=["god 1"], lock=True)        # lockstep: repeatable
         try:
             g.capture_log()
             g.hold("forward", 1.2)                                  # walk up to the guard
-            t0 = g.time()
-            while g.alive() and g.time() - t0 < 20 and not said:
+            for _ in range(40):                                     # up to 20 s of game time
+                g.advance(0.5)
                 for line in g.take_log():
                     m = re.search(r"RRSAY (AllLevels/\w+/(Provocation|Repel|GoAway)/\d+G)", line)
                     if m: said.append(m.group(1))
-                time.sleep(0.1)
+                if said: break
         finally:
             g.close()
         strings = headless.load_strings()

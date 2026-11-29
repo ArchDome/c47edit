@@ -73,16 +73,17 @@ def main():
     lines = []; ok = False
     try:
         build(path)
-        g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1"], timeout=120)
+        g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1"], timeout=120, lock=True)
         try:
-            g.capture_log(); t0 = g.time()
-            while g.alive() and g.time() - t0 < 15 and not any("RRDRAGGING" in l for l in lines):
+            g.capture_log()
+            for _ in range(30):                                   # up to 15 s of game time
+                g.advance(0.5)
                 lines += [l for l in g.take_log() if "RRDRAG" in l or "rror" in l]
-                time.sleep(0.2)
+                if any("RRDRAGGING" in l for l in lines): break
             g.shot(os.path.join(TOOLS, "test-results", "garrote_drag.png"))
             # 47 can still walk while dragging (position read straight from memory, headless.hero_pos)
             import numpy as np
-            h0 = np.array(g.hero_pos()); g.hold("back", 2.0); time.sleep(0.3); h1 = np.array(g.hero_pos())
+            h0 = np.array(g.hero_pos()); g.hold("back", 2.0); g.advance(0.3); h1 = np.array(g.hero_pos())
             moved = float(np.linalg.norm((h1 - h0)[[0, 2]]))
             print("47 moved %.0f cm backwards while dragging" % moved)
         finally:

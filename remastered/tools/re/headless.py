@@ -535,7 +535,19 @@ class Game:
         u32.PostMessageW(self.hwnd, down, 1, 0); time.sleep(0.1); u32.PostMessageW(self.hwnd, up, 0, 0)
 
     def shot(self, path=None):
-        """Screenshot of the game window even when it is off-screen or covered (PrintWindow)."""
+        """Screenshot of the game window even when it is off-screen or covered (PrintWindow).
+        Lockstep: PrintWindow needs the game thread, so frames run with dt = 0 meanwhile (game time, scripts and
+        physics stand still; the window can paint)."""
+        if getattr(self, "lock", False) and getattr(self, "_budget", None):
+            dt = self.p.read(self._vdt, 8)
+            self.p.write(self._vdt, bytes(8)); self.p.write(self._budget, struct.pack("<i", 1 << 30))
+            try: return self._shot(path)
+            finally:
+                self.p.write(self._budget, struct.pack("<i", 0)); time.sleep(0.05)   # let a running frame finish
+                self.p.write(self._vdt, dt)
+        return self._shot(path)
+
+    def _shot(self, path=None):
         from PIL import Image
         r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); w, h = r.right, r.bottom
         gdi = ctypes.windll.gdi32

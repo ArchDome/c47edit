@@ -51,29 +51,26 @@ def main():
     lines = []; shots = []; ok = False
     try:
         place_behind(path, behind, flip); add_check(path)
-        g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1", "giveall"], timeout=120)
+        g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1", "giveall"], timeout=120, lock=True)
         u32 = headless.u32
+        def collect(): return [l for l in g.take_log() if "strangulate" in l or "RRDRAG" in l]
         try:
-            g.capture_log(); time.sleep(1.0)
+            g.capture_log(); g.advance(1.0)
             shots.append(g.shot())
-            for k in range(WIRE_INDEX): g.press("pagedown"); time.sleep(0.2)
+            for k in range(WIRE_INDEX): g.press("pagedown"); g.step(3)
             r = headless.wintypes.RECT(); u32.GetClientRect(g.hwnd, headless.ctypes.byref(r))
             centre = ((r.bottom // 2) << 16) | (r.right // 2)
-            u32.PostMessageW(g.hwnd, 0x0201, 1, centre); time.sleep(0.1); u32.PostMessageW(g.hwnd, 0x0202, 0, centre)
-            time.sleep(0.8); shots.append(g.shot())
-            # strangle: hold the fire button
+            u32.PostMessageW(g.hwnd, 0x0201, 1, centre); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, centre)
+            g.advance(0.8); shots.append(g.shot())
+            # strangle: hold the fire button 4 s, release (the kill finishes with the animation ~5 s later)
             u32.PostMessageW(g.hwnd, 0x0201, 1, centre)
-            t0 = g.time()
-            while g.time() - t0 < 4 and not any("RRDRAG " in l for l in lines):
-                lines += [l for l in g.take_log() if "strangulate" in l or "RRDRAG" in l]
-                time.sleep(0.2)
+            for _ in range(8): g.advance(0.5); lines += collect()
             u32.PostMessageW(g.hwnd, 0x0202, 0, centre)
             shots.append(g.shot())
-            t1 = g.time()
-            while g.time() - t1 < 8 and not any("RRDRAGGING" in l for l in lines):
-                lines += [l for l in g.take_log() if "strangulate" in l or "RRDRAG" in l]
-                time.sleep(0.2)
-            time.sleep(1.2); lines += [l for l in g.take_log() if "strangulate" in l or "RRDRAG" in l]
+            for _ in range(16):
+                g.advance(0.5); lines += collect()
+                if any("RRDRAGGING" in l for l in lines): break
+            g.advance(1.2); lines += collect()
             shots.append(g.shot())
             for way in ("back", "forward", "left", "right"):
                 h0 = np.array(g.hero_pos()); g.hold(way, 1.5); h1 = np.array(g.hero_pos())
