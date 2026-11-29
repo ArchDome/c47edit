@@ -282,6 +282,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     - What does move unevenly on screen: the turn-in-place animation - 47's head and shoulders sway left/right by a
       large amount while he turns on the spot (`test-results/turn_body_strip.png`). Likely "the jitter"; waiting
       for confirmation of what exactly looks wrong (keyboard turn keys, mouse turning while standing, or walking).
+    - Lockstep measurement (47's position per frame, turn key held): facing +5 deg every frame, smooth; his position
+      walks a small loop (up to 7 cm) once per ~24 frames (0.8 s) - the turn-in-place animation's foot steps moving
+      the root. The follow camera tracks that position, which would explain the on-screen sway. Possible fix if
+      confirmed: hold 47's position still while he turns on the spot (engine-side, plugin).
   - Crouch-walk behind cover: C47 has only "sneak" (slow walk), no kneeling. Needs a crouch pose + crouched walk cycle
     (new animation: author in Blender on the C47 skeleton and write the .ANM format, or reuse NPC kneel poses),
     lower camera, lower visibility for AI checks. Tier: plugin + new animation data (large).
