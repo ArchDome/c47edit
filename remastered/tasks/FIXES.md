@@ -611,6 +611,7 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     HitmanDlc loads at another base in C2_1 / C5_1: the plugin relocates its vtables (tests must too).
     Soak 2026-11-29 (`re/soak.py 120`, all 13 levels, ~1500 seeded random actions with every shipped plugin: views,
     quick keys, firing, item menu, laptop Esc/Backspace, arrows): no crash.
+    Same at 1280x720 WITH the widescreen fix (h1w.asi, like the playtest copy; `re/soak.py 120 --wide`): no crash.
 - **Nexus release**: `build/release` is the upload folder; draft notes in
   `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
   Screenshots (2026-11-29): `python tools/nexus_shots.py` takes 1920x1080 shots headless with the HUD plugin into

@@ -1,7 +1,7 @@
 """Soak every level with all shipped plugins (c47hud, c47menu, c47turn) under random play: walk/run/sneak,
 turn and look, V (views), quick keys 3/4/6, fire, item menu (PageDown + click), laptop (B) closed with Esc or
 Backspace, arrows. Lockstep with real-time pauses (the plugins time things on the wall clock). 4 levels at a time.
-python re/soak.py [SECONDS of game time per level=90] [level filter ...]"""
+python re/soak.py [SECONDS of game time per level=90] [--wide] [level filter ...]"""
 import os, random, sys, glob, time
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)   # tools/re -> tools
@@ -10,16 +10,24 @@ import headless
 from headless import u32, wintypes, ctypes
 PLUG = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 PLUGINS = [os.path.join(PLUG, n) for n in ("c47hud.asi", "c47menu.asi", "c47turn.asi")]
-args = [a for a in sys.argv[1:]]
+WIDE = "--wide" in sys.argv          # + the third-party widescreen fix (h1w.asi + h47.ini, private copy), 1280x720
+args = [a for a in sys.argv[1:] if a != "--wide"]
+if WIDE:
+    import shutil, uuid
+    _d = os.path.join(headless.RUNS, "soak_" + uuid.uuid4().hex[:6]); os.makedirs(_d)
+    for n in ("h1w.asi", "h47.ini"): shutil.copy2(os.path.join(os.path.dirname(TOOLS), "mod", "setup", "scripts", n), _d)
+    PLUGINS = [os.path.join(_d, "h1w.asi")] + PLUGINS
 SECS = float(args.pop(0)) if args and args[0].replace(".", "").isdigit() else 90.0
 levels = sorted(os.path.relpath(p, headless.GAME).replace("\\", "/") for p in glob.glob(os.path.join(headless.GAME, "C*", "C?_?.zip")))
 if args: levels = [l for l in levels if any(a in l for a in args)]
 
 def run(rel):
     rnd = random.Random(rel)
+    time.sleep(4 * (levels.index(rel) % 4))      # stagger start-ups: 4 loading the widescreen fix at once can time out
     t0 = time.time(); acts = []
     try:
-        g = headless.Game(rel, lock=True, cmds=["god 1", "giveall"], plugins=PLUGINS, timeout=120)
+        g = headless.Game(rel, lock=True, cmds=["god 1", "giveall"], plugins=PLUGINS, timeout=120,
+                          **({"res": "1280x720"} if WIDE else {}))
     except Exception as e:
         return rel, "START FAIL %s" % e
     try:
