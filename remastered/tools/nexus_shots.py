@@ -8,6 +8,7 @@ Shots (all with the HUD scaling plugin, like a player's install):
   smalltalk      C1_2: a door guard's restored small talk
   garrote        C1_4 HQ stairs: fibre-wire kill straight into dragging
   views          C1_4 street: over-the-shoulder view, first person mid-shot (c47menu, V)
+  clip_fps       animated first-person clip (walk, turn, look up and fire, look down and fire): webp + gif
 Game files stay local: the screenshots are for the user to pick from, nothing is uploaded.
 """
 import os, re, shutil, subprocess, sys, time, uuid
@@ -177,6 +178,45 @@ def clip_smalltalk():
     small[0].save(os.path.join(OUT, "smalltalk_clip.gif"), save_all=True, append_images=small[1:], duration=66, loop=0)
     print("clip: %d frames (remark at frame %s)" % (len(sel), said_at))
 
+def clip_first_person():
+    """Animated clip of first person (c47menu, V twice): C1_4 street, Silverballer drawn - walk, turn, look up, fire,
+    look down. WebP 640 wide 30 fps + GIF 480 wide 15 fps; frames kept in build/nexus/clip_first_person/."""
+    from PIL import Image
+    u32 = headless.u32
+    fdir = os.path.join(C47, "build", "nexus", "clip_first_person"); shutil.rmtree(fdir, ignore_errors=True); os.makedirs(fdir)
+    frames = []
+    g = game("C1_4", cmds=("god 1", "invisible 1", "giveall"))
+    try:
+        g.advance(1.0); select_item(g, 3); g.advance(1.5)
+        g.press("v"); g.advance(1.0); g.press("v"); g.advance(2.0)
+        r = headless.wintypes.RECT(); u32.GetClientRect(g.hwnd, headless.ctypes.byref(r))
+        cx, cy = r.right // 2, r.bottom // 2; centre = (cy << 16) | cx
+        vk, sc = g.KEYS["forward"]
+        def move(dx, dy): u32.PostMessageW(g.hwnd, 0x0200, 0, (((cy + dy) & 0xFFFF) << 16) | ((cx + dx) & 0xFFFF))
+        # script: (frames, action per frame)
+        plan = ([("walk", None)] * 60 + [("turn", (6, 0))] * 30 + [("walk", None)] * 30 + [("look", (0, -5))] * 25
+                + [("fire", None)] * 20 + [("idle", None)] * 15 + [("look", (0, 9))] * 25 + [("fire", None)] * 20
+                + [("idle", None)] * 20)
+        walking = False
+        for f, (act, arg) in enumerate(plan):
+            if act == "walk":
+                if not walking: g.key_down("forward"); walking = True
+                elif f % 3 == 2: u32.PostMessageW(g.hwnd, 0x0100, vk, 1 | (sc << 16) | (1 << 30))
+            elif walking: g.key_up("forward"); walking = False
+            if act in ("turn", "look"): move(*arg)
+            if act == "fire" and (f == 0 or plan[f - 1][0] != "fire"): u32.PostMessageW(g.hwnd, 0x0201, 1, centre)
+            if act != "fire" and f and plan[f - 1][0] == "fire": u32.PostMessageW(g.hwnd, 0x0202, 0, centre)
+            g.step(1)
+            im = shot(g, "_clip_tmp").convert("RGB").resize((960, 540), Image.LANCZOS)
+            im.save(os.path.join(fdir, "%04d.png" % f)); frames.append(im)
+        os.remove(os.path.join(OUT, "_clip_tmp.png"))
+    finally: done(g)
+    web = [im.resize((640, 360), Image.LANCZOS) for im in frames]
+    web[0].save(os.path.join(OUT, "first_person_clip.webp"), save_all=True, append_images=web[1:], duration=33, loop=0, quality=60, method=4)
+    small = [im.resize((480, 270), Image.LANCZOS) for im in frames[::2]]
+    small[0].save(os.path.join(OUT, "first_person_clip.gif"), save_all=True, append_images=small[1:], duration=66, loop=0)
+    print("clip: %d frames" % len(frames))
+
 def shot_views():
     """C1_4 street, Silverballer drawn: over the shoulder (V once) and first person mid-shot (V twice, firing)."""
     g = game("C1_4", cmds=("god 1", "invisible 1", "giveall"))
@@ -195,12 +235,12 @@ def shot_views():
     finally: done(g)
 
 SHOTS = {"hud": shot_hud, "clip": clip_smalltalk, "laptop": shot_laptop, "warning": shot_warning, "smalltalk": shot_smalltalk,
-         "garrote": shot_garrote, "views": shot_views}
+         "garrote": shot_garrote, "views": shot_views, "clip_fps": clip_first_person}
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     # garrote: works, but the only scripted spot is a cramped stairwell - ask for it by name
-    names = [a for a in sys.argv[1:] if not a.startswith("--") and a != RES] or [n for n in SHOTS if n not in ("garrote", "clip")]
+    names = [a for a in sys.argv[1:] if not a.startswith("--") and a != RES] or [n for n in SHOTS if n not in ("garrote", "clip", "clip_fps")]
     for n in names:
         t = time.time(); SHOTS[n](); print("%-14s %.1f s" % (n, time.time() - t))
     for f in os.listdir(OUT):                       # a miss that a retry fixed
