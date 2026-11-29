@@ -171,6 +171,10 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_small_talk
         out = rr_small_talk.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("small talk x%d" % len(out))
+        if on("enforcers_all"):                        # WoA "colleagues": same-outfit guards see through disguises
+            import rr_enforcers_all
+            out2 = rr_enforcers_all.patch_texts({n: b.decode("latin-1") for n, b in out.items()})
+            if out2: swap.update({n: t.encode("latin-1") for n, t in out2.items()}); notes.append("enforcers (all) x%d" % len(out2))
     if on("noise_lure") and BIG_SCRIPTS:               # silenced shot impacts lure idle guards over (WoA "coin")
         import rr_lure
         out = rr_lure.patch(tag, read, zr.namelist())
@@ -272,6 +276,11 @@ def patch_locale(src, dst):
         import rr_enforcers
         anchor = b'<resource id="Recievedsafecombination">'
         extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_enforcers.LOCALE)
+        if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
+    if on("enforcers_all"):
+        import rr_enforcers_all
+        anchor = rr_enforcers_all.LOCALE_ANCHOR
+        extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_enforcers_all.LOCALE)
         if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
     for old, new in edits:
         n = x.count(old); x = x.replace(old, new); log("  locale: %d x %s" % (n, new.decode()[:60].replace(chr(10), " ")))

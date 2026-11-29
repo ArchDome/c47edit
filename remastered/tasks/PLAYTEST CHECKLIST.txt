@@ -35,8 +35,11 @@ PLAYTEST CHECKLIST - what changed recently and how to try it
    - In a Red Dragon or bodyguard disguise, stand right next to one of Lee Hong's personal guards:
      a hint after ~1.5 s ("keep your distance"), he sees through you after ~5 s.
 
+8b. Optional (off): enforcers in EVERY mission - tick "enforcers_all" in the installer to try it: a guard in the
+    same uniform as your disguise sees through it if you stay within 4 m for ~5 s.
+
 9. Steady turning, HUD size (Ctrl+= / Ctrl+-), small talk, in-world guard warnings - as before.
 
 Still waiting for your call (see tasks/FIXES.md): Silverballer naming, whether steady turning fixed "the jitter",
-Retro mode, the C1_4 garden spot for render distance, Tzun's voice, "bomb/suit illegal", enforcers in every level,
+Retro mode, the C1_4 garden spot for render distance, Tzun's voice, "bomb/suit illegal", enforcers_all on or off,
 and whether to start the "checkpoint lite" save system.

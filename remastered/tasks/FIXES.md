@@ -607,6 +607,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     after ~5 s" is a small generic patch. But in C47 you walk among same-outfit guards for long stretches (C2
     sailors, C4 soldiers, C5 SWAT), so this would make those levels much harder - WoA only lets a few named
     enforcer roles see through. Your call: all same-outfit guards / only officers (per level list) / leave as is.
+    BUILT 2026-11-29 as switch `enforcers_all` (OFF by default; `tools/rr_enforcers_all.py`, test
+    `tests/test_enforcers_all.py`): same-outfit guards poll next to every small-talk poll (idles, patrol animations,
+    waypoint walks, 47's footsteps), hint after ~1.5 s, attack after ~5 s within 4 m; compiles in all 13 levels
+    (`re/compile_check.py all` on a build with it on). Turn it on in the installer to try it.
   - Other WoA features, roughly easiest first: guard warnings/escorts and small talk (done), disguise suspicion
     (partly done for Tzun - generalise to all "enforcer" NPCs per disguise), HUD scaling (done), quick weapon/item
     hotkeys (done, see below), mission objectives/HUD prompts via HUD messages, coin/item throwing distraction (AI already reacts to
