@@ -524,6 +524,12 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     So a crouched IDLE exists (Crouch_Ambient on the shared skeleton), a crouched WALK cycle does not -
     (new animation: author in Blender on the C47 skeleton and write the .ANM format, or reuse NPC kneel poses),
     lower camera, lower visibility for AI checks. Tier: plugin + new animation data (large).
+    Spike 2026-11-29 (kneel when sneaking in place): 47's animations are looked up ONCE at set-up by name pattern
+    (e.g. "Sneak_Ambient" at 0xfdddd23 -> vfunc 0x690 -> handle cached at [esi+0x1001]; Sneak_Forward* etc. nearby
+    at 0xfdddfee..). Renaming that pattern at load (Hide_Crouch / Crouch_Ambi* / Stand_Rel*) changes nothing while
+    sneaking in place, and the push never runs during play - that handle isn't the sneak-still pose. Next: find
+    which cached handle plays while sneaking still (watch reads of [esi+0xf5d..0x1100] during sneak), then try
+    pointing it at an NPC crouch (if 47's animation set has them). Sneak itself works headless (71 vs 155 cm/s).
   - [x] Fiber-wire kill flows straight into dragging the body (done 2026-11-29, switch `garrote_drag`,
     `tools/rr_garrote_drag.py`, test `tests/test_garrote_drag.py`). Turned out to be script-only: being.sdl (base of
     every character, identical in all levels) has `Strangulated()` (negative-damage instant kill = the wire's

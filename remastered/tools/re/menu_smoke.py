@@ -2,7 +2,7 @@
 its briefing laptop -> click the laptop's power button (skips straight to the mission) -> the mission must be
 running with 47 in it.  Catches broken laptop -> mission transitions that direct-boot smoke runs never see.
 
-python re/menu_smoke.py [C1_2 C4_3 ...] [--jobs 1]      (default: every level in the list but Training and C5_1)
+python re/menu_smoke.py [C1_2 C4_3 ...] [--jobs 1] [--plugin X.asi ...]      (default: every level in the list but Training and C5_1)
 Serial by default: with several menu games at once some clicks land a row short or miss (cursor moves lost under
 load; the check below catches it). Each game uses a private profile copy (own_profile). C5_1 "The Setup" can't be selected in the list with the test profile (clicking its row keeps the
 previous highlight), so it is left out unless named.
@@ -15,11 +15,12 @@ import headless
 
 OUT = os.path.join(TOOLS, "test-results", "menu_smoke")
 POWER = (503, 413)                                     # laptop power button, 640x480 screenshot pixels
+PLUGINS = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--plugin"]   # e.g. the shipped .asi files
 
 def run(level):
     t0 = time.time()
     try:
-        g = headless.Game(None, lock=True, timeout=120, own_profile=True, unique_class=True)
+        g = headless.Game(None, lock=True, timeout=120, own_profile=True, unique_class=True, plugins=PLUGINS)
     except Exception as e:
         return level, "FAIL", "start: %s" % e, time.time() - t0
     try:
@@ -56,7 +57,7 @@ def run(level):
         g.close()
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    args = [a for a in sys.argv[1:] if not a.startswith("--") and a not in PLUGINS]
     jobs = int(sys.argv[sys.argv.index("--jobs") + 1]) if "--jobs" in sys.argv else 1
     if "--jobs" in sys.argv: args = [a for a in args if a != str(jobs)]
     levels = args or [l for l in headless.Game.LEVEL_ROWS[1:] if l != "C5_1"]
