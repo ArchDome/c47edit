@@ -330,7 +330,12 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       not in the decomp yet) - that is where to look.
       Loader located: EngineData.dll ~0xff6c4c0 ("EngineData.cpp") walks the SPK, finds PROT (0xff6c4e9) and PCLP
       (0xff6c529), reads their object counts and fills a stack table at [ebp-0x8258] (~8342 slots, asserts "INT3 in
-      %s at line %d" on overflow) while creating objects - the file-id -> object mapping to read next. Also not valid parents:
+      %s at line %d" on overflow) while creating objects - the file-id -> object mapping to read next.
+      Read further: that table is a 0x2000-bucket hash of objects that ALREADY exist (list at scene+0x136), keyed by
+      each object's virtual +0x14 (an id) & 0x1fff; a collision with a different object asserts. So the loader matches
+      new file objects to existing ones by that id - with a clip root and its main-tree instance sharing one header,
+      clip insertion changing the numbering would re-pair objects wrongly (the camera symptom). Next: what +0x14
+      returns (file id or header offset) and where the existing list comes from. Also not valid parents:
       a sound object, C1-4_BackDrop. Ruled out: header order, the tag state byte (now copied from a sibling: 1 =
       clip, 2 = included scene), PSCR, the pathfinder (rooms by name), AllLevels/*.zip (fonts only). Found on the way:
       a clip root and its main-tree instance SHARE one object header (e.g. AllLevels/MainSetup.zip ids 64 and 2284),
