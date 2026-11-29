@@ -280,8 +280,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     messages (same registry as MSG_*), and 47's character handler (HitmanDlc ZT1Obj, message slot +0x971) calls
     Drag(body) (vtable 0xfec9eb4 slot +0x934, `0xfddec70`: flag 0x200000 in +0x3034, MSG_DRAGSTART to the body) - the
     same thing the action key does. Verified headless: IsDraggingBody(47) = 1 one second after the kill, 47 in the
-    drag pose and walking backwards. Not yet seen: a real wire kill end to end (needs the wire selected through the
-    inventory UI headless) - worth one look in game.
+    drag pose and walking backwards. Real wire kill end to end also automated (`tests/test_garrote_real.py`: giveall,
+    PageDown x14 + click selects the Fibre wire, fire held 4 s from right behind the C1_4 stairs guard, strangle ends
+    ~5 s later, IsDraggingBody = 1 one second after). Respawned characters reset the flag.
+    Tried on the way: the sibling message "CarryDeadBody" (+0x975) does nothing visible on a fresh body (no carry).
   - Other WoA features, roughly easiest first: guard warnings/escorts and small talk (done), disguise suspicion
     (partly done for Tzun - generalise to all "enforcer" NPCs per disguise), HUD scaling (done), quick weapon/item
     hotkeys, mission objectives/HUD prompts via HUD messages, coin/item throwing distraction (AI already reacts to
