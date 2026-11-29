@@ -151,14 +151,15 @@ class LogListener:
 
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
-                 text=False, plugins=(), deterministic=None):
+                 text=False, plugins=(), deterministic=None, lock=False):
         """text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed.
         plugins: DLL paths (e.g. our Rust .asi builds) loaded with LoadLibraryA as soon as System.dll is mapped, i.e.
         before the renderer and the level - like the ASI loader does for a normal install.
         deterministic=dt (e.g. 1/30): virtual clock from the first frame + random numbers seeded from game time
         (SEED_PATCH), so a run depends only on game time and input, not on frame rate or wall clock."""
         self.want_text = text; self._text = None; self.plugins = list(plugins); self.plugin_handles = {}
-        self.deterministic = deterministic
+        self.lock = lock                          # lock=True: lockstep from the first frame (implies deterministic)
+        self.deterministic = deterministic or (1.0 / 30 if lock else None)
         os.makedirs(RUNS, exist_ok=True)
         self.id = uuid.uuid4().hex[:8]; self.ini = os.path.join(RUNS, "run_%s.ini" % self.id)
         lines = [l for l in base_ini() if sound or not l.strip().lower().startswith("sounddll")]
@@ -218,6 +219,61 @@ class Game:
         cur = self.p.read(a, 10)
         if cur == self.VCLOCK_ORIG:
             self.p.write(a, b"\xDD\x05" + struct.pack("<I", self._vdt) + b"\x90" * 4)   # fld qword [dt]; nop x4
+
+    # ---------------------------------------------------------------- lockstep (frame-exact control)
+    def lockstep(self, on=True, dt=1.0 / 30):
+        """Frame-exact mode: the game thread waits at the start of each frame until step() grants it frames, and every
+        frame advances exactly dt (virtual clock). Input posted while paused is read by the next frame, so a run is a
+        pure function of (level, inputs per frame) - with deterministic=dt also the random numbers.
+        Implemented at the virtual-clock site (once per frame): call stub -> while budget == 0: Sleep(1);
+        budget -= 1; fld qword [dt]."""
+        from pe_util import Bin
+        a = self.p.modules()["system.dll"] + self.VCLOCK_AT
+        if not on:
+            if getattr(self, "_budget", None): self.p.write(self._budget, struct.pack("<i", 1 << 30))
+            self.virtual_clock(dt); return
+        if not getattr(self, "_vdt", None): self._vdt = self.remote.alloc(bytes(8))
+        self.p.write(self._vdt, struct.pack("<d", dt))
+        if not getattr(self, "_budget", None):
+            if not hasattr(Game, "_sleep_rva"):
+                kb = Bin(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "SysWOW64", "kernel32.dll"))
+                Game._sleep_rva = kb.exports["Sleep"] - kb.base
+            sleep = self.p.modules()["kernel32.dll"] + Game._sleep_rva
+            self._budget = self.remote.alloc(struct.pack("<i", 0))
+            self._sleep_ptr = self.remote.alloc(struct.pack("<I", sleep))
+            stub = bytearray()
+            stub += b"\x50"                                                       # push eax
+            loop = len(stub)
+            stub += b"\xA1" + struct.pack("<I", self._budget)                     # mov eax, [budget]
+            stub += b"\x85\xC0"                                                   # test eax, eax
+            stub += b"\x75\x0E"                                                   # jnz go (+14)
+            stub += b"\x51\x52\x6A\x01"                                           # push ecx; push edx; push 1
+            stub += b"\xFF\x15" + struct.pack("<I", self._sleep_ptr)              # call [Sleep]
+            stub += b"\x5A\x59"                                                   # pop edx; pop ecx
+            stub += b"\xEB" + bytes([(loop - (len(stub) + 2)) & 0xFF])            # jmp loop
+            stub += b"\xFF\x0D" + struct.pack("<I", self._budget)                 # go: dec dword [budget]
+            stub += b"\x58"                                                       # pop eax
+            stub += b"\xDD\x05" + struct.pack("<I", self._vdt)                    # fld qword [dt]
+            stub += b"\xC3"                                                       # ret
+            self._lock_stub = self.remote.alloc(bytes(stub))
+        else:
+            self.p.write(self._budget, struct.pack("<i", 0))
+        rel = self._lock_stub - (a + 5)
+        self.p.write(a, b"\xE8" + struct.pack("<i", rel) + b"\x90" * 5)          # call stub; nop x5
+
+    def step(self, frames=1, timeout=60):
+        """Lockstep: let the game run exactly `frames` frames, return when they are done."""
+        self.p.write(self._budget, struct.pack("<i", frames))
+        t0 = time.time()
+        while struct.unpack("<i", self.p.read(self._budget, 4))[0] > 0:
+            if time.time() - t0 > timeout: raise TimeoutError("game did not finish %d frames" % frames)
+            if not self.alive(): raise RuntimeError("game process has exited")
+            time.sleep(0.001)
+
+    def advance(self, secs):
+        """Lockstep: advance `secs` of game time (whole frames of the lockstep dt)."""
+        dt = struct.unpack("<d", self.p.read(self._vdt, 8))[0]
+        self.step(max(1, int(round(secs / dt))))
 
     def speed(self, scale):
         """Game speed: the engine multiplies each frame's dt (smoothed, capped at 0.1 s) by the float at
@@ -303,7 +359,9 @@ class Game:
                 if self.deterministic:
                     rva, old, new = SEED_PATCH; a = mods["system.dll"] + rva
                     if self.p.read(a, len(old)) == old: self.p.write(a, new)
-                    self.virtual_clock(self.deterministic)
+                    if self.lock: self.lockstep(True, self.deterministic)      # frames wait for step() from here on
+                    else: self.virtual_clock(self.deterministic)
+                    t_sys = time.time()
                 focus = True
                 for dll in self.plugins: self.load_plugin(dll, mods)
             if not render:
@@ -328,8 +386,12 @@ class Game:
                     if not hasattr(self, "_t_win"): self._t_win = time.time()
                     if time.time() - self._t_win > 6:      # scenes without scripts (laptop, menus): ready after 6 s
                         self.scripts = 0; return
-                time.sleep(0.25)
+                if self.lock: self.step(8)                 # lockstep: readiness after a fixed number of frames
+                else: time.sleep(0.25)
             else:
+                if self.lock and focus and time.time() - t_sys > 10 and \
+                        struct.unpack("<i", self.p.read(self._budget, 4))[0] == 0:
+                    self.p.write(self._budget, struct.pack("<i", 1))   # (safety: frames needed before the window)
                 time.sleep(0.002)
         raise TimeoutError("level did not finish loading (system %s, render %s, window %s)" % (focus, render, bool(self.hwnd)))
 
@@ -443,6 +505,12 @@ class Game:
         """Hold a game key for `secs` of GAME time (default; same distance walked at any speed or CPU load) or of
         wall time (game_time=False), with key repeat like a real keyboard."""
         vk, sc = self.KEYS[name]; self.key_down(name)
+        if self.lock:                                   # lockstep: exactly secs of frames, key repeat every 3 frames
+            dt = struct.unpack("<d", self.p.read(self._vdt, 8))[0]
+            for k in range(max(1, int(round(secs / dt)))):
+                self.step(1)
+                if k % 3 == 2: u32.PostMessageW(self.hwnd, 0x0100, vk, 1 | (sc << 16) | (1 << 30))
+            self.key_up(name); return
         clock = self.time if game_time else time.time
         end = clock() + secs; wall_end = time.time() + max(secs * 20, 30)
         while clock() < end and time.time() < wall_end and self.alive():
@@ -450,6 +518,7 @@ class Game:
         self.key_up(name)
 
     def press(self, name):
+        if self.lock: self.key_down(name); self.step(5); self.key_up(name); self.step(1); return
         self.key_down(name); time.sleep(0.15); self.key_up(name)
 
     def turn(self, dx, dy=0, steps=None):
@@ -492,6 +561,9 @@ class Game:
         if self.alive():
             try: self.fixed_step(False)                                  # fixed-step mode blocks quitting
             except Exception: pass
+            if getattr(self, "_budget", None):                           # lockstep: let it run freely to quit
+                try: self.p.write(self._budget, struct.pack("<i", 1 << 30))
+                except OSError: pass
             if self.hwnd: u32.PostMessageW(self.hwnd, 0x0010, 0, 0)
             if k32.WaitForSingleObject(self.hproc, timeout * 1000) != 0:
                 k32.TerminateProcess(self.hproc, 0); k32.WaitForSingleObject(self.hproc, 5000)

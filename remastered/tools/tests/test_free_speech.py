@@ -17,20 +17,20 @@ def main():
                     "AsianBodyguard_YoungLobby4", "--dist", "130", "--dx", "1", "--dz", "0", "--out", path], check=True, capture_output=True)
     said = []; ok = False
     try:
-        g = headless.Game(rel, cmds=["god 1"], deterministic=1 / 30.0)
+        g = headless.Game(rel, cmds=["god 1"], lock=True)        # lockstep: input lands on exact frames
         try:
             g.capture_log()
-            t0 = g.time(); tries = 0
+            tries = 0
             def warned(): return any("NoEntrance" in k for k in said)
             # (lingering in the doorway can also get small talk first - that is fine, keep going)
-            while g.alive() and g.time() - t0 < 40 and not warned() and tries < 5:
+            while g.alive() and not warned() and tries < 5:
                 g.hold("back", 1.0); g.hold("forward", 1.0); tries += 1     # leave and re-enter the warning box
-                end = g.time() + 6
-                while g.time() < end and not warned():
+                for _ in range(12):                                          # up to 6 s of game time
+                    g.advance(0.5)
                     for line in g.take_log():
                         m = re.search(r"RRSAY (\S+)", line)
                         if m: said.append(m.group(1))
-                    time.sleep(0.1)
+                    if warned(): break
         finally:
             g.close()
         strings = headless.load_strings()

@@ -19,6 +19,13 @@ print(g.time())                      # game time as scripts see it (System.GetTi
 g.shot("x.png")                      # screenshot (PrintWindow works off-screen)
 g.close()                            # WM_CLOSE, 0.1 s
 ```
+**Lockstep (frame-exact, repeatable):** `Game(level, lock=True)` - every frame waits for Python, advances exactly 1/30 s
+and draws its random numbers from game time. `g.step(frames)`, `g.advance(secs)`, and `hold()` / `press()` count
+frames; input posted between steps is read by the next frame. Two runs with the same inputs end identical (47's
+position and facing to the centimetre; `tests/test_lockstep.py`); only the level load may finish one 8-frame startup
+chunk apart. It also runs as fast as the machine renders (~165 fps in C1_4 = 5.5x real time). In lock mode never
+wait with time.sleep for game events - the game is paused until you step it.
+
 `Game(None)` boots normally to the main menu (no DefaultScene): Esc skips the intro, then Enter goes menu -> profile
 -> level list -> loads the selected level (Kowloon by default) - the way to test real level transitions.
 `Game("C1_HongKong/C1_1_Laptop.zip")` opens a laptop directly (its Enter at the last page exits: launcher limit).

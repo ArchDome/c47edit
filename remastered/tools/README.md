@@ -29,6 +29,8 @@ https://github.com/ArchDome/c47edit, branch `remastered-restored`, folder `remas
 up to 16x speed, with console, input, script-log capture and screenshots. See `re/HEADLESS.md`.
 `python re/smoke.py all --secs 60 --speed 8 --cmd "god 1"` (all levels in ~30 s),
 `python re/compile_check.py all --errors` (~16 s), `python tests/test_tzun_warnings.py --speed 16` (~2 s).
+`python tests/run_all.py --compile --smoke` runs every automated test in parallel (~40 s). `Game(level, lock=True)`
+= lockstep: frame-exact, repeatable runs (`step()` / `advance()`); `g.hero_pos()` / `g.hero_yaw()` read 47 directly.
 
 | Command | What it does |
 |---|---|
