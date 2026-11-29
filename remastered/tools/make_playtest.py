@@ -1,0 +1,48 @@
+"""Set up the latest mod as a normal player would have it, for hand playtesting.
+
+python make_playtest.py [--check]
+  1. fresh GOG copy -> ../Hitman Codename 47 PLAYTEST (the previous copy's Hitman.sav and Hitman.cfg are kept, so
+     playtest progress and key bindings survive a refresh; first time: the save from ../mod/test-setup)
+  2. ../mod/setup on top (your preferred setup: widescreen fix + ASI loader, Hitman.ini/.cfg)
+  3. the PACKAGED Nexus installer's command-line install on it (features.ini as packaged) - exactly what a player
+     who downloads the mod gets
+  --check  afterwards boot every level headless from the playtest folder (re/smoke.py, ~1 min)
+Run package_nexus.py (or ship.py) first so the installer is current.
+"""
+import os, shutil, subprocess, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
+FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
+DEST = os.path.join(C47, "Hitman Codename 47 PLAYTEST")
+SETUP = os.path.join(C47, "mod", "setup")
+TEST_SAV = os.path.join(C47, "mod", "test-setup", "Hitman.sav")
+PKG = os.path.join(C47, "build", "nexus", "C47 Remastered and Restored")
+EXE = os.path.join(PKG, "C47 Remastered and Restored.exe")
+KEEP = ("Hitman.sav", "Hitman.cfg")                 # player state that survives a refresh
+
+def main():
+    if not os.path.exists(EXE): sys.exit("no packaged installer - run package_nexus.py first")
+    t0 = time.time()
+    kept = {}
+    for name in KEEP:
+        p = os.path.join(DEST, name)
+        if os.path.exists(p): kept[name] = open(p, "rb").read()
+    if os.path.exists(DEST): shutil.rmtree(DEST)
+    shutil.copytree(FRESH, DEST)
+    shutil.copytree(SETUP, DEST, dirs_exist_ok=True)
+    if "Hitman.sav" not in kept and os.path.exists(TEST_SAV): shutil.copy2(TEST_SAV, os.path.join(DEST, "Hitman.sav"))
+    r = subprocess.run([EXE, DEST], cwd=PKG, input="\n", capture_output=True, text=True, timeout=900)
+    out = (r.stdout + r.stderr).strip()
+    if "Installed" not in out: sys.exit("install failed:\n" + out[-2000:])
+    for name, data in kept.items(): open(os.path.join(DEST, name), "wb").write(data)
+    asis = sorted(f for f in os.listdir(os.path.join(DEST, "scripts")) if f.lower().endswith(".asi"))
+    print("playtest install ready in %.0f s: %s" % (time.time() - t0, DEST))
+    print("  plugins: " + ", ".join(asis))
+    print("  kept from the previous copy: " + (", ".join(kept) or "nothing (first install)"))
+    if "--check" in sys.argv:
+        env = dict(os.environ, C47_GAME=DEST)
+        r = subprocess.run([sys.executable, os.path.join("re", "smoke.py"), "all", "--secs", "20", "--lock", "--jobs", "4"],
+                           cwd=HERE, env=env)
+        sys.exit(r.returncode)
+
+if __name__ == "__main__":
+    main()

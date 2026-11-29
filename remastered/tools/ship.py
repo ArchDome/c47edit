@@ -1,4 +1,5 @@
-"""One command for the whole loop: build -> every automated test -> Nexus package -> install check -> backup.
+"""One command for the whole loop: build -> every automated test -> Nexus package -> install check -> backups
+(backup_local.py snapshot of mod/ + backup_to_fork.py push of code/docs).
 
 python ship.py "commit message"            build, test (tests/run_all.py --compile --smoke), package, back up
 python ship.py --no-package "message"      skip the PyInstaller package (fast iteration)
@@ -29,7 +30,9 @@ def main():
         plan.append(("package", [py, "package_nexus.py"]))
         if "--no-install-check" not in sys.argv:          # the packaged exe on a fresh GOG copy (~80 s)
             plan.append(("install-check", [py, os.path.join("installer", "test_install_cli.py")]))
-    if "--no-backup" not in sys.argv: plan.append(("backup", [py, "backup_to_fork.py"] + ([msg] if msg else [])))
+    if "--no-backup" not in sys.argv:
+        plan.append(("local-backup", [py, "backup_local.py"]))     # mod/ game data, kept off GitHub
+        plan.append(("backup", [py, "backup_to_fork.py"] + ([msg] if msg else [])))
     times = []
     for name, cmd in plan:
         ok, dt = step(name, cmd); times.append((name, dt))

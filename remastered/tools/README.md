@@ -27,8 +27,14 @@ https://github.com/ArchDome/c47edit, branch `remastered-restored`, folder `remas
 ## Ship loop
 `python ship.py "message"`: build_mod -> every automated test (`tests/run_all.py --compile --smoke`) -> Nexus
 package -> the packaged installer on a fresh GOG copy (`installer/test_install_cli.py`: installed = release,
-uninstall = fresh) -> backup to ArchDome/c47edit, stopping at the first failure (~3 min in all). `--no-package`,
-`--no-install-check`, `--no-backup` for quicker iterations.
+uninstall = fresh) -> `backup_local.py` (zip snapshot of `../mod` into `../backups`, newest 10 kept, skipped when
+unchanged; game data never goes to GitHub) -> backup to ArchDome/c47edit, stopping at the first failure (~3 min in
+all). `--no-package`, `--no-install-check`, `--no-backup` for quicker iterations.
+
+## Playtest copy
+`python make_playtest.py [--check]`: fresh GOG copy + `../mod/setup` (widescreen fix, your ini/cfg) + the packaged
+installer -> `../Hitman Codename 47 PLAYTEST`, i.e. what a player gets. A refresh keeps that copy's `Hitman.sav` and
+`Hitman.cfg`. `--check` boots every level from it headless. Nothing automated touches this folder otherwise.
 
 ## Fast testing
 **Headless (preferred):** `re/headless.py` runs the game off-screen, no focus or mouse grabbing, several at once,

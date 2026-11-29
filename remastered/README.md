@@ -15,6 +15,8 @@
 | `source-art/` | HiRes weapon work, Blood Money assets, crosshairs, main menu art, meshes, models, textures. |
 | `editors/` | c47edit builds + source, HitmanAudioTool. |
 | `ideas/` | Level ideas. |
+| `Hitman Codename 47 PLAYTEST/` | Hand playtesting: fresh GOG + your setup + the packaged installer (`tools/make_playtest.py`). Your save/key bindings there survive refreshes. |
+| `backups/` | Local snapshots of `mod/` (`tools/backup_local.py`); code and docs are backed up to the GitHub fork. |
 | `archive/` | Old dev install (with today's backups), "crazy stuff" install, other mods, old Remastered folder. Review, then delete what you don't need. |
 
 ## Workflow
