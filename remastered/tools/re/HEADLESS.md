@@ -47,6 +47,9 @@ Plugins: `Game(..., plugins=[path.asi])` loads our Rust .asi builds before the r
 Crash catching: `Game(..., crash=[])` attaches a debugger before the game runs (`watch.catch_crash`) and records every
 exception: code, address, registers, the memory they point at, the stack and the module map (HitmanDlc may load at a
 non-preferred base in such runs). First-chance exceptions are passed on to the game's own handlers.
+`crash_hook=fn(pid, event)` runs while the game is stopped at an exception; `crash_bp=(address, fn(pid, ctx))` puts
+an execution breakpoint on every thread from the very start (catches code that runs during level loading, before
+lockstep or any tool could attach) and calls fn at each hit.
 
 Memory patches: `Game(..., patches=[(module, rva, bytes)])` writes them the moment the module maps (read-only pages
 too, `patch_memory`). Note: for HitmanDlc's laptop shop table that is already too late - test such data patches on

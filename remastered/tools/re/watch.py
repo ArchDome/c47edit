@@ -61,7 +61,22 @@ def _set_dr(tid, addr, size, kind):
     finally:
         k32.ResumeThread(h); k32.CloseHandle(h)
 
-def catch_crash(pid, out, secs=120.0, stack=24, on_exception=None):
+def _bp_hit(pid, hp, tid, addr, fn, out):
+    """Execution breakpoint hit check for catch_crash: if this thread stopped at `addr`, call fn(pid, ctx) and step
+    over it (resume flag). Returns True when it was our breakpoint."""
+    h = k32.OpenThread(0x0008 | 0x0010, False, tid)
+    ctx = WOW64_CONTEXT(); ctx.ContextFlags = 0x00010000 | 0x01 | 0x02 | 0x10
+    ours = False
+    if h and k32.Wow64GetThreadContext(h, ctypes.byref(ctx)) and ctx.Eip == addr:
+        ours = True
+        try: out.append({"bp": fn(pid, ctx)})
+        except Exception as ex: out.append({"bp": "breakpoint callback failed: %s" % ex})
+        ctx.EFlags |= 0x10000; ctx.Dr6 = 0
+        k32.Wow64SetThreadContext(h, ctypes.byref(ctx))
+    if h: k32.CloseHandle(h)
+    return ours
+
+def catch_crash(pid, out, secs=120.0, stack=24, on_exception=None, breakpoint=None):
     """Debugger loop for a whole run: appends every exception the game raises to `out` as dicts
     {code, addr, first_chance, esp, stack: [u32...], regs}, plus {"exit": code} when the process ends.
     First-chance exceptions are passed back to the game (its own handlers run). Run it in a thread that attached
@@ -71,14 +86,20 @@ def catch_crash(pid, out, secs=120.0, stack=24, on_exception=None):
     k32.DebugSetProcessKillOnExit(False)
     hp = k32.OpenProcess(0x0010, False, pid)
     ev = DEBUG_EVENT(); end = time.time() + secs
+    if breakpoint:                                            # (address, fn(pid, ctx)) - DR0 on every thread
+        for t in inject.threads(pid): _set_dr(t, breakpoint[0], 1, "x")
     try:
         while time.time() < end:
             if not k32.WaitForDebugEvent(ctypes.byref(ev), 200): continue
             status = 0x00010002
+            if ev.dwDebugEventCode == 2 and breakpoint:     # CREATE_THREAD: arm it too
+                _set_dr(ev.dwThreadId, breakpoint[0], 1, "x")
             if ev.dwDebugEventCode == 1:
                 rec = EXCEPTION_RECORD.from_buffer_copy(bytes(ev.u)[:ctypes.sizeof(EXCEPTION_RECORD)])
                 c = rec.ExceptionCode
-                if c in (0x80000003, 0x4000001F, 0x80000004, 0x4000001E):
+                if c in (0x80000004, 0x4000001E) and breakpoint:
+                    _bp_hit(pid, hp, ev.dwThreadId, breakpoint[0], breakpoint[1], out)
+                elif c in (0x80000003, 0x4000001F, 0x80000004, 0x4000001E):
                     pass                                      # breakpoints / single steps (attach, other tools)
                 else:
                     h = k32.OpenThread(0x0008, False, ev.dwThreadId)
