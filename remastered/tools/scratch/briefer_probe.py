@@ -27,3 +27,24 @@ try:
             print("cand %08x: %s" % (cand, e))
 finally:
     g.close()
+
+g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1"])
+try:
+    g.advance(1)
+    si = g.sysinterface(); eng = g.p.u32(si + 0x59)
+    scene = g.remote.call(g.p.u32(g.p.u32(eng) + 0x30), (), this=eng)
+    out = g.remote.alloc(bytes(8)); name = g.remote.alloc(b"rIngameBriefer\0")
+    g.remote.call(g.p.u32(g.p.u32(scene) + 0x9c), (name, out), this=scene)
+    ref = g.p.u32(out); hero = g.hero()
+    msg = g.remote.alloc(b"AllLevels/Warnings/AlertedByShooting\0")
+    fn = g.p.u32(g.p.u32(hero) + 0x26c)
+    r = g.remote.call(fn, (ref, g.p.u32(hero + 0x865), msg), this=hero)
+    print("vfunc 0x26c returned", r)
+    from PIL import Image
+    ims = []
+    for t in (0.05, 0.3, 1.0, 2.0): g.advance(t); ims.append(g.shot().resize((320, 240)))
+    s = Image.new("RGB", (1280, 240))
+    for i, im in enumerate(ims): s.paste(im, (320 * i, 0))
+    s.save(os.path.join(TOOLS, "test-results", "briefer_msg.png"))
+finally:
+    g.close()

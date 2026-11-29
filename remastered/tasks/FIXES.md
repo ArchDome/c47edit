@@ -67,6 +67,12 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
         2. per-NPC position + script state (current state name + member variables via the GSC VM) - research.
       Stage 1 is days, not hours, and could confuse mission scripts (e.g. a target killed on replay counts
       again) - needs your go-ahead before starting.
+      Primitive spikes 2026-11-29 (remote calls, `scratch/teleport_probe.py`, `scratch/kill_probe.py`): the scripts'
+      MoveHitman / SetAbsolutePosition natives (0xfe02170 / 0xfdff020) read a reference object's matrix + position
+      (vfunc 0x190) and call character->vfunc 0x5a0(&matrix 3x3, &pos): on 47 that places him anywhere (3 m jump,
+      stays put, walks on). Die native 0xfe009c0 (thiscall, no args: 0xfe00690 + 0xfe007a0, flag +0x76e = 1) kills a
+      chosen NPC; vfunc 0x5a0 then moves the body too. So stage 1's restore steps 'place 47' and 'kill + place
+      bodies' are available engine calls (to be made on the game thread from a plugin).
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
@@ -662,6 +668,8 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   -> scene->vfunc 0x9c(name, &out); out = an object REF id, e.g. 0x409ec) and calls actor->vfunc 0x26c(briefer,
   actor+0x865, msg). Not ZSysInterface (its vtable is shorter). Next: resolve the briefer ref to its object and
   check it for the 0x394 slot, or call 47's vfunc 0x26c on the game thread (window hook) with a locale id.
+  Tried (remote call, `scratch/briefer_probe.py`): 47->vfunc 0x26c(briefer ref, [47+0x865], "AllLevels/Warnings/
+  AlertedByShooting") returns 1 but nothing shows (maybe needs the game thread, or 47 is not a valid sender). Parked.
 - **Nexus release**: `build/release` is the upload folder; draft notes in
   `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
   Screenshots (2026-11-29): `python tools/nexus_shots.py` takes 1920x1080 shots headless with the HUD plugin into
