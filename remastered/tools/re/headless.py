@@ -616,7 +616,8 @@ class Game:
     KEYS = {"forward": (0x57, 0x11), "back": (0x53, 0x1F), "left": (0x41, 0x1E), "right": (0x44, 0x20),
             "action": (0x45, 0x12), "run": (0x10, 0x2A), "sneak": (0x20, 0x39), "holster": (0x51, 0x10),
             "drop": (0x47, 0x22), "reload": (0x52, 0x13), "laptop": (0x42, 0x30), "map": (0x09, 0x0F),
-            "ctrl": (0x11, 0x1D), "pageup": (0x21, 0x149), "pagedown": (0x22, 0x151),    # 0x1xx = extended key
+            "ctrl": (0x11, 0x1D), "pageup": (0x21, 0x149), "pagedown": (0x22, 0x151),
+            "arrowup": (0x26, 0x148), "arrowdown": (0x28, 0x150), "arrowleft": (0x25, 0x14B), "arrowright": (0x27, 0x14D),    # 0x1xx = extended
             "minus": (0xBD, 0x0C), "equals": (0xBB, 0x0D), "enter": (0x0D, 0x1C), "esc": (0x1B, 0x01),
             "turnleft": (0x31, 0x02), "turnright": (0x32, 0x03)}      # keys 1 / 2 (TurnLeft/Right in this Hitman.cfg)
 
@@ -658,6 +659,32 @@ class Game:
     def click(self, button="left"):
         down, up = (0x0201, 0x0202) if button == "left" else (0x0204, 0x0205)
         u32.PostMessageW(self.hwnd, down, 1, 0); time.sleep(0.1); u32.PostMessageW(self.hwnd, up, 0, 0)
+
+    MENU_FRAMES = 5          # frames per posted menu move (2 loses moves when 7+ games run at once)
+    MENU_SCALE = 0.32        # menu/laptop cursor pixels (screenshot coords) per posted pixel (measured, linear)
+
+    def menu_point(self, x, y):
+        """Lockstep only: put the MENU / laptop cursor's tip on screenshot pixel (x, y). The cursor moves by posted
+        deltas from the window centre (x 0.32, linear; one move per MENU_FRAMES frames), so slam it into the
+        top-left corner, then walk it over in moves of at most 150 px."""
+        r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); cx, cy = r.right // 2, r.bottom // 2
+        def post(dx, dy):
+            u32.PostMessageW(self.hwnd, 0x0200, 0, (((cy + dy) & 0xFFFF) << 16) | ((cx + dx) & 0xFFFF)); self.step(self.MENU_FRAMES)
+        for _ in range(16): post(-cx + 1, -cy + 1)
+        tx, ty = x / self.MENU_SCALE, y / self.MENU_SCALE
+        while abs(tx) >= 1 or abs(ty) >= 1:
+            sx = max(-150, min(150, int(round(tx)))); sy = max(-150, min(150, int(round(ty))))
+            post(sx, sy); tx -= sx; ty -= sy
+        self.step(2)
+
+    def menu_click(self, x, y, wall=0.2):
+        """Lockstep: left-click the menu / laptop at screenshot pixel (x, y)."""
+        self.menu_point(x, y)
+        r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r))
+        centre = ((r.bottom // 2) << 16) | (r.right // 2)            # button messages carry a position too: zero delta
+        self.step(6); time.sleep(wall)                                # hover first (buttons need it)
+        u32.PostMessageW(self.hwnd, 0x0201, 1, centre); self.step(4); time.sleep(wall)
+        u32.PostMessageW(self.hwnd, 0x0202, 0, centre); self.step(6); time.sleep(wall)
 
     def shot(self, path=None):
         """Screenshot of the game window even when it is off-screen or covered (PrintWindow).

@@ -1,4 +1,6 @@
 """Run every headless test in tools/tests in parallel (each uses its own private level copy) and summarise.
+Tests with a line `RUN_ALONE = True` run afterwards, one at a time (the laptop's mouse input drops moves when 7+
+games run at once - tests/test_shop_buy.py).
 
 python tests/run_all.py [--compile] [--smoke]
   --compile  also run re/compile_check.py all
@@ -15,12 +17,16 @@ def run(cmd):
     return cmd, r.returncode, time.time() - t0, out
 
 def main():
-    jobs = [[os.path.relpath(p, TOOLS)] for p in sorted(glob.glob(os.path.join(HERE, "test_*.py")))]
+    files = sorted(glob.glob(os.path.join(HERE, "test_*.py")))
+    alone = [f for f in files
+             if any(l.startswith("RUN_ALONE = True") for l in open(f, encoding="utf-8").read().splitlines())]
+    jobs = [[os.path.relpath(p, TOOLS)] for p in files if p not in alone]
     if "--compile" in sys.argv: jobs.append([os.path.join("re", "compile_check.py"), "all", "--jobs", "4"])
     if "--smoke" in sys.argv: jobs.append([os.path.join("re", "smoke.py"), "all", "--secs", "30", "--lock", "--jobs", "4", "--cmd", "god 1"])
     t0 = time.time()
     with ThreadPoolExecutor(len(jobs)) as ex:
         res = list(ex.map(run, jobs))
+    res += [run([os.path.relpath(p, TOOLS)]) for p in alone]           # then the RUN_ALONE tests, one at a time
     fails = 0
     for cmd, rc, dt, out in res:
         fails += rc != 0

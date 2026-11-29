@@ -252,6 +252,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       it through the engine's generic window messages, not through a key handler; next step would be finding the
       "select item" message (or the item list + selected index) so Up/Down can drive it. The menu cursor isn't in
       ZSysInterface; posted mouse moves don't steer it reliably headless.
+      More (2026-11-29, `tools/scratch/try_levellist.py`): headless lockstep reaches the level list from Game(None)
+      with `--seq=w3,esc,w3,esc,w4,esc,w4,esc,w4,enter,w4,enter,w4` (two intros + the blood-cell cinematic each need an
+      Esc; then menu -> profile -> list, "Kowloon" highlighted). Posted moves DO move the menu cursor in lockstep (the
+      arrow is drawn), but the ZListBox2 helper object (vtable 0xfeb3b08) does not exist yet at that point (created
+      lazily on the first list message), and a snapshot diff found no clean int/float cursor cell (moves look
+      coalesced/accelerated). Next: crash_bp on the list handler 0xfd17410 logging message ids ([esi+0x14]) while
+      clicking/pressing keys, to find the select message and the selected-index field.
 - [ ] **Retro mode needs your choice**: the stock GOG install renders with RenderD3D.dll (DirectDraw/D3D7 through
       DDrawCompat), the OpenGL renderer is optional. A CRT pass means either hooking DirectDraw in our plugin
       (works with any setup, more work), or recommending dgVoodoo2 + ReShade (CRT shaders exist; third-party
@@ -400,6 +407,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       position) from 0xfdea3a7 via vtable +0x82c. While turning on the spot the velocity is 0, so the wobble is in the
       base position the caller computes (likely animation root / foot planting) - next: watch that caller's inputs.
   - Crouch-walk behind cover: C47 has only "sneak" (slow walk), no kneeling. Needs a crouch pose + crouched walk cycle
+    Animations already in the data (2026-11-29 search of all levels + HitmanDlc): NPC `Crouch_Down` / `Crouch_Ambient`
+    / `Crouch_Listen` / `Crouch_Up` (hide-crouch, Neutral.sdl), `Shoot_Kneeling` / `Shoot_Pose_Kneeling`, 47's
+    `Sneak_Forward/Left/Right/Backward/Tense/Check_Back`, prone `Crawl_2..7` (+ Gravel_) in C4_1, `KneelLR` (C5_1).
+    So a crouched IDLE exists (Crouch_Ambient on the shared skeleton), a crouched WALK cycle does not -
     (new animation: author in Blender on the C47 skeleton and write the .ANM format, or reuse NPC kneel poses),
     lower camera, lower visibility for AI checks. Tier: plugin + new animation data (large).
   - [x] Fiber-wire kill flows straight into dragging the body (done 2026-11-29, switch `garrote_drag`,

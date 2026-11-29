@@ -39,6 +39,19 @@ Test level copies: `headless.cached_level(chapter, build, key, depends)` builds 
 (cache in `re/headless_runs/cache/`, keyed on the build arguments and the size/mtime of the source zip and builder
 scripts, so a rebuild of the mod invalidates it): a single behaviour test now takes 4-9 s instead of 10-35 s.
 
+Menu and laptop by mouse (lockstep): `g.menu_point(x, y)` / `g.menu_click(x, y)` put the cursor tip on a 640x480
+screenshot pixel and click. The menu cursor moves by posted deltas from the window centre, linearly (0.32 cursor px
+per posted px, `MENU_SCALE`), so the helpers slam it into the top-left corner and walk it over, one move per
+`MENU_FRAMES` (5) frames; button messages are posted at the centre (a (0,0) lParam would fling the cursor to the
+corner) after a short hover. From the real main menu: `w3,esc,w3,esc,w4,esc,w4,esc,w4,enter,w4,enter,w4` (two
+intros and the cinematic each need an Esc; Enter -> profile -> level list), rows at y = 190 + 18 * i
+(`tests/test_menu_click.py`, 4 s: clicking row 3 + Enter pushes C1_2's laptop). The briefing laptop: Enter pages
+through Briefing / Mission / Target / Location / Equipment; Equipment checkboxes at x 150, rows y 130, 145, 160 ...
+(C1_2); Enter on Equipment starts the mission. `tests/test_shop_buy.py` ticks / unticks two items and checks the
+mission loadout from the log ("Inv pic not initialized yet for AmmoX" per starting item); the profile file
+`Hitman.sav` keeps the loadout between runs, so that test restores it. With 7+ games running at once the laptop
+misses the moves (cause unknown), so run_all runs it alone (`RUN_ALONE = True`).
+
 `Game(None)` boots normally to the main menu (no DefaultScene): Esc skips the intro, then Enter goes menu -> profile
 -> level list -> loads the selected level (Kowloon by default) - the way to test real level transitions.
 `Game("C1_HongKong/C1_1_Laptop.zip")` opens a laptop directly (its Enter at the last page exits: launcher limit).
@@ -103,7 +116,7 @@ Tools built on it:
 | quit | `WM_CLOSE` (0.1 s). The `exit` console command does not end the process |
 | shown text | Locale.dll `ResourceTableAdapter` vtable (`0xfbe0148`) slot 0 `GetEntry(prefix, key)` -> stub storing (game time, key) in a 4096-entry ring, then the original. Catches HUD warnings/info and prompts; dialogue subtitles are resolved elsewhere (HitmanDlc parses resources.xml itself) - scripted speech prints `RRSAY <key>` instead |
 | private test levels | the engine loads a level zip under any name (`C1_HongKong/rrtest_<id>.zip`) -> tests never share files |
-| input | posted WM_KEYDOWN/UP with scan codes in lParam (bindings are by scan code), WM_MOUSEMOVE relative to the window centre (the game re-centres the cursor itself; that is stubbed), WM_LBUTTONDOWN/UP. Menu/laptop cursor: posted moves are not reliable yet (use Enter / Esc there) |
+| input | posted WM_KEYDOWN/UP with scan codes in lParam (bindings are by scan code), WM_MOUSEMOVE relative to the window centre (the game re-centres the cursor itself; that is stubbed), WM_LBUTTONDOWN/UP (posted at the window centre = zero move). Menu/laptop cursor (lockstep): `menu_point` / `menu_click`, see Use |
 
 Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per frame (demo playback mode;
 `RecordFile`/`PlayFile` ini keys record/play input). Console has `startscene`, `reloadengine`, `printstatus`.
