@@ -22,7 +22,7 @@ How it works (details in tools/re/HEADLESS.md):
   - no sound by default (sound=True to keep it): with Sound.dll, 3+ instances starting or running together crash
     with access violations; without it 6 started together in 5.5 s and ran stably.
 """
-import ctypes, os, struct, sys, time, uuid
+import ctypes, os, shutil, struct, sys, time, uuid
 from ctypes import wintypes
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 sys.path.insert(0, HERE)
@@ -89,6 +89,24 @@ def private_level(chapter):
     The engine loads a level zip under any file name, so parallel tests never share a file. Delete it afterwards."""
     rel = os.path.join(chapter, "rrtest_%s.zip" % uuid.uuid4().hex[:8])
     return os.path.join(GAME, rel), rel
+
+def cached_level(chapter, build, key, depends=()):
+    """Private test copy like private_level(), built by build(path) only when needed: the result is cached in
+    re/headless_runs/cache/ under a hash of `key` (anything describing the build, e.g. its arguments) and the size +
+    mtime of every file in `depends` (the source level zip, the builder scripts). Returns (path, rel) of a fresh
+    private copy - delete it afterwards like private_level()'s."""
+    import hashlib
+    h = hashlib.sha1(repr(key).encode())
+    for f in depends:
+        st = os.stat(f); h.update(("%s|%d|%d" % (os.path.abspath(f), st.st_size, int(st.st_mtime))).encode())
+    cache = os.path.join(RUNS, "cache"); os.makedirs(cache, exist_ok=True)
+    cpath = os.path.join(cache, h.hexdigest()[:16] + ".zip")
+    path, rel = private_level(chapter)
+    if not os.path.exists(cpath):
+        tmp = cpath + ".%s.tmp" % uuid.uuid4().hex[:6]
+        build(tmp); os.replace(tmp, cpath)
+    shutil.copy2(cpath, path)
+    return path, rel
 
 def load_strings():
     """{resource path (lower case): text} from the game's Setup/locale.zip resources.xml."""
@@ -253,14 +271,18 @@ class Game:
             stub += b"\xFF\xD0"                                                   # call eax
             stub += b"\xC7\x05" + struct.pack("<I", self._gt_call) + bytes(4)     # mov dword [fn], 0
             stub += b"\x5A\x59"                                                   # pop edx; pop ecx
-            loop = len(stub)
+            self._waits = self.remote.alloc(struct.pack("<i", 0))                # +1 each time a frame blocks
             stub += b"\xA1" + struct.pack("<I", self._budget)                     # mov eax, [budget]
             stub += b"\x85\xC0"                                                   # test eax, eax
-            stub += b"\x75\x0E"                                                   # jnz go (+14)
-            stub += b"\x51\x52\x6A\x01"                                           # push ecx; push edx; push 1
+            stub += b"\x75\x1B"                                                   # jnz go (+27)
+            stub += b"\xFF\x05" + struct.pack("<I", self._waits)                  # inc dword [waits]  (now blocked)
+            loop = len(stub)
+            stub += b"\x51\x52\x6A\x01"                                           # loop: push ecx; push edx; push 1
             stub += b"\xFF\x15" + struct.pack("<I", self._sleep_ptr)              # call [Sleep]
             stub += b"\x5A\x59"                                                   # pop edx; pop ecx
-            stub += b"\xEB" + bytes([(loop - (len(stub) + 2)) & 0xFF])            # jmp loop
+            stub += b"\xA1" + struct.pack("<I", self._budget)                     # mov eax, [budget]
+            stub += b"\x85\xC0"                                                   # test eax, eax
+            stub += b"\x74" + bytes([(loop - (len(stub) + 2)) & 0xFF])            # jz loop
             stub += b"\xFF\x0D" + struct.pack("<I", self._budget)                 # go: dec dword [budget]
             stub += b"\x58"                                                       # pop eax
             stub += b"\xDD\x05" + struct.pack("<I", self._vdt)                    # fld qword [dt]
@@ -272,13 +294,16 @@ class Game:
         self.p.write(a, b"\xE8" + struct.pack("<i", rel) + b"\x90" * 5)          # call stub; nop x5
 
     def step(self, frames=1, timeout=60):
-        """Lockstep: let the game run exactly `frames` frames, return when they are done."""
+        """Lockstep: let the game run exactly `frames` frames; returns once the game is blocked again at the start
+        of the next frame (so input posted afterwards is always read by that next frame - waiting only for the
+        budget to reach 0 would return while the last frame is still running)."""
+        w0 = struct.unpack("<i", self.p.read(self._waits, 4))[0]
         self.p.write(self._budget, struct.pack("<i", frames))
         t0 = time.time()
-        while struct.unpack("<i", self.p.read(self._budget, 4))[0] > 0:
+        while struct.unpack("<i", self.p.read(self._waits, 4))[0] == w0:
             if time.time() - t0 > timeout: raise TimeoutError("game did not finish %d frames" % frames)
             if not self.alive(): raise RuntimeError("game process has exited")
-            time.sleep(0.001)
+            time.sleep(0.0005)
 
     def game_thread_call(self, fn, arg=0):
         """Lockstep: call stdcall fn(arg) on the game thread at the start of the next frame (runs that frame)."""
@@ -425,9 +450,11 @@ class Game:
                         self.scripts = 0; return
                 time.sleep(0.25)
             else:
-                if self.lock and focus and time.time() - t_sys > 10 and \
+                if self.lock and focus and time.time() - t_sys > 45 and \
                         struct.unpack("<i", self.p.read(self._budget, 4))[0] == 0:
-                    self.p.write(self._budget, struct.pack("<i", 1))   # (safety: frames needed before the window)
+                    # last resort if a scene ever needs frames before its window exists - breaks repeatability
+                    print("headless: lockstep startup stalled, granting a frame (run not frame-exact)", file=sys.stderr)
+                    self.p.write(self._budget, struct.pack("<i", 1))
                 time.sleep(0.002)
         raise TimeoutError("level did not finish loading (system %s, render %s, window %s)" % (focus, render, bool(self.hwnd)))
 
@@ -579,7 +606,11 @@ class Game:
             self.p.write(self._vdt, bytes(8)); self.p.write(self._budget, struct.pack("<i", 1 << 30))
             try: return self._shot(path)
             finally:
-                self.p.write(self._budget, struct.pack("<i", 0)); time.sleep(0.05)   # let a running frame finish
+                w0 = struct.unpack("<i", self.p.read(self._waits, 4))[0]
+                self.p.write(self._budget, struct.pack("<i", 0))
+                t0 = time.time()                                       # wait until the game is blocked again
+                while struct.unpack("<i", self.p.read(self._waits, 4))[0] == w0 and time.time() - t0 < 10 and self.alive():
+                    time.sleep(0.0005)
                 self.p.write(self._vdt, dt)
         return self._shot(path)
 

@@ -29,9 +29,15 @@ Uncapped: the OpenGL renderer looks up wglSwapIntervalEXT but never calls it, so
 headless run to the monitor refresh (165 fps here at any resolution); lock mode calls wglSwapIntervalEXT(0) on the
 game thread (`game_thread_call`, a slot in the lockstep stub) -> ~600 fps in C1_4 = 20x real time.
 `re/smoke.py ... --lock`: all 13 levels x 30 s of game time in ~18 s. In lock mode never
-wait with time.sleep for game events - the game is paused until you step it. `shot()` works in lock mode (PrintWindow
+wait with time.sleep for game events - the game is paused until you step it. `step()` returns only once the game is blocked again at the start of the next frame (the stub counts blocks) -
+returning when the budget hit 0 let the last frame still be running while the next input was posted, and one run in
+a few then turned 47 one 5-degree tick further. `shot()` works in lock mode (PrintWindow
 needs the game thread, so frames run with dt = 0 meanwhile: nothing moves). Lockstep also made the behaviour tests
 2-3x faster (real wire kill 35 -> 13 s): no wall-clock waiting at all.
+
+Test level copies: `headless.cached_level(chapter, build, key, depends)` builds a private copy once and reuses it
+(cache in `re/headless_runs/cache/`, keyed on the build arguments and the size/mtime of the source zip and builder
+scripts, so a rebuild of the mod invalidates it): a single behaviour test now takes 4-9 s instead of 10-35 s.
 
 `Game(None)` boots normally to the main menu (no DefaultScene): Esc skips the intro, then Enter goes menu -> profile
 -> level list -> loads the selected level (Kowloon by default) - the way to test real level transitions.

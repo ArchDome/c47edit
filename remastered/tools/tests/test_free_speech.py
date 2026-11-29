@@ -12,9 +12,11 @@ import headless
 REL = os.path.join("C1_HongKong", "C1_4.zip")
 
 def main():
-    path, rel = headless.private_level("C1_HongKong")
-    subprocess.run([sys.executable, os.path.join(TOOLS, "re", "place_near_post.py"), REL.replace("\\", "/"),
-                    "AsianBodyguard_YoungLobby4", "--dist", "130", "--dx", "1", "--dz", "0", "--out", path], check=True, capture_output=True)
+    args = [REL.replace("\\", "/"), "AsianBodyguard_YoungLobby4", "--dist", "130", "--dx", "1", "--dz", "0"]
+    tool = os.path.join(TOOLS, "re", "place_near_post.py")
+    path, rel = headless.cached_level("C1_HongKong", lambda p: subprocess.run(
+        [sys.executable, tool] + args + ["--out", p], check=True, capture_output=True), key=("free_speech", args),
+        depends=[os.path.join(headless.GAME, REL), tool, os.path.join(TOOLS, "c47spk.py")])
     said = []; ok = False
     try:
         g = headless.Game(rel, cmds=["god 1"], lock=True)        # lockstep: input lands on exact frames

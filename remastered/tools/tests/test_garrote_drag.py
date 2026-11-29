@@ -69,10 +69,11 @@ def build(path):
     testcopy.make(path, path, drop=("",), scripts={GUARD: t.encode("latin-1"), being: b.encode("latin-1")})
 
 def main():
-    path, rel = headless.private_level("C1_HongKong")
+    path, rel = headless.cached_level("C1_HongKong", build, key=("garrote_drag", STATE, CHECK),
+        depends=[os.path.join(headless.GAME, REL), os.path.join(TOOLS, "rr_garrote_drag.py"),
+                 os.path.join(TOOLS, "re", "testcopy.py"), os.path.join(TOOLS, "c47spk.py")])
     lines = []; ok = False
     try:
-        build(path)
         g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1"], timeout=120, lock=True)
         try:
             g.capture_log()

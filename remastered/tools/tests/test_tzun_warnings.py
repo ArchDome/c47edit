@@ -17,8 +17,11 @@ REL = os.path.join("C1_HongKong", "C1_4.zip")
 
 def main():
     speed = float(sys.argv[sys.argv.index("--speed") + 1]) if "--speed" in sys.argv else 2.0
-    path, rel = headless.private_level("C1_HongKong")
-    subprocess.run([sys.executable, os.path.join(TOOLS, "test_tzun_copy.py"), "--debug", "--out", path], cwd=TOOLS, check=True, capture_output=True)
+    tool = os.path.join(TOOLS, "test_tzun_copy.py")
+    path, rel = headless.cached_level("C1_HongKong", lambda p: subprocess.run(
+        [sys.executable, tool, "--debug", "--out", p], cwd=TOOLS, check=True, capture_output=True), key=("tzun", "--debug"),
+        depends=[os.path.join(C47, "build", "release", REL), os.path.join(C47, "mod", "assets", "scripts", "C1_4_Zun.sdl"),
+                 tool, os.path.join(TOOLS, "c47spk.py")])
     ok = False; seen = []
     try:
         g = headless.Game(rel, cmds=["god 1"], text=True, lock=True)    # text hook from frame 1; lockstep

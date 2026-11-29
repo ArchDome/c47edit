@@ -46,11 +46,13 @@ def add_check(path):
 def main():
     behind = float(sys.argv[sys.argv.index("--behind") + 1]) if "--behind" in sys.argv else 60.0
     flip = "--forward" not in sys.argv          # the guard's matrix row 2 points backwards (found by trying)
-    path, rel = headless.private_level("C1_HongKong")
-    shutil.copy2(os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), path)
+    src = os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")
+    def build(p):
+        shutil.copy2(src, p); place_behind(p, behind, flip); add_check(p)
+    path, rel = headless.cached_level("C1_HongKong", build, key=("garrote_real", behind, flip, "--vanilla" in sys.argv, CHECK),
+        depends=[src, os.path.abspath(__file__), os.path.join(TOOLS, "re", "testcopy.py"), os.path.join(TOOLS, "c47spk.py")])
     lines = []; shots = []; ok = False
     try:
-        place_behind(path, behind, flip); add_check(path)
         g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1", "giveall"], timeout=120, lock=True)
         u32 = headless.u32
         def collect(): return [l for l in g.take_log() if "strangulate" in l or "RRDRAG" in l]
