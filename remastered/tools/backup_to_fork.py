@@ -47,6 +47,9 @@ def git(*a, check=True):
     return subprocess.run(["git", "-C", REPO] + list(a), capture_output=True, text=True, check=check)
 
 def main():
+    unknown = [a for a in sys.argv[1:] if a.startswith("-") and a not in ("--no-push", "--dry-run")]
+    if unknown:
+        sys.exit(__doc__.strip().splitlines()[2] + "\nunknown option: " + " ".join(unknown))
     msg = next((a for a in sys.argv[1:] if not a.startswith("--")), "Backup: Remastered and Restored tools and notes")
     files = collect()
     if "--dry-run" in sys.argv:
