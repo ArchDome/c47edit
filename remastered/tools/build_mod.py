@@ -382,7 +382,7 @@ def main():
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
                         "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
                         "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\n"
-                        "QuickItems=%d\nQuick1Key=51\nQuick1=CloseCombatPianoWire,CloseCombat*\n"
+                        "QuickItems=%d\nQuick1Key=51\nQuick1=CloseCombatPianoWire,CloseCombat*,PoisonInjection,Stun*\n"
                         "Quick2Key=52\nQuick2=GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\n"
                         "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\n"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items")))

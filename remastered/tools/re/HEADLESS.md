@@ -115,6 +115,7 @@ Tools built on it:
 | Command | What |
 |---|---|
 | `python re/smoke.py all --secs 60 --speed 8 --cmd "god 1"` | every level, 7 at a time: OK / CRASH / HANG / ERROR-DIALOG + screenshots and `test-results/headless_sheet.png`. 13 levels x 60 s game time = 27 s. |
+| `python re/soak.py [120] [C1_4 ...]` | every level, 4 at a time, with all shipped plugins (c47hud, c47menu, c47turn) under seeded random play (walk/run/sneak, turn + look, V views, quick keys, fire, item menu, laptop + Esc/Backspace, arrows) for N s of game time: OK / CRASH with the last actions. 13 levels x 120 s = ~4 min. |
 | `python re/compile_check.py all --errors` | every level: all AI scripts compiled at load (13 levels in 16 s). |
 | `python tests/test_tzun_warnings.py --speed 16` | automated behaviour test from the script log (2 s). |
 | `python re/headless_selftest.py` | background simulation, no focus stealing, two instances. |

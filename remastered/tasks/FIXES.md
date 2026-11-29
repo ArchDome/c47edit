@@ -607,8 +607,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     GetAsyncKeyState), checked with RR_NO_KEYTAB=1 too. Item names seen across levels: CloseCombat*/Closecombat*
     (wire, knives), Gun* (pistols + GunSawnOffShotgun), Sub*, Rifle* (incl. snipers, blowgun, minigun).
     All 13 levels checked (`scratch/quick_all_levels.py`, giveall, 3 3 4 4 6 6): right category every time, menu
-    closed; C5_1 has no wire/knife (its close-up tools are `Stun` and `PoisonInjection` - not in slot 1 yet).
+    closed; C5_1 has no wire/knife: slot 1 also takes its `PoisonInjection` and `Stun Gun` (names can have spaces).
     HitmanDlc loads at another base in C2_1 / C5_1: the plugin relocates its vtables (tests must too).
+    Soak 2026-11-29 (`re/soak.py 120`, all 13 levels, ~1500 seeded random actions with every shipped plugin: views,
+    quick keys, firing, item menu, laptop Esc/Backspace, arrows): no crash.
 - **Nexus release**: `build/release` is the upload folder; draft notes in
   `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
   Screenshots (2026-11-29): `python tools/nexus_shots.py` takes 1920x1080 shots headless with the HUD plugin into
@@ -632,6 +634,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   Silverballer $550" row appears and both can be bought ($550 charged twice), but in the mission 47 has ONE Loud
   Silverballer (Clip 7; the item menu lists it once): the inventory merges items of the same name. So dual pistols
   need either an engine change (inventory count -> dual mode) or finding how a picked-up second pistol triggers it.
+  Spike 2026-11-29: a second `giveall` doesn't give two guns either. The data has a two-gun aim animation
+  (`Ub_Aim_Gun_Two_Guns` in Skeleton_01.mor, every level) and HitmanDlc caches it for CHARACTERS (NPC animation
+  set-up 0xfda5b20: `*Aim_Two*` -> +0x2d0, `*Aim_Gun` -> +0x2d4, plus *_L/*_R pull/drop/pick-up variants); the NPC
+  aiming code 0xfda2913 picks +0x2d0 when vfunc 0x794 == 1 and a left-hand item exists (vfunc 0x788, cf.
+  GetLeftHandRef). So NPCs can hold two guns; 47's own animation set (0xa4-byte slots on the player object) has
+  no two-gun slot found. Dual pistols for 47 = new player-side engine code (aim/fire/reload with a left-hand gun):
+  large, parked. An NPC with two guns (give one a left-hand item) would be a cheaper first look.
 - [x] Keyboard selection in the level list (done 2026-11-29: c47menu MenuKeys, arrows + Enter).
 
 ## Tips

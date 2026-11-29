@@ -1026,7 +1026,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         const KEYS: [&[u8]; QI_SLOTS] = [b"Quick1Key\0", b"Quick2Key\0", b"Quick3Key\0", b"Quick4Key\0"];
         const NAMES: [&[u8]; QI_SLOTS] = [b"Quick1\0", b"Quick2\0", b"Quick3\0", b"Quick4\0"];
         const DEF_KEY: [i32; QI_SLOTS] = [0x33, 0x34, 0x36, 0];
-        const DEF: [&[u8]; QI_SLOTS] = [b"CloseCombatPianoWire,CloseCombat*\0",
+        const DEF: [&[u8]; QI_SLOTS] = [b"CloseCombatPianoWire,CloseCombat*,PoisonInjection,Stun*\0",
             b"GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\0",
             b"Sub*,Rifle*,GunSawnOffShotgun\0", b"\0"];
         for i in 0..QI_SLOTS {

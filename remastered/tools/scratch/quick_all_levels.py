@@ -6,7 +6,7 @@ import headless
 from test_quick_items import held, menu, settle, ASI
 levels = sorted(os.path.relpath(p, headless.GAME).replace("\\", "/") for p in glob.glob(os.path.join(headless.GAME, "C*", "C?_?.zip")))
 if len(sys.argv) > 1: levels = [l for l in levels if any(a in l for a in sys.argv[1:])]
-cat = {"3": lambda n: n.lower().startswith("closecombat"),
+cat = {"3": lambda n: n.lower().startswith(("closecombat", "poisoninjection", "stun")),
        "4": lambda n: n.startswith("Gun") and n != "GunSawnOffShotgun",
        "6": lambda n: n.startswith(("Sub", "Rifle")) or n == "GunSawnOffShotgun"}
 for rel in levels:
