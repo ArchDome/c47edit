@@ -429,8 +429,13 @@ class Game:
             if render and self.hwnd and self.lock:
                 # lockstep: the level loads during engine init (before the first frame), so wait for frame 1, then
                 # run a FIXED number of frames - readiness must not depend on when we happened to look
-                self.step(1, timeout=max(30, timeout - (time.time() - t0)))
-                self.step(64)
+                tw = time.time()                           # wait until frame 1 blocks (engine init done)
+                while struct.unpack("<i", self.p.read(self._waits, 4))[0] < 1:
+                    if not self.alive(): raise RuntimeError("game exited during startup")
+                    if time.time() - tw > max(30, timeout - (time.time() - t0)): raise TimeoutError("no first frame")
+                    time.sleep(0.002)
+                if self.want_text and self._text is None: self.capture_text()   # before any frame has run
+                self.step(65)
                 try:
                     comp = self.p.u32(gsc.COMP); self.scripts = self.p.u32(comp + 0x5bd) if comp else 0
                 except OSError:

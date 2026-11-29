@@ -1,8 +1,13 @@
 import sys, zipfile, numpy as np
 sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
 import testcopy, rr_trespass, c47spk as S
-def run(guard, box, offset=150.0, rebuild=True):
-    src = "../build/release/C1_HongKong/C1_4.zip"; z = "../build/Hitman Codename 47 TEST/C1_HongKong/C1_4.zip"
+def run(guard, box, offset=150.0, rebuild=True, dst=None):
+    """47 `offset` cm from the guard's post towards the NoGo box. dst: write there (a copy of the TEST install's
+    built C1_4) instead of patching the TEST install itself."""
+    _b = __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)), "..", "..", "build")
+    src = _b + "/release/C1_HongKong/C1_4.zip"; z = _b + "/Hitman Codename 47 TEST/C1_HongKong/C1_4.zip"
+    if dst:
+        import shutil; shutil.copy2(z, dst); z = dst; rebuild = False
     if rebuild:
         out, drop = rr_trespass.patch(zipfile.ZipFile(src).read); testcopy.make(src, z, drop=drop, scripts=out)
     lv = S.Level(z); W = testcopy.world_positions(lv)
