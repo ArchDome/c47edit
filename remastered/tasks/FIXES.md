@@ -305,7 +305,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       that index is the next camera object (creation order shifted by one), not initialised -> crash. So some camera
       data stores an object INDEX outside the typed refs (not T_MSG: those are 0-35 message ids). Also: the earlier
       "empty group" tests cloned SoundRefGroup (random-sound routines); re-done with a routine-free group - same crash.
-      Next: find what feeds that ref (watch writes to the notify struct's first dword during load). Also not valid parents:
+      Next: find what feeds that ref (watch writes to the notify struct's first dword during load).
+      The level data itself is consistent after the insert: ActiveCameraList (2288) lists MouseConCam (2286) in a
+      T_REFTAB, which is renumbered. Runtime table indices are not file id + constant (47: 2223 -> 2887, MouseConCam:
+      2286 -> 4566), so the loader creates objects in its own order and resolves something positionally - the
+      loader (how it turns file ids into runtime objects for the clip) is the thing to read next. Also not valid parents:
       a sound object, C1-4_BackDrop. Ruled out: header order, the tag state byte (now copied from a sibling: 1 =
       clip, 2 = included scene), PSCR, the pathfinder (rooms by name), AllLevels/*.zip (fonts only). Found on the way:
       a clip root and its main-tree instance SHARE one object header (e.g. AllLevels/MainSetup.zip ids 64 and 2284),
