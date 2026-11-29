@@ -1,0 +1,37 @@
+"""One command for the whole loop: build -> every automated test -> Nexus package -> backup to the fork.
+
+python ship.py "commit message"            build, test (tests/run_all.py --compile --smoke), package, back up
+python ship.py --no-package "message"      skip the PyInstaller package (fast iteration)
+python ship.py --no-backup                 everything but the push to ArchDome/c47edit
+Stops at the first failing step (nothing untested gets packaged or backed up) and prints a timing summary.
+"""
+import os, subprocess, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+def step(name, cmd):
+    t = time.time()
+    print("== %s: %s" % (name, " ".join(cmd[1:])), flush=True)
+    r = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True)
+    out = (r.stdout + r.stderr).strip().splitlines()
+    dt = time.time() - t
+    tail = out[-14:] if r.returncode else out[-3:]
+    for l in tail: print("   " + l)
+    print("   -> %s in %.0f s" % ("OK" if r.returncode == 0 else "FAILED (exit %d)" % r.returncode, dt), flush=True)
+    return r.returncode == 0, dt
+
+def main():
+    msg = next((a for a in sys.argv[1:] if not a.startswith("--")), None)
+    py = sys.executable
+    plan = [("build", [py, "build_mod.py"]),
+            ("test", [py, os.path.join("tests", "run_all.py"), "--compile", "--smoke"])]
+    if "--no-package" not in sys.argv: plan.append(("package", [py, "package_nexus.py"]))
+    if "--no-backup" not in sys.argv: plan.append(("backup", [py, "backup_to_fork.py"] + ([msg] if msg else [])))
+    times = []
+    for name, cmd in plan:
+        ok, dt = step(name, cmd); times.append((name, dt))
+        if not ok:
+            print("\nSTOPPED at %s." % name); sys.exit(1)
+    print("\nall done: " + ", ".join("%s %.0f s" % t for t in times) + " (total %.0f s)" % sum(t for _, t in times))
+
+if __name__ == "__main__":
+    main()
