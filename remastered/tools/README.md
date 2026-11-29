@@ -24,6 +24,11 @@ copy; `installer/test_exe_window.py` checks the packaged exe opens its window. K
 https://github.com/ArchDome/c47edit, branch `remastered-restored`, folder `remastered/` (local clone
 `J:/GameDev/c47edit-archdome`). Run after every milestone.
 
+## Ship loop
+`python ship.py "message"`: build_mod -> every automated test (`tests/run_all.py --compile --smoke`) -> Nexus
+package -> backup to ArchDome/c47edit, stopping at the first failure (~100 s in all). `--no-package`, `--no-backup`
+for quicker iterations.
+
 ## Fast testing
 **Headless (preferred):** `re/headless.py` runs the game off-screen, no focus or mouse grabbing, several at once,
 up to 16x speed, with console, input, script-log capture and screenshots. See `re/HEADLESS.md`.
