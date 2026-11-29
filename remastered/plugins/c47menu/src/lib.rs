@@ -23,7 +23,8 @@
 //!                   -> 0, live; the game eases between them). Ignored while a menu pointer is shown.
 //!   QuickItems      number keys in a mission (Quick1..4 / Quick1Key..4; default 3 = wire / knives, 4 = pistols,
 //!                   6 = SMGs / rifles / shotguns) pick the next carried item of that kind through the item menu
-//!                   (PageDown, bar steps, click - see the QuickItems section).
+//!                   (PageDown, then the selection set directly - or the bar stepped - and a click; see
+//!                   the QuickItems section).
 //! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
@@ -477,6 +478,31 @@ static CLICK_AT: AtomicUsize = AtomicUsize::new(0);
 // ~50 ms (the game's own path; writing +0xd4 only moves the picture), then a left click takes it. All posted to the
 // game window from the worker; the key itself never reaches the game.
 const VT_INVLIST: usize = 0x0feb_41c8;
+// The item menu's selection object (vtable 0xfeb3a3c): +0x50 = the selected row's ZBUTTON, which the fire button
+// takes. Its slot +0x1c (0xfd15b00) runs every frame while the menu is shown; a stub there records `this`, so a pick
+// can set the selection directly instead of stepping the bar (slot +0x7c, 0xfd16a90, is the PageDown/PageUp step).
+const VT_SELCTL: usize = 0x0feb_3a3c;
+const SELCTL_UPDATE: usize = 0x0fd1_5b00;
+static QI_CTL: AtomicUsize = AtomicUsize::new(0);
+static mut QI_SELBAR: usize = 0;                                   // the menu's Inventory_Select highlight
+
+/// Stub for the selection object's slot +0x1c: mov [QI_CTL], ecx ; jmp original.
+unsafe fn qi_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) -> bool {
+    let slot = (VT_SELCTL + 0x1c - PREF_BASE + dlc) as *mut u32;
+    let orig = SELCTL_UPDATE - PREF_BASE + dlc;
+    if slot.read_unaligned() as usize != orig { return false; }
+    let mut c = Code { b: [0; 512], n: 0 };
+    c.put(&[0x89, 0x0d]); c.u32(QI_CTL.as_ptr() as usize);
+    c.put(&[0xe9]); let at = mem as usize + c.n; c.u32(0);
+    let rel = (orig as i32).wrapping_sub((at + 4) as i32);
+    c.b[c.n - 4..c.n].copy_from_slice(&rel.to_le_bytes());
+    for i in 0..c.n { *mem.add(i) = c.b[i]; }
+    let mut old = 0u32;
+    if vprot(slot as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
+    slot.write_unaligned(mem as u32);
+    vprot(slot as *mut u8, 4, old, &mut old);
+    true
+}
 const QI_SLOTS: usize = 4;
 static mut QI_KEY: [usize; QI_SLOTS] = [0; QI_SLOTS];             // virtual key per slot (0 = unused)
 static mut QI_PAT: [[u8; 256]; QI_SLOTS] = [[0; 256]; QI_SLOTS];  // "A,B*,-C" patterns, case-insensitive
@@ -549,8 +575,12 @@ unsafe fn qi_list(nv: &Nav) -> usize {
 /// The rows of the open menu, sorted by y.
 unsafe fn qi_rows(nv: &Nav, list: usize) {
     let vt = rl(nv, VT_BUTTON);
-    QI_NROWS = 0;
+    QI_NROWS = 0; QI_SELBAR = 0;
     for_objects(nv, &mut |b| {
+        if u32at(b + 0x44) == list && u32at(b) != vt {
+            let nm = u32at(b + 0x34);
+            if ok(nm, 17) && core::slice::from_raw_parts(nm as *const u8, 17) == b"Inventory_Select\0" { QI_SELBAR = b; }
+        }
         if QI_NROWS >= 64 || u32at(b) != vt || u32at(b + 0x44) != list || u32at(b + 0x3c) & SHOWN == 0 { return; }
         if !ok(u32at(b + 0x34), 1) { return; }
         let y = f32at(b + 0xc);
@@ -624,6 +654,25 @@ unsafe fn qi_tick(now: u32) {
             let target = qi_pick(slot - 1, held).unwrap_or(held);    // none owned: take what's in hand (closes)
             QI_TARGET.store(QI_ROWS[target].0.to_bits() as usize, SeqCst);
             QI_LAST.store(QI_NROWS, SeqCst);
+            // fast path: point the selection at the target and click at once (no visible stepping). The bar and the
+            // highlight go to that row too, as stepping would leave them (the next opening starts from the bar).
+            // Only if the selection object looks right: its vtable, and +0x50 holding one of this menu's rows.
+            let c = QI_CTL.load(SeqCst);
+            if c != 0 && ok(c, 0x60) && u32at(c) == rl(nv, VT_SELCTL) {
+                let cur = u32at(c + 0x50);
+                if (0..QI_NROWS).any(|i| QI_ROWS[i].1 == cur) {
+                    ((c + 0x50) as *mut u32).write_unaligned(QI_ROWS[target].1 as u32);
+                    let by = QI_ROWS[target].0 + 4.0;
+                    ((list + 0xd4) as *mut f32).write_unaligned(by);
+                    if QI_SELBAR != 0 && ok(QI_SELBAR, 0x10) { ((QI_SELBAR + 0xc) as *mut f32).write_unaligned(by); }
+                    let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
+                    let cc = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
+                    (nv.post.unwrap())(h, 0x0201, 1, cc); CLICK_AT.store(cc as usize, SeqCst);
+                    QI_LAST.store(QI_NROWS | (target << 8) | 0x4000_0000 | 0x8000_0000, SeqCst);   // bit 30 = fast
+                    QI_PHASE.store(5, SeqCst); QI_AT.store(now.wrapping_add(50) as usize, SeqCst);
+                    return;
+                }
+            }
             QI_PHASE.store(3, SeqCst);
         }
         3 => {                                                   // bar on the target? click : one more press
@@ -1034,7 +1083,11 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             gps(b"Menu\0".as_ptr(), NAMES[i].as_ptr(), DEF[i].as_ptr(), QI_PAT[i].as_mut_ptr(), 255, ini);
             if QI_PAT[i][0] == 0 { QI_KEY[i] = 0; }
         }
-        if NAV.is_some() { QI_READY.store(1, SeqCst); state |= 32; }
+        if NAV.is_some() {
+            QI_READY.store(1, SeqCst); state |= 32;
+            let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);      // fast path (else the bar is stepped)
+            if !mem.is_null() && qi_hook(mem, dlc, vprot) { state |= 64; }
+        }
     }
     STATE = state;
     if state & (2 | 8 | 16 | 32) == 0 { return 0; }

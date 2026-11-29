@@ -25,5 +25,7 @@ try:
             else: seq[-1][1] += 1
         print("press", n, " -> ".join("%s%s x%d" % ("OPEN " if s else "closed ", nm, c) for (s, nm), c in seq))
         g.advance(3.0)
+        if os.environ.get('DISTURB') == 'shot': g.shot()
+        if os.environ.get('DISTURB') == 'call': g.plugin_call(ASI, 'c47menu_quick')
 finally:
     g.close()
