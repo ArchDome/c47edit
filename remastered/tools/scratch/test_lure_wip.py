@@ -8,7 +8,9 @@ script logs RRLURE and he walks toward the impact (gets >= 1.5 m closer to it wi
 import math, os, struct, subprocess, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
-import headless
+import headless, testcopy, zipfile
+sys.path.insert(0, TOOLS)
+import rr_lure
 from headless import u32, wintypes, ctypes
 import numpy as np
 
@@ -20,13 +22,18 @@ def main():
     def build(p):
         subprocess.run([sys.executable, os.path.join(TOOLS, "re", "place_near_post.py"), "C1_HongKong/C1_2.zip", POST,
                         "--dist", "900", "--dx", "0", "--dz", "-1", "--out", p], check=True, capture_output=True)
+        # the lure patch on this copy's Guard.sdl (the feature may be switched off in the build)
+        z = zipfile.ZipFile(p); m = [n for n in z.namelist() if os.path.basename(n).lower() == "guard.sdl"][0]
+        t = z.read(m).decode("latin-1"); z.close()
+        if "R&R lure" not in t: t = rr_lure.patch_guard(t)
+        testcopy.make(p, p, drop=("",), scripts={m: t.encode("latin-1")})
     src = os.path.join(headless.GAME, "C1_HongKong", "C1_2.zip")
-    path, rel = headless.cached_level("C1_HongKong", build, key=("lure", POST, 900),
-        depends=[src, os.path.join(TOOLS, "re", "place_near_post.py")])
+    path, rel = headless.cached_level("C1_HongKong", build, key=("lure", POST, 900, rr_lure.LURE),
+        depends=[src, os.path.join(TOOLS, "re", "place_near_post.py"), os.path.join(TOOLS, "rr_lure.py")])
     ok = False
     try:
         cmds = ["god 1", "giveall"] + (["invisible 1"] if os.environ.get("LURE_INVISIBLE", "1") == "1" else [])
-        g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=cmds, plugins=[ASI])
+        g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=cmds, plugins=[ASI], sound=True)   # sound events need Sound.dll
         try:
             g.capture_log(); g.advance(2)
             r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)
@@ -63,8 +70,17 @@ def main():
                 g.advance(0.5)
                 lured |= any("RRLURE" in l for l in g.take_log())
                 dmin = min(dmin, float(np.linalg.norm(np.array(g.char_pos(guard))[[0, 2]] - impact)))
-            print("guard to the impact: %.0f cm at the shot, closest %.0f cm; RRLURE logged %s" % (d0, dmin, lured))
-            ok = lured and d0 - dmin >= 150
+            g.shot(os.path.join(TOOLS, "test-results", "lure_at_spot.png"))
+            # he stands down after ~10 s and goes back to his post
+            back = None
+            for _ in range(60):
+                g.advance(0.5)
+                d = float(np.linalg.norm((np.array(g.char_pos(guard)) - gp0)[[0, 2]]))
+                if d < 150: back = d; break
+            g.shot(os.path.join(TOOLS, "test-results", "lure_back.png"))
+            print("guard to the impact: %.0f cm at the shot, closest %.0f cm; RRLURE logged %s; back at his post: %s"
+                  % (d0, dmin, lured, "%.0f cm away" % back if back is not None else "NO (30 s)"))
+            ok = lured and d0 - dmin >= 150 and back is not None
         finally:
             g.close()
     finally:

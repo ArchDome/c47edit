@@ -463,16 +463,17 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   now that scripts can be changed, a guard-side check (e.g. in ValidateAttackForGuard) could do it.
 
 ## Future goals (big, later)
-- [ ] **Noise lure / distraction (experimental, switch `noise_lure`, OFF)** (2026-11-29, `tools/rr_lure.py`): guards
-      have no investigate-the-noise behaviour (Alert.HeardCreepySound only draws the weapon) and sound types are
+- [x] **Noise lure / distraction (done 2026-11-29, switch `noise_lure`, `tools/rr_lure.py`, test `tests/test_lure.py`)**:
+      guards have no investigate-the-noise behaviour (Alert.HeardCreepySound only draws the weapon); sound types are
       1 shot, 2 gun empty, 3 pain, 4 footstep, 5 door, 6 bullet impact, 7 death, 8 strangled, 9 silent shot - no
       item/throw sound, so no coin. The patch adds to Guard.sdl's main Msg_Sound (case 6, impact 4-12 m, 47 unseen,
-      guard idle): walk over aiming (Alert.SlowApproachAiming), look ~10 s, stand down. Compiles in all 13 levels,
-      but NOT verified: tests/test_lure.py (C1_2 door guard, first-person aim at the street ~4.5 m from him) sees
-      no lure, and a debug print at the top of that Msg_Sound handler never fires either (not even footsteps) -
-      either the engine only delivers sounds within a short audible radius, or 'invisible 1' hides 47's sounds,
-      or the print never reached the copy under test. Next: confirm sound delivery with a known-good case
-      (small talk's footstep hook within 2.5 m), then measure the impact sound's radius.
+      guard idle): walk over aiming (Alert.SlowApproachAiming), look ~10 s, stand down, back to the post.
+      Verified headless (C1_2 door guards, 47 8.5 m away, one silenced shot into the street ~4 m from them): both walk
+      to within 15 cm of the impact, then return to their posts. Why it first looked broken: headless runs leave
+      Sound.dll out by default (3+ instances with sound crash) and WITHOUT the sound system the AI gets NO Msg_Sound
+      events at all (no footsteps, shots or impacts) - AI hearing tests need `sound=True` and RUN_ALONE.
+      Probe (`scratch/lure_probe.py`, prints in every Msg_Sound handler): footsteps reach the main handler while
+      idle; an alerted guard gets sounds in the Alert sub-state handlers instead.
 - [ ] **First-person mode (asked 2026-11-29)**: walk around and shoot in first person, with 47's gun visible in
       his hand. STEP 1 DONE (switch `first_person`, c47menu, key V): the gameplay camera's update (MouseConCam,
       HitmanDlc 0xfce7000..0xfce7ec9) eases its follow distance [esi+0x51] to [esi+0x55] = 150.0 / 100.0
