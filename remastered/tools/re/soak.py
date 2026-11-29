@@ -54,8 +54,10 @@ def run(rel):
             "laptop": lambda: (g.press("laptop"), pause(0.6), g.press(rnd.choice(["backspace", "esc", "esc"])), pause(0.6),
                                g.press("esc") if rnd.random() < 0.3 else None, pause(0.4)),
             "arrows": lambda: ([g.press(rnd.choice(["arrowup", "arrowdown", "arrowleft", "arrowright"])) for _ in range(3)]),
+            "wheel": lambda: ([(u32.PostMessageW(g.hwnd, 0x020A, ((rnd.choice([-120, 120])) & 0xffff) << 16, 0), g.step(2))
+                               for _ in range(rnd.randint(1, 4))], pause(1.2)),
         }
-        names = list(actions); weights = [6, 3, 2, 5, 2, 3, 3, 1, 1, 1, 1]
+        names = list(actions); weights = [6, 3, 2, 5, 2, 3, 3, 1, 1, 1, 1, 2]
         start = g.time()
         while g.time() - start < SECS:
             if not g.alive(): return rel, "CRASH after %s" % acts[-5:]
