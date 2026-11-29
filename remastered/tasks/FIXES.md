@@ -478,6 +478,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   Checked 2026-11-29: AddAvailableEquipment's 2nd argument (always 1) is not a quantity - 2 only moved the pistol row
   after the sniper (sort position). A second entry per pistol is possible now (shop table slot + mask bit +
   `c47spk.insert_object` item clone, see Silverballer above).
+  Tried 2026-11-29 through the real shop (`tools/scratch/try_dual_shop.py`, test install patched + restored): table
+  slot 7 = a copy of the GunHardBaller entry (pistols bit 0x80), C1_2 laptop mask |= 0x80 -> a second "Loud
+  Silverballer $550" row appears and both can be bought ($550 charged twice), but in the mission 47 has ONE Loud
+  Silverballer (Clip 7; the item menu lists it once): the inventory merges items of the same name. So dual pistols
+  need either an engine change (inventory count -> dual mode) or finding how a picked-up second pistol triggers it.
 - Keyboard selection in the level list (needs an ASI plugin; no C++ compiler on this PC yet).
 
 ## Tips
