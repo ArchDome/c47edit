@@ -1,0 +1,75 @@
+NEXUS PAGE DRAFT (BBCode) - Hitman: Codename 47 - Remastered and Restored
+(Draft for you to edit. Screenshots / clips: build/nexus/screenshots - suggested order at the bottom.)
+==========================================================================================================
+
+[size=5][b]Hitman: Codename 47 - Remastered and Restored[/b][/size]
+
+A careful remaster of the first Hitman: higher-resolution weapons, restored cut content, World of Assassination-style
+guard behaviour, modern controls (over-the-shoulder and first-person views, quick item keys, keyboard menus) and a
+pile of fixes - every part switchable in a small installer, and fully uninstallable.
+
+[size=4][b]Highlights[/b][/size]
+[list]
+[*][b]Modern camera views[/b] - V cycles over the shoulder, first person (your gun in hand, look up and down, shots
+follow) and the classic camera.
+[*][b]Quick item keys[/b] - 3 = fibre wire / knife / syringe, 4 = pistol (silenced first), 6 = SMG / rifle / shotgun;
+press again for the next one you carry.
+[*][b]Distractions[/b] - a silenced shot into a wall or the floor near an idle guard who can't see you brings him over to
+check it out. Lure him away from his door.
+[*][b]Guards that talk and act in the world[/b] - trespass warnings and escorts instead of instant gunfire (Hong Kong),
+warnings without dialog cutscenes in seven missions, and the cut guard small talk restored everywhere.
+[*][b]Enforcers[/b] - Lee Hong's personal guards see through your disguise if you linger next to them (optional: in
+every mission).
+[*][b]Fibre wire into body drag[/b] - a wire kill flows straight into dragging the body, like the modern games.
+[*][b]HiRes weapons[/b] and Agent 47's own Silverballer, loud and silenced, with matching icons.
+[*][b]Restored content[/b] - Tzun's cut lines, Hong Kong crosswalks, the blowgun, a fence shortcut in the jungle camp,
+invisible walls removed.
+[*][b]Quality of life[/b] - Options > Graphics works mid-mission, keyboard navigation in every menu and on the laptop,
+Backspace/Esc on the laptop, HUD scaling for high resolutions, steadier turning on the spot.
+[/list]
+
+[size=4][b]Requirements[/b][/size]
+[list]
+[*]Hitman: Codename 47 (GOG version; start from a clean install).
+[*]Recommended: ThirteenAG's widescreen fix - its Ultimate ASI Loader is needed for the camera views, quick keys,
+menu keys, HUD scaling and steady turning. (Not included - get it from its own page.)
+[/list]
+
+[size=4][b]Installation[/b][/size]
+[list=1]
+[*]Put the "C47 Remastered and Restored" folder inside or next to your game folder.
+[*]Run "C47 Remastered and Restored.exe": tick or untick features, then "Save and install". Your original files are
+backed up first.
+[*]Run it again any time to change your choices, or "Uninstall" to restore the original game.
+[/list]
+
+[size=4][b]Controls added[/b][/size]
+[code]
+V                camera: over the shoulder -> first person -> classic
+Mouse up/down    first person: look up and down (shots follow)
+3 / 4 / 6        quick items: wire-knife-syringe / pistol / SMG-rifle-shotgun (press again for the next)
+Arrow keys       menus and laptop: move between buttons (Left/Right move a selected slider)
+Enter            click the chosen button
+Backspace / Esc  laptop: back a page / power button
+Ctrl+= / Ctrl+-  HUD size
+[/code]
+Keys and item lists can be changed in scripts\c47menu.ini.
+
+[size=4][b]Compatibility[/b][/size]
+[list]
+[*]Built and tested against the GOG release. Every engine patch checks the exact bytes it changes first and leaves
+other game versions alone.
+[*]Tested automatically: every mission boots, the real menu-to-mission route, the installer install/uninstall
+round trip, and each feature with its own test.
+[/list]
+
+[size=4][b]Credits[/b][/size]
+[list]
+[*]Mod by [YOUR NAME HERE].
+[*]Built with c47edit by AdrienTD.
+[*]Widescreen fix and Ultimate ASI Loader by ThirteenAG (separate download).
+[/list]
+
+----------------------------------------------------------------------------------------------------------
+Suggested media order (build/nexus/screenshots): first_person_clip.webp, view_shoulder.png, view_first_person.png,
+lure_clip.webp, lure_guards_come.png, warning_inworld.png, smalltalk_clip.webp, hud_1080p.png, laptop_equipment.png.
