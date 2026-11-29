@@ -28,17 +28,28 @@ def run(level):
         pushed = [l.split(")")[-1].strip() for l in g.take_log() if "Push Scene" in l]
         laptop = any("Laptop" in p for p in pushed); popped = True
         if laptop:
+            if any("CutScenes" in p for p in pushed[pushed.index(next(p for p in pushed if "Laptop" in p)):]):
+                g.press("esc"); g.advance(2); g.take_log()           # C1_1: the arrival cutscene sits on the laptop
             g.menu_click(*POWER); g.advance(10)
             popped = any("Pop Scene" in l for l in g.take_log())       # the laptop closed -> mission runs
         else:
             g.advance(5)
         g.shot(os.path.join(OUT, level + ".png"))
-        try: hero = g.hero()
-        except Exception: hero = 0
+        def where():
+            try: return [round(v) for v in g.hero_pos()]
+            except Exception: return [0, 0, 0]
+        pos = where()
+        for _ in range(2):                                             # a mission intro cutscene (C4_1): skip it
+            if pos != [0, 0, 0]: break
+            g.press("esc"); g.advance(4); pos = where()
+        hero = pos != [0, 0, 0]                                        # 47 in the world (0,0,0 = still on the laptop)
+        t1 = g.time(); g.advance(1); running = g.time() > t1 + 0.5     # game time moves (frozen under the laptop)
         alive = g.alive()
         right = any(level.lower() in p.lower().replace("\\", "/").split("/")[-1] for p in pushed)   # the level we clicked
-        ok = alive and bool(hero) and popped and right
-        return level, "OK" if ok else ("CRASH" if not alive else "WRONG" if not right else "NO HERO" if not hero else "LAPTOP"), " -> ".join(p.replace("Execute Push Scene ", "") for p in pushed[-2:]), time.time() - t0
+        ok = alive and hero and running and popped and right
+        status = ("OK" if ok else "CRASH" if not alive else "WRONG" if not right else "NO HERO" if not hero
+                  else "FROZEN" if not running else "LAPTOP")
+        return level, status, " -> ".join(p.replace("Execute Push Scene ", "") for p in pushed[-2:]), time.time() - t0
     except Exception as e:
         return level, "FAIL", "%s: %s" % (type(e).__name__, str(e)[:80]), time.time() - t0
     finally:

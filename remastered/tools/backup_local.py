@@ -40,7 +40,8 @@ def mirror():
     for old in snapshots(MIRROR)[:-MIRROR_KEEP]: os.remove(os.path.join(MIRROR, old))
 
 # your own material that lives only on J: and is too big / not meant for GitHub: mirrored file by file
-MIRROR_DIRS = ["ideas", "source-art", "archive", "editors", "tasks", "re47-main.zip", "README.md"]
+MIRROR_DIRS = ["ideas", "source-art", "archive", "editors", "tasks", "re47-main.zip", "README.md",
+               os.path.join("backups", "private_terms.txt")]
 
 def mirror_dirs():
     """Incremental copy (new or changed size/mtime) of MIRROR_DIRS to MIRROR/mirror; never deletes there."""

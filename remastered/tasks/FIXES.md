@@ -36,8 +36,9 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       snapshots, plays on, restores and compares. Risky; weeks rather than days.
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
-      cutscene and 47 exists under the laptop). TODO: menu_smoke should also require game time to advance and 47
-      to be visible (no laptop on screen).
+      cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
+      skip a mission intro cutscene (C4_1, 47 is placed after it), and OK now needs 47 at a real position (not
+      0,0,0) and game time moving. All 12 levels pass the real route (`re/menu_smoke.py`, ~60 s).
 - [x] **Fast test setup**: boot straight into any level or laptop scene in ~20 s; smoke test for all levels.
 - [x] **All 13 levels load and run** with the current build (incl. C2_2 and C5_1 with HiRes weapons,
       noted before as crashing). Screenshots: `tools/test-results/all_levels_sheet.png`.
