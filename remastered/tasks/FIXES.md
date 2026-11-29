@@ -204,11 +204,24 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       - 175, HitmanDlc 0xfd164cf) and the 2D layer is mapped with the same fields, while the renderer keeps its copy
       at +0x21/+0x25. The plugin (thread started from DllMain, no imports) sets +0x19/+0x1d = copy / scale whenever
       the renderer (re)sets them -> HUD drawn `scale`x with corners anchored, 3D at full resolution. Scale=auto =
-      height/480 (so 640x480 laptop screens still fit; also the cap). Ctrl+PageUp/PageDown change it (saved, from the
-      next level load). Verified headless at 1280x720 through the real ASI loader + widescreen fix (logical 853x480,
-      render 1280x720, screenshot) and `tests/test_hud_scale.py`. Not yet checked: the hotkeys, the laptop at other
-      resolutions, aiming/picking with a scaled logical resolution (crosshair stays centred).
+      height/480 (so 640x480 laptop screens still fit; also the cap). Ctrl+= / Ctrl+- (main row) change it in 0.25
+      steps, saved to the ini. Verified headless at 1280x720 through the real ASI loader + widescreen fix (logical 853x480,
+      render 1280x720, screenshot) and `tests/test_hud_scale.py`.
       How found: hardware-breakpoint watcher `tools/re/watch.py` on +0x19 during a level load.
+      2026-11-29 follow-ups:
+      - Hotkeys were Ctrl+PageUp/PageDown read with GetAsyncKeyState: that fired while another program had focus, and
+        PageUp/PageDown are the default "select next/previous item" keys (the item menu popped open). Now Ctrl+= / Ctrl+-,
+        read from the game window's own messages (window subclass in the plugin) and swallowed, so the game never sees
+        them. Tested headless (posted keys): '-' alone no change, Ctrl+- -> 1.25 + logical 1024x576, Ctrl+= x2 -> capped 1.50.
+      - Level loads do NOT reset the resolution fields (only renderer start-up does; checked with a sentinel value
+        through a real menu -> level load), so the new size is written at once and each scene lays out with it. Until
+        the next level/scene load, right-anchored boxes (weapon box) sit off their corner (they were laid out with the
+        old size); a forced HUD re-layout would need calling CIngameDisplay methods on the game thread (vtable
+        `0xfeb3908`, e.g. weapon box slot 0x19c at `0xfd163b0`).
+      - Laptop at 1.5x: 960x720, centred, all pages fine (briefing text types out over ~8 s, same as vanilla).
+      - Mouse: the cursor clamps at the logical screen edge and every resolution read during laptop mouse use is the
+        logical one (watch.py on +0x19/+0x1d), so cursor drawing and hit tests share the HUD space; the crosshair stays
+        centred in game.
 - [ ] **Display modes** (later goal): "Sharp" = full resolution, HiRes textures and models; "Retro" = lower render
       resolution upscaled with a CRT effect (scanlines / curvature / bloom). Pieces: render resolution vs window
       size in the render DLL, a post-process pass (OpenGL renderer, or a dgVoodoo/ReShade-style wrapper), a switch.
@@ -235,6 +248,15 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   - Smoother turning (turn-left/right animation jitter): engine-side. Find the player turn code (watch 47's facing
     angle while posting turn keys / mouse), then blend or rate-limit the turn and suppress the turn-in-place
     animation restart. Tier: plugin (medium).
+    Measured 2026-11-29 (`re/find_yaw.py`, `re/turn_model_steps.py`, keyboard turn keys held, C1_4, slow motion):
+    - The game logic turns 47 at a fixed 30 Hz: exactly 5 deg every 33.3 ms (150 deg/s). Written by HitmanDlc
+      `+115b8e` (called from `+12d742`) into 3x3 matrices (left-handed, Y up, det -1).
+    - A second copy is interpolated per rendered frame: linear between the last two logic steps (one tick behind),
+      an even 0.227 deg per frame at 660 fps - written by `+a2a02` (from `+a1f5c`). The camera turns every frame too.
+      So the rotation itself is smooth at any frame rate.
+    - What does move unevenly on screen: the turn-in-place animation - 47's head and shoulders sway left/right by a
+      large amount while he turns on the spot (`test-results/turn_body_strip.png`). Likely "the jitter"; waiting
+      for confirmation of what exactly looks wrong (keyboard turn keys, mouse turning while standing, or walking).
   - Crouch-walk behind cover: C47 has only "sneak" (slow walk), no kneeling. Needs a crouch pose + crouched walk cycle
     (new animation: author in Blender on the C47 skeleton and write the .ANM format, or reuse NPC kneel poses),
     lower camera, lower visibility for AI checks. Tier: plugin + new animation data (large).

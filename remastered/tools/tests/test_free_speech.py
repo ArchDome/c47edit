@@ -21,10 +21,12 @@ def main():
         try:
             g.capture_log()
             t0 = g.time(); tries = 0
-            while g.alive() and g.time() - t0 < 30 and not said and tries < 4:
+            def warned(): return any("NoEntrance" in k for k in said)
+            # (lingering in the doorway can also get small talk first - that is fine, keep going)
+            while g.alive() and g.time() - t0 < 40 and not warned() and tries < 5:
                 g.hold("back", 1.0); g.hold("forward", 1.0); tries += 1     # leave and re-enter the warning box
                 end = g.time() + 6
-                while g.time() < end and not said:
+                while g.time() < end and not warned():
                     for line in g.take_log():
                         m = re.search(r"RRSAY (\S+)", line)
                         if m: said.append(m.group(1))
@@ -34,7 +36,7 @@ def main():
         strings = headless.load_strings()
         for k in said: print("guard said:", k, "-", strings.get(k.strip("/").lower(), "?"))
         ok = any("NoEntrance" in k for k in said)
-        print("PASS" if ok else "FAIL: no in-world NoEntrance warning")
+        print(("PASS (entry %d)" % tries) if ok else "FAIL: no in-world NoEntrance warning")
     finally:
         if os.path.exists(path): os.remove(path)
     sys.exit(0 if ok else 1)

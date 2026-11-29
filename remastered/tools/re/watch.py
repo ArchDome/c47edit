@@ -61,10 +61,63 @@ def _set_dr(tid, addr, size, kind):
     finally:
         k32.ResumeThread(h); k32.CloseHandle(h)
 
-def watch(pid, addr, size=4, kind="rw", secs=2.0, max_hits=200000):
-    """{eip_after_access: count} for accesses to [addr, addr+size) during `secs` of wall time.
-    kind: "w" writes only, "rw"/"r" reads+writes (x86 has no read-only data breakpoint), "x" execution."""
+def trace_calls(pid, func, nargs=4, secs=2.0, max_hits=2000):
+    """Calls of the function at `func` during `secs`: list of (return_address, [stack args as raw u32], ecx).
+    Execution breakpoint (DR0) on its first instruction; each hit reads [esp] and the arguments, then continues with
+    the resume flag set so the instruction runs once."""
     if not k32.DebugActiveProcess(pid): raise OSError("DebugActiveProcess failed %d" % k32.GetLastError())
+    k32.DebugSetProcessKillOnExit(False)
+    hp = k32.OpenProcess(0x0010, False, pid)                       # PROCESS_VM_READ
+    def rd(a, n):
+        buf = ctypes.create_string_buffer(n); got = ctypes.c_size_t()
+        k32.ReadProcessMemory(hp, ctypes.c_void_p(a), buf, n, ctypes.byref(got)); return buf.raw
+    import struct
+    calls = []
+    for t in inject.threads(pid): _set_dr(t, func, 1, "x")
+    ev = DEBUG_EVENT(); end = time.time() + secs
+    try:
+        while time.time() < end and len(calls) < max_hits:
+            if not k32.WaitForDebugEvent(ctypes.byref(ev), 100):
+                continue
+            status = 0x00010002
+            if ev.dwDebugEventCode == 1:
+                rec = EXCEPTION_RECORD.from_buffer_copy(bytes(ev.u)[:ctypes.sizeof(EXCEPTION_RECORD)])
+                c = rec.ExceptionCode
+                if c in (0x80000004, 0x4000001E):
+                    h = k32.OpenThread(0x0008 | 0x0010, False, ev.dwThreadId)
+                    ctx = WOW64_CONTEXT(); ctx.ContextFlags = 0x00010000 | 0x01 | 0x02 | 0x10   # CONTROL|INTEGER|DEBUG
+                    if h and k32.Wow64GetThreadContext(h, ctypes.byref(ctx)):
+                        if ctx.Eip == func:
+                            raw = rd(ctx.Esp, 4 + 4 * nargs)
+                            v = struct.unpack("<%dI" % (1 + nargs), raw)
+                            calls.append((v[0], list(v[1:]), ctx.Ecx))
+                        ctx.EFlags |= 0x10000                     # RF: run the instruction without re-trapping
+                        ctx.Dr6 = 0
+                        k32.Wow64SetThreadContext(h, ctypes.byref(ctx))
+                    if h: k32.CloseHandle(h)
+                elif c in (0x80000003, 0x4000001F):
+                    pass
+                else:
+                    status = 0x80010001
+            elif ev.dwDebugEventCode == 5:
+                break
+            k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status)
+    finally:
+        for t in inject.threads(pid): _set_dr(t, None, 1, "x")
+        quiet = time.time()
+        while time.time() - quiet < 0.3:
+            if k32.WaitForDebugEvent(ctypes.byref(ev), 50):
+                k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, 0x00010002); quiet = time.time()
+        k32.DebugActiveProcessStop(pid)
+        k32.CloseHandle(hp)
+    return calls
+
+def watch(pid, addr, size=4, kind="rw", secs=2.0, max_hits=200000, stack=0):
+    """{eip_after_access: count} for accesses to [addr, addr+size) during `secs` of wall time.
+    kind: "w" writes only, "rw"/"r" reads+writes (x86 has no read-only data breakpoint), "x" execution.
+    stack=n: keys become (eip, (n dwords at esp)) - e.g. return addresses when the access is in a small helper."""
+    if not k32.DebugActiveProcess(pid): raise OSError("DebugActiveProcess failed %d" % k32.GetLastError())
+    hp = k32.OpenProcess(0x0010, False, pid) if stack else None
     k32.DebugSetProcessKillOnExit(False)
     hits = {}; tids = inject.threads(pid)
     for t in tids: _set_dr(t, addr, size, kind)
@@ -80,7 +133,17 @@ def watch(pid, addr, size=4, kind="rw", secs=2.0, max_hits=200000):
                 c = rec.ExceptionCode
                 if c in (0x80000004, 0x4000001E):                 # single step (native / WOW64) = our breakpoint
                     eip = rec.ExceptionAddress or 0
-                    hits[eip] = hits.get(eip, 0) + 1; n += 1
+                    key = eip
+                    if stack:
+                        th = k32.OpenThread(0x0008, False, ev.dwThreadId)
+                        ctx = WOW64_CONTEXT(); ctx.ContextFlags = WOW64_CONTEXT_CONTROL
+                        if th and k32.Wow64GetThreadContext(th, ctypes.byref(ctx)):
+                            buf = ctypes.create_string_buffer(4 * stack); got = ctypes.c_size_t()
+                            k32.ReadProcessMemory(hp, ctypes.c_void_p(ctx.Esp), buf, 4 * stack, ctypes.byref(got))
+                            import struct as _s
+                            key = (eip, _s.unpack("<%dI" % stack, buf.raw))
+                        if th: k32.CloseHandle(th)
+                    hits[key] = hits.get(key, 0) + 1; n += 1
                 elif c in (0x80000003, 0x4000001F):               # attach breakpoint (native / WOW64)
                     pass
                 else:
@@ -97,4 +160,5 @@ def watch(pid, addr, size=4, kind="rw", secs=2.0, max_hits=200000):
             if k32.WaitForDebugEvent(ctypes.byref(ev), 50):
                 k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, 0x00010002); quiet = time.time()
         k32.DebugActiveProcessStop(pid)
+        if hp: k32.CloseHandle(hp)
     return hits

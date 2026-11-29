@@ -330,7 +330,7 @@ def main():
             with open(os.path.join(RELEASE, "scripts", "c47hud.ini"), "w", newline="\r\n") as f:
                 f.write("; Remastered and Restored HUD scaling (needs the Ultimate ASI Loader, e.g. from the widescreen fix)\n"
                         "; Scale = auto (screen height / 480) or a number such as 1.5; 1 = original size.\n"
-                        "; In game: Ctrl+PageUp / Ctrl+PageDown, applies from the next level load.\n[HUD]\nScale=auto\n")
+                        "; In game: Ctrl+= / Ctrl+- (main keyboard row): resizes at once, boxes settle into their corners at the next level load.\n[HUD]\nScale=auto\n")
             log("scripts/c47hud.asi + c47hud.ini (HUD scaling)")
         else:
             log("  hud_scale: mod/assets/plugins/c47hud.asi missing (run tools/build_plugins.py)")

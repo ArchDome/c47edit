@@ -151,7 +151,7 @@ class Game:
         os.makedirs(RUNS, exist_ok=True)
         self.id = uuid.uuid4().hex[:8]; self.ini = os.path.join(RUNS, "run_%s.ini" % self.id)
         lines = [l for l in base_ini() if sound or not l.strip().lower().startswith("sounddll")]
-        lines += ["Window", "Resolution " + res, "DefaultScene " + level_rel(level)]
+        lines += ["Window", "Resolution " + res] + (["DefaultScene " + level_rel(level)] if level else [])   # None = menu
         lines += ["ConsoleCmd " + c for c in cmds] + list(extra_ini)
         open(self.ini, "w", encoding="latin-1", newline="\r\n").write("\n".join(lines) + "\n")
         self.visible = visible; self.pos = pos; self.hwnd = None
@@ -380,7 +380,10 @@ class Game:
     # no focus needed; the game maps keys by scan code, see Hitman.cfg)
     KEYS = {"forward": (0x57, 0x11), "back": (0x53, 0x1F), "left": (0x41, 0x1E), "right": (0x44, 0x20),
             "action": (0x45, 0x12), "run": (0x10, 0x2A), "sneak": (0x20, 0x39), "holster": (0x51, 0x10),
-            "drop": (0x47, 0x22), "reload": (0x52, 0x13), "laptop": (0x42, 0x30), "map": (0x09, 0x0F)}
+            "drop": (0x47, 0x22), "reload": (0x52, 0x13), "laptop": (0x42, 0x30), "map": (0x09, 0x0F),
+            "ctrl": (0x11, 0x1D), "pageup": (0x21, 0x149), "pagedown": (0x22, 0x151),    # 0x1xx = extended key
+            "minus": (0xBD, 0x0C), "equals": (0xBB, 0x0D), "enter": (0x0D, 0x1C), "esc": (0x1B, 0x01),
+            "turnleft": (0x31, 0x02), "turnright": (0x32, 0x03)}      # keys 1 / 2 (TurnLeft/Right in this Hitman.cfg)
 
     def key_down(self, name):
         vk, sc = self.KEYS[name]; u32.PostMessageW(self.hwnd, 0x0100, vk, 1 | (sc << 16))

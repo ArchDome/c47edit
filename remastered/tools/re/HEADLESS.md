@@ -19,6 +19,18 @@ print(g.time())                      # game time as scripts see it (System.GetTi
 g.shot("x.png")                      # screenshot (PrintWindow works off-screen)
 g.close()                            # WM_CLOSE, 0.1 s
 ```
+`Game(None)` boots normally to the main menu (no DefaultScene): Esc skips the intro, then Enter goes menu -> profile
+-> level list -> loads the selected level (Kowloon by default) - the way to test real level transitions.
+`Game("C1_HongKong/C1_1_Laptop.zip")` opens a laptop directly (its Enter at the last page exits: launcher limit).
+Plugins: `Game(..., plugins=[path.asi])` loads our Rust .asi builds before the renderer, like the ASI loader.
+
+Reverse-engineering helpers (`re/watch.py`): `watch(pid, addr, size, kind, secs)` = who reads/writes an address
+(hardware data breakpoint; DR addresses are aligned down to the size, so a 4-byte watch at +0x21 also catches
+reads of the dword at +0x1d); `trace_calls(pid, func, nargs, secs)` = every call of a function with its return
+address and stack arguments (execution breakpoint + resume flag); `watch(..., stack=n)` also records n dwords from
+the stack at each hit (return addresses when the access is inside a small helper such as a matrix copy).
+`re/find_yaw.py` finds 47's orientation matrices (left-handed: det -1) and samples them per game frame;
+`re/turn_capture.py` / `re/turn_model_steps.py` capture slow-motion frames of a turn.
 
 Tools built on it:
 | Command | What |
@@ -47,7 +59,7 @@ Tools built on it:
 | quit | `WM_CLOSE` (0.1 s). The `exit` console command does not end the process |
 | shown text | Locale.dll `ResourceTableAdapter` vtable (`0xfbe0148`) slot 0 `GetEntry(prefix, key)` -> stub storing (game time, key) in a 4096-entry ring, then the original. Catches HUD warnings/info and prompts; dialogue subtitles are resolved elsewhere (HitmanDlc parses resources.xml itself) - scripted speech prints `RRSAY <key>` instead |
 | private test levels | the engine loads a level zip under any name (`C1_HongKong/rrtest_<id>.zip`) -> tests never share files |
-| input | posted WM_KEYDOWN/UP with scan codes in lParam (bindings are by scan code), WM_MOUSEMOVE relative to the window centre (the game re-centres the cursor itself; that is stubbed), WM_LBUTTONDOWN/UP |
+| input | posted WM_KEYDOWN/UP with scan codes in lParam (bindings are by scan code), WM_MOUSEMOVE relative to the window centre (the game re-centres the cursor itself; that is stubbed), WM_LBUTTONDOWN/UP. Menu/laptop cursor: posted moves are not reliable yet (use Enter / Esc there) |
 
 Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per frame (demo playback mode;
 `RecordFile`/`PlayFile` ini keys record/play input). Console has `startscene`, `reloadengine`, `printstatus`.
@@ -56,6 +68,7 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
 ## Not done yet
 - Dialogue subtitles as text for vanilla (non-RR) dialogue: Dialog.ShowText is a native interface implemented in
   HitmanDlc (descriptor table in gsc.dll). Our scripted speech prints `RRSAY <key>`.
-- Reading object positions (47, NPCs) directly.
+- Reading object positions (47, NPCs) directly (orientation found by scanning, see find_yaw.py; no stable
+  pointer path yet).
 - Truly no rendering (a null render DLL): not needed so far; a hidden 800x600 window costs little.
 - Dying in a DefaultScene boot ends in "Game Release only supports packed scenes": use `god 1`.
