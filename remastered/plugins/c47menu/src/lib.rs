@@ -728,7 +728,67 @@ static mut FP_FORWARD: f32 = 0.0;                             // cm in front of 
 /// Hook data d: [0] on, [1] drop (f32), [2] forward (f32, view row 0), [3] side (f32, view row 2 = right);
 /// d+0x800 cos(pitch), d+0x804 sin(pitch) (first-person up/down look, kept current by the worker).
 const PITCH_AT: usize = 0x800;
+// Walls: our offsets move the camera after the game's own wall check (it only guards the follow distance), so with
+// 47 pressed against a wall the first-person camera (30 cm ahead) could end up behind it - you'd see the void
+// outside the level (found in C1_4). fp_clamp runs at the end of the hook: it casts the game's own camera ray
+// (scene vfunc 0x3c0(ray, 5, -1), as the camera update at 0xfce7dcc does: ray +0 origin, +0xc delta, +0x38 double
+// 1.0, +0x44 byte 1, +0x45 dword 0; hit -> al, hit point at +0x2c) from the position before our offsets to the
+// offset one plus a margin, and on a hit pulls the camera back to the margin in front of it.
+static mut FP_P0: [f32; 3] = [0.0; 3];
+static mut FP_RAY: [u8; 0x100] = [0; 0x100];
+static mut FP_SCENE_IAT: usize = 0;
+static mut FP_DBG: [f32; 8] = [0.0; 8];                             // tests: last offset length, hit distance, p0, cam
+#[no_mangle]
+pub extern "system" fn c47menu_fpdbg(i: u32) -> u32 { unsafe { FP_DBG[(i & 7) as usize].to_bits() } }                                // g_pSysInterface import slot (relocated)
+static mut FP_MASK: i32 = 5;                                       // ray mask (ini FirstPersonWallMask)
+const FP_MARGIN: f32 = 15.0;                                       // cm kept in front of the wall ray hit: facades can sit ~10 cm in front of the collision surface the ray finds (C1_4)
+
+fn sqrt_f(x: f32) -> f32 {                                         // no_std: bit guess + Newton
+    if x <= 0.0 { return 0.0; }
+    let mut y = f32::from_bits((x.to_bits() >> 1) + 0x1fbd_1df5);
+    for _ in 0..4 { y = 0.5 * (y + x / y); }
+    y
+}
+
+unsafe extern "C" fn fp_clamp(ebp: usize) {
+    if FP_SCENE_IAT == 0 { return; }
+    let pos = (ebp - 0x68) as *mut f32;
+    let p0 = FP_P0;
+    let d = [*pos - p0[0], *pos.add(1) - p0[1], *pos.add(2) - p0[2]];
+    let len = sqrt_f(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if !(len > 0.5) { return; }
+    let dir = [d[0] / len, d[1] / len, d[2] / len];
+    let si = *((*(FP_SCENE_IAT as *const usize)) as *const usize);
+    if si < 0x10000 { return; }
+    let x = *((si + 0x59) as *const usize);
+    if x < 0x10000 { return; }
+    let scene = *((x + 0x10a) as *const usize);
+    if scene < 0x10000 { return; }
+    let r = core::ptr::addr_of_mut!(FP_RAY) as *mut u8;
+    for i in 0..0x100 { *r.add(i) = 0; }
+    let reach = len + FP_MARGIN;
+    for i in 0..3 {
+        (r.add(4 * i) as *mut f32).write_unaligned(p0[i]);
+        (r.add(0xc + 4 * i) as *mut f32).write_unaligned(dir[i] * reach);
+    }
+    (r.add(0x38) as *mut f64).write_unaligned(1.0);
+    *r.add(0x44) = 1;
+    let cast: extern "thiscall" fn(usize, *mut u8, i32, i32) -> u32 =
+        core::mem::transmute(*((*(scene as *const usize) + 0x3c0) as *const usize));
+    FP_DBG[0] = len; FP_DBG[1] = -1.0; for i in 0..3 { FP_DBG[2 + i] = p0[i]; FP_DBG[5 + i] = *pos.add(i); }
+    if cast(scene, r, FP_MASK, -1) & 0xff == 0 { return; }
+    let h = [(r.add(0x2c) as *const f32).read_unaligned(), (r.add(0x30) as *const f32).read_unaligned(),
+             (r.add(0x34) as *const f32).read_unaligned()];
+    let hd = sqrt_f((h[0] - p0[0]) * (h[0] - p0[0]) + (h[1] - p0[1]) * (h[1] - p0[1]) + (h[2] - p0[2]) * (h[2] - p0[2]));
+    FP_DBG[1] = hd;
+    let keep = hd - FP_MARGIN;
+    if keep >= len { return; }
+    let k = if keep > 0.0 { keep } else { 0.0 };
+    for i in 0..3 { *pos.add(i) = p0[i] + dir[i] * k; }
+}
+
 unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
+    FP_SCENE_IAT = SYS_IAT - PREF_BASE + dlc;
     let d = mem as usize; let code = d + 16;
     for i in 0..4 { *((d + 4 * i) as *mut u32) = 0; }
     *((d + PITCH_AT) as *mut f32) = 1.0; *((d + PITCH_AT + 4) as *mut f32) = 0.0;
@@ -766,6 +826,12 @@ unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize)
         c.put(&[0xd9, 0x9d]); c.u32(u);                                     // fstp [u]
         c.put(&[0xd9, 0x9d]); c.u32(f);                                     // fstp [f]
     }
+    // remember the camera position before our offsets (fp_clamp casts a ray from it)
+    let p0 = core::ptr::addr_of_mut!(FP_P0) as usize;
+    for i in 0..3usize {
+        c.put(&[0x8b, 0x45, (0x98 + 4 * i) as u8]);                   // mov eax,[ebp-0x68+4i]
+        c.put(&[0xa3]); c.u32(p0 + 4 * i);                            // mov [p0+4i],eax
+    }
     // pos[i] += fwd * view[0][i] + side * view[2][i]   (view = 3x3 at [ebp-0x104], row-major)
     for i in 0..3usize {
         let (r0, r2) = ((-0x104i32 + 4 * i as i32) as u32, (-0x104i32 + 4 * (6 + i) as i32) as u32);
@@ -779,6 +845,9 @@ unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize)
     }
     c.put(&[0xd9, 0x45, 0x9c, 0xd8, 0x25]); c.u32(d + 4);            // fld [ebp-0x64] ; fsub [drop]
     c.put(&[0xd9, 0x5d, 0x9c]);                                      // fstp [ebp-0x64]
+    // keep the offset camera out of walls: pushad ; push ebp ; call fp_clamp ; add esp,4 ; popad
+    c.put(&[0x60, 0x55, 0xb8]); c.u32(fp_clamp as usize);
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
     let rel = (c.n - (j + 4)) as i32; c.b[j..j + 4].copy_from_slice(&rel.to_le_bytes());
     c.put(&FP_HOOK_ORIG); c.put(&[0xe9]);
     let at = code + c.n; c.u32(0);
@@ -1048,6 +1117,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         PITCH_ON = ini_int(b"FirstPersonPitch\0", 1) != 0.0;
         PITCH_K = ini_int(b"PitchSpeed\0", 8) / 100.0;                   // degrees per 100 mouse counts
         PITCH_MAX = ini_int(b"PitchMax\0", 50);
+        FP_MASK = ini_int(b"FirstPersonWallMask\0", 5) as i32;
         if same(at(FP_HOOK), &FP_HOOK_ORIG) {
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
             if !mem.is_null() { fp_hook(mem, dlc, vprot, fic); }

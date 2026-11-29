@@ -513,7 +513,14 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       breakpoint trace with the ray read at call time). All 13 levels checked 2026-11-29 (`scratch/fps_all_levels.py`
       + `scratch/fps_shots.py`): V -> shoulder -> first person -> stock, walking, turning, looking up/down, no crash,
       first-person view in every level (the camera's +8 position is parent-relative, so a raw distance check is
-      only meaningful where the camera hangs off the world root). Formerly NOT YET: (a) up/down look - the stock
+      only meaningful where the camera hangs off the world root).
+      Walls (fixed 2026-11-29, `scratch/fps_wall.py`, `scratch/fps_wall2.py`): pressed against a C1_4 building corner the
+      first-person camera (30 cm ahead + 40 down, applied AFTER the game's own wall check) ended up behind the facade
+      -> the void outside the level. The hook now ends with fp_clamp: the game's camera ray (scene vfunc 0x3c0(ray,
+      5, -1), layout taken from the camera update at 0xfce7dcc) from the pre-offset position to the offset one, and on
+      a hit the camera stops 15 cm short of it (facades sit ~10 cm in front of the collision surface the ray finds;
+      4 cm still showed the void). Also covers the shoulder view's sideways offset. Ini FirstPersonWallMask (5).
+      Formerly NOT YET: (a) up/down look - the stock
       camera has a fixed pitch (vertical mouse unused; view dir [esi+0x2d] from 0xfce6300 with mouse x only);
       (b) the gun in view - 47 holds it low, the game has no view model: next try = in first person, set the
       held weapon object's world matrix each frame to camera matrix x offset (after the camera set call at
