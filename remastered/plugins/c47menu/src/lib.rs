@@ -15,6 +15,10 @@
 //!                   [this+0x16]->vfunc 0x49c("StateExit")). The window hook (game window subclass), while the
 //!                   laptop is active: Esc is swallowed and asks for the power button; Backspace is passed on as Esc
 //!                   (virtual key and scan code), the game's own back-a-page key.
+//!   MenuKeys        arrow keys move the menu cursor to the nearest shown button in that direction (main menu,
+//!                   level list rows, options, laptop - generic, from the engine's object table), Enter clicks it
+//!                   (button down on key-down, up on key-up). Only while a menu pointer is shown, so arrows still
+//!                   reach the game in missions. Enter without a fresh arrow choice works as before.
 //! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
@@ -199,7 +203,167 @@ unsafe fn laptop_up() -> bool {
     last != 0 && t.wrapping_sub(last) < ACTIVE_MS
 }
 
+// ---------------------------------------------------------------- MenuKeys: arrows + Enter in every menu
+// Window objects (HitmanDlc): +0x08/+0x0c position (relative to the parent, 640x480 layout units), +0x20/+0x24 half
+// size, +0x34 name, +0x3c flags (0x00100000 = shown), +0x44 parent. The ZWindows root keeps the cursor as doubles at
+// +0xd6 / +0xde (window pixels; 0xfd45550 clamps them, moves MousePointer_* and runs the hover test). Buttons
+// (ZBUTTON, also the level-list rows and laptop buttons) are found in the engine's object table (g_pSysMem +0xd).
+const VT_POINTER: usize = 0x0feb_3ce0;
+const VT_WINDOWS: usize = 0x0feb_86e8;
+const VT_BUTTON: usize = 0x0feb_8be8;
+const SHOWN: usize = 0x0010_0000;
+type FnIsBadReadPtr = unsafe extern "system" fn(*const u8, usize) -> i32;
+type FnPostMessageA = unsafe extern "system" fn(usize, u32, usize, isize) -> i32;
+type FnGetClientRect = unsafe extern "system" fn(usize, *mut [i32; 4]) -> i32;
+struct Nav {
+    dlc: usize, sysi_var: usize, sysmem_var: usize, bad: Option<FnIsBadReadPtr>, post: Option<FnPostMessageA>,
+    rect: Option<FnGetClientRect>, tx: f32, ty: f32, valid: bool, k: (f64, f64),
+}
+static mut NAV: Option<Nav> = None;
+static EAT_ENTER_UP: AtomicUsize = AtomicUsize::new(0);
+
+unsafe fn ok(p: usize, n: usize) -> bool {
+    match &NAV { Some(nv) => p >= 0x10000 && p < 0x8000_0000 && (nv.bad.unwrap())(p as *const u8, n) == 0, None => false }
+}
+unsafe fn u32at(p: usize) -> usize { (p as *const u32).read_unaligned() as usize }
+unsafe fn f32at(p: usize) -> f32 { (p as *const f32).read_unaligned() }
+fn rl(nv: &Nav, va: usize) -> usize { va - PREF_BASE + nv.dlc }
+
+/// Sum of the ancestors' positions and the ZWindows root above `p` (0 = none).
+unsafe fn ancestry(nv: &Nav, mut p: usize) -> (f32, f32, usize) {
+    let (mut x, mut y) = (0.0f32, 0.0f32);
+    for _ in 0..24 {
+        let par = u32at(p + 0x44);
+        if par == 0 || !ok(par, 0x48) { return (x, y, 0); }
+        if u32at(par) == rl(nv, VT_WINDOWS) { return (x, y, par); }
+        x += f32at(par + 8); y += f32at(par + 0xc); p = par;
+    }
+    (x, y, 0)
+}
+
+unsafe fn for_objects(nv: &Nav, f: &mut dyn FnMut(usize)) {
+    let sm = u32at(nv.sysmem_var);
+    if !ok(sm, 0x20) { return; }
+    let tab = u32at(sm + 0xd);
+    if !ok(tab, 0x40000 * 4) { return; }
+    for i in 0..0x40000usize {
+        let p = u32at(tab + 4 * i);
+        if p == 0 || p == 0xffff_ffff || !ok(p, 0x48) { continue; }
+        f(p);
+    }
+}
+
+/// The shown menu pointer: (pointer object, its absolute position, ZWindows root).
+unsafe fn pointer(nv: &Nav) -> Option<(usize, f32, f32, usize)> {
+    let mut found = None;
+    let vt = rl(nv, VT_POINTER);
+    for_objects(nv, &mut |p| {
+        if found.is_some() || u32at(p) != vt || u32at(p + 0x3c) & SHOWN == 0 { return; }
+        let nm = u32at(p + 0x34);
+        if !ok(nm, 12) || core::slice::from_raw_parts(nm as *const u8, 12) != b"MousePointer" { return; }
+        let (ox, oy, root) = ancestry(nv, p);
+        if root != 0 { found = Some((p, f32at(p + 8) + ox, f32at(p + 0xc) + oy, root)); }
+    });
+    found
+}
+
+/// Write the cursor so the pointer lands on (tx, ty): window pixels = layout units * k (learned from the live
+/// pointer whenever it is away from the corner; window size / 640x480 until then).
+unsafe fn put_cursor(nv: &mut Nav, root: usize, px: f32, py: f32, tx: f32, ty: f32) {
+    let si = u32at(nv.sysi_var);
+    let (cx, cy) = ((root + 0xd6) as *mut f64, (root + 0xde) as *mut f64);
+    if ok(si, 0x30) && nv.k.0 == 0.0 {
+        let (w, h) = ((si + 0x19) as *const i32, (si + 0x1d) as *const i32);
+        nv.k = (w.read_unaligned() as f64 / 640.0, h.read_unaligned() as f64 / 480.0);
+    }
+    if px > 8.0 && py > 8.0 { nv.k = (cx.read_unaligned() / px as f64, cy.read_unaligned() / py as f64); }
+    if nv.k.0 <= 0.0 || nv.k.1 <= 0.0 { nv.k = (1.0, 1.0); }
+    cx.write_unaligned(tx as f64 * nv.k.0); cy.write_unaligned(ty as f64 * nv.k.1);
+    nv.tx = tx; nv.ty = ty; nv.valid = true;
+}
+
+/// Arrow key: move to the nearest shown button in that direction. false = no menu up (key goes to the game).
+unsafe fn nav_step(dx: f32, dy: f32) -> bool {
+    let nv = match &mut NAV { Some(n) => n, None => return false };
+    let (_, px, py, root) = match pointer(nv) { Some(v) => v, None => return false };
+    let (sx, sy) = if nv.valid { (nv.tx, nv.ty) } else { (px, py) };
+    let vt = rl(nv, VT_BUTTON);
+    let mut best: Option<(f32, f32, f32)> = None;
+    let mut nearest: Option<(f32, f32, f32)> = None;
+    for_objects(nv, &mut |b| {
+        if u32at(b) != vt || u32at(b + 0x3c) & SHOWN == 0 { return; }
+        let (ox, oy, r) = ancestry(nv, b);
+        if r != root { return; }
+        let (hx, hy) = (f32at(b + 0x20), f32at(b + 0x24));
+        if hx <= 0.0 || hy <= 0.0 { return; }
+        let (bx, by) = (f32at(b + 8) + ox + hx, f32at(b + 0xc) + oy + hy);
+        if !(bx >= 0.0 && bx <= 640.0 && by >= 0.0 && by <= 480.0) { return; }
+        let (rx, ry) = (bx - sx, by - sy);
+        let d = rx * rx + ry * ry;
+        if nearest.map_or(true, |n| d < n.0) { nearest = Some((d, bx, by)); }
+        let along = rx * dx + ry * dy;
+        // sideways: distance from the cursor to the button's extent (0 inside it), so left-aligned rows of
+        // different widths (level list) count as straight below each other
+        let (ax, ay) = (if rx < 0.0 { -rx } else { rx }, if ry < 0.0 { -ry } else { ry });
+        let perp = if dx != 0.0 { if ay > hy { ay - hy } else { 0.0 } } else { if ax > hx { ax - hx } else { 0.0 } };
+        if along > 2.0 {
+            let score = along + 2.0 * perp;
+            if best.map_or(true, |c| score < c.0) { best = Some((score, bx, by)); }
+        }
+    });
+    // first press with the cursor away from every button: go to the nearest one
+    let pick = if !nv.valid && nearest.map_or(false, |n| n.0 > 100.0) { nearest } else { best };
+    if let Some((_, bx, by)) = pick { put_cursor(nv, root, px, py, bx, by); }
+    true
+}
+
+/// After the arrow's key-up (a few frames later): nudge the cursor if the pointer landed off target.
+unsafe fn nav_settle() {
+    let nv = match &mut NAV { Some(n) => n, None => return };
+    if !nv.valid { return; }
+    if let Some((_, px, py, root)) = pointer(nv) {
+        let (ex, ey) = (nv.tx - px, nv.ty - py);
+        if ex * ex + ey * ey > 1.0 && ex * ex + ey * ey < 400.0 {
+            let (cx, cy) = ((root + 0xd6) as *mut f64, (root + 0xde) as *mut f64);
+            cx.write_unaligned(cx.read_unaligned() + ex as f64 * nv.k.0);
+            cy.write_unaligned(cy.read_unaligned() + ey as f64 * nv.k.1);
+        }
+    }
+}
+
+/// Enter after the arrows picked a button and the pointer is still on it: click it (button messages at the window
+/// centre = no mouse movement). false = let Enter through.
+unsafe fn nav_click(h: usize) -> bool {
+    let nv = match &mut NAV { Some(n) => n, None => return false };
+    if !nv.valid { return false; }
+    let (_, px, py, _) = match pointer(nv) { Some(v) => v, None => { nv.valid = false; return false } };
+    if (px - nv.tx) * (px - nv.tx) + (py - nv.ty) * (py - nv.ty) > 16.0 { nv.valid = false; return false; }
+    let mut r = [0i32; 4];
+    (nv.rect.unwrap())(h, &mut r);
+    let c = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
+    (nv.post.unwrap())(h, 0x0201, 1, c);                         // button down now, up with Enter's key-up
+    CLICK_AT.store(c as usize, SeqCst);
+    nv.valid = false;
+    true
+}
+static CLICK_AT: AtomicUsize = AtomicUsize::new(0);
+
 unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
+    if NAV.is_some() && (msg == 0x0100 || msg == 0x0101) {
+        let dir = match wp { 0x25 => Some((-1.0, 0.0)), 0x26 => Some((0.0, -1.0)), 0x27 => Some((1.0, 0.0)),
+                             0x28 => Some((0.0, 1.0)), _ => None };
+        if let Some((dx, dy)) = dir {
+            if msg == 0x0100 { if nav_step(dx, dy) { return 0; } }
+            else { nav_settle(); }
+        }
+        if wp == 0x0D {
+            if msg == 0x0100 && lp & (1 << 30) == 0 && nav_click(h) { EAT_ENTER_UP.store(1, SeqCst); return 0; }
+            if msg == 0x0101 && EAT_ENTER_UP.swap(0, SeqCst) != 0 {
+                if let Some(nv) = &NAV { (nv.post.unwrap())(h, 0x0202, 0, CLICK_AT.load(SeqCst) as isize); }
+                return 0;
+            }
+        }
+    }
     if (msg == 0x0100 || msg == 0x0101) && laptop_up() {         // WM_KEYDOWN / WM_KEYUP
         if wp == 0x1B {                                          // Esc: the power button
             if msg == 0x0100 && lp & (1 << 30) == 0 { *DATA.add(1) = 1; }
@@ -291,10 +455,25 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             if write(at(LAP_FUNC), &j, vprot, fic) { state |= 2; }
         }
     }
+    let w = match win_api(k) { Some(w) => w, None => { STATE = state; return 0 } };
+    if on(b"MenuKeys\0") {
+        let g = module(b"globals.dll");
+        let user = module(b"user32.dll");
+        let (si, sm) = (export(g, b"?g_pSysInterface@@3PAVZSysInterface@@A"), export(g, b"?g_pSysMem@@3PAVZSysMem@@A"));
+        let (bad, post, rect) = (export(k, b"IsBadReadPtr"), export(user, b"PostMessageA"), export(user, b"GetClientRect"));
+        // the three vtables must look like vtables of this game version (first entries point into HitmanDlc)
+        let vt_ok = [VT_POINTER, VT_WINDOWS, VT_BUTTON].iter().all(|&v| {
+            let e = rd32(at(v)) as usize; e > dlc && e < dlc + 0x300000 });
+        if si != 0 && sm != 0 && bad != 0 && post != 0 && rect != 0 && vt_ok {
+            NAV = Some(Nav { dlc, sysi_var: si, sysmem_var: sm, bad: Some(core::mem::transmute(bad)),
+                             post: Some(core::mem::transmute(post)), rect: Some(core::mem::transmute(rect)),
+                             tx: 0.0, ty: 0.0, valid: false, k: (0.0, 0.0) });
+            state |= 8;
+        }
+    }
     STATE = state;
-    if state & 2 == 0 { return 0; }
+    if state & (2 | 8) == 0 { return 0; }
     // keep the window hooked (it can be recreated, e.g. on a resolution or driver change)
-    let w = match win_api(k) { Some(w) => w, None => return 0 };
     let mut hooked = 0usize;
     loop {
         if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; }

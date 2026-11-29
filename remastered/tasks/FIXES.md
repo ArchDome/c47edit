@@ -20,11 +20,15 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       loaded; it stamps "laptop up" and runs StateExit on request; a window subclass swallows Esc (request) and
       passes Backspace on as Esc. Also closes the F2 laptop in a mission. Main menu, options, mission Esc unchanged
       (`scratch/try_menu_keys_regress.py`, stock vs plugin). Test: `tests/test_laptop_keys.py`.
-- [ ] **Menus by keyboard (asked 2026-11-29)**: stock menus are mouse-driven: Enter picks the default / next,
-      Esc goes back, arrows do nothing (level list ignores arrows, wheel and hover). Doable as a c47menu feature:
-      per screen (main menu, profile, level list, options) a list of hotspots, arrows move the menu cursor
-      between them, Enter clicks. Needs: the menu cursor's position variable and the active screen (state
-      controller's state name). Not started.
+- [x] **Menus by keyboard** (2026-11-29, switch `menu_keys`, plugin `c47menu`): arrows move between the shown
+      buttons of any menu / laptop screen, Enter clicks the chosen one. Generic, no per-screen tables: window
+      objects (+0x08 pos rel. to parent, +0x20 half size, +0x34 name, +0x3c flags 0x00100000 = shown, +0x44
+      parent); buttons = vtable HitmanDlc 0xfeb8be8 (also level-list rows, laptop buttons, check boxes, slider
+      knobs); the cursor lives in the ZWindows root (0xfeb86e8) as doubles +0xd6/+0xde (window px; 0xfd45550
+      clamps, moves MousePointer_* (0xfeb3ce0), hover test). Writing them + Enter -> button down, key-up ->
+      button up = a real click. Only while a MousePointer is shown: in missions arrows still steer 47 (the
+      user's Hitman.cfg maps them to run / back / turn). Sliders still need the mouse. Test:
+      `tests/test_menu_keys.py`.
 - [ ] **In-mission save / load (asked 2026-11-29; BACK BURNER)**: the engine has no mid-mission save. What
       exists: the profile (Hitman.sav: HitmanSave / LevelSave / CurrentSavegame = credits, level, clothes,
       weapons, ammo between missions; StateSavegame.cpp) and a pathfinder cache ("Saved tree:"). A real save
