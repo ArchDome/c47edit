@@ -60,6 +60,10 @@ STUB_CODE = {
 #   mov eax,[esp+8]; test eax,eax; jz +8; mov dword [esp+8],4; push real; ret
 SHOWWINDOW_PRE = bytes.fromhex("8b44240885c07408c744240804000000")
 RENDER_FILES = {"renderopengl.dll": "RenderOpenGL.dll", "renderd3d.dll": "RenderD3D.dll", "render3dfx.dll": "Render3DFX.dll"}
+# DLLs in the game folder that also move / clip the REAL cursor (DDrawCompat's ddraw.dll, loaded by RenderD3D): their
+# SetCursorPos / ClipCursor / SetCapture / ShowCursor / focus imports get the same stubs, else one game in gameplay
+# warps the shared system cursor and another game's menu or laptop misses its clicks
+CURSOR_FILES = {"ddraw.dll": "ddraw.dll"}
 
 class _JOB_LIMITS(ctypes.Structure):          # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
     _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
@@ -216,7 +220,7 @@ class Game:
         cmdline = ctypes.create_unicode_buffer('"%s" @%s' % (os.path.join(GAME, "hitman.exe"), self.ini))
         if not k32.CreateProcessW(None, cmdline, None, None, False, 0x4, None, GAME, ctypes.byref(si), ctypes.byref(pi)):
             raise OSError("CreateProcess failed %d" % k32.GetLastError())
-        self.pid = pi.dwProcessId; self.hproc = pi.hProcess
+        self.pid = pi.dwProcessId; self.hproc = pi.hProcess; self._iat_done = set()
         if not keep: _kill_with_us(self.hproc)
         self.p = Proc(self.pid)
         addr, old, new = MUTEX_PATCH
@@ -451,6 +455,9 @@ class Game:
             if not render:
                 for name in RENDER_FILES:
                     if name in mods: self._patch_render(name, mods[name]); render = True
+            for name in CURSOR_FILES:
+                if name in mods and name not in self._iat_done and os.path.exists(os.path.join(GAME, CURSOR_FILES[name])):
+                    self._patch_imports(os.path.join(GAME, CURSOR_FILES[name]), mods[name]); self._iat_done.add(name)
             if self.want_text and self._text is None and "locale.dll" in mods and "globals.dll" in mods:
                 self.capture_text()
             if self.hwnd is None:
@@ -513,6 +520,13 @@ class Game:
         f = self.remote.call(k, (self.plugin_handles[path], self.remote.alloc(export.encode() + b"\0")))
         if not f: raise KeyError(export)
         return self.remote.call(f, tuple(args))
+
+    def _patch_imports(self, path, base):
+        """Point the module's focus / cursor imports at the do-nothing stubs (no ShowWindow wrapper)."""
+        from pe_util import Bin
+        b = Bin(path)
+        for va, (dll, fn) in b.imports.items():
+            if fn in STUB_CODE: self._write_ptr(base + (va - b.base), self.stubs[fn])
 
     def _patch_render(self, name, base):
         from pe_util import Bin
@@ -661,6 +675,7 @@ class Game:
         u32.PostMessageW(self.hwnd, down, 1, 0); time.sleep(0.1); u32.PostMessageW(self.hwnd, up, 0, 0)
 
     MENU_FRAMES = 5          # frames per posted menu move (2 loses moves when 7+ games run at once)
+    MENU_WALL = float(os.environ.get("RR_MENU_WALL", "0"))   # optional real-time pause per move (experiments)
     MENU_SCALE = 0.32        # menu/laptop cursor pixels (screenshot coords) per posted pixel (measured, linear)
 
     def menu_point(self, x, y):
@@ -670,6 +685,7 @@ class Game:
         r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); cx, cy = r.right // 2, r.bottom // 2
         def post(dx, dy):
             u32.PostMessageW(self.hwnd, 0x0200, 0, (((cy + dy) & 0xFFFF) << 16) | ((cx + dx) & 0xFFFF)); self.step(self.MENU_FRAMES)
+            if self.MENU_WALL: time.sleep(self.MENU_WALL)
         for _ in range(16): post(-cx + 1, -cy + 1)
         tx, ty = x / self.MENU_SCALE, y / self.MENU_SCALE
         while abs(tx) >= 1 or abs(ty) >= 1:

@@ -50,7 +50,11 @@ through Briefing / Mission / Target / Location / Equipment; Equipment checkboxes
 (C1_2); Enter on Equipment starts the mission. `tests/test_shop_buy.py` ticks / unticks two items and checks the
 mission loadout from the log ("Inv pic not initialized yet for AmmoX" per starting item); the profile file
 `Hitman.sav` keeps the loadout between runs, so that test restores it. With 7+ games running at once the laptop
-misses the moves (cause unknown), so run_all runs it alone (`RUN_ALONE = True`).
+misses the moves, so run_all runs it (and test_menu_click) alone (`RUN_ALONE = True`). Narrowed down: CPU load is
+not it (3/3 pass beside 10 smoke games); `tests/test_garrote_real.py` running at the same time is enough to break
+the laptop clicks, although it only posts messages to its own window (`tools/scratch/bisect_shop.py`,
+`load_menu.py`). Not the shared cursor via DDrawCompat either: its ddraw.dll SetCursorPos / ClipCursor imports are
+now stubbed like the render DLL's (`CURSOR_FILES`), and the menu game doesn't even load it at that point.
 
 `Game(None)` boots normally to the main menu (no DefaultScene): Esc skips the intro, then Enter goes menu -> profile
 -> level list -> loads the selected level (Kowloon by default) - the way to test real level transitions.
