@@ -363,6 +363,9 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   (the laptop already transfers purchases), persistent collection (save file or a script flag per weapon).
 - **Dual-wield sidearms**: buy two of each pistol in the shop (game supports dual Hardballers/Berettas when
   you carry two; shop would need a second item entry per pistol).
+  Checked 2026-11-29: AddAvailableEquipment's 2nd argument (always 1) is not a quantity - 2 only moved the pistol row
+  after the sniper (sort position). A second entry per pistol is possible now (shop table slot + mask bit +
+  `c47spk.insert_object` item clone, see Silverballer above).
 - Keyboard selection in the level list (needs an ASI plugin; no C++ compiler on this PC yet).
 
 ## Tips
