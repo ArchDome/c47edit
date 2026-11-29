@@ -168,6 +168,10 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_small_talk
         out = rr_small_talk.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("small talk x%d" % len(out))
+    if on("garrote_drag") and BIG_SCRIPTS:             # fibre-wire kill -> 47 drags the body at once
+        import rr_garrote_drag
+        out = rr_garrote_drag.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("garrote drag")
     if swap or restore: notes.append("recompiled %d scripts" % replace_scripts(dst, swap, zr, restore))
     else: zr.close()
     if tag == "C4_3" and on("fence_shortcut"):          # adds an object, so done last on the saved file

@@ -163,7 +163,9 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] C1_4 render distance: gameplay camera far clip is 40 m (`NewFollowCamera` Far 4000); your widescreen fix
       also has `Draw_Distance = 6.0` in scripts/h47.ini. Raising either may fix seeing Lee Hong from the garden.
 ### Customisation
-- [ ] Split the hand-made c47edit work (HiRes weapons, crosswalks, invisible walls, C1_3 tweaks, blowgun,
+- [x] (done 2026-11-29: switches hires_weapons / hires_suit / restored_crosswalks / no_invisible_walls / level_edits,
+      see "Hand-made split" above; history below)
+      Split the hand-made c47edit work (HiRes weapons, crosswalks, invisible walls, C1_3 tweaks, blowgun,
       SPAS-12 names...) into separate switchable features. Today it's one switch (`handmade_levels`, plus
       `skip_levels` per level) because it's baked into the level files. Same method as the fence: diff each
       level against fresh, turn each change into a scripted patch.
@@ -228,6 +230,16 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] Keyboard selection in the **level list** (arrows don't move the highlight). Needs engine code: an
       ASI plugin like `scripts/h1w.asi` (no C compiler on this PC yet; Visual Studio Build Tools or
       MinGW would do), or a key-to-click helper.
+      2026-11-29: the Rust plugin can now hook the game window (c47hud does, on the game thread). Findings: the list
+      is a `ZListBox2` window (class registration `_ZListBox2_PointerList` 0xfd173e0, message handler 0xfd17410,
+      helper vtable 0xfeb3b08) inside the menu's window group state `StateSelectLevel` (set at 0xfd3c92b). Input reaches
+      it through the engine's generic window messages, not through a key handler; next step would be finding the
+      "select item" message (or the item list + selected index) so Up/Down can drive it. The menu cursor isn't in
+      ZSysInterface; posted mouse moves don't steer it reliably headless.
+- [ ] **Retro mode needs your choice**: the stock GOG install renders with RenderD3D.dll (DirectDraw/D3D7 through
+      DDrawCompat), the OpenGL renderer is optional. A CRT pass means either hooking DirectDraw in our plugin
+      (works with any setup, more work), or recommending dgVoodoo2 + ReShade (CRT shaders exist; third-party
+      downloads). Which way?
 - [ ] Optional: the swirl could be shrunk more / moved; try `c47_menu_logo.py --cam-z -400`.
 
 ### Silverballer / HiRes weapons
@@ -260,8 +272,16 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   - Crouch-walk behind cover: C47 has only "sneak" (slow walk), no kneeling. Needs a crouch pose + crouched walk cycle
     (new animation: author in Blender on the C47 skeleton and write the .ANM format, or reuse NPC kneel poses),
     lower camera, lower visibility for AI checks. Tier: plugin + new animation data (large).
-  - Fiber-wire kill flows straight into dragging the body: after the strangle finishes, start the drag action on the
-    body without a second key press. Look at the player action code (strangle end -> drag start). Tier: plugin (medium).
+  - [x] Fiber-wire kill flows straight into dragging the body (done 2026-11-29, switch `garrote_drag`,
+    `tools/rr_garrote_drag.py`, test `tests/test_garrote_drag.py`). Turned out to be script-only: being.sdl (base of
+    every character, identical in all levels) has `Strangulated()` (negative-damage instant kill = the wire's
+    close-combat kill; knives do positive damage) -> Killed -> `Dead()`, which already sends 47 `ActorDeadRef`. After a
+    strangle it now also sends `GeomObj.SendCommand_i(iRefHitman, "DragdeadBody", ref)`: script commands are engine
+    messages (same registry as MSG_*), and 47's character handler (HitmanDlc ZT1Obj, message slot +0x971) calls
+    Drag(body) (vtable 0xfec9eb4 slot +0x934, `0xfddec70`: flag 0x200000 in +0x3034, MSG_DRAGSTART to the body) - the
+    same thing the action key does. Verified headless: IsDraggingBody(47) = 1 one second after the kill, 47 in the
+    drag pose and walking backwards. Not yet seen: a real wire kill end to end (needs the wire selected through the
+    inventory UI headless) - worth one look in game.
   - Other WoA features, roughly easiest first: guard warnings/escorts and small talk (done), disguise suspicion
     (partly done for Tzun - generalise to all "enforcer" NPCs per disguise), HUD scaling (done), quick weapon/item
     hotkeys, mission objectives/HUD prompts via HUD messages, coin/item throwing distraction (AI already reacts to
