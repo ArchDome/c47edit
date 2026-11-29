@@ -244,6 +244,15 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 
 ### Silverballer / HiRes weapons
 - [ ] Silverballer as a separate shop item instead of a replacement (research).
+      Scoping 2026-11-29: the laptop (e.g. C1_1_Laptop.zip, only Pack.* files) carries the shop's item groups through
+      its Items.zip clip: ZITEMGROUPWEAPON / ZITEMGROUP objects with `Price`, `LocaleID`, `rPointerPicture`,
+      `HeroCanPickup`, ammo ref. C1_1's laptop holds 28 item groups (Beretta, Uzi, M16, M60, Hardballer, R93, knives,
+      wire, binoculars, compass, envelopes...) but its shop lists only 6, so a per-mission filter exists somewhere else
+      (not a named property of StateEquipment/StateWeapon; likely HitmanDlc Laptop code - next: find the code that
+      fills the "SelectedEquipment_" rows). A separate Silverballer then needs, per laptop AND per level: a cloned
+      ZITEMGROUPWEAPON (new LocaleID + price + Silverballer mesh), an InventoryListItems ZBUTTON + monitor picture for
+      the in-game menu, and the locale string - all appendable with c47spk like the C4_3 fence. Large; do after the
+      filter is understood.
 - [x] Patched files mirrored into `mods/Remastered and Restored` (C0_1, C1_1, C1_2, C1_3, plus new
       `Intro.zip` and `Setup/locale.zip`); changelog lines added to `C1_HongKong/BARCODE.txt`.
 
