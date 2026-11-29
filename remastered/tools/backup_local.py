@@ -4,7 +4,7 @@ backup_to_fork.py; ship.py runs both.
 
 python backup_local.py        -> ../backups/mod_YYYY-MM-DD_HHMM.zip (newest KEEP kept), skipped when nothing in mod/
                                  changed since the last snapshot; then the newest snapshot is mirrored to a SECOND
-                                 drive (MIRROR, default C:/Users/<you>/C47-backups, newest MIRROR_KEEP kept) so a dead
+                                 drive (MIRROR, default F:/C47-backups, newest MIRROR_KEEP kept) so a dead
                                  J: drive loses nothing. Override with env C47_BACKUP_MIRROR ("" = no mirror).
 """
 import hashlib, os, shutil, sys, time, zipfile
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
 SRC = os.path.join(C47, "mod")
 OUT = os.path.join(C47, "backups")
 KEEP = 10
-MIRROR = os.environ.get("C47_BACKUP_MIRROR", os.path.join(os.path.expanduser("~"), "C47-backups"))
+MIRROR = os.environ.get("C47_BACKUP_MIRROR", "F:/C47-backups")         # not C: (nearly full)
 MIRROR_KEEP = 3
 
 def fingerprint():
