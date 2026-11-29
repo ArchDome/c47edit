@@ -39,6 +39,8 @@ def add_check(path):
     nl = "\r\n" if "\r\n" in b else "\n"
     m = re.search(r'GeomObj\.SendCommand_i\(iRefHitman, "DragdeadBody", tmp\);', b); assert m, "garrote_drag patch missing"
     b = b[:m.end()] + CHECK.replace("\n", nl) + b[m.end():]
+    if "--vanilla" in sys.argv:                  # baseline: no drag request (the check still prints)
+        b = b.replace('GeomObj.SendCommand_i(iRefHitman, "DragdeadBody", tmp);', "")
     testcopy.make(path, path, drop=("",), scripts={being: b.encode("latin-1")})
 
 def main():
@@ -73,11 +75,16 @@ def main():
                 time.sleep(0.2)
             time.sleep(1.2); lines += [l for l in g.take_log() if "strangulate" in l or "RRDRAG" in l]
             shots.append(g.shot())
-            g.hold("back", 1.5); shots.append(g.shot())
+            for way in ("back", "forward", "left", "right"):
+                h0 = np.array(g.hero_pos()); g.hold(way, 1.5); h1 = np.array(g.hero_pos())
+                lines.append("after the kill: '%s' moved 47 %.0f cm" % (way, float(np.linalg.norm((h1 - h0)[[0, 2]]))))
+            shots.append(g.shot())
         finally:
             g.close()
         for l in lines: print(l)
-        ok = any("RRDRAG " in l for l in lines) and any("RRDRAGGING 1" in l for l in lines)
+        # (behind 47 is the stairwell: 'back' is blocked here with or without the drag)
+        free = [l for l in lines if l.startswith("after the kill") and float(l.split()[-2]) > 20]
+        ok = any("RRDRAG " in l for l in lines) and any("RRDRAGGING 1" in l for l in lines) and len(free) >= 2
         print("PASS" if ok else "FAIL")
     finally:
         if os.path.exists(path): os.remove(path)

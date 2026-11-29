@@ -369,6 +369,39 @@ class Game:
         if not getattr(self, "_sc", None): self._sc = self.p.u32(self._globals()["?g_pSysCom@@3PAVZSysCom@@A"])
         return self._sc
 
+    # ---------------------------------------------------------------- objects (47, NPCs)
+    # Script refs (TrackLinkObj.Ref(), iRefHitman) are (serial << 18) | index into two ZSysMem tables:
+    # serials at [sysmem+0x9], object pointers at [sysmem+0xd] (HitmanDlc 0xfe06a10 resolves them the same way).
+    # Character objects (ZT1Obj): 3x3 rotation at +0x8c4 (rows, left-handed, Y up), position (x, y, z) at +0x8e8.
+    HERO_VTABLE = 0xfec9eb4 - 0xfcc0000           # HitmanDlc RVA of the player class vtable (only 47 has it)
+    def _sysmem(self): return self.p.u32(self._globals()["?g_pSysMem@@3PAVZSysMem@@A"])
+    def obj(self, ref):
+        """Object pointer for a script ref, or 0 if the ref is stale."""
+        sm = self._sysmem(); i = ref & 0x3ffff
+        if self.p.u32(self.p.u32(sm + 0x9) + 4 * i) != ref >> 18: return 0
+        return self.p.u32(self.p.u32(sm + 0xd) + 4 * i)
+    def hero(self):
+        """47's object pointer (found once by scanning the object table for the player vtable)."""
+        vt = self.p.modules()["hitmandlc.dlc"] + self.HERO_VTABLE
+        h = getattr(self, "_hero", 0)
+        try:
+            if h and self.p.u32(h) == vt: return h
+        except OSError: pass
+        import numpy as np
+        raw = np.frombuffer(self.p.read(self.p.u32(self._sysmem() + 0xd), 0x40000 * 4), dtype="<u4")
+        for p in raw[raw != 0]:
+            try:
+                if self.p.u32(int(p)) == vt: self._hero = int(p); return self._hero
+            except OSError: pass
+        raise RuntimeError("47 not found (no level loaded?)")
+    def obj_pos(self, ptr): return struct.unpack("<3f", self.p.read(ptr + 0x8e8, 12))
+    def obj_yaw(self, ptr):
+        """Facing in degrees (atan2 of the first matrix row in the horizontal plane)."""
+        import math
+        m = struct.unpack("<9f", self.p.read(ptr + 0x8c4, 36)); return math.degrees(math.atan2(m[2], m[0]))
+    def hero_pos(self): return self.obj_pos(self.hero())
+    def hero_yaw(self): return self.obj_yaw(self.hero())
+
     # ---------------------------------------------------------------- control
     def cmd(self, text):
         """Run a console command (ZSysCom vtable[14] AddCmdText(fmt, ...), cdecl varargs)."""

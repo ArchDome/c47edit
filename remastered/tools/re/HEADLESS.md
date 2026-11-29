@@ -24,6 +24,11 @@ g.close()                            # WM_CLOSE, 0.1 s
 `Game("C1_HongKong/C1_1_Laptop.zip")` opens a laptop directly (its Enter at the last page exits: launcher limit).
 Plugins: `Game(..., plugins=[path.asi])` loads our Rust .asi builds before the renderer, like the ASI loader.
 
+Objects: `g.hero_pos()` (x, y, z in cm, Y up) and `g.hero_yaw()` (degrees) read 47 straight from memory -
+`g.hero()` finds his object by scanning the ZSysMem object table ([sysmem+0xd], refs are (serial << 18) | index
+with serials at [sysmem+0x9]) for the player class vtable (HitmanDlc 0xfec9eb4, only 47 has it); character objects
+keep a 3x3 rotation at +0x8c4 and the position at +0x8e8. `g.obj(ref)` resolves any script ref.
+
 Reverse-engineering helpers (`re/watch.py`): `watch(pid, addr, size, kind, secs)` = who reads/writes an address
 (hardware data breakpoint; DR addresses are aligned down to the size, so a 4-byte watch at +0x21 also catches
 reads of the dword at +0x1d); `trace_calls(pid, func, nargs, secs)` = every call of a function with its return
@@ -68,7 +73,11 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
 ## Not done yet
 - Dialogue subtitles as text for vanilla (non-RR) dialogue: Dialog.ShowText is a native interface implemented in
   HitmanDlc (descriptor table in gsc.dll). Our scripted speech prints `RRSAY <key>`.
-- Reading object positions (47, NPCs) directly (orientation found by scanning, see find_yaw.py; no stable
-  pointer path yet).
+- NPC positions: a script ref (TrackLinkObj.Ref()) resolves to the track-link object (HitmanDlc vtable RVA
+  0x20a998), not the character body, and a ragdolled body's position isn't at +0x8e8. 47 works (below).
+- Switching levels inside one process: the engine's reload path (sysinterface+0x3bca = 1, what the ini command
+  `reloadengine` sets; `startscene` only stores the DefaultScene setting via [sysinterface+0x59]->vt[0x44](2, name, 0))
+  shuts the engine down cleanly and then the process exits (code 1) instead of restarting. Console text never reaches
+  these commands (they are ini/command-line only). A new process costs ~4.5 s, so tests just start one each.
 - Truly no rendering (a null render DLL): not needed so far; a hidden 800x600 window costs little.
 - Dying in a DefaultScene boot ends in "Game Release only supports packed scenes": use `god 1`.

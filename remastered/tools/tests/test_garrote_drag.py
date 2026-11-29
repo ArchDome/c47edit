@@ -80,10 +80,15 @@ def main():
                 lines += [l for l in g.take_log() if "RRDRAG" in l or "rror" in l]
                 time.sleep(0.2)
             g.shot(os.path.join(TOOLS, "test-results", "garrote_drag.png"))
+            # 47 can still walk while dragging (position read straight from memory, headless.hero_pos)
+            import numpy as np
+            h0 = np.array(g.hero_pos()); g.hold("back", 2.0); time.sleep(0.3); h1 = np.array(g.hero_pos())
+            moved = float(np.linalg.norm((h1 - h0)[[0, 2]]))
+            print("47 moved %.0f cm backwards while dragging" % moved)
         finally:
             g.close()
         for l in lines: print(l)
-        ok = any("RRDRAG " in l for l in lines) and any("RRDRAGGING 1" in l for l in lines)
+        ok = any("RRDRAG " in l for l in lines) and any("RRDRAGGING 1" in l for l in lines) and moved > 20
         print("PASS" if ok else "FAIL")
     finally:
         if os.path.exists(path): os.remove(path)
