@@ -40,6 +40,8 @@ def main():
         ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s');$s.TargetPath='%s';"
               "$s.WorkingDirectory='%s';$s.Save()" % (lnk, exe, DEST))
         subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True, capture_output=True)
+    readme = os.path.join(PKG, "README.txt")                  # what's new + new controls, for playtesting
+    if os.path.exists(readme): shutil.copy2(readme, os.path.join(DEST, "README - Remastered and Restored.txt"))
     asis = sorted(f for f in os.listdir(os.path.join(DEST, "scripts")) if f.lower().endswith(".asi"))
     print("playtest install ready in %.0f s: %s" % (time.time() - t0, DEST))
     print("  plugins: " + ", ".join(asis))
