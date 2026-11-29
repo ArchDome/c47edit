@@ -419,6 +419,18 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       step: position = base + rotated(velocity at +0x2eda x dt); rotation -> +0x8c4), called with (rotation, base
       position) from 0xfdea3a7 via vtable +0x82c. While turning on the spot the velocity is 0, so the wobble is in the
       base position the caller computes (likely animation root / foot planting) - next: watch that caller's inputs.
+    - [x] DONE 2026-11-29 (switch `steady_turn`, Rust plugin `plugins/c47turn` -> `scripts\c47turn.asi`, test
+      `tests/test_steady_turn.py`). Logged per logic step (`tools/scratch/try_turn_log.py`): the "base" from 47's
+      animation controller ([esi+0x2eb9] vfunc +0x30 -> [ebp-0x10]) is a PIVOT that stays fixed while he turns on
+      the spot. 0xfde3120 then sets position = pivot + rotated centre of the box around his two feet
+      ([esi+0x2ea9] / [esi+0x2ead], the "SetBox" code), so the stepping feet of the turn animation move him in a 3-4 cm
+      loop every ~24 frames, and the follow camera with him. The plugin hooks 0xfde358f (just before that sum): for
+      the player only (vtable 0xfec9eb4) and only while his velocity x/z (+0x2eda/+0x2ee2) is exactly zero, it keeps
+      the world-space offset at its value from when he stopped; moving -> engine value. Measured: turn-in-place
+      drift 8.14 cm -> 0.01 cm (max step 1.53 -> 0.01 cm/frame), walking 30 frames 156 vs 168 cm (start points
+      differ), the hand-back at walk start adds ~5 cm to the stock game's own ~67 cm first step. Patch site checked
+      byte for byte (other versions untouched); `c47turn_state()` export (1 patched, -1 unknown version).
+      Not yet confirmed by you as THE jitter you meant (the rotation itself was already smooth).
   - Crouch-walk behind cover: C47 has only "sneak" (slow walk), no kneeling. Needs a crouch pose + crouched walk cycle
     Animations already in the data (2026-11-29 search of all levels + HitmanDlc): NPC `Crouch_Down` / `Crouch_Ambient`
     / `Crouch_Listen` / `Crouch_Up` (hide-crouch, Neutral.sdl), `Shoot_Kneeling` / `Shoot_Pose_Kneeling`, 47's
