@@ -2,7 +2,7 @@
 
 C1_2 with c47menu loaded. The gameplay camera (MouseConCam, found by name in the engine's object table, world
 position at +8) normally sits ~1.5 m behind 47. V cycles: over the shoulder (camera 80-140 cm behind, 20-50 cm to
-his right) -> first person (camera within 40 cm of 47 horizontally, 120-170 cm up; 47 still walks) -> stock again.
+his right; V typed into the in-game console does nothing) -> first person (camera within 40 cm of 47 horizontally, 120-170 cm up; 47 still walks) -> stock again.
 Screens: test-results/fps/view_<n>.png. `--stock`: without the plugin (expected to FAIL: V does nothing).
 """
 import os, struct, sys
@@ -37,14 +37,17 @@ def main():
             g.shot(os.path.join(OUT, "view_%s.png" % tag))
             return float(-(o @ f)), float(o @ right), float(c[1] - h[1])
         stock_v = where("0_stock")
+        # typing V into the in-game console must not switch the camera
+        g.press("tilde"); g.advance(0.3); g.press("v"); g.advance(0.3); g.press("tilde"); g.advance(2.0)
+        console = where("0_console")
         g.press("v"); g.advance(2.0); shoulder = where("1_shoulder")
         g.press("v"); g.advance(2.0); first = where("2_first")
         p0 = np.array(g.hero_pos()); g.hold("forward", 1.0); walked = float(np.linalg.norm(np.array(g.hero_pos()) - p0))
         g.press("v"); g.advance(2.0); back = where("3_back")
         fmt = lambda v: "(behind %.0f, right %.0f, up %.0f)" % v
-        print("stock %s, shoulder %s, first %s, back %s; walked %.0f cm in first person"
-              % (fmt(stock_v), fmt(shoulder), fmt(first), fmt(back), walked))
-        ok = (stock_v[0] > 100 and 80 < shoulder[0] < 140 and 20 < shoulder[1] < 50 and 110 < shoulder[2] < 170
+        print("stock %s, after V in the console %s, shoulder %s, first %s, back %s; walked %.0f cm in first person"
+              % (fmt(stock_v), fmt(console), fmt(shoulder), fmt(first), fmt(back), walked))
+        ok = (stock_v[0] > 100 and console[0] > 100 and 80 < shoulder[0] < 140 and 20 < shoulder[1] < 50 and 110 < shoulder[2] < 170
               and abs(first[0]) < 40 and 120 < first[2] < 170 and back[0] > 100 and walked > 50)
     finally:
         g.close()

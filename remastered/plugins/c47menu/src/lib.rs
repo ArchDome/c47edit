@@ -578,7 +578,22 @@ unsafe fn fp_set(view: usize) {
     FP_ON.store(view, SeqCst);
 }
 
+// The in-game console (the key below Esc, scan code 0x29 on every layout): while it is open every key is typing -
+// none of our keys may act (V, arrows, Enter, Esc). No game flag tracks it outside the renderer's draw state
+// (searched every game DLL's data, ZSysInterface, ZSysCom), so the hook follows it: that key toggles, Esc closes.
+static CONSOLE: AtomicUsize = AtomicUsize::new(0);
+
 unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
+    if msg == 0x0100 && lp & (1 << 30) == 0 {
+        if (lp >> 16) & 0xff == 0x29 { CONSOLE.fetch_xor(1, SeqCst); }
+        else if wp == 0x1B && CONSOLE.load(SeqCst) == 1 {
+            CONSOLE.store(0, SeqCst);
+            return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);
+        }
+    }
+    if (msg == 0x0100 || msg == 0x0101) && CONSOLE.load(SeqCst) == 1 {
+        return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);
+    }
     if msg == 0x0200 && FP_ON.load(SeqCst) == 2 {          // mouse move in first person: let the game take it,
         let r = (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);   // then update the pitch at once
         pitch_tick();                                      // (game thread: always current for the next frame)
