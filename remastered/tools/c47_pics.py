@@ -48,10 +48,10 @@ def unsplit(data, fmt, width, height, opacity):
         nonlocal p; v = struct.unpack_from("<i", data, p)[0]; p += 4; return v
     def r16():
         nonlocal p; v = struct.unpack_from("<h", data, p)[0]; p += 2; return v
-    weird = False
+    has_extra = False
     nq = r32()
     if nq == 0x40000001:
-        nq = r32(); weird = True
+        nq = r32(); has_extra = True
     nq &= 0xFFFFFF
     nv = r32()
     quads = [[r32() for _ in range(4)] for _ in range(nq)]
@@ -64,7 +64,7 @@ def unsplit(data, fmt, width, height, opacity):
     for q in quads:
         xs = [verts[i][0] for i in q]; ys = [verts[i][1] for i in q]
         lx, ly = min(xs), min(ys)
-        if weird: r32()
+        if has_extra: r32()
         dw, dh, s2, s3 = r16(), r16(), r16(), r16()
         rw = s2 if s2 >= 0 else dw; rh = s3 if s3 >= 0 else dh
         def put(dx, dy, c):

@@ -9,13 +9,13 @@ Allowlist only: tools/ and plugins/ source, mod/features.ini, tasks/*.md, README
 (.zip/.spk/.pal/.dxt/.wav/.sdl/...), screenshots, binaries, build output, the downloaded decompilation, third-party
 mods, editors, archives, test copies. Every run re-mirrors the allowlist (deleted files disappear from the branch).
 """
-import fnmatch, os, shutil, subprocess, sys
+import fnmatch, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
 REPO = os.path.join(os.path.dirname(C47), "c47edit-archdome")
 BRANCH = "remastered-restored"; DEST = os.path.join(REPO, "remastered")
 INCLUDE = [("tools", True), ("plugins", True), ("mod/features.ini", False), ("tasks", True), ("README.md", False)]
-ALLOW_EXT = {".py", ".md", ".txt", ".json", ".cmd", ".bat", ".ini", ".rs", ".toml", ".spec"}
+ALLOW_EXT = {".py", ".md", ".txt", ".json", ".cmd", ".bat", ".ini", ".rs", ".toml", ".spec", ".lock", ".a"}   # .lock/.a: plugin builds (Cargo.lock, empty stublibs)
 SKIP_DIRS = {"__pycache__", "test-results", "headless_runs", "_downloads", "target", ".git", "_tmp_install"}
 SKIP_FILES = ["*.png", "*.zip", "*.bin", "*.pkl", "*.sdl", "*.dll", "*.exe", "*.wav", "*.spk", "*_list.txt",
               "*.tmp*", "Levels.xlsx", "CONTRACTS.xlsx"]
@@ -46,12 +46,30 @@ def collect():
 def git(*a, check=True):
     return subprocess.run(["git", "-C", REPO] + list(a), capture_output=True, text=True, check=check)
 
+# Words that must never reach GitHub (personal details, swearing): one per line in ../backups/private_terms.txt,
+# which lives only on this PC (and its F: mirror) - the list itself is never uploaded. A hit stops the backup.
+TERMS = os.path.join(C47, "backups", "private_terms.txt")
+
+def private_hits(files, msg):
+    if not os.path.exists(TERMS): return ["no %s - refusing to push unchecked" % TERMS]
+    words = [w.strip() for w in open(TERMS, encoding="utf-8") if w.strip() and not w.startswith("#")]
+    rx = re.compile(r"(?i)(?<![A-Za-z])(" + "|".join(re.escape(w) for w in words) + r")(?![A-Za-z])")
+    hits = []
+    for rel in files + ["<commit message>"]:
+        text = msg if rel == "<commit message>" else open(os.path.join(C47, rel), encoding="utf-8", errors="replace").read()
+        for i, line in enumerate([rel] + text.splitlines()):
+            m = rx.search(line)
+            if m: hits.append("%s:%d: %r" % (rel, i, m.group(0)))
+    return hits
+
 def main():
     unknown = [a for a in sys.argv[1:] if a.startswith("-") and a not in ("--no-push", "--dry-run")]
     if unknown:
         sys.exit(__doc__.strip().splitlines()[2] + "\nunknown option: " + " ".join(unknown))
     msg = next((a for a in sys.argv[1:] if not a.startswith("--")), "Backup: Remastered and Restored tools and notes")
     files = collect()
+    bad = private_hits(files, msg)
+    if bad: sys.exit("NOT backed up - private terms found:\n  " + "\n  ".join(bad[:20]))
     if "--dry-run" in sys.argv:
         print("\n".join(files)); print(len(files), "files"); return
     if git("rev-parse", "--verify", BRANCH, check=False).returncode != 0:

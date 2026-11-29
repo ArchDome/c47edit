@@ -16,8 +16,8 @@ def encode_like(old, img, opacity):
     d = bytearray(old)
     p = 0
     tag = struct.unpack_from("<I", d, 0)[0]
-    weird = tag == 0x40000001
-    if weird: p = 4
+    has_extra = tag == 0x40000001
+    if has_extra: p = 4
     nq = struct.unpack_from("<i", d, p)[0] & 0xFFFFFF; nv = struct.unpack_from("<i", d, p + 4)[0]; p += 8
     quads = [struct.unpack_from("<4i", d, p + 16 * i) for i in range(nq)]; p += 16 * nq
     verts = [struct.unpack_from("<2i", d, p + 8 * i) for i in range(nv)]; p += 8 * nv
@@ -35,7 +35,7 @@ def encode_like(old, img, opacity):
     for t, qd in enumerate(quads):
         xs = [verts[k][0] for k in qd]; ys = [verts[k][1] for k in qd]; lx, ly = min(xs), min(ys)
         sum_off = None
-        if weird: sum_off = p; p += 4
+        if has_extra: sum_off = p; p += 4
         dw, dh, s2, s3 = struct.unpack_from("<hhhh", d, p); p += 8
         rw = s2 if s2 >= 0 else dw; rh = s3 if s3 >= 0 else dh
         tile = np.zeros((dh, dw), np.uint8)

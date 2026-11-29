@@ -1,6 +1,6 @@
 """Mesh access for c47spk levels (read; append-style write lives in c47_transplant.py).
 Header p: [0]dbl [1]exc [2]name [3]mtx [4]pos [5]type|flags<<16 [6]vert float off [7]quad idx off
-          [8]tri idx off [9]ftxo [10]nverts [11]nquads [12]ntris [13]color [14]weird
+          [8]tri idx off [9]ftxo [10]nverts [11]nquads [12]ntris [13]color [14]unknown
 """
 import struct, hashlib
 

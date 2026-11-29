@@ -39,6 +39,30 @@ def mirror():
         print("mirrored %s -> %s" % (newest, MIRROR))
     for old in snapshots(MIRROR)[:-MIRROR_KEEP]: os.remove(os.path.join(MIRROR, old))
 
+# your own material that lives only on J: and is too big / not meant for GitHub: mirrored file by file
+MIRROR_DIRS = ["ideas", "source-art", "archive", "editors", "tasks", "re47-main.zip", "README.md"]
+
+def mirror_dirs():
+    """Incremental copy (new or changed size/mtime) of MIRROR_DIRS to MIRROR/mirror; never deletes there."""
+    if not MIRROR or os.path.splitdrive(os.path.abspath(MIRROR))[0].lower() == os.path.splitdrive(C47)[0].lower():
+        return
+    dst_root = os.path.join(MIRROR, "mirror"); n = size = 0; t0 = time.time()
+    for top in MIRROR_DIRS:
+        src = os.path.join(C47, top)
+        if not os.path.exists(src): continue
+        items = [src] if os.path.isfile(src) else (os.path.join(d, f) for d, ds, fs in os.walk(src) for f in fs)
+        for p in items:
+            q = os.path.join(dst_root, os.path.relpath(p, C47))
+            st = os.stat(p)
+            try:
+                qs = os.stat(q)
+                if qs.st_size == st.st_size and int(qs.st_mtime) == int(st.st_mtime): continue
+            except OSError: pass
+            os.makedirs(os.path.dirname(q), exist_ok=True)
+            shutil.copy2(p, q); n += 1; size += st.st_size
+    print("mirrored %d changed files (%.0f MB) of %s -> %s (%.0f s)" % (n, size / 1e6, ", ".join(MIRROR_DIRS),
+                                                                     dst_root, time.time() - t0))
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     fp = fingerprint(); last = os.path.join(OUT, "last_fingerprint.txt")
@@ -59,6 +83,7 @@ def main():
         print("snapshot %s (%.0f MB, %.0f s); %d kept" % (os.path.basename(name), os.path.getsize(name) / 1e6,
                                                          time.time() - t0, min(len(snaps), KEEP)))
     mirror()
+    mirror_dirs()
 
 if __name__ == "__main__":
     main()
