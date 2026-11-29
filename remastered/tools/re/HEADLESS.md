@@ -96,7 +96,10 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
 
 ## Not done yet
 - Dialogue subtitles as text for vanilla (non-RR) dialogue: Dialog.ShowText is a native interface implemented in
-  HitmanDlc (descriptor table in gsc.dll). Our scripted speech prints `RRSAY <key>`.
+  HitmanDlc (descriptor table in gsc.dll). Our scripted speech prints `RRSAY <key>`. Only Locale.dll parses
+  resources.xml, and its GetEntry(key) (vtable slot 1) calls GetEntry(prefix, key) (slot 0, hooked) through the
+  vtable, so the hook sees every lookup - subtitles are therefore looked up earlier and cached. The subtitle itself
+  is a ZLINEOBJ "SubTitles" created in HitmanDlc 0xfd43970 (SubTitles.cpp); hooking its text setter is the next step.
 - NPC facing (positions work, below).
 - Switching levels inside one process: the engine's reload path (sysinterface+0x3bca = 1, what the ini command
   `reloadengine` sets; `startscene` only stores the DefaultScene setting via [sysinterface+0x59]->vt[0x44](2, name, 0))

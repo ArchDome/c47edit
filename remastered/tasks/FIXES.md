@@ -257,6 +257,20 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       ZITEMGROUPWEAPON (new LocaleID + price + Silverballer mesh), an InventoryListItems ZBUTTON + monitor picture for
       the in-game menu, and the locale string - all appendable with c47spk like the C4_3 fence. Large; do after the
       filter is understood.
+      Filter found (2026-11-29): HitmanDlc has a static shop table at 0xfeb63b0, 63 entries x 24 bytes:
+      {flags = section | item bit, item group name, HiRes model, float, 0, ammo}, e.g. GunHardBaller 0x01020001,
+      GunBeretta92_Silenced 0x01020040, RifleR93Tactical 0x02080002, Compass 0x00800040. The laptop's StateEquipment
+      code (0xfd30c19...) walks the table once per section and calls AddAvailableEquipment (0xfd316e0) for entries
+      whose bit is in that section's mask. The masks are LEVEL DATA: the laptop zip's StateEquipment object, unnamed
+      ints after its class block = [3 money values, then one mask per section: close combat, pistols, SMGs, rifles,
+      sniper, shotguns, ..., items, ...]. C1_1: knives 6 (Oyabun 2 + wire 4), pistols 1 (Hardballer), sniper 2 (R93),
+      items 192 (compass 0x40 + binoculars 0x80); C2_1 pistols 65 (Hardballer + Beretta SD).
+      So a separate Silverballer = (1) a table entry: slot 7 is empty (flags 0x01010080, empty name) -> flags
+      0x01020080 (pistols, bit 0x80 unused) + a "GunSilverballer" name string (patch HitmanDlc.dlc like gsc.dll, with
+      backup); (2) pistol mask |= 0x80 in each laptop's StateEquipment; (3) a "GunSilverballer" ZITEMGROUPWEAPON
+      (clone of GunHardBaller with the Silverballer model + its own LocaleID) in every laptop and mission level,
+      plus its inventory-list button and monitor picture; (4) the shop name in locale. The Hardballer then goes back
+      to its original model/name. Next step: (1)+(2) on C1_1 only and check the shop lists it headless.
 - [x] Patched files mirrored into `mods/Remastered and Restored` (C0_1, C1_1, C1_2, C1_3, plus new
       `Intro.zip` and `Setup/locale.zip`); changelog lines added to `C1_HongKong/BARCODE.txt`.
 
@@ -286,6 +300,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       walks a small loop (up to 7 cm) once per ~24 frames (0.8 s) - the turn-in-place animation's foot steps moving
       the root. The follow camera tracks that position, which would explain the on-screen sway. Possible fix if
       confirmed: hold 47's position still while he turns on the spot (engine-side, plugin).
+      Trail for that fix: the only writer of 47's position (+0x8e8) is HitmanDlc 0xfde35bb in 0xfde3120 (per game
+      step: position = base + rotated(velocity at +0x2eda x dt); rotation -> +0x8c4), called with (rotation, base
+      position) from 0xfdea3a7 via vtable +0x82c. While turning on the spot the velocity is 0, so the wobble is in the
+      base position the caller computes (likely animation root / foot planting) - next: watch that caller's inputs.
   - Crouch-walk behind cover: C47 has only "sneak" (slow walk), no kneeling. Needs a crouch pose + crouched walk cycle
     (new animation: author in Blender on the C47 skeleton and write the .ANM format, or reuse NPC kneel poses),
     lower camera, lower visibility for AI checks. Tier: plugin + new animation data (large).
