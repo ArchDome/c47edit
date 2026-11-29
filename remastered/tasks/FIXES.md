@@ -169,6 +169,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       blocks the view anyway. Likely limiter on your setup: the widescreen fix's Draw_Distance (try 12.0 in
       scripts/h47.ini - it's your third-party file, not part of the mod). To go further I need the exact spot (a
       screenshot or "stand here" description), or OK to test with the widescreen fix in the test install.
+      Also tested WITH your widescreen fix loaded headless (h1w.asi from mod/setup as a plugin, private copy): from
+      the corner (-4057, -358, 9109), 54 m away, the HQ on stilts and two people on its balcony are visible at both
+      Draw_Distance 6 and 24 (24 only pushes the water's fade further out; the fix also widens the view)
+      - `test-results/drawdistance_compare.png`, `balcony_zoom.png`. So from that corner it already works; I need
+      your exact spot to reproduce the problem.
 ### Customisation
 - [x] (done 2026-11-29: switches hires_weapons / hires_suit / restored_crosswalks / no_invisible_walls / level_edits,
       see "Hand-made split" above; history below)
