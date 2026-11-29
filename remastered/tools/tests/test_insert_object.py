@@ -21,18 +21,22 @@ def refs(lv):
     return out
 
 def main():
-    src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(C47, "Hitman Codename 47 GOG FRESH", "C1_HongKong", "C1_1_Laptop.zip")
-    item = sys.argv[2] if len(sys.argv) > 2 else "GunHardBaller"
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    src = args[0] if args else os.path.join(C47, "Hitman Codename 47 GOG FRESH", "C1_HongKong", "C1_1_Laptop.zip")
+    item = args[1] if len(args) > 1 else "GunHardBaller"
     lv = S.Level(src); before = refs(lv); n0 = len(lv.objects)
     g = [o for o in lv.objects if o.name == item and o.classname.startswith("ZITEMGROUP")][0]
     parent = [o for o in lv.objects if o.chunk is not g.chunk and any(sc is g.chunk for sc in o.chunk.subchunks)][0]
-    new = lv.insert_object(parent, item + "_Copy", list(lv.header(g.hoff)), copy.deepcopy(g.dbl), (0.0, 0.0, 0.0), bytes(16))
+    n_sub = len([o for o in lv.objects if o.path[:len(g.path) + 1] == g.path + [g.name]])
+    if "--subtree" in sys.argv: new = lv.clone_subtree(g, item + "_Copy")
+    else: new = lv.insert_object(parent, item + "_Copy", list(lv.header(g.hoff)), copy.deepcopy(g.dbl), (0.0, 0.0, 0.0), bytes(16))
     out = os.path.join(tempfile.gettempdir() if False else os.path.join(TOOLS, "re", "headless_runs"), "insert_check.zip")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     lv.save(out)
     lv2 = S.Level(out); after = refs(lv2)
     ok = True
-    if len(lv2.objects) != n0 + 1: print("object count %d -> %d" % (n0, len(lv2.objects))); ok = False
+    want = n0 + 1 + (n_sub if "--subtree" in sys.argv else 0)
+    if len(lv2.objects) != want: print("object count %d -> %d (want %d)" % (n0, len(lv2.objects), want)); ok = False
     a = {(o, k): t for o, k, t in after}
     lost = [(o, k, t, a.get((o, k))) for o, k, t in before if a.get((o, k)) != t]
     for x in lost[:10]: print("ref changed:", x)

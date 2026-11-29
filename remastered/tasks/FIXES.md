@@ -291,6 +291,16 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       every T_REF / T_REFTAB (also in nested script DBLs), like c47edit's save (`tests/test_insert_object.py`: all 62
       refs of the C1_1 laptop and 2351 of C1_4 still hit the same objects). With it the spike shows a new
       "GunSilverballer $550" row in the C1_1 shop next to the Loud Silverballer (`test-results/silverballer_shop.png`).
+      BUT in game (C1_4, headless): any insert that shifts later object ids makes the level exit while loading - also
+      an empty ZGROUP, in the clip or the main tree, with every typed ref renumbered and all scripts recompiled from
+      source. Inserting at the very end (last child of the last top-level group) runs fine; so does a sound object
+      not being a valid parent (that one crashes too). Ruled out: header order, tag state byte (now copied from a
+      sibling: 1 = clip, 2 = included scene), PSCR, the pathfinder (refers to rooms by name). Suspect: objects of
+      included scenes (PZFI lists AllLevels\IngameDisplayItems.zip, the Items group comes from it) being matched by
+      position, or engine-side id use. The laptop is fine (the shop row appeared). Repurposing an unused item instead
+      does not work either: each level's Items group only holds that level's items (Luger in 2 of 24 files).
+      `c47spk.clone_subtree` (item group + its 13 parts, refs kept like c47edit's Duplicate) is ready for when the
+      crash is understood; c47edit itself only appends at the end of the main tree, which is why its edits load.
       Still to do, needs your call on the naming first (today: Hardballer slot = "Loud Silverballer", Beretta SD slot =
       "Silverballer"): the item group in every mission level (+ its model children), inventory-list button and
       monitor picture, locale name, and which slots go back to their original guns.

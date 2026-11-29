@@ -252,7 +252,23 @@ class Level:
         torp.maindata = struct.pack("<I", struct.unpack_from("<I", torp.maindata, 0)[0] + 1) + torp.maindata[4:]   # main-tree object count
         o = Obj(self, c, []); self.objects.append(o); o.id = len(self.objects); self.byid[o.id] = o
         return o
-    def insert_object(self, parent, name, header, dbl, pos, mtx16):
+    def clone_subtree(self, src, name=None, parent=None):
+        """Copy `src` and all its descendants (as c47edit's Duplicate: references keep pointing at the same targets;
+        mesh data, PEXC extra chunks and textures are shared) as the last child of `parent` (default: src's parent).
+        Positions/matrices are copied. Returns the new top Obj."""
+        import copy as _copy
+        def kids(o): return [x for x in self.objects if any(x.chunk is sc for sc in o.chunk.subchunks)]
+        def parent_of(o): return [x for x in self.objects if any(sc is o.chunk for sc in x.chunk.subchunks)][0]
+        def one(o, dst, nm):
+            h = list(self.header(o.hoff))
+            pos = struct.unpack_from("<3f", self.root.find("SOPP").maindata, h[4])
+            mtx = self.root.find("XTMP").maindata[h[3] * 16: h[3] * 16 + 16]
+            order = sorted(kids(o), key=lambda x: [sc for sc in o.chunk.subchunks].index(x.chunk))
+            new = self.insert_object(dst, nm, h, _copy.deepcopy(o.dbl), pos, mtx, keep_exc=True)
+            for k in order: one(k, new, k.name)
+            return new
+        return one(src, parent or parent_of(src), name or src.name)
+    def insert_object(self, parent, name, header, dbl, pos, mtx16, keep_exc=False):
         """Insert a new object as the LAST child of `parent` (anywhere in the clip or main tree). Object ids are
         depth-first, so every later object's id shifts by one: all object references (T_REF / T_REFTAB, also inside
         nested script DBLs) are renumbered, as c47edit does when it saves. `dbl` may hold refs in the OLD numbering
@@ -264,12 +280,16 @@ class Level:
         xtmp = bytearray(R("XTMP").maindata); midx = len(xtmp) // 16; xtmp += mtx16
         dblb = bytearray(self.pdbl.maindata); doff = len(dblb); dblb += dbl.serialize()
         heads = bytearray(self.phea.maindata); hoff = len(heads)
-        h = list(header); h[0], h[1], h[2], h[3], h[4] = doff, 0, noff, midx, poff
+        h = list(header); h[0], h[2], h[3], h[4] = doff, noff, midx, poff
+        if not keep_exc: h[1] = 0                    # PEXC extra-chunk offset (shared read-only when kept)
         heads += struct.pack("<15I", *h)
         R("MANP").maindata, R("SOPP").maindata, R("XTMP").maindata = bytes(names), bytes(sopp), bytes(xtmp)
         self.pdbl.maindata = bytes(dblb); self.phea.maindata = bytes(heads)
         self.names, self.dblbuf = R("MANP").maindata, self.pdbl.maindata
-        c = Chunk(); c.tag = hoff; c.has_sub = c.has_multi = False; c.subchunks = []; c.multidata = []; c.maindata = b""
+        # tag high byte = object state (c47edit: 1 = clip-tree object, 2 = from an included scene): like a sibling's,
+        # else like the parent's - without it the engine exits while loading
+        state = (parent.chunk.subchunks[-1].tag if parent.chunk.subchunks else parent.chunk.tag) & 0xFF000000
+        c = Chunk(); c.tag = hoff | state; c.has_sub = c.has_multi = False; c.subchunks = []; c.multidata = []; c.maindata = b""
         parent.chunk.subchunks.append(c); parent.chunk.has_sub = True
         tree = R("PLCP") if parent.path[:1] == ["<clip>"] else R("TORP")
         tree.maindata = struct.pack("<I", struct.unpack_from("<I", tree.maindata, 0)[0] + 1) + tree.maindata[4:]
@@ -301,6 +321,7 @@ class Level:
             if remap(o.dbl) or o is new_obj: self.dirty.add(o)
         for i, o in enumerate(order, 1): o.id = i
         self.objects = order; self.byid = {o.id: o for o in order}
+        self._needs_reorder = getattr(self, "reorder_on_insert", False)
         return new_obj
     def add_ftx_faces(self, n):
         """Scene header word 1 = total textured faces (c47edit keeps it in sync); raise it for appended faces."""
@@ -312,7 +333,24 @@ class Level:
         return None
     def findall(self, pattern):
         return [o for o in self.objects if re.search(pattern, o.name)]
+    def _reorder_headers(self):
+        """Rewrite PHEA so headers follow the depth-first object order (as c47edit writes them; the engine expects
+        it - a mid-tree insert with its header at the end of PHEA crashes the level). Header sizes vary (meshes have
+        15 words, others fewer), so each header is moved as the byte range up to the next one."""
+        heads = self.phea.maindata
+        offs = sorted(set(o.hoff for o in self.objects))
+        size = {a: (b - a) for a, b in zip(offs, offs[1:] + [len(heads)])}
+        out = bytearray(); moved = {}
+        for o in self.objects:
+            if o.hoff not in moved:
+                moved[o.hoff] = len(out); out += heads[o.hoff:o.hoff + size[o.hoff]]
+        for o in self.objects:
+            o.chunk.tag = (o.chunk.tag & ~0xFFFFFF) | moved[o.hoff]; o.hoff = moved[o.hoff]
+        self.phea.maindata = bytes(out)
     def build_spk(self):
+        if getattr(self, "_needs_reorder", False):
+            self._reorder_headers(); self._needs_reorder = False
+            self.dirty.add(self.objects[0])
         if not self.dirty: return bytes(write_chunk(self.root, bytearray()))
         # Rebuild LBDP: every object's DBL in original order (keeps shared offsets shared).
         old_to_new = {}; out = bytearray()
