@@ -184,6 +184,28 @@ class Game:
         self.p.write(si + 0x398a, b"\x01")          # script System.print -> LogMessage("[%5.2f] : %s") (ScriptDebugPrint)
         return self.log
 
+    def fixed_step(self, on=True):
+        """Engine fixed-timestep mode (demo-playback clock, byte sysinterface+0x38f1). DON'T use for tests: game time
+        advances 1/30 s per frame but script sleeps stall (Tzun never got past his first warning). Use
+        virtual_clock(). close() clears it (with it set, WM_DESTROY does not quit)."""
+        self.p.write(self.sysinterface() + 0x38f1, b"\x01" if on else b"\x00")
+
+    VCLOCK_AT = 0x0ffb105d - 0x0ffa0000            # System.dll: fild qword [esp+0xc]; fdiv qword [esi+0xa61]
+    VCLOCK_ORIG = bytes.fromhex("df6c240cdcb6610a0000")
+
+    def virtual_clock(self, dt=1.0 / 30, on=True):
+        """Virtual clock: every frame's raw dt (wall ticks / tick frequency, in sysinterface vtable[35]) is replaced
+        by the constant `dt`, so the game steps exactly dt (x speed()) per frame no matter how fast frames come:
+        repeatable timing, and it runs as fast as the machine renders. Max useful dt is 0.1 (engine cap)."""
+        a = self.p.modules()["system.dll"] + self.VCLOCK_AT
+        if not on:
+            self.p.write(a, self.VCLOCK_ORIG); return
+        if not getattr(self, "_vdt", None): self._vdt = self.remote.alloc(bytes(8))
+        self.p.write(self._vdt, struct.pack("<d", dt))
+        cur = self.p.read(a, 10)
+        if cur == self.VCLOCK_ORIG:
+            self.p.write(a, b"\xDD\x05" + struct.pack("<I", self._vdt) + b"\x90" * 4)   # fld qword [dt]; nop x4
+
     def speed(self, scale):
         """Game speed: the engine multiplies each frame's dt (smoothed, capped at 0.1 s) by the float at
         sysinterface+0x398d (normally 1.0) before adding it to game time. 4.0 = four times faster than real time."""
@@ -389,6 +411,8 @@ class Game:
     def close(self, timeout=10):
         """WM_CLOSE (the game quits in ~0.1 s; the "exit" console command does not end the process)."""
         if self.alive():
+            try: self.fixed_step(False)                                  # fixed-step mode blocks quitting
+            except Exception: pass
             if self.hwnd: u32.PostMessageW(self.hwnd, 0x0010, 0, 0)
             if k32.WaitForSingleObject(self.hproc, timeout * 1000) != 0:
                 k32.TerminateProcess(self.hproc, 0); k32.WaitForSingleObject(self.hproc, 5000)
