@@ -137,10 +137,11 @@ def catch_crash(pid, out, secs=120.0, stack=24, on_exception=None, breakpoint=No
         except Exception: pass
         k32.CloseHandle(hp)
 
-def trace_calls(pid, func, nargs=4, secs=2.0, max_hits=2000):
+def trace_calls(pid, func, nargs=4, secs=2.0, max_hits=2000, deref=None):
     """Calls of the function at `func` during `secs`: list of (return_address, [stack args as raw u32], ecx).
     Execution breakpoint (DR0) on its first instruction; each hit reads [esp] and the arguments, then continues with
-    the resume flag set so the instruction runs once."""
+    the resume flag set so the instruction runs once.
+    deref=(arg_index, nbytes): also read nbytes at that pointer argument at call time -> 4th item of each tuple."""
     if not k32.DebugActiveProcess(pid): raise OSError("DebugActiveProcess failed %d" % k32.GetLastError())
     k32.DebugSetProcessKillOnExit(False)
     hp = k32.OpenProcess(0x0010, False, pid)                       # PROCESS_VM_READ
@@ -166,7 +167,8 @@ def trace_calls(pid, func, nargs=4, secs=2.0, max_hits=2000):
                         if ctx.Eip == func:
                             raw = rd(ctx.Esp, 4 + 4 * nargs)
                             v = struct.unpack("<%dI" % (1 + nargs), raw)
-                            calls.append((v[0], list(v[1:]), ctx.Ecx))
+                            extra = rd(v[1 + deref[0]], deref[1]) if deref else None
+                            calls.append((v[0], list(v[1:]), ctx.Ecx) + ((extra,) if deref else ()))
                         ctx.EFlags |= 0x10000                     # RF: run the instruction without re-trapping
                         ctx.Dr6 = 0
                         k32.Wow64SetThreadContext(h, ctypes.byref(ctx))

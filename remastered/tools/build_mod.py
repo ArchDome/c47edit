@@ -359,11 +359,13 @@ def main():
                         "; MenuKeys=1: arrow keys move between the buttons of any menu / laptop screen, Enter clicks.\n"
                         "; FirstPerson=1: V in a mission cycles the camera: over the shoulder -> first person -> stock.\n"
                         ";   ShoulderView=0 skips the shoulder view. Shoulder*: cm behind / to the right / below.\n"
+                        ";   FirstPersonPitch=1: mouse up/down looks up/down in first person (shots follow);\n"
+                        ";   PitchSpeed = degrees per 100 mouse counts, PitchMax = limit in degrees.\n"
                         ";   FirstPersonForward / FirstPersonDrop: camera cm ahead of / below the stock eye point\n"
                         ";   (less forward or drop can show the inside of 47's head while he walks).\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
                         "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
-                        "ShoulderDrop=40\n"
+                        "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\n"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
                 n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys"), ("first person", "first_person")) if on(k)))

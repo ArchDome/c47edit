@@ -125,7 +125,7 @@ static mut INI: [u8; 300] = [0; 300];
 static mut DATA: *mut u32 = core::ptr::null_mut();
 static mut TICKS: Option<FnGetTickCount> = None;
 
-struct Code { b: [u8; 256], n: usize }       // stubs are built here; overflow = panic = a stuck worker
+struct Code { b: [u8; 512], n: usize }       // stubs are built here; overflow = panic = a stuck worker
 impl Code {
     fn put(&mut self, x: &[u8]) { for &c in x { self.b[self.n] = c; self.n += 1; } }
     fn u32(&mut self, v: usize) { self.put(&(v as u32).to_le_bytes()); }
@@ -159,7 +159,7 @@ unsafe fn build_laptop(mem: *mut u8, dlc: usize) -> usize {
     let r = |va: usize| va - PREF_BASE + dlc;
     let d = mem as usize;
     let code_at = d + 16;
-    let mut c = Code { b: [0; 256], n: 0 };
+    let mut c = Code { b: [0; 512], n: 0 };
     c.put(&[0x56, 0x8b, 0xf1]);
     c.put(&[0xa1]); c.u32(r(SYS_IAT));
     c.put(&[0x8b, 0x00, 0x8b, 0x48, 0x59, 0x8b, 0x01, 0xff, 0x90, 0x20, 0x01, 0x00, 0x00]);
@@ -454,14 +454,47 @@ const FP_HOOK_ORIG: [u8; 8] = [0x8b, 0x4e, 0x08, 0x8b, 0x11, 0x8d, 0x45, 0x98];
 static mut FP_DATA: *mut u32 = core::ptr::null_mut();        // [0] first person on, [1] drop (f32, cm)
 static mut FP_FORWARD: f32 = 0.0;                             // cm in front of the target (ini FirstPersonForward)
 
-/// Hook data d: [0] on, [1] drop (f32), [2] forward (f32, view row 0), [3] side (f32, view row 2 = right).
+/// Hook data d: [0] on, [1] drop (f32), [2] forward (f32, view row 0), [3] side (f32, view row 2 = right);
+/// d+0x800 cos(pitch), d+0x804 sin(pitch) (first-person up/down look, kept current by the worker).
+const PITCH_AT: usize = 0x800;
 unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
     let d = mem as usize; let code = d + 16;
     for i in 0..4 { *((d + 4 * i) as *mut u32) = 0; }
+    *((d + PITCH_AT) as *mut f32) = 1.0; *((d + PITCH_AT + 4) as *mut f32) = 0.0;
     let site = FP_HOOK - PREF_BASE + dlc;
-    let mut c = Code { b: [0; 256], n: 0 };
+    let mut c = Code { b: [0; 512], n: 0 };
     c.put(&[0x83, 0x3d]); c.u32(d); c.put(&[0x00]);                  // cmp dword [on],0
-    c.put(&[0x74, 0x00]); let j = c.n;                               // je orig
+    c.put(&[0x0f, 0x84]); let j = c.n; c.u32(0);                     // je orig (near)
+    // pitch angle from the live vertical mouse, every frame on the game thread:
+    //   a = clamp(-(mouse_y - base) * k_rad, -max, +max) ; cos/sin via fsincos   (identity unless enabled)
+    let (cs, sn) = (d + PITCH_AT, d + PITCH_AT + 4);
+    let (en, base, kr, mx, nmx) = (d + PITCH_AT + 8, d + PITCH_AT + 12, d + PITCH_AT + 16, d + PITCH_AT + 20, d + PITCH_AT + 24);
+    c.put(&[0x83, 0x3d]); c.u32(en); c.put(&[0x00]);                 // cmp dword [enabled],0
+    c.put(&[0x74, 0x00]); let jp = c.n;                              // je skip angle (keeps cos 1 / sin 0)
+    c.put(&[0xa1]); c.u32(SYS_IAT - PREF_BASE + dlc);                 // mov eax,[g_pSysInterface import]
+    c.put(&[0x8b, 0x00]);                                            // mov eax,[eax]
+    c.put(&[0xd9, 0x80, 0x99, 0x0a, 0x00, 0x00]);                    // fld dword [eax+0xa99]  (mouse y)
+    c.put(&[0xd8, 0x25]); c.u32(base);                               // fsub dword [base]
+    c.put(&[0xd8, 0x0d]); c.u32(kr);                                 // fmul dword [-k rad]
+    c.put(&[0xd9, 0x05]); c.u32(mx);                                 // fld [max]
+    c.put(&[0xdb, 0xf1, 0xdb, 0xc1, 0xdd, 0xd9]);                    // fcomi ; fcmovnb ; fstp st1  -> min
+    c.put(&[0xd9, 0x05]); c.u32(nmx);                                // fld [-max]
+    c.put(&[0xdb, 0xf1, 0xda, 0xc1, 0xdd, 0xd9]);                    // fcomi ; fcmovb ; fstp st1   -> max
+    c.put(&[0xd9, 0xfb]);                                            // fsincos (st0 cos, st1 sin)
+    c.put(&[0xd9, 0x1d]); c.u32(cs); c.put(&[0xd9, 0x1d]); c.u32(sn);  // fstp [cos] ; fstp [sin]
+    c.b[jp - 1] = (c.n - jp) as u8;
+    // pitch: forward' = f*c + u*s ; up' = u*c - f*s   (rows 0 / 1 of the view matrix)
+    for i in 0..3usize {
+        let (f, u) = ((-0x104i32 + 4 * i as i32) as u32 as usize, (-0x104i32 + 4 * (3 + i) as i32) as u32 as usize);
+        c.put(&[0xd9, 0x85]); c.u32(f); c.put(&[0xd8, 0x0d]); c.u32(cs);   // f*c
+        c.put(&[0xd9, 0x85]); c.u32(u); c.put(&[0xd8, 0x0d]); c.u32(sn);   // u*s
+        c.put(&[0xde, 0xc1]);                                               // faddp  -> f'
+        c.put(&[0xd9, 0x85]); c.u32(u); c.put(&[0xd8, 0x0d]); c.u32(cs);   // u*c
+        c.put(&[0xd9, 0x85]); c.u32(f); c.put(&[0xd8, 0x0d]); c.u32(sn);   // f*s
+        c.put(&[0xde, 0xe9]);                                               // fsubp  -> u' = u*c - f*s
+        c.put(&[0xd9, 0x9d]); c.u32(u);                                     // fstp [u]
+        c.put(&[0xd9, 0x9d]); c.u32(f);                                     // fstp [f]
+    }
     // pos[i] += fwd * view[0][i] + side * view[2][i]   (view = 3x3 at [ebp-0x104], row-major)
     for i in 0..3usize {
         let (r0, r2) = ((-0x104i32 + 4 * i as i32) as u32, (-0x104i32 + 4 * (6 + i) as i32) as u32);
@@ -475,7 +508,7 @@ unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize)
     }
     c.put(&[0xd9, 0x45, 0x9c, 0xd8, 0x25]); c.u32(d + 4);            // fld [ebp-0x64] ; fsub [drop]
     c.put(&[0xd9, 0x5d, 0x9c]);                                      // fstp [ebp-0x64]
-    c.b[j - 1] = (c.n - j) as u8;
+    let rel = (c.n - (j + 4)) as i32; c.b[j..j + 4].copy_from_slice(&rel.to_le_bytes());
     c.put(&FP_HOOK_ORIG); c.put(&[0xe9]);
     let at = code + c.n; c.u32(0);
     let v = (site + 8) as i32 - (at + 4) as i32; c.b[c.n - 4..c.n].copy_from_slice(&v.to_le_bytes());
@@ -484,6 +517,41 @@ unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize)
     jmp[1..5].copy_from_slice(&((code as i32) - (site as i32 + 5)).to_le_bytes());
     FP_DATA = mem as *mut u32;
     write(site as *mut u8, &jmp, vprot, fic)
+}
+
+// First-person up/down look: the worker turns the accumulated vertical mouse (sysinterface +0xa99, raw counts)
+// into a pitch (degrees per count PITCH_K, clamped to +-PITCH_MAX; the baseline follows at the limits so
+// reversing reacts at once) and stores cos/sin for the hook. Identity outside first person.
+static mut PITCH_ON: bool = true;
+static mut PITCH_K: f32 = 0.08;
+static mut PITCH_MAX: f32 = 50.0;
+static mut PITCH_BASE: f32 = 0.0;
+static mut PITCH_INIT: bool = false;
+
+fn sin_cos(x: f32) -> (f32, f32) {                       // |x| <= ~1 rad: series is plenty
+    let x2 = x * x;
+    (x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0))),
+     1.0 - x2 / 2.0 * (1.0 - x2 / 12.0 * (1.0 - x2 / 30.0)))
+}
+
+/// Keeps the hook's pitch inputs: enabled flag, baseline (follows the mouse past the limits), -k in radians,
+/// +-max in radians. The angle itself is computed by the hook every frame from the live mouse value.
+unsafe fn pitch_tick() {
+    if FP_DATA.is_null() { return; }
+    let p = (FP_DATA as usize + PITCH_AT) as *mut f32;
+    let en = p.add(2) as *mut u32;
+    let nv = match &NAV { Some(n) => n, None => return };
+    if !PITCH_ON || FP_ON.load(SeqCst) != 2 { *en = 0; *p = 1.0; *p.add(1) = 0.0; PITCH_INIT = false; return; }
+    let si = u32at(nv.sysi_var);
+    if !ok(si, 0xaa0) { return; }
+    let my = f32at(si + 0xa99);
+    if !PITCH_INIT { PITCH_BASE = my; PITCH_INIT = true; }
+    let deg = -(my - PITCH_BASE) * PITCH_K;
+    if deg > PITCH_MAX { PITCH_BASE = my + PITCH_MAX / PITCH_K; }
+    if deg < -PITCH_MAX { PITCH_BASE = my - PITCH_MAX / PITCH_K; }
+    let rad = 0.017_453_292f32;
+    *p.add(3) = PITCH_BASE; *p.add(4) = -PITCH_K * rad; *p.add(5) = PITCH_MAX * rad; *p.add(6) = -PITCH_MAX * rad;
+    *en = 1;
 }
 
 /// Camera views: 0 = stock, 1 = over the shoulder, 2 = first person.
@@ -511,6 +579,11 @@ unsafe fn fp_set(view: usize) {
 }
 
 unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
+    if msg == 0x0200 && FP_ON.load(SeqCst) == 2 {          // mouse move in first person: let the game take it,
+        let r = (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);   // then update the pitch at once
+        pitch_tick();                                      // (game thread: always current for the next frame)
+        return r;
+    }
     if msg == 0x0100 && wp == 0x56 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 {   // V: next view
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
         if !menu {
@@ -673,6 +746,9 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         VIEWS[2] = (0.0, ini_int(b"FirstPersonForward\0", 30), 0.0, ini_int(b"FirstPersonDrop\0", 40));
         VIEWS[1] = (ini_int(b"ShoulderDistance\0", 110), 0.0, ini_int(b"ShoulderSide\0", 35), ini_int(b"ShoulderDrop\0", 40));
         SHOULDER = ini_int(b"ShoulderView\0", 1) != 0.0;
+        PITCH_ON = ini_int(b"FirstPersonPitch\0", 1) != 0.0;
+        PITCH_K = ini_int(b"PitchSpeed\0", 8) / 100.0;                   // degrees per 100 mouse counts
+        PITCH_MAX = ini_int(b"PitchMax\0", 50);
         if same(at(FP_HOOK), &FP_HOOK_ORIG) {
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
             if !mem.is_null() { fp_hook(mem, dlc, vprot, fic); }
@@ -688,6 +764,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     loop {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if let Some(t) = TICKS { slide_tick(t()); }
+        pitch_tick();
         n = n.wrapping_add(1);
         sleep(10);
     }

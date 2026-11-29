@@ -467,7 +467,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       (its placement code, via the generic SetPosition 0xfd629c1/d5) and read only by 0xfd6ca2b / 0xfd6e0c3
       (render-side) while 47 fires: the firing code doesn't read it, so shots use their own aim. Next: watch the
       projectile / hit code (who reads 47's weapon matrix, or the camera's +0xeb0 world copy, on a shot).
-      NOT YET: (a) up/down look - the stock
+      STEP 3 DONE (up/down look): the 0xfce7ea1 hook rotates view rows 0/1 (forward/up) by a pitch the worker
+      derives from the accumulated vertical mouse (sysinterface +0xa99; 0.08 deg/count, +-50 deg, baseline follows
+      at the limits). The game aims along the camera: bullet ray elevation level +1.6, up +19.7, down -18.7 deg
+      (bullets are projectiles; their per-frame raycast is called from 0xfdd7123 -> tests/test_first_person_aim.py,
+      breakpoint trace with the ray read at call time). Formerly NOT YET: (a) up/down look - the stock
       camera has a fixed pitch (vertical mouse unused; view dir [esi+0x2d] from 0xfce6300 with mouse x only);
       (b) the gun in view - 47 holds it low, the game has no view model: next try = in first person, set the
       held weapon object's world matrix each frame to camera matrix x offset (after the camera set call at
