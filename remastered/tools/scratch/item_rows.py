@@ -14,9 +14,9 @@ try:
         p = int(p)
         try: names[p] = (g.p.cstr(g.p.u32(p + 0x34), 40), g.p.u32(p), g.p.u32(p + 0x44), g.p.u32(p + 0x3c))
         except OSError: pass
-    lst = [p for p, v in names.items() if v[0] == "InventoryList"][0]
+    lst = [p for p, v in names.items() if v[0] == "InventoryList" and v[1] == 0x0feb41c8 - 0x0fcc0000 + g.p.modules()["hitmandlc.dlc"]][0]
     rows = sorted((struct.unpack("<f", g.p.read(p + 0xc, 4))[0], v[0], v[3] & 0x100000 != 0)
-                  for p, v in names.items() if v[2] == lst and v[1] == 0x0feb8be8)
+                  for p, v in names.items() if v[2] == lst and v[1] == 0x0feb8be8 - 0x0fcc0000 + g.p.modules()["hitmandlc.dlc"])
     print("highlight", struct.unpack("<f", g.p.read(lst + 0xd4, 4))[0])
     for y, n, s in rows: print("%6.1f %-34s %s" % (y, n, "shown" if s else "-"))
 finally:

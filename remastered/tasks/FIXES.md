@@ -568,6 +568,9 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     0x120133a0 vs 0x120063a0; "Crouch_Ambient" falls back to the stock one), yet the back view of 47 barely changes
     (pixel diff 0.2) - the slot may be an overlay on the sneak base pose. Next: side view (debug camera) / head
     bone height to see what that slot really drives.
+    Side view tried 2026-11-29 (`scratch/crouch_side.py`: turn 47 by writing his rotation at +0x8c4, screenshot a
+    frame later): no visible turn - the renderer uses the interpolated copy (written by +a2a02), so that needs
+    both copies or the debug free camera. Renamed slot still shows no pose change from behind. Parked.
   - [x] Fiber-wire kill flows straight into dragging the body (done 2026-11-29, switch `garrote_drag`,
     `tools/rr_garrote_drag.py`, test `tests/test_garrote_drag.py`). Turned out to be script-only: being.sdl (base of
     every character, identical in all levels) has `Strangulated()` (negative-damage instant kill = the wire's
@@ -581,6 +584,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     ~5 s later, IsDraggingBody = 1 one second after; walking forward/left/right moves the body along with 47, 20-40 cm
     behind him - positions read straight from memory). Respawned characters reset the flag.
     Tried on the way: the sibling message "CarryDeadBody" (+0x975) does nothing visible on a fresh body (no carry).
+  - [ ] Enforcers in every level? (question for you) Guard.sdl already knows each guard's own outfit
+    (`sGuardDress = GetSuit(iRefThis)`), so "guards in the same outfit as your disguise get suspicious within 4 m
+    after ~5 s" is a small generic patch. But in C47 you walk among same-outfit guards for long stretches (C2
+    sailors, C4 soldiers, C5 SWAT), so this would make those levels much harder - WoA only lets a few named
+    enforcer roles see through. Your call: all same-outfit guards / only officers (per level list) / leave as is.
   - Other WoA features, roughly easiest first: guard warnings/escorts and small talk (done), disguise suspicion
     (partly done for Tzun - generalise to all "enforcer" NPCs per disguise), HUD scaling (done), quick weapon/item
     hotkeys (done, see below), mission objectives/HUD prompts via HUD messages, coin/item throwing distraction (AI already reacts to
@@ -598,6 +606,9 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     menu closes on the item in hand. Gameplay keys are window messages (only system.dll's key query reads
     GetAsyncKeyState), checked with RR_NO_KEYTAB=1 too. Item names seen across levels: CloseCombat*/Closecombat*
     (wire, knives), Gun* (pistols + GunSawnOffShotgun), Sub*, Rifle* (incl. snipers, blowgun, minigun).
+    All 13 levels checked (`scratch/quick_all_levels.py`, giveall, 3 3 4 4 6 6): right category every time, menu
+    closed; C5_1 has no wire/knife (its close-up tools are `Stun` and `PoisonInjection` - not in slot 1 yet).
+    HitmanDlc loads at another base in C2_1 / C5_1: the plugin relocates its vtables (tests must too).
 - **Nexus release**: `build/release` is the upload folder; draft notes in
   `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
   Screenshots (2026-11-29): `python tools/nexus_shots.py` takes 1920x1080 shots headless with the HUD plugin into

@@ -9,6 +9,7 @@ Shots (all with the HUD scaling plugin, like a player's install):
   garrote        C1_4 HQ stairs: fibre-wire kill straight into dragging
   views          C1_4 street: over-the-shoulder view, first person mid-shot (c47menu, V)
   clip_fps       animated first-person clip (walk, turn, look up and fire, look down and fire): webp + gif
+  lure           C1_2 front door: a silenced shot into the street, the door guards come over to look
 Game files stay local: the screenshots are for the user to pick from, nothing is uploaded.
 """
 import os, re, shutil, subprocess, sys, time, uuid
@@ -234,7 +235,25 @@ def shot_views():
         u32.PostMessageW(g.hwnd, 0x0202, 0, c); g.step(3)
     finally: done(g)
 
-SHOTS = {"hud": shot_hud, "clip": clip_smalltalk, "laptop": shot_laptop, "warning": shot_warning, "smalltalk": shot_smalltalk,
+def shot_lure():
+    """C1_2 front door (the lure test's copy): one silenced shot into the street ~4 m from the two door guards; they
+    come over to look (first person, then the classic view). Needs sound (the AI hears through Sound.dll)."""
+    import test_lure
+    path, rel = test_lure.build_level()
+    try:
+        g = game(rel.replace("\\", "/"), cmds=("god 1", "invisible 1", "giveall"), sound=True)
+        try:
+            g.advance(2)
+            guard, fire = test_lure.aim(g)
+            fire(); g.advance(0.8)
+            g.turn(0, -270); g.step(10)                                  # look up again: the guards on the steps
+            g.advance(1.5); shot(g, "lure_first_person")
+            g.press("v"); g.advance(1.5); shot(g, "lure_guards_come")    # V from first person = the classic view
+        finally: done(g)
+    finally:
+        if os.path.exists(path): os.remove(path)
+
+SHOTS = {"lure": shot_lure, "hud": shot_hud, "clip": clip_smalltalk, "laptop": shot_laptop, "warning": shot_warning, "smalltalk": shot_smalltalk,
          "garrote": shot_garrote, "views": shot_views, "clip_fps": clip_first_person}
 
 def main():

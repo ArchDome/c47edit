@@ -33,9 +33,11 @@ def menu(g):
         p = int(p)
         try: objs[p] = (g.p.u32(p), g.p.cstr(g.p.u32(p + 0x34), 40), g.p.u32(p + 0x44), g.p.u32(p + 0x3c))
         except OSError: pass
-    lst = [p for p, v in objs.items() if v[0] == VT_INVLIST and v[1] == "InventoryList"][0]
+    # HitmanDlc is not always at its preferred base (C2_1, C5_1): relocate the vtables
+    rb = g.p.modules()["hitmandlc.dlc"] - 0x0fcc0000
+    lst = [p for p, v in objs.items() if v[0] == VT_INVLIST + rb and v[1] == "InventoryList"][0]
     rows = sorted((struct.unpack("<f", g.p.read(p + 0xc, 4))[0], v[1]) for p, v in objs.items()
-                  if v[0] == VT_BUTTON and v[2] == lst and v[3] & 0x100000)
+                  if v[0] == VT_BUTTON + rb and v[2] == lst and v[3] & 0x100000)
     return lst, rows
 
 def held(g):
