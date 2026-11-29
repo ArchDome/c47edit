@@ -10,6 +10,7 @@ Shots (all with the HUD scaling plugin, like a player's install):
   views          C1_4 street: over-the-shoulder view, first person mid-shot (c47menu, V)
   clip_fps       animated first-person clip (walk, turn, look up and fire, look down and fire): webp + gif
   lure           C1_2 front door: a silenced shot into the street, the door guards come over to look
+  clip_lure      animated clip of that (classic view, 2x speed): webp + gif
 Game files stay local: the screenshots are for the user to pick from, nothing is uploaded.
 """
 import os, re, shutil, subprocess, sys, time, uuid
@@ -218,6 +219,36 @@ def clip_first_person():
     small[0].save(os.path.join(OUT, "first_person_clip.gif"), save_all=True, append_images=small[1:], duration=66, loop=0)
     print("clip: %d frames" % len(frames))
 
+def clip_lure():
+    """Animated clip of the distraction: C1_2 front door, one silenced shot into the street, then (classic view) the
+    two door guards come down to look and go back to their posts. ~20 s of game time sped up 2x: WebP 640 wide +
+    GIF 480 wide; frames kept in build/nexus/clip_lure/. Needs sound (the AI hears through Sound.dll)."""
+    from PIL import Image
+    import test_lure
+    fdir = os.path.join(C47, "build", "nexus", "clip_lure"); shutil.rmtree(fdir, ignore_errors=True); os.makedirs(fdir)
+    frames = []
+    path, rel = test_lure.build_level()
+    try:
+        g = game(rel.replace("\\", "/"), cmds=("god 1", "invisible 1", "giveall"), sound=True)
+        try:
+            g.advance(2)
+            guard, fire = test_lure.aim(g)
+            g.press("v"); g.advance(1.0)                  # first person -> classic: 47 in view, gun out
+            fire()
+            for f in range(105):                          # each kept frame = 4 game frames; C1_2 limo cutscene after ~14 s
+                g.step(2)
+                im = shot(g, "_clip_tmp").convert("RGB").resize((960, 540), Image.LANCZOS)
+                im.save(os.path.join(fdir, "%04d.png" % f)); frames.append(im)
+            os.remove(os.path.join(OUT, "_clip_tmp.png"))
+        finally: done(g)
+    finally:
+        if os.path.exists(path): os.remove(path)
+    web = [im.resize((640, 360), Image.LANCZOS) for im in frames]
+    web[0].save(os.path.join(OUT, "lure_clip.webp"), save_all=True, append_images=web[1:], duration=66, loop=0, quality=60, method=4)
+    small = [im.resize((480, 270), Image.LANCZOS) for im in frames[::2]]
+    small[0].save(os.path.join(OUT, "lure_clip.gif"), save_all=True, append_images=small[1:], duration=133, loop=0)
+    print("clip: %d frames" % len(frames))
+
 def shot_views():
     """C1_4 street, Silverballer drawn: over the shoulder (V once) and first person mid-shot (V twice, firing)."""
     g = game("C1_4", cmds=("god 1", "invisible 1", "giveall"))
@@ -254,12 +285,12 @@ def shot_lure():
         if os.path.exists(path): os.remove(path)
 
 SHOTS = {"lure": shot_lure, "hud": shot_hud, "clip": clip_smalltalk, "laptop": shot_laptop, "warning": shot_warning, "smalltalk": shot_smalltalk,
-         "garrote": shot_garrote, "views": shot_views, "clip_fps": clip_first_person}
+         "garrote": shot_garrote, "views": shot_views, "clip_fps": clip_first_person, "clip_lure": clip_lure}
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     # garrote: works, but the only scripted spot is a cramped stairwell - ask for it by name
-    names = [a for a in sys.argv[1:] if not a.startswith("--") and a != RES] or [n for n in SHOTS if n not in ("garrote", "clip", "clip_fps")]
+    names = [a for a in sys.argv[1:] if not a.startswith("--") and a != RES] or [n for n in SHOTS if n not in ("garrote", "clip", "clip_fps", "clip_lure")]
     for n in names:
         t = time.time(); SHOTS[n](); print("%-14s %.1f s" % (n, time.time() - t))
     for f in os.listdir(OUT):                       # a miss that a retry fixed

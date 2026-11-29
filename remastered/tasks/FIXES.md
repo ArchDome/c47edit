@@ -656,6 +656,8 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   Clip: `python tools/nexus_shots.py clip` records 47 walking up to the C1_2 door guard until his remark, one shot per
   lockstep frame (exact 30 fps): `smalltalk_clip.webp` (640 wide, 7 MB), `.gif` (480 wide, 15 fps), frames in
   `build/nexus/clip_smalltalk/`. A real video (MP4 for YouTube) needs an encoder such as ffmpeg - not installed.
+  Distraction (2026-11-29): `nexus_shots.py lure` (2 stills) and `clip_lure` (`lure_clip.webp` 3.3 MB / `.gif`, guards
+  coming down the C1_2 steps to the impact; cut before the limo cutscene).
   Don't bundle the widescreen fix (third-party); link to it instead.
 - **Safehouse between missions**: 47's hideout with a shooting range; weapon racks showing every weapon
   taken from missions (like Hitman 2/Contracts); collected weapons can be brought into later missions.
