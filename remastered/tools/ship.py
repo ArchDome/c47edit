@@ -1,4 +1,4 @@
-"""One command for the whole loop: build -> every automated test -> Nexus package -> backup to the fork.
+"""One command for the whole loop: build -> every automated test -> Nexus package -> install check -> backup.
 
 python ship.py "commit message"            build, test (tests/run_all.py --compile --smoke), package, back up
 python ship.py --no-package "message"      skip the PyInstaller package (fast iteration)
