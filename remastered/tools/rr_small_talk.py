@@ -9,7 +9,7 @@ This adds them to the shared Guard.sdl of a level:
     (RelaxedLookout_var, only a few loops after each Guard state start), steps through a patrol animation (every
     PlayAnimWait("Patrol_Relaxed...") statement in guard scripts) or walks to the next waypoint inside a Guard /
     Patrol* state (WalkToRefLocationWait statements there; not in alert / warning states).
-  - If 47 is visible and within 2.5 m: Repel / GoAway when he is closer than 1.4 m, otherwise Provocation if he is
+  - If 47 is visible and has stayed within 2.5 m for 3 s (so a guarded doorway gets its warning, not banter): Repel / GoAway when he is closer than 1.4 m, otherwise Provocation if he is
     in his own suit (the lines are about his suit, tie and head). Disguised and not too close: nothing.
   - Not while the guard is alerted / attacking (iStatus), during trespass warnings or escorts, while 47 changes
     clothes or drags a body. Only real guard outfits (no tribesmen, animals or named characters).
@@ -31,6 +31,7 @@ OUTFITS = ["Bodyguard", "RedDragon", "BlueLotus", "TriadSoldier", "Columbian", "
 MEMBERS = """
 	// R&R: guard small talk (cut Provocation / Repel / GoAway lines)
 	float      fRRBarkNext = 0.0;
+	float      fRRNearSince = 0.0;
 	string     sRRBark;
 """
 
@@ -53,6 +54,14 @@ FUNCTION = """
 			return;
 		float fRRDist = TrackLinkObj.GetDistanceToObject(iRefHitman);
 		if (fRRDist > 2.5)
+		{
+			fRRNearSince = 0.0;
+			return;
+		}
+		// only when 47 lingers (3 s): walking into a guarded doorway gets the door warning, not banter
+		if (fRRNearSince == 0.0)
+			fRRNearSince = fRRNow;
+		if (fRRNow - fRRNearSince < 3.0)
 			return;
 		if (TrackLinkObj.IsChangingClothes(iRefHitman) || TrackLinkObj.IsDraggingBody(iRefHitman))
 			return;

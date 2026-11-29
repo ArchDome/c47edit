@@ -229,6 +229,22 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   now that scripts can be changed, a guard-side check (e.g. in ValidateAttackForGuard) could do it.
 
 ## Future goals (big, later)
+- **Modern-Hitman controls and gameplay (reach goal, asked 2026-11-29).** Tiers = how deep we must go.
+  Tools that make these possible now: Rust ASI plugins (in-process hooks), `re/watch.py` (who reads/writes X),
+  headless runs with posted input + screenshots for before/after checks, script modding for AI-side changes.
+  - Smoother turning (turn-left/right animation jitter): engine-side. Find the player turn code (watch 47's facing
+    angle while posting turn keys / mouse), then blend or rate-limit the turn and suppress the turn-in-place
+    animation restart. Tier: plugin (medium).
+  - Crouch-walk behind cover: C47 has only "sneak" (slow walk), no kneeling. Needs a crouch pose + crouched walk cycle
+    (new animation: author in Blender on the C47 skeleton and write the .ANM format, or reuse NPC kneel poses),
+    lower camera, lower visibility for AI checks. Tier: plugin + new animation data (large).
+  - Fiber-wire kill flows straight into dragging the body: after the strangle finishes, start the drag action on the
+    body without a second key press. Look at the player action code (strangle end -> drag start). Tier: plugin (medium).
+  - Other WoA features, roughly easiest first: guard warnings/escorts and small talk (done), disguise suspicion
+    (partly done for Tzun - generalise to all "enforcer" NPCs per disguise), HUD scaling (done), quick weapon/item
+    hotkeys, mission objectives/HUD prompts via HUD messages, coin/item throwing distraction (AI already reacts to
+    sounds - Msg_Sound), body hiding in containers, non-lethal subdue (knock-out instead of kill), save anywhere,
+    over-the-shoulder aim camera, cover system, instinct-style target highlight. Each needs its own spike.
 - **Nexus release**: `build/release` is the upload folder; draft notes in
   `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
   Don't bundle the widescreen fix (third-party); link to it instead.

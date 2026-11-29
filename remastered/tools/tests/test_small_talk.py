@@ -21,7 +21,7 @@ def main():
             g.capture_log()
             g.hold("forward", 1.2)                                  # walk up to the guard
             t0 = g.time()
-            while g.alive() and g.time() - t0 < 15 and not said:
+            while g.alive() and g.time() - t0 < 20 and not said:
                 for line in g.take_log():
                     m = re.search(r"RRSAY (AllLevels/\w+/(Provocation|Repel|GoAway)/\d+G)", line)
                     if m: said.append(m.group(1))
