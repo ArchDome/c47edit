@@ -258,6 +258,17 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       Draw_Distance 6 and 24 (24 only pushes the water's fade further out; the fix also widens the view)
       - `test-results/drawdistance_compare.png`, `balcony_zoom.png`. So from that corner it already works; I need
       your exact spot to reproduce the problem.
+### From your CONTRACTS list ("Codename 47 Unofficial Remaster" + bugs), checked 2026-11-29
+- [x] All guns HiRes -> `hires_weapons`. Fixed crosswalks in Hong Kong -> `restored_crosswalks`. Removes NoWalks ->
+      `no_invisible_walls`. Blowguns pickupable -> restored blowgun (level edits).
+- [ ] Turning jitter -> `steady_turn` (done, waiting for your confirmation). "Staying crouched and turning impossible -
+      47 stands up when the mouse is moved": NOT reproduced (`scratch/sneak_turn.py`): holding sneak while turning
+      with the mouse keeps sneak speed (69-75 cm/s; straight 97, walking 185) and the sneak-in-place pose looks the
+      same before and after mouse turns, with and without the plugins. Which key/level shows it?
+- [ ] Restored Death Sounds - which sounds (cut death screams? a level?)
+- [ ] Fixed holes in Find Uwa - which level / where (C4_x)? Not in the hand-made diff notes.
+- [ ] Fix guards yelling at you in Pablo's drug den - which level (C4_3?) and when (in a disguise?).
+- [ ] Make Bomb Illegal item / bomb remote crash - see "Balance" below.
 ### Customisation
 - [x] (done 2026-11-29: switches hires_weapons / hires_suit / restored_crosswalks / no_invisible_walls / level_edits,
       see "Hand-made split" above; history below)
