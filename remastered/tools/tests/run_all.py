@@ -1,0 +1,33 @@
+"""Run every headless test in tools/tests in parallel (each uses its own private level copy) and summarise.
+
+python tests/run_all.py [--compile] [--smoke]
+  --compile  also run re/compile_check.py all
+  --smoke    also run re/smoke.py all --secs 30 --speed 8
+"""
+import glob, os, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
+
+def run(cmd):
+    t0 = time.time()
+    r = subprocess.run([sys.executable] + cmd, cwd=TOOLS, capture_output=True, text=True)
+    out = (r.stdout + r.stderr).strip().splitlines()
+    return cmd, r.returncode, time.time() - t0, out
+
+def main():
+    jobs = [[os.path.relpath(p, TOOLS)] for p in sorted(glob.glob(os.path.join(HERE, "test_*.py")))]
+    if "--compile" in sys.argv: jobs.append([os.path.join("re", "compile_check.py"), "all", "--jobs", "4"])
+    if "--smoke" in sys.argv: jobs.append([os.path.join("re", "smoke.py"), "all", "--secs", "30", "--speed", "8", "--jobs", "4", "--cmd", "god 1"])
+    t0 = time.time()
+    with ThreadPoolExecutor(len(jobs)) as ex:
+        res = list(ex.map(run, jobs))
+    fails = 0
+    for cmd, rc, dt, out in res:
+        fails += rc != 0
+        print("%-4s %5.1f s  %s  | %s" % ("PASS" if rc == 0 else "FAIL", dt, " ".join(cmd), out[-1] if out else ""))
+        if rc != 0: print("      " + "\n      ".join(out[-8:]))
+    print("%d of %d passed in %.0f s" % (len(res) - fails, len(res), time.time() - t0))
+    sys.exit(1 if fails else 0)
+
+if __name__ == "__main__":
+    main()

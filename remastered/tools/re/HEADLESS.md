@@ -1,0 +1,55 @@
+# Headless Codename 47 (2026-11-29)
+
+Run the real game off-screen, without taking focus or the mouse, several copies at once, faster than real time,
+driven entirely from Python. Everything is done in memory at launch: no game file is changed.
+
+## Use
+
+```python
+import sys; sys.path.insert(0, r"J:\GameDev\C47\tools\re")
+from headless import Game
+g = Game("C1_4", cmds=["god 1"])     # ~5 s until the level's scripts are compiled and running
+g.speed(8)                           # game time runs 8x faster than wall time
+g.capture_log()                      # script System.print / ip.uprintf + engine log -> g.log / g.take_log()
+g.cmd("giveall")                     # console command
+g.hold("forward", 1.5); g.turn(200); g.press("action"); g.click()   # input, per instance
+print(g.time())                      # game time as scripts see it (System.GetTime)
+g.shot("x.png")                      # screenshot (PrintWindow works off-screen)
+g.close()                            # WM_CLOSE, 0.1 s
+```
+
+Tools built on it:
+| Command | What |
+|---|---|
+| `python re/smoke.py all --secs 60 --speed 8 --cmd "god 1"` | every level, 7 at a time: OK / CRASH / HANG / ERROR-DIALOG + screenshots and `test-results/headless_sheet.png`. 13 levels x 60 s game time = 27 s. |
+| `python re/compile_check.py all --errors` | every level: all AI scripts compiled at load (13 levels in 16 s). |
+| `python tests/test_tzun_warnings.py --speed 16` | automated behaviour test from the script log (2 s). |
+| `python re/headless_selftest.py` | background simulation, no focus stealing, two instances. |
+
+## How (all addresses at the DLLs' preferred bases; they load there)
+
+| Problem | Fix |
+|---|---|
+| Hitman.ini must be edited per run | `hitman.exe @C:\path\run.ini` (re47 `WinMain`): each run writes its own ini to `re/headless_runs/` |
+| one instance only (mutex `Hitboy`) | process created suspended; `je` at hitman.exe `0x401062` (GetLastError == ERROR_ALREADY_EXISTS) -> 6 NOPs |
+| game pauses without focus | System.dll frame function `0xffae110` waits for messages while `sysinterface+0x3991` (focus flag, set by WM_SETFOCUS / WM_ACTIVATEAPP) is 0: `jne` at `0xffae12e` -> `jmp` |
+| render DLL grabs focus and the mouse | its imports SetForegroundWindow / SetFocus / SetCapture / ClipCursor / SetCursorPos / ShowCursor -> stubs; ShowWindow -> wrapper forcing SW_SHOWNOACTIVATE. Patched the moment the DLL is mapped (2 ms polling) |
+| window visible | moved to (-4000,-4000) without activation |
+| 3+ instances crash (0xc0000005) | Sound.dll: headless runs leave `SoundDll` out of the ini (`sound=True` keeps it). 6 together start in 5.5 s |
+| console input | `ZSysCom` vtable[14] `AddCmdText(fmt, ...)` called with a remote thread (cdecl) |
+| script prints | `System.print` (gsc `0xfbf6bc1`) logs only if `sysinterface+0x398a` is set (ScriptDebugPrint); `ZSysCom::LogMessage` sends WM_COPYDATA to the ZDebug viewer hwnd at `syscom+0x1F` once `syscom+0x12` is 1 and the float `sysinterface+0xa75` (EnableDebugOptions) is non-zero. Each Game gets its own message-only listener window |
+| game time | double at `sysinterface+0x37c5` |
+| faster than real time | System.dll `0xffb1010` (sysinterface vtable[35]): dt = ticks / freq (`+0xa61`), clamped to 1 s, smoothed (0.3/0.7), capped at 0.1 s, then x float `sysinterface+0x398d` (1.0) -> write 8.0 for 8x. Tested up to 16x: same AI behaviour (Tzun warning sequence) |
+| quit | `WM_CLOSE` (0.1 s). The `exit` console command does not end the process |
+| input | posted WM_KEYDOWN/UP with scan codes in lParam (bindings are by scan code), WM_MOUSEMOVE relative to the window centre (the game re-centres the cursor itself; that is stubbed), WM_LBUTTONDOWN/UP |
+
+Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per frame (demo playback mode;
+`RecordFile`/`PlayFile` ini keys record/play input). Console has `startscene`, `reloadengine`, `printstatus`.
+`ip_timemultiplier` lives in the render DLL and does not change script time.
+
+## Not done yet
+- Subtitles / HUD messages as text (Dialog.ShowText is a native interface implemented in HitmanDlc; the descriptor
+  table is in gsc.dll). Today: screenshots, or debug prints in test copies.
+- Reading object positions (47, NPCs) directly.
+- Truly no rendering (a null render DLL): not needed so far; a hidden 800x600 window costs little.
+- Dying in a DefaultScene boot ends in "Game Release only supports packed scenes": use `god 1`.

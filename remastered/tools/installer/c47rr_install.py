@@ -1,0 +1,168 @@
+"""Hitman: Codename 47 - Remastered and Restored: installer.
+
+Put this folder anywhere, then run "C47 Remastered and Restored.exe".
+  - Double-click: a window with every feature as a checkbox (saved to features.ini), Install / Uninstall.
+  - Command line (any argument, e.g. a game path, --uninstall or --cli): the console flow below.
+  - It finds the game (its own folder's parent, a folder next to it, or asks).
+  - First run: backs up every original file it may touch into <game>\\_RemasteredRestored_backup.
+  - Builds the mod from the backed-up originals + data\\ + the switches in features.ini, and copies it in.
+  - Run again after changing features.ini to apply new choices. "--uninstall" restores the originals.
+No game files are shipped as .zip inside the download: level data is stored loose and zipped here.
+"""
+import os, shutil, sys, tempfile, zipfile, traceback
+
+def here():
+    return os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
+
+ROOT = here()
+DATA = os.path.join(ROOT, "data")
+FEATURES = os.path.join(ROOT, "features.ini")
+BACKUP_NAME = "_RemasteredRestored_backup"
+ADDED_NAME = "_RemasteredRestored_added.txt"     # files the mod added (no original): uninstall deletes them
+
+def read_added(game):
+    p = os.path.join(game, ADDED_NAME)
+    return set(l.strip() for l in open(p, encoding="utf-8") if l.strip()) if os.path.exists(p) else set()
+
+def is_game(p): return p and os.path.isfile(os.path.join(p, "hitman.exe")) and os.path.isdir(os.path.join(p, "C1_HongKong"))
+
+def find_game():
+    if len(sys.argv) > 1 and not sys.argv[1].startswith("--") and is_game(sys.argv[1]): return sys.argv[1]
+    for c in (os.path.dirname(ROOT), ROOT, os.path.join(ROOT, ".."), r"C:\GOG Games\Hitman Codename 47",
+              r"C:\Program Files (x86)\GOG Galaxy\Games\Hitman Codename 47"):
+        if is_game(c): return os.path.abspath(c)
+    while True:
+        p = input("Path to your Hitman Codename 47 folder (contains hitman.exe): ").strip().strip('"')
+        if is_game(p): return p
+        print("  hitman.exe not found there.")
+
+def touched_files():
+    """Game-relative paths the mod may write (from data/ layout + every mission level + fixed extras)."""
+    rels = set()
+    hm = os.path.join(DATA, "handmade")
+    for d, ds, fs in os.walk(hm):
+        if os.path.basename(d).endswith(".zip"):          # loose zip-member folder
+            rels.add(os.path.relpath(d, hm).replace("\\", "/")); ds[:] = []; continue
+        for f in fs: rels.add(os.path.relpath(os.path.join(d, f), hm).replace("\\", "/"))
+    return rels
+
+def rebuild_zip(original_zip, member_dir, out_zip):
+    """Original zip's members, with loose files from member_dir replacing / adding members."""
+    loose = {}; removed = set()
+    rm = os.path.join(member_dir, "__removed_members__.txt")
+    if os.path.exists(rm): removed = set(l.strip() for l in open(rm) if l.strip())
+    for d, ds, fs in os.walk(member_dir):
+        for f in fs:
+            if f in ("__removed_members__.txt", "__zip_dirs__.txt"): continue
+            p = os.path.join(d, f); loose[os.path.relpath(p, member_dir).replace("\\", "/")] = p
+    with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zo:
+        names = []
+        if original_zip and os.path.exists(original_zip):
+            zi = zipfile.ZipFile(original_zip)
+            for info in zi.infolist():
+                if info.filename in removed: continue
+                names.append(info.filename)
+                data = open(loose.pop(info.filename), "rb").read() if info.filename in loose else zi.read(info.filename)
+                z = zipfile.ZipInfo(info.filename, info.date_time); z.compress_type = info.compress_type
+                zo.writestr(z, data)
+        for name, p in sorted(loose.items()):
+            zo.write(p, name)
+        dl = os.path.join(member_dir, "__zip_dirs__.txt")
+        if os.path.exists(dl):
+            for name in (l.strip() for l in open(dl)):
+                if name and name not in names: zo.writestr(zipfile.ZipInfo(name), b"")
+
+def main():
+    print("Hitman: Codename 47 - Remastered and Restored\n")
+    install(find_game(), "--uninstall" in sys.argv)
+
+def install(game, uninstall=False):
+    """Back up originals, then build + install with features.ini (or restore the originals)."""
+    print("Game folder:", game)
+    backup = os.path.join(game, BACKUP_NAME)
+    os.makedirs(backup, exist_ok=True)
+    # every mission level + menu + locale + the hand-made files
+    rels = touched_files() | {"Intro.zip", "Setup/locale.zip", "gsc.dll"}
+    for d in os.listdir(game):
+        if os.path.isdir(os.path.join(game, d)) and d[:1] == "C" and d[1:2].isdigit():
+            for f in os.listdir(os.path.join(game, d)):
+                if len(f) == 8 and f.endswith(".zip"): rels.add(d + "/" + f)
+    new_backups = 0; added = read_added(game)
+    for rel in sorted(rels - added):          # never back up a file the mod itself added (e.g. BARCODE.txt)
+        src, dst = os.path.join(game, rel), os.path.join(backup, rel)
+        if os.path.exists(src) and not os.path.exists(dst):
+            os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copy2(src, dst); new_backups += 1
+    print("Backup: %d new original files saved in %s" % (new_backups, BACKUP_NAME))
+
+    if uninstall:
+        for d, ds, fs in os.walk(backup):
+            for f in fs:
+                p = os.path.join(d, f); shutil.copy2(p, os.path.join(game, os.path.relpath(p, backup)))
+        for rel in sorted(added):
+            p = os.path.join(game, rel)
+            if os.path.exists(p): os.remove(p)
+        for extra in (ADDED_NAME, "RemasteredRestored_install_log.txt"):
+            if os.path.exists(os.path.join(game, extra)): os.remove(os.path.join(game, extra))
+        print("Original files restored%s." % (", %d added files removed" % len(added) if added else "")); return
+
+    work = tempfile.mkdtemp(prefix="c47rr_")
+    try:
+        # rebuild hand-made files (loose zip members -> real zips) on top of the originals
+        hm_out = os.path.join(work, "handmade"); hm = os.path.join(DATA, "handmade")
+        for rel in touched_files():
+            src = os.path.join(hm, rel); dst = os.path.join(hm_out, rel); os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if os.path.isdir(src): rebuild_zip(os.path.join(backup, rel), src, dst)
+            else: shutil.copy2(src, dst)
+        assets = os.path.join(work, "assets"); shutil.copytree(os.path.join(DATA, "assets"), assets)
+        fence_dir = os.path.join(DATA, "assets", "fence", "C4_3.zip")
+        if os.path.isdir(fence_dir):
+            os.remove(os.path.join(assets, "fence", "C4_3.zip")) if os.path.isfile(os.path.join(assets, "fence", "C4_3.zip")) else shutil.rmtree(os.path.join(assets, "fence", "C4_3.zip"))
+            rebuild_zip(os.path.join(backup, "C4_ColombianRainForest", "C4_3.zip"), fence_dir, os.path.join(assets, "fence", "C4_3.zip"))
+        import build_mod as B
+        if hasattr(B, "LOG"): del B.LOG[:]                    # fresh build log when run twice from the window
+        B.FRESH, B.HANDMADE, B.ASSETS = backup, hm_out, assets
+        B.LOUD_ICON = os.path.join(assets, "icons", "Weapons_Monitor_Silverballer.png")
+        B.SD_ICON = os.path.join(assets, "icons", "Weapons_Monitor_SilverballerSilenced.png")
+        B.FENCE_MOD = os.path.join(assets, "fence", "C4_3.zip")
+        B.SILVERBALLER_DONOR = os.path.join(hm_out, "C1_HongKong", "C1_3.zip")
+        B.RELEASE = os.path.join(work, "release")
+        argv = sys.argv
+        sys.argv = [argv[0], "--no-test-install", "--features", FEATURES]
+        try: B.main()
+        finally: sys.argv = argv
+        # install: release files over the game; files the mod no longer changes go back to original
+        shipped = set()
+        for d, ds, fs in os.walk(B.RELEASE):
+            for f in fs:
+                if f == "BUILD_LOG.txt": continue
+                p = os.path.join(d, f); rel = os.path.relpath(p, B.RELEASE).replace("\\", "/"); shipped.add(rel)
+                dst = os.path.join(game, rel); os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copy2(p, dst)
+        for d, ds, fs in os.walk(backup):
+            for f in fs:
+                p = os.path.join(d, f); rel = os.path.relpath(p, backup).replace("\\", "/")
+                if rel not in shipped: shutil.copy2(p, os.path.join(game, rel))
+        # remember which shipped files had no original; drop ones a previous install added but this one doesn't ship
+        now_added = set(r for r in shipped if not os.path.exists(os.path.join(backup, r)))
+        for rel in sorted(added - now_added):
+            p = os.path.join(game, rel)
+            if os.path.exists(p): os.remove(p)
+        open(os.path.join(game, ADDED_NAME), "w", encoding="utf-8").write("".join(r + chr(10) for r in sorted(now_added)))
+        shutil.copy2(os.path.join(B.RELEASE, "BUILD_LOG.txt"), os.path.join(game, "RemasteredRestored_install_log.txt"))
+        print("\nInstalled %d files. Change the switches and install again to adjust; Uninstall restores the originals." % len(shipped))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+if __name__ == "__main__":
+    if len(sys.argv) == 1:                                   # double-clicked: the checkbox window
+        try:
+            import c47rr_gui
+        except ImportError:
+            c47rr_gui = None                                 # no tkinter: fall back to the console flow
+        if c47rr_gui:
+            c47rr_gui.run(sys.modules[__name__]); sys.exit(0)
+    if "--cli" in sys.argv: sys.argv.remove("--cli")
+    try: main()
+    except SystemExit: raise
+    except Exception:
+        traceback.print_exc(); print("\nInstall failed; your original files are in the backup folder.")
+    if getattr(sys, "frozen", False): input("\nPress Enter to close.")

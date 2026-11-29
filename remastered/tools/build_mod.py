@@ -1,0 +1,352 @@
+"""Build the "Remastered and Restored" mod from FRESH game files, reproducibly, with feature switches.
+
+python build_mod.py                         # build with ../mod/features.ini
+python build_mod.py --features my.ini       # build with another feature set
+python build_mod.py --no-test-install       # only the release folder
+
+Layers (later wins):
+  1. Hitman Codename 47 GOG FRESH        untouched GOG install (never modified)
+  2. C47/mod/handmade/                   your hand-made files (c47edit work), if [base] handmade_levels = yes
+  3. scripted features below             each one switched by mod/features.ini
+Outputs:
+  C47/build/release/                     only the mod's files
+  C47/build/Hitman Codename 47 TEST/     fresh copy + release + mod/setup + mod/test-setup, for testing
+"""
+import argparse, configparser, glob, re, copy, hashlib, json, os, shutil, subprocess, sys, tempfile, zipfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import c47spk as S
+import c47_fence
+from c47_icon_patch import encode_like
+from c47_transplant import transplant
+from PIL import Image
+
+C47 = os.path.normpath(os.path.join(HERE, ".."))
+FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
+HANDMADE = os.path.join(C47, "mod", "handmade")
+SETUP = os.path.join(C47, "mod", "setup")             # your preferred setup ("c47 best set up": widescreen fix etc.)
+TEST_SETUP = os.path.join(C47, "mod", "test-setup")   # test install only: windowed Hitman.ini + your save
+ASSETS = os.path.join(C47, "mod", "assets")
+FEATURES = os.path.join(C47, "mod", "features.ini")
+OUT = os.path.join(C47, "build")
+RELEASE = os.path.join(OUT, "release")
+TEST = os.path.join(OUT, "Hitman Codename 47 TEST")
+
+LOUD_ICON = os.path.join(ASSETS, "icons", "Weapons_Monitor_Silverballer.png")
+SD_ICON = os.path.join(ASSETS, "icons", "Weapons_Monitor_SilverballerSilenced.png")
+FENCE_MOD = os.path.join(ASSETS, "fence", "C4_3.zip")      # source of the broken-fence mesh
+SILVERBALLER_DONOR = os.path.join(HANDMADE, "C1_HongKong", "C1_3.zip")   # your c47edit Silverballer import
+SILVERBALLER_PARTS = ["Items/GunHardBaller/Hardballer", "Items/GunHardBaller/Hardballer_Slide",
+                      "Items/GunHardBaller/Hardballer_Slide_MatPos_Activate",
+                      "Items/GunBeretta92_Silenced/Beretta92Silenced", "Items/GunBeretta92_Silenced/Beretta92Silenced_Slide",
+                      "Items/GunBeretta92_Silenced/Beretta92Silenced_SlideMatPos_Activate"]
+HANDMADE_SILVERBALLER = {"C0_1", "C1_1", "C1_2", "C1_3"}   # have it from c47edit; others get it transplanted
+KNIVES = ("CloseCombatKnifeKitchen", "CloseCombatKnifeMeatCleaver", "CloseCombatKnifeOyabun", "CloseCombatKnifePentagon")
+
+F = {}
+def on(key): return F.get(key, True) is True
+
+def load_features(path):
+    cp = configparser.ConfigParser(inline_comment_prefixes=(";",)); cp.read(path)
+    out = {}
+    for sec in cp.sections():
+        for k, v in cp.items(sec):
+            out[k] = v.strip() if k == "skip_levels" else v.strip().lower() in ("yes", "true", "1", "on")
+    return out
+
+LOG = []
+def log(msg): LOG.append(msg); print(msg)
+
+# ------------------------------------------------------------------ helpers
+def replace_picture(lv, name, png):
+    objs = [o for o in lv.objects if o.classname in ("ZPICOBJ", "ZWINOBJ") and o.name == name]
+    if len(objs) != 1: return False
+    o = objs[0]
+    img = Image.open(png).convert("RGBA")
+    if img.size != (o.get("PicSize[0]"), o.get("PicSize[1]")) or o.get("PictureFormat") != 2: return False
+    o.set("Squares", encode_like(o.get("Squares"), img, o.get("Opacity")))
+    return True
+
+_donor = None
+def small_crosshair_donor():
+    """Your small HUD crosshair pictures, taken from a hand-made level that has them (C4_2)."""
+    global _donor
+    if _donor is None:
+        lv = S.Level(os.path.join(HANDMADE, "C4_ColombianRainForest", "C4_2.zip")); _donor = {}
+        for o in lv.objects:
+            if o.classname == "ZPICOBJ" and o.path[-1:] == ["CrossHair"] and o.get("PictureFormat") == 0:
+                _donor[o.name] = o.dbl.entries
+        assert set(_donor) == {"CrossHair_02-Normal", "CrossHair_02-Normal+Context"}, _donor.keys()
+    return _donor
+
+def weapons(lv, name):
+    return [o for o in lv.objects if o.classname == "ZITEMGROUPWEAPON" and o.name == name]
+
+# ------------------------------------------------------------------ level features
+HANDMADE_GROUPS = ("hires_weapons", "hires_suit", "restored_crosswalks", "no_invisible_walls", "level_edits")
+REPEAT_DIR = None        # folder with the global Repeat.PAL/.DXT (default FRESH; the installer sets the game folder)
+
+def split_base(rel, src, skip):
+    """Mission levels start from FRESH: the hand-made change groups that are switched on are grafted in, and the
+    level's texture index is expanded into full Pack.PAL/.DXT (needed by the mesh transplants)."""
+    import c47_handmade_split as H
+    H.FRESH, H.HANDMADE = FRESH, HANDMADE
+    H.REPEAT_DIR = REPEAT_DIR or FRESH
+    enabled = [g for g in HANDMADE_GROUPS if on(g)] if os.path.exists(os.path.join(HANDMADE, rel)) and os.path.basename(rel)[:4] not in skip else []
+    tmp = os.path.join(tempfile.gettempdir(), "c47_split_%s" % os.path.basename(rel))
+    return tmp, H.apply(rel, enabled, src, tmp, log=lambda m: None)
+
+def patch_level(src, dst, tag, from_handmade):
+    notes = []
+    has_sb = from_handmade and tag in HANDMADE_SILVERBALLER
+    if on("model_all_levels") and not has_sb:
+        tmp = os.path.join(tempfile.gettempdir(), "c47_build_%s.zip" % tag); quiet = []
+        if transplant(SILVERBALLER_DONOR, src, tmp, SILVERBALLER_PARTS, log=quiet.append, skip_missing=True) is not None:
+            src = tmp; has_sb = True; notes.append("Silverballer model (%d parts)" % sum(1 for q in quiet if "verts" in q))
+    lv = S.Level(src)
+    if on("icons") and has_sb:
+        if replace_picture(lv, "Weapons_Monitor_Hardballer", LOUD_ICON): notes.append("loud icon")
+        if replace_picture(lv, "Weapons_Monitor_Beretta92Silenced", SD_ICON): notes.append("SD icon")
+    if on("silenced_stats") and has_sb:
+        for o in weapons(lv, "GunBeretta92_Silenced"):
+            for k, v in (("ProjectilesPerMagazine", 7), ("DamageMul", 1.5), ("Precision(deg)", 0.6), ("NearRange(m)", 10.0)):
+                o.set(k, v)
+            notes.append("SD stats")
+    if on("small_crosshair_all_levels"):
+        donor = small_crosshair_donor()
+        for o in lv.objects:
+            if o.classname == "ZPICOBJ" and o.name in donor and o.path[-1:] == ["CrossHair"] and o.get("PictureFormat") == 2:
+                o.dbl.entries = copy.deepcopy(donor[o.name]); lv.dirty.add(o); notes.append("small crosshair " + o.name[-7:])
+    if on("items_use_small_crosshair"):
+        moved = 0
+        for pic, field in (("CrossHair_02-Normal", "rPointerPicture"), ("CrossHair_02-Normal+Context", "rPointerContextPicture")):
+            objs = [o for o in lv.objects if o.classname == "ZPICOBJ" and o.name == pic]
+            stock = [o for o in objs if o.get("PictureFormat") == 2]; small = [o for o in objs if o.get("PictureFormat") == 0]
+            if len(stock) == 1 and len(small) == 1:
+                for o in lv.objects:
+                    if o.classname.startswith("ZITEMGROUP") and o.get(field) == stock[0].id:
+                        o.set(field, small[0].id); moved += 1
+        if moved: notes.append("item crosshair x%d" % moved)
+    if on("one_hit_sniper"):
+        for o in weapons(lv, "RifleR93Tactical"): o.set("DamageMul", 2.0); notes.append("R93 x2")
+    if on("one_hit_knives"):
+        for k in KNIVES:
+            for o in weapons(lv, k): o.set("DamageMul", 7.0); notes.append(k.replace("CloseCombat", "") + " x7")
+    if tag == "C1_4" and on("tzun_deagle"):
+        deagle = [o for o in lv.objects if o.classname == "ZITEMGROUPWEAPON" and o.name == "GunDeserteagle"]
+        for o in lv.objects:
+            if o.name == "Ground" and o.path[:1] == ["Characters"] and o.path[-1:] == ["ZunTheBodyguard"] and deagle:
+                o.set("Weapon", deagle[0].id); notes.append("Tzun Deagle")
+    if lv.dirty: lv.save(dst)
+    else: shutil.copy2(src, dst)
+    # scripts: the game runs precompiled scripts (PSCR); a script missing from PSCR is compiled from the zip's .sdl
+    swap = {}
+    zr = zipfile.ZipFile(dst)
+    # hand-made C1_1-C1_3 carry another mod's script sources (renamed events, GuardDog, InitMod...) next to the
+    # ORIGINAL precompiled code; anything recompiled must use the original sources, so put the fresh ones back
+    restore = fresh_sources(tag, zr) if from_handmade else {}
+    read = lambda n: swap[n] if n in swap else restore[n] if n in restore else zr.read(n)
+    if restore: notes.append("original script sources x%d" % len(restore))
+    if tag == "C1_4" and on("tzun_warnings"):          # restored cut dialog: replace Tzun's script
+        swap["Scripts/C1_HongKong/C1_4_Zun.sdl"] = open(os.path.join(ASSETS, "scripts", "C1_4_Zun.sdl"), "rb").read()
+        notes.append("Tzun warnings")
+    if tag == "C1_4" and on("guard_escort"):           # WoA-style trespass warnings + escort out
+        import rr_trespass
+        out, _ = rr_trespass.patch(read); swap.update(out); notes.append("guard escort")
+    if on("free_speech_guards"):                       # guard warnings without the dialog cutscene
+        import rr_free_speech
+        want = set(n.lower() for n in rr_free_speech.TARGETS.get(tag, []))
+        if not BIG_SCRIPTS: want -= TOO_BIG
+        if tag == "C1_4" and on("tzun_warnings"): want.add("c1_4_zun.sdl")
+        k = 0
+        for n in zr.namelist():
+            if os.path.basename(n).lower() in want:
+                t, c = rr_free_speech.transform(read(n).decode("latin-1"), full=BIG_SCRIPTS)
+                if c: swap[n] = t.encode("latin-1"); k += 1
+        if k: notes.append("free speech x%d" % k)
+    if on("guard_small_talk") and BIG_SCRIPTS:         # cut guard barks (Provocation / Repel / GoAway)
+        import rr_small_talk
+        out = rr_small_talk.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("small talk x%d" % len(out))
+    if swap or restore: notes.append("recompiled %d scripts" % replace_scripts(dst, swap, zr, restore))
+    else: zr.close()
+    if tag == "C4_3" and on("fence_shortcut"):          # adds an object, so done last on the saved file
+        tmp = dst + ".tmp"; os.replace(dst, tmp)
+        c47_fence.apply(FENCE_MOD, tmp, dst, log=lambda m: None); os.remove(tmp); notes.append("fence shortcut")
+    return notes
+
+# scripts whose compiled image is already at the compiler's size limit (~39.6 KB): recompiling them on top of the
+# escort changes in their parent fails ("cannot allocate segment space") and leaves them without AI, so they keep
+# their original precompiled code (each PSCR entry is a fully linked image, so that is safe)
+# (only without the script_size_limit patch)
+TOO_BIG = {"c1_4_restaurantguard.sdl"}
+
+# gsc.dll (script compiler): each script gets a fixed 30000-byte code segment ("mov edi, 0x7530" before the two
+# segment constructors). Bytecode jumps/calls use 32-bit operands, so a bigger segment is safe.
+GSC_PATCH_AT = 0x14771
+GSC_STOCK = bytes([0xBF, 0x30, 0x75, 0x00, 0x00])            # mov edi, 30000
+GSC_RAISED = bytes([0xBF, 0x00, 0x00, 0x02, 0x00])           # mov edi, 131072
+BIG_SCRIPTS = False
+
+def patch_gsc(src, dst):
+    """Raise the script compiler's code segment limit. Returns True if dst now has the raised limit."""
+    d = bytearray(open(src, "rb").read())
+    cur = bytes(d[GSC_PATCH_AT:GSC_PATCH_AT + 5])
+    if cur == GSC_RAISED: shutil.copy2(src, dst); return True
+    if cur != GSC_STOCK: log("  gsc.dll: unknown version, size limit not raised"); return False
+    d[GSC_PATCH_AT:GSC_PATCH_AT + 5] = GSC_RAISED; open(dst, "wb").write(d)
+    log("  gsc.dll: script code limit 30000 -> 131072 bytes"); return True
+
+def fresh_sources(tag, zr):
+    """{member: fresh GOG .sdl bytes} for script members of zr that differ from the fresh level's (case-insensitive)."""
+    hits = glob.glob(os.path.join(FRESH, "C*", tag + ".zip"))
+    if not hits: return {}
+    fz = zipfile.ZipFile(hits[0]); fresh = {n.lower(): n for n in fz.namelist() if n.lower().endswith(".sdl")}
+    out = {}
+    for n in zr.namelist():
+        f = fresh.get(n.lower())
+        if f and n.lower().endswith(".sdl"):
+            d = fz.read(f)
+            if d != zr.read(n): out[n] = d
+    return out
+
+def replace_scripts(dst, swap, zr, restore=None):
+    """Replace .sdl members in a level zip and drop the PSCR entries of every script that is or includes one of
+    them, so the game compiles those from the zip at load. Returns how many PSCR entries were dropped."""
+    import pscr
+    names = [n for n in zr.namelist() if n.lower().endswith(".sdl")]
+    inc = {}
+    for n in names:
+        t = (swap.get(n) or (restore or {}).get(n) or zr.read(n)).decode("latin-1")
+        inc[os.path.basename(n).lower()] = [os.path.basename(m.replace(chr(92), "/")).lower()
+                                            for m in re.findall(r'#include\s+"([^"]+)"', t)]
+    changed = set(os.path.basename(n).lower() for n in swap)
+    def touches(b, seen=()):
+        return b in changed or any(touches(i, seen + (b,)) for i in inc.get(b, []) if i not in seen)
+    zr.close()
+    lvp = S.Level(dst); c = lvp.root.find("RCSP"); ver, ents = pscr.split(c.maindata)
+    keep = [e for e in ents if not touches(e[0].replace(chr(92), "/").split("/")[-1].lower())
+            or (not BIG_SCRIPTS and e[0].replace(chr(92), "/").split("/")[-1].lower() in TOO_BIG)]
+    c.maindata = pscr.join(ver, keep); lvp.dirty.add(lvp.objects[0])
+    t0 = dst + ".p.zip"; lvp.save(t0); os.replace(t0, dst)
+    tmp = dst + ".tmp"; os.replace(dst, tmp)
+    zi = zipfile.ZipFile(tmp)
+    with zipfile.ZipFile(dst, "w") as zo:
+        for info in zi.infolist():
+            z = zipfile.ZipInfo(info.filename, info.date_time); z.compress_type = info.compress_type
+            zo.writestr(z, swap.get(info.filename) or (restore or {}).get(info.filename) or zi.read(info.filename))
+    zi.close(); os.remove(tmp)
+    return len(ents) - len(keep)
+
+# ------------------------------------------------------------------ other files
+def patch_locale(src, dst):
+    zin = zipfile.ZipFile(src); x = zin.read("resources.xml")
+    edits = []
+    if on("loud_name"): edits.append((b"<string>Unsilenced Silverballer</string>", b"<string>Loud Silverballer</string>"))
+    if on("c4_1_typo"): edits.append((b"one of his planes crashed few days ago", b"one of his planes crashed a few days ago"))
+    if on("tzun_warnings"):
+        anchor = b'<resource id="Recievedsafecombination">'
+        NL = b"\n"
+        extra = NL.join([b'<resource id="ZunSuspicious">', b'<string>Tzun is watching you closely.</string>', b'</resource>',
+                         b'<resource id="ZunWarning1">', b'<string>Tzun: leave this area.</string>', b'</resource>',
+                         b'<resource id="ZunWarning2">', b'<string>Tzun: final warning!</string>', b'</resource>',
+                         b'<resource id="ZunAttacks">', b'<string>Tzun is attacking!</string>', b'</resource>', b''])
+        if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
+    if on("guard_escort"):
+        import rr_trespass
+        anchor = b'<resource id="Recievedsafecombination">'
+        extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_trespass.LOCALE)
+        if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
+    for old, new in edits:
+        n = x.count(old); x = x.replace(old, new); log("  locale: %d x %s" % (n, new.decode()[:60].replace(chr(10), " ")))
+    if not edits: shutil.copy2(src, dst); return
+    with zipfile.ZipFile(dst, "w") as zout:
+        for info in zin.infolist():
+            zi = zipfile.ZipInfo(info.filename, info.date_time); zi.compress_type = info.compress_type
+            zout.writestr(zi, x if info.filename == "resources.xml" else zin.read(info.filename))
+
+def patch_intro(src, dst):
+    import c47_menu_logo
+    log("  Intro.zip: " + c47_menu_logo.apply(src, dst, -360.0))
+
+def is_mission(rel):
+    b = os.path.basename(rel)
+    return len(b) == 8 and b.endswith(".zip") and b[0] == "C" and b[1].isdigit() and b[2] == "_"
+
+def file_md5(p): return hashlib.md5(open(p, "rb").read()).hexdigest()
+
+# ------------------------------------------------------------------ main
+def main():
+    global F
+    ap = argparse.ArgumentParser(); ap.add_argument("--no-test-install", action="store_true")
+    ap.add_argument("--features", default=FEATURES); a = ap.parse_args()
+    F = load_features(a.features)
+    off = [k for k, v in F.items() if v is False]
+    log("features: " + ("all on" if not off else "OFF: " + ", ".join(off)))
+    skip = set((F.get("skip_levels") or "").split())
+    assert os.path.isdir(FRESH), FRESH
+    if os.path.isdir(RELEASE): shutil.rmtree(RELEASE)
+    os.makedirs(RELEASE)
+    global BIG_SCRIPTS
+    BIG_SCRIPTS = on("script_size_limit") and patch_gsc(os.path.join(FRESH, "gsc.dll"), os.path.join(RELEASE, "gsc.dll"))
+    log("script size: " + ("raised (full in-world speech, all guards recompiled)" if BIG_SCRIPTS else "stock (cut-down speech, C1_4 RestaurantGuard left as is)"))
+
+    def use_handmade(rel):
+        if not os.path.exists(os.path.join(HANDMADE, rel)): return False
+        if rel == "Setup/locale.zip": return on("handmade_locale")
+        if os.path.basename(rel)[:4] in skip: return False
+        return on("handmade_levels")
+
+    rels = set()
+    for d, ds, fs in os.walk(HANDMADE):
+        for f in fs:
+            rel = os.path.relpath(os.path.join(d, f), HANDMADE).replace("\\", "/")
+            if use_handmade(rel): rels.add(rel)
+    for d, ds, fs in os.walk(FRESH):                     # every mission level gets the scripted features
+        for f in fs:
+            rel = os.path.relpath(os.path.join(d, f), FRESH).replace("\\", "/")
+            if rel.count("/") == 1 and is_mission(rel): rels.add(rel)
+    rels |= {"Intro.zip", "Setup/locale.zip"}
+
+    for rel in sorted(rels):
+        hm = use_handmade(rel)
+        src = os.path.join(HANDMADE if hm else FRESH, rel)
+        dst = os.path.join(RELEASE, rel); os.makedirs(os.path.dirname(dst), exist_ok=True)
+        base = "handmade" if hm else "fresh"
+        if rel == "Setup/locale.zip": log("%s [%s]" % (rel, base)); patch_locale(src, dst)
+        elif rel == "Intro.zip":
+            if on("menu_label_fix"): log("%s [%s]" % (rel, base)); patch_intro(src, dst)
+        elif is_mission(rel):
+            src, split_notes = split_base(rel, os.path.join(FRESH, rel), skip)     # fresh + hand-made groups
+            notes = split_notes + patch_level(src, dst, os.path.basename(rel)[:4], False)
+            os.remove(src); log("%s [fresh] %s" % (rel, ", ".join(notes) or "unchanged"))
+        else:
+            shutil.copy2(src, dst); log("%s [%s] copied" % (rel, base))
+    # drop files identical to fresh (nothing to ship)
+    for d, ds, fs in os.walk(RELEASE):
+        for f in fs:
+            p = os.path.join(d, f); rel = os.path.relpath(p, RELEASE); fp = os.path.join(FRESH, rel)
+            if os.path.exists(fp) and file_md5(fp) == file_md5(p): os.remove(p); log("  (identical to fresh, dropped) " + rel)
+    with open(os.path.join(RELEASE, "BUILD_LOG.txt"), "w") as f: f.write("\n".join(LOG) + "\n")
+
+    if not a.no_test_install:
+        man = os.path.join(TEST, "_c47_build_manifest.json")
+        if not os.path.isdir(TEST):
+            log("copying fresh install -> " + TEST); shutil.copytree(FRESH, TEST)
+        else:  # reset every file the previous build wrote back to fresh
+            for rel in (json.load(open(man)) if os.path.exists(man) else []):
+                p, fp = os.path.join(TEST, rel), os.path.join(FRESH, rel)
+                if os.path.exists(fp): shutil.copy2(fp, p)
+                elif os.path.exists(p): os.remove(p)
+        written = []
+        for root in (RELEASE, SETUP, TEST_SETUP):
+            for d, ds, fs in os.walk(root):
+                for f in fs:
+                    if f == "BUILD_LOG.txt": continue
+                    p = os.path.join(d, f); rel = os.path.relpath(p, root); dst = os.path.join(TEST, rel)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copy2(p, dst); written.append(rel)
+        json.dump(sorted(set(written)), open(man, "w"), indent=0)
+        log("test install ready: " + TEST)
+
+if __name__ == "__main__":
+    main()

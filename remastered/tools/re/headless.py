@@ -1,0 +1,400 @@
+"""Headless runs of Hitman: Codename 47 for testing: no visible window, no focus stealing, no mouse/cursor
+grabbing, several instances at once, control through the game's own console.
+
+    from headless import Game
+    g = Game("C1_4", cmds=["god 1"])          # starts, returns once the level is running (~5 s)
+    g.cmd("ip_timemultiplier 4")             # any console command (ZSysCom::AddCmdText)
+    g.shot("out.png")                        # screenshot of the off-screen window
+    g.close()                                # "exit" console command
+
+python headless.py C1_4 [--secs 20] [--cmd "god 1"] [--shot out.png] [--visible]
+
+How it works (details in tools/re/HEADLESS.md):
+  - hitman.exe takes "@file.ini" on its command line: every run gets its own ini (DefaultScene, ConsoleCmd, window
+    mode); Hitman.ini is never edited.
+  - single-instance mutex "Hitboy": the GetLastError()==ERROR_ALREADY_EXISTS branch in WinMain is NOPed in memory
+    while the process is created suspended -> parallel runs.
+  - System.dll's frame function skips frames while its window has no focus (flag sysinterface+0x3991); that branch
+    is patched in memory as soon as System.dll is mapped -> the game runs in the background.
+  - the render DLL's SetForegroundWindow / SetFocus / SetCapture / ClipCursor / SetCursorPos / ShowCursor imports
+    are pointed at do-nothing stubs and ShowWindow at a wrapper that never activates -> no focus or mouse grabbing.
+  - the window is moved off-screen; PrintWindow still captures it.
+  - no sound by default (sound=True to keep it): with Sound.dll, 3+ instances starting or running together crash
+    with access violations; without it 6 started together in 5.5 s and ran stably.
+"""
+import ctypes, os, struct, sys, time, uuid
+from ctypes import wintypes
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
+sys.path.insert(0, HERE)
+from mem import Proc
+import inject
+
+GAME = os.environ.get("C47_GAME", os.path.join(C47, "build", "Hitman Codename 47 TEST"))
+RUNS = os.path.join(HERE, "headless_runs")
+k32 = ctypes.windll.kernel32; u32 = ctypes.windll.user32
+k32.VirtualProtectEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+try: u32.SetProcessDPIAware()
+except Exception: pass
+
+MUTEX_PATCH = (0x401062, bytes.fromhex("0f846e010000"), bytes(6) .replace(bytes(1), b"\x90"))   # je -> 6 nops
+FOCUS_PATCH = (0x0ffae12e - 0x0ffa0000, bytes.fromhex("7529"), bytes.fromhex("eb29"))         # jne -> jmp
+
+# stdcall stubs for the render DLL's focus / cursor imports
+STUB_CODE = {
+    "SetForegroundWindow": bytes.fromhex("b801000000c20400"),     # mov eax,1; ret 4
+    "SetFocus":            bytes.fromhex("31c0c20400"),           # xor eax,eax; ret 4
+    "SetCapture":          bytes.fromhex("31c0c20400"),
+    "ClipCursor":          bytes.fromhex("b801000000c20400"),
+    "SetCursorPos":        bytes.fromhex("b801000000c20800"),     # 2 args
+    "ShowCursor":          bytes.fromhex("31c0c20400"),
+}
+# ShowWindow wrapper: if nCmdShow != SW_HIDE use SW_SHOWNOACTIVATE (4), then jump to the real ShowWindow
+#   mov eax,[esp+8]; test eax,eax; jz +8; mov dword [esp+8],4; push real; ret
+SHOWWINDOW_PRE = bytes.fromhex("8b44240885c07408c744240804000000")
+RENDER_FILES = {"renderopengl.dll": "RenderOpenGL.dll", "renderd3d.dll": "RenderD3D.dll", "render3dfx.dll": "Render3DFX.dll"}
+
+class STARTUPINFO(ctypes.Structure):
+    _fields_ = [("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR), ("lpDesktop", wintypes.LPWSTR),
+                ("lpTitle", wintypes.LPWSTR), ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD), ("dwXSize", wintypes.DWORD),
+                ("dwYSize", wintypes.DWORD), ("dwXCountChars", wintypes.DWORD), ("dwYCountChars", wintypes.DWORD),
+                ("dwFillAttribute", wintypes.DWORD), ("dwFlags", wintypes.DWORD), ("wShowWindow", wintypes.WORD),
+                ("cbReserved2", wintypes.WORD), ("lpReserved2", ctypes.c_void_p), ("hStdInput", wintypes.HANDLE),
+                ("hStdOutput", wintypes.HANDLE), ("hStdError", wintypes.HANDLE)]
+class PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE), ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD)]
+
+def level_rel(name):
+    if name.lower().endswith(".zip"): return name.replace("/", "\\")
+    import glob
+    hits = glob.glob(os.path.join(GAME, "C*_*", name + ".zip"))
+    if not hits: raise SystemExit("no level " + name)
+    return os.path.relpath(hits[0], GAME)
+
+def base_ini():
+    """Hitman.ini of the game folder without the per-run keys."""
+    drop = ("defaultscene", "consolecmd", "resolution", "window", "startupperpos")
+    return [l for l in open(os.path.join(GAME, "Hitman.ini"), encoding="latin-1").read().splitlines()
+            if not l.strip().lower().startswith(drop)]
+
+def private_level(chapter):
+    """(absolute path, game-relative path) for a private test copy of a level, e.g. private_level("C1_HongKong").
+    The engine loads a level zip under any file name, so parallel tests never share a file. Delete it afterwards."""
+    rel = os.path.join(chapter, "rrtest_%s.zip" % uuid.uuid4().hex[:8])
+    return os.path.join(GAME, rel), rel
+
+def load_strings():
+    """{resource path (lower case): text} from the game's Setup/locale.zip resources.xml."""
+    import re, zipfile
+    x = zipfile.ZipFile(os.path.join(GAME, "Setup", "locale.zip")).read("resources.xml").decode("latin-1")
+    stack, out = [], {}
+    for m in re.finditer(r'<folder id="([^"]*)">|</folder>|<resource id="([^"]*)">\s*<string>([^<]*)</string>', x):
+        if m.group(1) is not None: stack.append(m.group(1))
+        elif m.group(0) == "</folder>": stack and stack.pop()
+        else: out["/".join(stack + [m.group(2)]).lower()] = m.group(3)
+    return out
+
+def windows_of(pid):
+    found = []; p = wintypes.DWORD()
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, l):
+        u32.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if p.value == pid:
+            cls = ctypes.create_unicode_buffer(64); u32.GetClassNameW(h, cls, 64); found.append((h, cls.value))
+        return True
+    u32.EnumWindows(cb, 0); return found
+
+class COPYDATASTRUCT(ctypes.Structure):
+    _fields_ = [("dwData", ctypes.c_size_t), ("cbData", wintypes.DWORD), ("lpData", ctypes.c_void_p)]
+
+WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+u32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+u32.DefWindowProcW.restype = ctypes.c_ssize_t
+
+class LogListener:
+    """Hidden message-only window in its own thread that collects WM_COPYDATA strings into a list."""
+    _class_done = False
+    def __init__(self, sink):
+        import threading
+        self.sink = sink; self.hwnd = None; ready = threading.Event()
+        def proc(h, msg, wp, lp):
+            if msg == 0x004A:                                            # WM_COPYDATA
+                cds = COPYDATASTRUCT.from_address(lp)
+                self.sink.append(ctypes.string_at(cds.lpData, cds.cbData).split(b"\0")[0].decode("latin-1").rstrip())
+                return 1
+            return u32.DefWindowProcW(h, msg, wp, lp)
+        self._proc = WNDPROC(proc)
+        def run():
+            class WNDCLASS(ctypes.Structure):
+                _fields_ = [("style", wintypes.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int),
+                            ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE), ("hIcon", wintypes.HICON),
+                            ("hCursor", ctypes.c_void_p), ("hbrBackground", wintypes.HBRUSH), ("lpszMenuName", wintypes.LPCWSTR),
+                            ("lpszClassName", wintypes.LPCWSTR)]
+            name = "C47HeadlessLog_%d" % id(self)
+            wc = WNDCLASS(); wc.lpfnWndProc = self._proc; wc.lpszClassName = name
+            wc.hInstance = k32.GetModuleHandleW(None)
+            u32.RegisterClassW(ctypes.byref(wc))
+            u32.CreateWindowExW.restype = wintypes.HWND
+            self.hwnd = u32.CreateWindowExW(0, name, name, 0, 0, 0, 0, 0, wintypes.HWND(-3), None, wc.hInstance, None)  # HWND_MESSAGE
+            ready.set()
+            msg = wintypes.MSG()
+            while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                u32.TranslateMessage(ctypes.byref(msg)); u32.DispatchMessageW(ctypes.byref(msg))
+        self.thread = threading.Thread(target=run, daemon=True); self.thread.start(); ready.wait(5)
+
+class Game:
+    def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False):
+        os.makedirs(RUNS, exist_ok=True)
+        self.id = uuid.uuid4().hex[:8]; self.ini = os.path.join(RUNS, "run_%s.ini" % self.id)
+        lines = [l for l in base_ini() if sound or not l.strip().lower().startswith("sounddll")]
+        lines += ["Window", "Resolution " + res, "DefaultScene " + level_rel(level)]
+        lines += ["ConsoleCmd " + c for c in cmds] + list(extra_ini)
+        open(self.ini, "w", encoding="latin-1", newline="\r\n").write("\n".join(lines) + "\n")
+        self.visible = visible; self.pos = pos; self.hwnd = None
+        si = STARTUPINFO(); si.cb = ctypes.sizeof(si); si.dwFlags = 1; si.wShowWindow = 4   # SW_SHOWNOACTIVATE
+        pi = PROCESS_INFORMATION()
+        cmdline = ctypes.create_unicode_buffer('"%s" @%s' % (os.path.join(GAME, "hitman.exe"), self.ini))
+        if not k32.CreateProcessW(None, cmdline, None, None, False, 0x4, None, GAME, ctypes.byref(si), ctypes.byref(pi)):
+            raise OSError("CreateProcess failed %d" % k32.GetLastError())
+        self.pid = pi.dwProcessId; self.hproc = pi.hProcess
+        self.p = Proc(self.pid)
+        addr, old, new = MUTEX_PATCH
+        if self.p.read(addr, len(old)) == old: self.p.write(addr, new)
+        self.remote = inject.Remote(self.p)
+        self.stubs = {n: self.remote.alloc(c) for n, c in STUB_CODE.items()}
+        k32.ResumeThread(pi.hThread); k32.CloseHandle(pi.hThread)
+        self.log = []; self._listener = None
+        try:
+            self._startup(timeout)
+        except Exception:
+            self.close(); raise
+
+    # ---------------------------------------------------------------- engine log (ZSysCom::LogMessage)
+    def capture_log(self):
+        """Route the engine's debug log to self.log. ZSysCom::LogMessage sends WM_COPYDATA to the "ZDebug" viewer
+        window at syscom+0x1F once syscom+0x12 (viewer ready) is set and the debug-options float at
+        sysinterface+0xa75 is non-zero; here every game gets its own hidden listener window."""
+        if self._listener is None: self._listener = LogListener(self.log)
+        sc = self.syscom(); si = self.sysinterface()
+        if self.p.read(si + 0xa75, 4) == bytes(4): self.p.write(si + 0xa75, struct.pack("<f", 1.0))
+        self.p.write(sc + 0x1F, struct.pack("<I", self._listener.hwnd))
+        self.p.write(sc + 0x12, b"\x01")
+        self.p.write(si + 0x398a, b"\x01")          # script System.print -> LogMessage("[%5.2f] : %s") (ScriptDebugPrint)
+        return self.log
+
+    def speed(self, scale):
+        """Game speed: the engine multiplies each frame's dt (smoothed, capped at 0.1 s) by the float at
+        sysinterface+0x398d (normally 1.0) before adding it to game time. 4.0 = four times faster than real time."""
+        self.p.write(self.sysinterface() + 0x398d, struct.pack("<f", float(scale)))
+
+    def time(self):
+        """Game time in seconds, as scripts see it (System.GetTime: double at sysinterface+0x37c5)."""
+        if not self.alive(): raise RuntimeError("game process has exited")
+        return struct.unpack("<d", self.p.read(self.sysinterface() + 0x37c5, 8))[0]
+
+    def take_log(self):
+        out = list(self.log); del self.log[:len(out)]; return out
+
+    # ---------------------------------------------------------------- shown text (Locale GetEntry hook)
+    def capture_text(self):
+        """Record every locale lookup (subtitles, HUD warnings/info, menu text) with its game time.
+        Hook: Locale.dll ResourceTableAdapter vtable (0xfbe0148) slot 0 GetEntry(prefix, key) -> stub that stores
+        (game time, key[0:55]) in a 4096-entry ring, then jumps to the original. Read with take_text()."""
+        loc = self.p.modules()["locale.dll"]; delta = loc - 0xfbd0000
+        slot = 0xfbe0148 + delta; orig = self.p.u32(slot)
+        k32.VirtualAllocEx.restype = ctypes.c_void_p
+        k32.VirtualAllocEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD, wintypes.DWORD]
+        ring = k32.VirtualAllocEx(self.p.h, None, 4096 * 64 + 64, 0x3000, 0x04)
+        cnt = ring + 4096 * 64
+        gptr = self._globals()["?g_pSysInterface@@3PAVZSysInterface@@A"]
+        P = lambda v: struct.pack("<I", v)
+        code = bytes.fromhex("60")                                   # pushad
+        code += bytes.fromhex("8b742428")                            # mov esi,[esp+0x28]   (2nd arg: key)
+        code += b"\xA1" + P(cnt)                                     # mov eax,[cnt]
+        code += bytes.fromhex("25ff0f0000")                          # and eax,0xfff
+        code += bytes.fromhex("c1e006")                              # shl eax,6
+        code += b"\x05" + P(ring)                                    # add eax,ring
+        code += bytes.fromhex("89c7")                                # mov edi,eax
+        code += b"\x8B\x15" + P(gptr)                                # mov edx,[g_pSysInterface]
+        code += bytes.fromhex("dd82c5370000")                        # fld qword [edx+0x37c5]
+        code += bytes.fromhex("dd1f")                                # fstp qword [edi]
+        code += bytes.fromhex("83c708")                              # add edi,8
+        code += bytes.fromhex("b937000000")                          # mov ecx,55
+        code += bytes.fromhex("85f6") + bytes.fromhex("7408")        # test esi,esi; jz term
+        code += bytes.fromhex("acaa84c07402e2f8")                    # lodsb; stosb; test al,al; jz term; loop
+        code += bytes.fromhex("c60700")                              # term: mov byte [edi],0
+        code += b"\xFF\x05" + P(cnt)                                 # inc dword [cnt]
+        code += bytes.fromhex("61")                                  # popad
+        code += b"\x68" + P(orig) + b"\xC3"                          # push orig; ret
+        self._text = {"ring": ring, "cnt": cnt, "seen": 0}
+        self._write_ptr(slot, self.remote.alloc(code))
+        if not hasattr(Game, "_strings"): Game._strings = load_strings()
+        return self
+
+    def take_text(self, dedupe=0.5):
+        """New lookups since the last call: [(game_time, key, english text)]. Repeats of the same key within
+        `dedupe` seconds of game time are dropped (HUD elements are looked up every frame)."""
+        t = self._text; n = self.p.u32(t["cnt"]); out = []
+        start = max(t["seen"], n - 4096)
+        last = getattr(self, "_last_key_time", {})
+        for i in range(start, n):
+            rec = self.p.read(t["ring"] + (i & 0xFFF) * 64, 64)
+            tm = struct.unpack("<d", rec[:8])[0]; key = rec[8:].split(b"\0")[0].decode("latin-1")
+            if key in last and 0 <= tm - last[key] < dedupe:
+                last[key] = tm; continue
+            last[key] = tm; out.append((tm, key, Game._strings.get(key.strip("/").lower(), "")))
+        self._last_key_time = last; t["seen"] = n
+        return out
+
+    # ---------------------------------------------------------------- startup
+    def alive(self): return k32.WaitForSingleObject(self.hproc, 0) != 0
+
+    def _startup(self, timeout):
+        """One polling loop: patch System.dll and the render DLL as soon as they are mapped, hide the window,
+        then wait for the level's scripts to finish compiling."""
+        import gsc
+        t0 = time.time(); focus = render = False; last = -1; stable = 0
+        while time.time() - t0 < timeout:
+            if not self.alive(): raise RuntimeError("game exited during startup")
+            mods = self.p.modules()
+            if not focus and "system.dll" in mods:
+                rva, old, new = FOCUS_PATCH; a = mods["system.dll"] + rva
+                if self.p.read(a, 2) == old: self.p.write(a, new)
+                focus = True
+            if not render:
+                for name in RENDER_FILES:
+                    if name in mods: self._patch_render(name, mods[name]); render = True
+            if self.hwnd is None:
+                for h, cls in windows_of(self.pid):
+                    if cls.startswith("ZSystemClass"):
+                        self.hwnd = h
+                        if not self.visible:
+                            u32.SetWindowPos(h, 0, self.pos[0], self.pos[1], 0, 0, 0x0001 | 0x0004 | 0x0010)
+            if render and self.hwnd:
+                try:
+                    comp = self.p.u32(gsc.COMP); n = self.p.u32(comp + 0x5bd) if comp else 0
+                except OSError:
+                    n = 0
+                stable = stable + 1 if (n and n == last) else 0; last = n
+                if stable >= 8: self.scripts = n; return
+                time.sleep(0.25)
+            else:
+                time.sleep(0.002)
+        raise TimeoutError("level did not finish loading (system %s, render %s, window %s)" % (focus, render, bool(self.hwnd)))
+
+    def _patch_render(self, name, base):
+        from pe_util import Bin
+        b = Bin(os.path.join(GAME, RENDER_FILES[name]))
+        for va, (dll, fn) in b.imports.items():
+            slot = base + (va - b.base)
+            if fn in STUB_CODE:
+                self._write_ptr(slot, self.stubs[fn])
+            elif fn == "ShowWindow":
+                real = self.p.u32(slot)
+                code = SHOWWINDOW_PRE + b"\x68" + struct.pack("<I", real) + b"\xC3"
+                self._write_ptr(slot, self.remote.alloc(code))
+        self.render = name
+
+    def _write_ptr(self, addr, value):
+        old = wintypes.DWORD()
+        k32.VirtualProtectEx(self.p.h, addr, 4, 0x04, ctypes.byref(old))
+        self.p.write(addr, struct.pack("<I", value))
+        k32.VirtualProtectEx(self.p.h, addr, 4, old.value, ctypes.byref(old))
+
+    def _globals(self):
+        g = self.p.modules()["globals.dll"]
+        from pe_util import Bin
+        if not hasattr(Game, "_gexp"):
+            b = Bin(os.path.join(GAME, "Globals.dll")); Game._gexp = {k: v - b.base for k, v in b.exports.items()}
+        return {k: g + v for k, v in Game._gexp.items()}
+
+    def sysinterface(self):
+        if not getattr(self, "_si", None): self._si = self.p.u32(self._globals()["?g_pSysInterface@@3PAVZSysInterface@@A"])
+        return self._si
+    def syscom(self):
+        if not getattr(self, "_sc", None): self._sc = self.p.u32(self._globals()["?g_pSysCom@@3PAVZSysCom@@A"])
+        return self._sc
+
+    # ---------------------------------------------------------------- control
+    def cmd(self, text):
+        """Run a console command (ZSysCom vtable[14] AddCmdText(fmt, ...), cdecl varargs)."""
+        sc = self.syscom(); fn = self.p.u32(self.p.u32(sc) + 14 * 4)
+        s = self.remote.alloc(text.encode("latin-1") + b"\0")
+        return self.remote.call_cdecl(fn, (sc, s))
+
+    # ---------------------------------------------------------------- input (posted window messages: per instance,
+    # no focus needed; the game maps keys by scan code, see Hitman.cfg)
+    KEYS = {"forward": (0x57, 0x11), "back": (0x53, 0x1F), "left": (0x41, 0x1E), "right": (0x44, 0x20),
+            "action": (0x45, 0x12), "run": (0x10, 0x2A), "sneak": (0x20, 0x39), "holster": (0x51, 0x10),
+            "drop": (0x47, 0x22), "reload": (0x52, 0x13), "laptop": (0x42, 0x30), "map": (0x09, 0x0F)}
+
+    def key_down(self, name):
+        vk, sc = self.KEYS[name]; u32.PostMessageW(self.hwnd, 0x0100, vk, 1 | (sc << 16))
+
+    def key_up(self, name):
+        vk, sc = self.KEYS[name]; u32.PostMessageW(self.hwnd, 0x0101, vk, 1 | (sc << 16) | (3 << 30))
+
+    def hold(self, name, secs):
+        """Hold a game key for secs of WALL time (with key repeat, like a real keyboard)."""
+        vk, sc = self.KEYS[name]; self.key_down(name); end = time.time() + secs
+        while time.time() < end:
+            time.sleep(0.05); u32.PostMessageW(self.hwnd, 0x0100, vk, 1 | (sc << 16) | (1 << 30))
+        self.key_up(name)
+
+    def press(self, name):
+        self.key_down(name); time.sleep(0.15); self.key_up(name)
+
+    def turn(self, dx, dy=0, steps=None):
+        """Mouse look: the game reads mouse moves relative to the window centre (it re-centres the cursor itself,
+        which headless runs stub out), so post moves of +-40 px from the centre."""
+        r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); cx, cy = r.right // 2, r.bottom // 2
+        n = steps or max(1, int(max(abs(dx), abs(dy)) // 40))
+        for _ in range(n):
+            x = cx + int(dx / n); y = cy + int(dy / n)
+            u32.PostMessageW(self.hwnd, 0x0200, 0, ((y & 0xFFFF) << 16) | (x & 0xFFFF)); time.sleep(0.03)
+
+    def click(self, button="left"):
+        down, up = (0x0201, 0x0202) if button == "left" else (0x0204, 0x0205)
+        u32.PostMessageW(self.hwnd, down, 1, 0); time.sleep(0.1); u32.PostMessageW(self.hwnd, up, 0, 0)
+
+    def shot(self, path=None):
+        """Screenshot of the game window even when it is off-screen or covered (PrintWindow)."""
+        from PIL import Image
+        r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); w, h = r.right, r.bottom
+        gdi = ctypes.windll.gdi32
+        hdc = u32.GetDC(self.hwnd); mdc = gdi.CreateCompatibleDC(hdc); bmp = gdi.CreateCompatibleBitmap(hdc, w, h)
+        gdi.SelectObject(mdc, bmp)
+        u32.PrintWindow(self.hwnd, mdc, 1 | 2)                           # PW_CLIENTONLY | PW_RENDERFULLCONTENT
+        buf = ctypes.create_string_buffer(w * h * 4)
+        class BMI(ctypes.Structure):
+            _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
+                        ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                        ("biSizeImage", wintypes.DWORD), ("a", ctypes.c_long), ("b", ctypes.c_long), ("c", wintypes.DWORD), ("d", wintypes.DWORD)]
+        bi = BMI(); bi.biSize = 40; bi.biWidth = w; bi.biHeight = -h; bi.biPlanes = 1; bi.biBitCount = 32
+        gdi.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bi), 0)
+        gdi.DeleteObject(bmp); gdi.DeleteDC(mdc); u32.ReleaseDC(self.hwnd, hdc)
+        img = Image.frombuffer("RGBA", (w, h), buf.raw, "raw", "BGRA", 0, 1).convert("RGB")
+        bbox = img.getbbox()                                             # drop the unused black border
+        if bbox: img = img.crop((0, 0, bbox[2], bbox[3]))
+        if path: img.save(path)
+        return img
+
+    def close(self, timeout=10):
+        """WM_CLOSE (the game quits in ~0.1 s; the "exit" console command does not end the process)."""
+        if self.alive():
+            if self.hwnd: u32.PostMessageW(self.hwnd, 0x0010, 0, 0)
+            if k32.WaitForSingleObject(self.hproc, timeout * 1000) != 0:
+                k32.TerminateProcess(self.hproc, 0); k32.WaitForSingleObject(self.hproc, 5000)
+        k32.CloseHandle(self.hproc)
+        try: os.remove(self.ini)
+        except OSError: pass
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser(); ap.add_argument("level"); ap.add_argument("--secs", type=float, default=10)
+    ap.add_argument("--cmd", action="append", default=[]); ap.add_argument("--shot"); ap.add_argument("--visible", action="store_true")
+    a = ap.parse_args()
+    t0 = time.time(); g = Game(a.level, a.cmd, visible=a.visible)
+    print("level up after %.1f s, %d scripts, pid %d, render %s" % (time.time() - t0, g.scripts, g.pid, g.render))
+    time.sleep(a.secs)
+    if a.shot: g.shot(a.shot); print("shot", a.shot)
+    g.close(); print("closed")

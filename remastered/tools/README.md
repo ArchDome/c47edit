@@ -1,0 +1,77 @@
+# C47 tools (made with Claude, 2026-11-28)
+
+All Python 3 (needs numpy, Pillow; `render_icon.py` also trimesh). Run from this folder.
+
+## Build (start here)
+`python build_mod.py`: builds the mod from the clean GOG install (`../Hitman Codename 47 GOG FRESH`, never
+modified) + `../mod/handmade` + scripted patches -> `../build/release` and `../build/Hitman Codename 47 TEST`.
+All test tools below run against the TEST install (override with env var `C47_GAME`).
+
+## Switches and release
+- `../mod/features.ini`: on/off for every scripted feature; `build_mod.py --features other.ini` builds a variant.
+- `python package_nexus.py`: Nexus package in `../build/nexus/` (installer exe + features.ini + loose level data,
+  no nested zips). Installer source: `installer/c47rr_install.py` (reuses build_mod.py on the user's own files).
+- `c47_fence.py`: applies the broken-fence shortcut to any C4_3. `c47_transplant.py`: copies meshes + textures
+  between levels. `c47spk.Level.append_object()`: adds a new object safely (raises the TORP object count).
+
+Installer: `installer/c47rr_install.py` (+ `installer/c47rr_gui.py`, the checkbox window shown when the exe is
+double-clicked). `installer/test_gui.py GAME_DIR [--uninstall-after]` drives the real installer window against a game
+copy; `installer/test_exe_window.py` checks the packaged exe opens its window. Keep test copies of the game in
+`tools/_tmp_install` (delete afterwards).
+
+## Fast testing
+**Headless (preferred):** `re/headless.py` runs the game off-screen, no focus or mouse grabbing, several at once,
+up to 16x speed, with console, input, script-log capture and screenshots. See `re/HEADLESS.md`.
+`python re/smoke.py all --secs 60 --speed 8 --cmd "god 1"` (all levels in ~30 s),
+`python re/compile_check.py all --errors` (~16 s), `python tests/test_tzun_warnings.py --speed 16` (~2 s).
+
+| Command | What it does |
+|---|---|
+| `play C1_3` | Boots straight into a level (no intro/menus/laptop), window at top-left of the left monitor, game stays open. `play C1_HongKong\C1_1_Laptop.zip` opens a shop directly. |
+| `python c47test.py C1_2 C4_3 --weapons 3` | Smoke test: boot, run ~25 s, report OK / CRASH / HANG / ERROR-DIALOG, screenshots + weapon-HUD strip in `test-results/`. `all` tests every level (~7 min). |
+| `python c47menu.py NAME` | Boot normally to the main menu and screenshot it (for menu/UI fixes). |
+| `python test_tzun_copy.py [--suit NAME]` | C1_4 test copy: 47 in Tzun's HQ patrol, other HQ guards sent away. `--suit RedDragon_Test` makes Tzun's checks see a disguise. Restore `C1_4.zip` from `build/release` after. |
+| `python test_dinner_copy.py [--suit NAME] [--clear 2500]` | C1_4 test copy: Lee Hong + Tzun go to dinner 3 s after load, 47 2.5 m from Lee's chair, nearby guards sent away (`--clear 0` keeps them). |
+| `python test_disguise_copy.py` | C1_4 test copy for a real disguise: the Red Dragon guard at the top of the HQ stairs drops dead 3 s after load; take his clothes (E, facing his torso; the AK pickup takes priority when it's nearer), walk down two flights into Tzun's patrol. Launch with `--cmd "invisible 1"`, then type `god 1` / `invisible 0`. |
+| `python re/place_near_post.py LEVEL CHARACTER [--dist 180 --dx 0 --dz -1]` | Any level: 47 next to a character's guard post (`--list` shows posts). |
+| `python re/compile_check.py LEVEL... [--errors]` | Boots each built level and checks every AI script compiled at load (a failed one = NPC without AI); `--errors` prints compiler errors. |
+| `python re/place_near_guard.py GUARD NOGOBOX` | C1_4 test copy with 47 next to a guard post (trespass/escort tests). |
+
+Known quirk: if 47 dies in a game started by `play`/`c47test` (DefaultScene boot), the game shows "ERROR: Game
+Release only supports packed scenes" after the death camera. Test-launcher only: started from the menu, death goes to
+the laptop's Mission Status: FAILED and the restart reloads the level fine (checked 2026-11-29). Use `god 1` in direct boots.
+
+How it works: `Hitman.ini` gets `DefaultScene <level zip>` just for the launch (removed again a few seconds
+later), and `Hitman.ini` has `Window` so the game runs windowed (needed for screenshots; original ini saved as
+`Hitman.ini.bak`). `game-driver/drive.py` sends mouse/keys (the game reads raw relative mouse movement).
+
+Keyboard in menus (already built in): **Enter** = default button / next page (main menu -> profile ->
+level list -> laptop pages -> mission), **Esc** = skip intro/cutscene, back a page on the laptop.
+Only picking a level in the list needs the mouse.
+
+## Level files
+- `handmade_diff.py [LEVEL...]` -> `../tasks/handmade_diff.md`: what the hand-made c47edit levels change vs fresh
+  (added/removed/moved objects, HiRes item vs level-geometry meshes, changed properties).
+- `c47_unrepeat.py IN.zip OUT.zip`: expand a fresh level's PackRepeat.PAL/.DXT (index into the global Repeat.*
+  packs) into full Pack.PAL/.DXT like c47edit does, so meshes and textures can be grafted onto fresh levels.
+| Tool | What it does |
+|---|---|
+| `c47_pics.py LEVEL.zip OUTDIR` | Export picture objects (HUD icons, menu screens) to PNG. |
+| `c47_icon_patch.py LEVEL.zip NAME NEW.png OUT.zip` | Replace a 256-colour picture in place (same byte size, nothing else moves). |
+| `c47_menu_logo.py Intro.zip.bak OUT.zip --cam-z -360` | Pull the main-menu swirl camera back so it stops covering the menu labels. |
+| `blender_render_weapon.py` | Headless Blender (`J:\GameDev\Blender`): render a weapon .glb side-on, muzzle right. |
+| `render_icon.py RENDER.png OUT.png` | Turn a render into a green HUD icon on the stock panel. |
+
+## Editing any property (new)
+| Tool | What it does |
+|---|---|
+| `c47spk.py` | Library: load a level, list objects (`lv.objects`, `lv.find(name, cls)`), read/write properties by name (`o.get/set`), save. Rebuilds the scene byte-identically when nothing changes. |
+| `python c47_set.py LEVEL.zip --show GunHardBaller` | Show an object's properties. |
+| `python c47_set.py IN.zip OUT.zip GunHardBaller ProjectilesPerMagazine=9 DamageMul=1.6` | Change properties (verified after saving). |
+| `python c47_fix_item_crosshair.py IN.zip OUT.zip` | Point items at the small-crosshair mod picture. |
+
+## Backups made (from before the reorganisation; now in `../archive/Hitman Codename 47 (old dev install)`)
+- `Hitman Codename 47/C0_Training/C0_1.zip.before-silverballer-icon`, same for `C1_1`, `C1_2`, `C1_3`
+- `<level>.zip.before-silverballer-stats` (C1_2, C1_3), `<level>.zip.before-crosshair-fix` (12 levels)
+- `Hitman Codename 47/Intro.zip.bak`, `Setup/locale.zip.bak`, `Hitman.ini.bak`, `Launch Hitman Codename 47.lnk.bak`
+- `.clean/` is the untouched original game.

@@ -1,0 +1,236 @@
+# C47 fixes backlog
+
+Started 2026-11-28 from playtesting with Claude. The older task lists are `Levels.xlsx` and `CONTRACTS.xlsx`
+(Planner exports); copy items over to Planner if you want them there too.
+Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a level in ~20 s).
+Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
+
+## Done 2026-11-28 (all verified in game)
+- [x] **Fast test setup**: boot straight into any level or laptop scene in ~20 s; smoke test for all levels.
+- [x] **All 13 levels load and run** with the current build (incl. C2_2 and C5_1 with HiRes weapons,
+      noted before as crashing). Screenshots: `tools/test-results/all_levels_sheet.png`.
+      (C2_2's old crash was "near the ship", which a load test can't reach; still worth a playthrough.)
+- [x] **Silverballer HUD icons** in C0_1, C1_1, C1_2, C1_3: loud one on the Hardballer slot, silenced one
+      on the Beretta SD slot. Rendered in Blender from `Laptop Silverballer.glb`, insignia kept.
+- [x] **Name mismatch**: "Unsilenced Silverballer" (shop) vs "Loud Silverballer" (in game) -> now
+      "Loud Silverballer" everywhere (`Setup/locale.zip`).
+- [x] **Main menu labels clipped** at the top ("Creaits" / "Siart game"): caused by the white area of the
+      3D logo swirl, which the widescreen fix makes bigger. Swirl camera pulled back (z -314.9 -> -360) in
+      `Intro.zip`; labels now fully visible, swirl slightly smaller.
+- [x] **C4_1 briefing typo**: "planes crashed few days ago" -> "crashed a few days ago" (locale).
+- [x] **Keyboard menus**: already mostly there. Enter = default button / next page, Esc = skip/back.
+      Enter from the main menu goes Start game -> profile -> level list -> laptop pages -> mission.
+- [x] Launch shortcut in the game folder pointed to a deleted GOG install; now points to the J: copy.
+
+- [x] **Scene editor library** (`tools/c47spk.py`): reads and rewrites any object property in a level
+      (byte-identical round trip on all 13 levels). `tools/c47_set.py` edits properties from the command line.
+- [x] **Silenced Silverballer stats** = Silverballer (7 rounds, damage x1.5, precision 0.6, near range 10)
+      in C1_2 and C1_3 (the levels where it's a Silverballer). Verified: HUD shows Clip 7.
+- [x] **C1_4 flyer default crosshair**: every non-weapon item (flyer, envelopes, keys, cases...) still pointed
+      at the stock big crosshair. Moved them to the small-crosshair picture in all levels except C4_3
+      (C4_3 doesn't have the small crosshair). Backups `<level>.zip.before-crosshair-fix`. All levels load.
+      Verified in game: Flyer equipped in C1_4 shows the small dot crosshair.
+- [x] Weapon stats reference for balancing: `tasks/weapon_stats.md`.
+
+- [x] **Reproducible build from the fresh GOG install** (`tools/build_mod.py`): fresh files + your hand-made
+      files + scripted patches -> `build/release` (mod files only) and `build/Hitman Codename 47 TEST`.
+      Verified: the build reproduces everything done earlier today exactly; all 13 levels boot.
+- [x] **One-hit kills**: R93 DamageMul 1 -> 2 (24/20 damage vs 20 HP), knives DamageMul 1 -> 7 (21 damage).
+      In the build; needs your playtest for feel (headshots/armor may change things).
+- [x] Folder reorganised (see `C47/README.md`); old installs, other mods and the old Remastered folder are
+      in `C47/archive/` for review.
+
+- [x] **Silverballer in every level**: `tools/c47_transplant.py` copies your Silverballer meshes (loud + silenced,
+      with slides) and their 13 textures from your C1_3 into C1_4 – C5_2 during the build; icons and stats
+      follow. All 13 levels boot; HUD verified in C1_4 and C4_3. Not yet eyeballed in 47's hand in those
+      levels (the camera only shows his back): worth a look when you play.
+      Lesson learned: a level's `IXTP` record holds the last texture id; adding textures without raising
+      it crashes the game on load.
+
+- [x] **Silverballer checked in hand (C1_4)**: fires (Clip 7 -> 6), seen from above in 47's hand, and dropped on
+      the ground it shows the long slide, engraving and leather grip ("Pick up Loud Silverballer").
+- [x] **Fence shortcut on the HiRes C4_3** (`tools/c47_fence.py`, build switch `fence_shortcut`): adds your
+      "Broken Fence Shortcut" mesh as a new object and empties the old fence panel. Geometry check
+      (`tools/test-results/fence_cmp.png`) shows the hole exactly where the panel was; C4_3 boots.
+      Verified in game: 47 walks through the gap (west end of the panel, next to the post, about 30 m
+      straight ahead of the start, slightly left); without the switch he's blocked at the same spot
+      (`tools/test-results/fence_walkthrough_mod.png` vs `_control.png`). Note the gap is narrow (~0.5-1 m):
+      in the middle of the panel the fence still blocks. Could be widened later if you want it obvious.
+      Lesson learned: adding an object needs the main-tree object count (TORP) raised, or the game crashes.
+- [x] **Every scripted feature has an on/off switch** in `mod/features.ini` (13 switches). Tested all-off
+      (ships only vanilla) and partial sets.
+- [x] **Nexus package without nested zips**: `python tools/package_nexus.py` -> `build/nexus/` (228 MB upload).
+      Contains an installer exe + `features.ini` + level data stored as loose files. The exe backs up the
+      user's originals, builds the mod from them with their switches, and can `--uninstall`. Verified on a
+      fresh GOG copy: result identical to the reference build.
+
+- [x] Console + debug commands documented in `tools/CONSOLE.md` (god, giveall, ip_debug, teleport, free cam...)
+      and driven by the test tools (`drive.py type "god 1" --enter`).
+
+- [x] **C1_4: Tzun gets a Desert Eagle** (switch `tzun_deagle`): his `Weapon` pointed at the Hardballer, which is
+      now the Silverballer. Verified in the file; C1_4 boots. Not seen in his hand yet (he's placed by script).
+
+- [x] **Tzun's cut warning lines restored** (switch `tzun_warnings`): in his HQ room in your suit he warns
+      ("This is a restricted area - leave immediately!", "You leave now, or you will not live to regret it!")
+      with a red HUD warning each time, then attacks ("Tzun is attacking!"). Disguised: "Tzun is watching you
+      closely" info, then warnings if you stay within ~4 m for 7 s. At dinner: warns if you get within 3 m of
+      Lee Hong (unless dressed as a waiter). Verified in game: warning line + HUD + attack.
+      Re-verified 2026-11-29 with in-world speech: line 1 + "leave this area", 8 s later line 2 + "final
+      warning", 8 s later "Tzun is attacking!" - no camera cut, 47 can walk away during the lines.
+      Disguise verified 2026-11-29: Tzun passes 47 on patrol, "Tzun is watching you closely" after 2 s close,
+      line 1 at 7 s; line 2 on a later lap. Dinner verified: seated Tzun warns a non-waiter within 3 m of Lee Hong
+      (line 1, line 2 8 s later, then he draws and fires). Test copies: `tools/test_tzun_copy.py --suit NAME`,
+      `tools/test_dinner_copy.py --suit NAME` (suit is overridden in the test copy's Tzun script only).
+      Real disguise verified 2026-11-29 (`tools/test_disguise_copy.py`): took a dead Red Dragon guard's clothes at
+      the top of the HQ stairs, walked down into Tzun's patrol: "watching you closely", line 1 + "leave this area",
+      later "watching" again, line 2 + "final warning", then "Tzun is attacking!". Note: a body left on the stair
+      landing is seen from Tzun's floor and found ("Guards are now looking for a suspicious Red Dragon member",
+      original game behaviour), so hide bodies upstairs.
+      Warnings are 8 s apart.
+      **How**: the game recompiles any script missing from the level's compiled-script block (PSCR) from the
+      .sdl in the zip. Script modding is now possible for every level (see `tools/re/SCRIPTS_RESEARCH.md`).
+- [x] **C1_4 trespassing, Hitman-WoA style** (switch `guard_escort`, `tools/rr_trespass.py`): in a restricted
+      zone (the level's 20 NoGo boxes) in your suit or the wrong disguise, one guard holsters, walks up, plays the
+      unused "You are not allowed in here." / "Restricted area - leave immediately." lines with a HUD warning and
+      follows you until you leave ("You left the restricted area."). Second time: "Leave immediately!" + final
+      warning. Ignoring the final warning for 20 s, or coming back after it: "guards are hostile" and they attack.
+      Weapons, bodies, changing clothes and Lee Hong's HQ / tower guards are unchanged (instant hostility).
+      Verified in game: warning, escort, left-area, final warning, hostility. Warnings never reset during a
+      mission (could decay later if it feels too strict). Patches AlarmGuard + 3 subclasses, recompiled at load.
+- [x] **Fixed: mismatched script sources in hand-made C1_1-C1_3** (2026-11-29): those zips carry another mod's
+      .sdl sources (renamed events like `SetMsn` / `CancelMission`, GuardDog.sdl, InitMod.sdl, ModMonitoring.sdl,
+      AddKevlarVest.sdl...) but their precompiled code (PSCR) is the original game's (`C1_3_Person_SetMissionNr`).
+      They never ran - until the script features started recompiling guard scripts from the zip sources, which mixed
+      renamed and original events (C1_3 mission logic at risk). The build now writes the fresh GOG sources back
+      into those levels (`fresh_sources`, not counted as a change) before patching. If you meant to use that other
+      script set, it needs its own switch and a full recompile of the level - tell me where it came from.
+- [x] **Cut guard small talk restored** (switch `guard_small_talk`, needs `script_size_limit`; `tools/rr_small_talk.py`):
+      the game ships voiced guard barks no script plays (Sounds/Speech has the Chinese, European and South American
+      sets). A relaxed guard who sees 47 within 2.5 m stops, looks at him and says one in-world: Provocation
+      ("Nice haircut Kojak!", "Nice suit stud... is it bulletproof?") when 47 is in his own suit, Repel / GoAway
+      ("Find another place to hang around!", "Move it buddy!") when he is closer than 1.4 m. Voice set by level
+      (C1 Chinese, C4 South American, C2/C3/C5 European); real guard outfits only (no tribesmen, animals, named
+      characters). Each guard 45-90 s apart, 15 s between any two remarks, never over other in-world lines, during
+      trespass warnings / escorts, alerts, combat, or while 47 changes clothes or drags a body.
+      Triggers: 47's footsteps near the guard (Guard.sdl Msg_Sound), idle loops, patrol animations and waypoint
+      walks inside Guard/Patrol states. All 12 mission levels: every script compiles at load
+      (`tools/re/compile_check.py`). Verified in game (C1_2 door guard): Provocation as 47 walks up; Repel with a
+      test-only 9 m threshold. Note: restricted spots and door warnings take priority (correct).
+- [x] **Warnings take turns** (part of `guard_escort` / `free_speech_guards`): at dinner a restaurant guard could
+      run its own "restaurant closed" warning while the escort system warned 47 too (two HUD boxes, mixed lines,
+      a bogus "You left the restricted area"). Now the escort stands down while a restaurant warning is pending
+      (`WarningPending`) or the restaurant is closed for dinner (`RR_RestaurantClosed`, set by the restaurant
+      guards' GoToDinner), restaurant guards wait while an escort is under way (`RR_Escorter`), and every in-world
+      line waits for the previous one (`RR_SpeechUntil`; Tzun, guards, escort). Verified at dinner: Tzun's two
+      lines, then the restaurant guard's "This place is closed today." / 47's reply, no escort box, then Tzun attacks.
+      Note: `Com.SetSceneFloat` only takes a variable, not an expression ("Signature mismatch for NIF call").
+- [x] **Guard warnings without the dialog cutscene** (switch `free_speech_guards`, `tools/rr_free_speech.py`): the
+      original "leave" warnings ran through being.sdl's DialogRun (Dialog.Enter = camera cut, player frozen). 15 guard
+      scripts in C1_1, C1_2, C1_4, C2_1, C3_1, C4_1, C4_3 (+ Tzun) now play the same lines with ShowText only: the
+      camera stays, 47 keeps control, subtitle clears, then the script carries on as before. 47's reply lines are
+      skipped. Verified in game (C1_4 lobby door guard: line plays while 47 walks away). All 7 levels: every script
+      compiles at load. Not covered: C1_4 RestaurantGuard (see below); story dialogs keep their cutscenes.
+- [x] **Script size limit raised** (switch `script_size_limit`, engine patch): gsc.dll gives every script a fixed
+      30000-byte code segment (`mov edi, 0x7530` at file offset 0x14771, the only use of that constant in the
+      game). Bytecode jumps/calls use 32-bit operands, so the build patches it to 131072 in the player's own gsc.dll
+      (installer backs it up, `--uninstall` restores it; no DLL is shipped). With it: full in-world speech
+      (incl. 47's replies, DialogRun's sound filtering) and C1_4's restaurant guards recompiled with escort + speech.
+      Verified: all 7 levels compile every script; restaurant guard (41.7 KB) runs its warning in game at dinner
+      ("Too bad - I just wanted something to takeout." from 47, in-world). Switch off = cut-down versions below.
+- [x] **Script size limit found**: the compiler aborts with "cannot allocate segment space" once a compiled script
+      passes ~39.6 KB (one failing script = that NPC has no AI). C1_4_RestaurantGuard is at the limit already, so it
+      keeps its original precompiled code (`build_mod.TOO_BIG`; no escort, cutscene warning). The build now also
+      recompiles every script that includes a changed one (e.g. door guards get the escort logic).
+- [x] Testing tip found: `Hitman.ini` `ConsoleCmd god 1` runs console commands at startup (`c47test.py --cmd "god 1"`).
+
+- [x] **Headless game for testing** (2026-11-29, `tools/re/headless.py`, details `tools/re/HEADLESS.md`): the real game
+      off-screen, no focus stealing, no mouse grabbing, no sound, several instances at once (mutex bypass), up to 16x
+      game speed (engine dt scale), console commands, posted keyboard/mouse input, script-print capture with game
+      timestamps, PrintWindow screenshots. All in memory, no game files changed. Results: level up in ~5 s; all 13
+      levels compile-checked in 16 s; all 13 smoke-tested for 60 s game time in 27 s; Tzun warning test passes in
+      2 s at 16x (`tools/tests/test_tzun_warnings.py`). Also found: fixed-timestep/demo mode flag, RecordFile/PlayFile.
+- [x] **Hand-made split, first pass** (2026-11-29): mission levels now build from FRESH + switches `hires_weapons`,
+      `hires_suit`, `restored_crosswalks`, `no_invisible_walls`, `level_edits` (`tools/c47_handmade_split.py`,
+      groups cached in `tools/handmade_groups.json`). Most former "level edits" were c47edit float artefacts
+      (-0.0 vs 0.0) and are gone; real ones left: C1_3 pedestrian pose. C3_1 Terrorist_Guard_03 mesh (skinned
+      character) can't be grafted (crashed the level) - skipped. All 13 levels boot and compile (headless).
+      Not yet: installer packaging of the split (needs handmade_groups.json + Repeat.PAL/DXT from the game folder).
+
+## Open
+### From your Levels list: data found, needs your choice
+- [ ] C1_4 "Change Tzun voice preset": it's his `SoundSet` property (1290). Tell me which character's voice.
+- [ ] C1_4 render distance: gameplay camera far clip is 40 m (`NewFollowCamera` Far 4000); your widescreen fix
+      also has `Draw_Distance = 6.0` in scripts/h47.ini. Raising either may fix seeing Lee Hong from the garden.
+### Customisation
+- [ ] Split the hand-made c47edit work (HiRes weapons, crosswalks, invisible walls, C1_3 tweaks, blowgun,
+      SPAS-12 names...) into separate switchable features. Today it's one switch (`handmade_levels`, plus
+      `skip_levels` per level) because it's baked into the level files. Same method as the fence: diff each
+      level against fresh, turn each change into a scripted patch.
+      Progress 2026-11-29: `tools/handmade_diff.py` -> `tasks/handmade_diff.md` (object level: added/removed/moved
+      objects, changed meshes split into HiRes items vs level geometry, changed properties; REFs compared by path).
+      Groups found: HiRes item/weapon meshes in every level (12-27 per level); C1_1 29 removed objects (invisible
+      walls?) + 1 moved; level-geometry meshes in C0_1 (12), C1_2 (9), C1_3 (36 + 4 moved), C1_4 (5 brothel walls),
+      C2_2 (1), C3_1 (61), C4_1 (73), C4_2 (31), C4_3 (16), C5_1 (3), C5_2 (12); small crosshair props; C1_1-C1_3
+      script edits. Blocker for building from fresh: fresh levels carry only a small PackRepeat.* (textures come
+      from the global Repeat.* packs) while c47edit writes full Pack.* files, so c47_transplant needs to learn to
+      write into a PackRepeat level (or convert it) before item meshes can be grafted onto fresh levels.
+      Format note: PackRepeat.PAL/.DXT is a small chunk (~19 KB) indexing textures inside the global 57 MB
+      Repeat.PAL/.DXT at the game root; c47edit expands it into full per-level Pack.PAL/.DXT on save. Next step:
+      a converter that expands a fresh level the same way, then graft each change group as its own switch.
+      Converter done (2026-11-29): `tools/c47_unrepeat.py IN.zip OUT.zip` expands PackRepeat.PAL/.DXT into full
+      Pack.PAL/.DXT (texture data = level texid + Repeat.<KIND>[off+4 : off+len], headers in texid order, table
+      sorted by offset; rebuilt size equals the size the index declares). Fresh C1_4: 811 of 812 textures identical
+      to the hand-made level's copies (+46 HiRes extras there). Converted fresh C1_4 boots with correct textures
+      (WAV/ANM stay PackRepeat; the engine accepts the mix). Next: build levels from fresh + unrepeat, then one
+      switch per group: HiRes items (c47_transplant from the hand-made level), C1_1 invisible walls, level geometry,
+      C1_1-C1_3 scripts, crosshair (already separate).
+- [x] **Installer window** (2026-11-29): double-clicking the exe opens a checkbox window (`tools/installer/c47rr_gui.py`):
+      game folder (auto-detected, Browse...), every switch from features.ini with its description, skip_levels,
+      Save and install / Uninstall / Save switches only, live log. Saves back into features.ini with comments kept;
+      the command line (game path, --uninstall, --cli) works as before. Fixed on the way: uninstall left the files
+      the mod adds (BARCODE.txt) behind and the next install then backed them up as "originals" (19 instead of 24
+      files installed); now `_RemasteredRestored_added.txt` records added files and uninstall removes them.
+      Verified: window run on a fresh GOG copy (knives switch off -> DamageMul 1.0 installed), packaged exe opens
+      the window and closes cleanly, CLI install -> uninstall leaves the folder identical to fresh -> reinstall 24.
+      Tests: `tools/installer/test_gui.py GAME`, `tools/installer/test_exe_window.py`.
+### Needs your decision
+- [x] **C4_3**: the copy in the old Remastered folder was a downloaded "play as Pablo Ochoa" mod (moved to
+      `archive/mods/Play as Pablo Ochoa (downloaded, C4_3)`). The build now uses your HiRes-weapons C4_3,
+      and the build copies your small HUD crosshair into it. Boots fine, 47 starts at the camp.
+### Menus / UI
+- [ ] **HUD scaling** (asked 2026-11-29): the HUD shrinks as the resolution goes up (it is drawn in pixels). Make it
+      keep the same on-screen size at any resolution, and add an in-game HUD size setting (options menu or console
+      command, saved).
+- [ ] **Display modes** (later goal): "Sharp" = full resolution, HiRes textures and models; "Retro" = lower render
+      resolution upscaled with a CRT effect (scanlines / curvature / bloom). Pieces: render resolution vs window
+      size in the render DLL, a post-process pass (OpenGL renderer, or a dgVoodoo/ReShade-style wrapper), a switch.
+- [ ] Keyboard selection in the **level list** (arrows don't move the highlight). Needs engine code: an
+      ASI plugin like `scripts/h1w.asi` (no C compiler on this PC yet; Visual Studio Build Tools or
+      MinGW would do), or a key-to-click helper.
+- [ ] Optional: the swirl could be shrunk more / moved; try `c47_menu_logo.py --cam-z -400`.
+
+### Silverballer / HiRes weapons
+- [ ] Silverballer as a separate shop item instead of a replacement (research).
+- [x] Patched files mirrored into `mods/Remastered and Restored` (C0_1, C1_1, C1_2, C1_3, plus new
+      `Intro.zip` and `Setup/locale.zip`); changelog lines added to `C1_HongKong/BARCODE.txt`.
+
+### Balance (your "Check" list: one-hit kills for sniper, shotgun, knife)
+- [x] Applied as switches: `one_hit_sniper` (R93 DamageMul 2 -> 24/20) and `one_hit_knives` (DamageMul 7 -> 21).
+  Damage = ammo NearDamage/FarDamage x weapon DamageMul; NPCs have 20 HP. Shotguns left as is (range falloff).
+- [ ] "Make bomb/suit illegal": legality is decided in engine code (`DoesObjectCarryWeapon`), not in data;
+  now that scripts can be changed, a guard-side check (e.g. in ValidateAttackForGuard) could do it.
+
+## Future goals (big, later)
+- **Nexus release**: `build/release` is the upload folder; draft notes in
+  `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
+  Don't bundle the widescreen fix (third-party); link to it instead.
+- **Safehouse between missions**: 47's hideout with a shooting range; weapon racks showing every weapon
+  taken from missions (like Hitman 2/Contracts); collected weapons can be brought into later missions.
+  Pieces to research: a new hub level (could start from C0_1 training), carrying inventory between levels
+  (the laptop already transfers purchases), persistent collection (save file or a script flag per weapon).
+- **Dual-wield sidearms**: buy two of each pistol in the shop (game supports dual Hardballers/Berettas when
+  you carry two; shop would need a second item entry per pistol).
+- Keyboard selection in the level list (needs an ASI plugin; no C++ compiler on this PC yet).
+
+## Tips
+- Esc skips the intro and cutscenes; on the laptop, the **power button** skips straight to the mission.

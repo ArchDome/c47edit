@@ -1,0 +1,43 @@
+"""Automated headless test: guard warnings play in-world. 47 steps into a C1_4 lobby door guard's doorway; the
+guard must warn him through the in-world speech state (RRSAY print in rr_free_speech.RRSpeech) with a NoEntrance
+line, instead of the old dialog cutscene.
+
+python tests/test_free_speech.py      exit code 0 = pass
+"""
+import os, re, shutil, subprocess, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
+sys.path.insert(0, os.path.join(TOOLS, "re"))
+import headless
+
+REL = os.path.join("C1_HongKong", "C1_4.zip")
+
+def main():
+    path, rel = headless.private_level("C1_HongKong")
+    subprocess.run([sys.executable, os.path.join(TOOLS, "re", "place_near_post.py"), REL.replace("\\", "/"),
+                    "AsianBodyguard_YoungLobby4", "--dist", "130", "--dx", "1", "--dz", "0", "--out", path], check=True, capture_output=True)
+    said = []; ok = False
+    try:
+        g = headless.Game(rel, cmds=["god 1"])
+        try:
+            g.capture_log()
+            t0 = g.time(); tries = 0
+            while g.alive() and g.time() - t0 < 30 and not said and tries < 4:
+                g.hold("back", 1.0); g.hold("forward", 1.0); tries += 1     # leave and re-enter the warning box
+                end = g.time() + 6
+                while g.time() < end and not said:
+                    for line in g.take_log():
+                        m = re.search(r"RRSAY (\S+)", line)
+                        if m: said.append(m.group(1))
+                    time.sleep(0.1)
+        finally:
+            g.close()
+        strings = headless.load_strings()
+        for k in said: print("guard said:", k, "-", strings.get(k.strip("/").lower(), "?"))
+        ok = any("NoEntrance" in k for k in said)
+        print("PASS" if ok else "FAIL: no in-world NoEntrance warning")
+    finally:
+        if os.path.exists(path): os.remove(path)
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__":
+    main()

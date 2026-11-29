@@ -1,0 +1,40 @@
+"""Automated headless test: guard small talk. 47 (in his suit) walks up to a C1_2 restaurant door guard; the guard
+must say one of the restored Provocation / Repel / GoAway lines (RRSAY print in rr_small_talk.RRBark).
+
+python tests/test_small_talk.py      exit code 0 = pass
+"""
+import os, re, shutil, subprocess, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
+sys.path.insert(0, os.path.join(TOOLS, "re"))
+import headless
+
+REL = os.path.join("C1_HongKong", "C1_2.zip")
+
+def main():
+    path, rel = headless.private_level("C1_HongKong")
+    subprocess.run([sys.executable, os.path.join(TOOLS, "re", "place_near_post.py"), REL.replace("\\", "/"),
+                    "RedDragonMember#door0", "--dist", "350", "--dx", "0", "--dz", "-1", "--out", path], check=True, capture_output=True)
+    said = []; ok = False
+    try:
+        g = headless.Game(rel, cmds=["god 1"])
+        try:
+            g.capture_log()
+            g.hold("forward", 1.2)                                  # walk up to the guard
+            t0 = g.time()
+            while g.alive() and g.time() - t0 < 15 and not said:
+                for line in g.take_log():
+                    m = re.search(r"RRSAY (AllLevels/\w+/(Provocation|Repel|GoAway)/\d+G)", line)
+                    if m: said.append(m.group(1))
+                time.sleep(0.1)
+        finally:
+            g.close()
+        strings = headless.load_strings()
+        ok = bool(said)
+        for k in said: print("guard said:", k, "-", strings.get(k.lower(), "?"))
+        print("PASS" if ok else "FAIL: no small talk within 15 s of game time")
+    finally:
+        if os.path.exists(path): os.remove(path)
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__":
+    main()

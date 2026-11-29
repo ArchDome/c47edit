@@ -1,0 +1,747 @@
+{
+ "C0_Training/C0_1.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifePentagon/KnifePentagon",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_SlideMatPos",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleKalasknikovAK103/KalashnikovAK103",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleR93Tactical/R93Tactical",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubHKMP5/HKMP5",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubUzi/Uzi"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C1_HongKong/C1_1.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": [
+    977
+   ]
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifeOyabun/KnifeOyabun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleR93Tactical/R93Tactical",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubUzi/Uzi",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SuitcaseSniper/Barrel",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SuitcaseSniper/Kolbe"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [
+    "C1_HongKong/C1_1_Streets.zip/C1-1_EastRoad/LiftA/NoWalk_Lift_01",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_EastRoad/NoWalk_01",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_EastRoad/NoWalk_02",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_EastRoad/NoWalk_05",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_EastRoad/NoWalk_06",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_EastRoad/NoWalk_07",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_EastRoad/NoWalk_10",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_EastRoad/NoWalk_11",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthEastRoad/NoWalk_09",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthEastRoad/NoWalk_10",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthEastRoad/NoWalk_11",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthRoad/LiftA/NoWalk_Lift_01",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthRoad/NoWalk_01",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthRoad/NoWalk_02",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthRoad/NoWalk_05",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthRoad/NoWalk_06",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthRoad/NoWalk_07",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthRoad/NoWalk_09",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthRoad/NoWalk_10",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthRoad/NoWalk_11",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_WestRoad/LiftA/NoWalk_Lift_01",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_WestRoad/NoWalk_01",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_WestRoad/NoWalk_02",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_WestRoad/NoWalk_05",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_WestRoad/NoWalk_06",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_WestRoad/NoWalk_07",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_WestRoad/NoWalk_09",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_WestRoad/NoWalk_10",
+    "C1_HongKong/C1_1_Streets.zip/C1-1_WestRoad/NoWalk_11"
+   ],
+   "meshes": [],
+   "moved": [
+    "C1_HongKong/C1_1_Streets.zip/C1-1_NorthRoad/Sign08_01"
+   ],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C1_HongKong/C1_2.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": [
+    319
+   ]
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/BombCar/BombCar",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/BombCarIgnition/BombCar_Ignition",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifeOyabun/KnifeOyabun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifePentagon/KnifePentagon",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_SlideMatPos",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleR93Tactical/R93Tactical",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubHKMP5/HKMP5",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubUzi/Uzi",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SuitcaseSniper/Barrel",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SuitcaseSniper/Kolbe"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [
+    "C1_HongKong/C1_2-Facade.zip/C1-4_RoadOutside04/RoadStripe_11",
+    "C1_HongKong/C1_2-Facade.zip/C1-4_RoadOutside04/RoadStripe_12",
+    "C1_HongKong/C1_2-Facade.zip/C1-4_RoadOutside04/RoadStripe_13",
+    "C1_HongKong/C1_2-Facade.zip/C1-4_RoadOutside04/RoadStripe_14",
+    "C1_HongKong/C1_2-Facade.zip/C1-4_RoadOutside04/RoadStripe_15",
+    "C1_HongKong/C1_2-Facade.zip/C1-4_RoadOutside04/RoadStripe_16",
+    "C1_HongKong/C1_2-Facade.zip/C1-4_RoadOutside08/RoadStripe_11",
+    "C1_HongKong/C1_2-Facade.zip/C1-4_RoadOutside08/RoadStripe_12",
+    "C1_HongKong/C1_2-Facade.zip/C1-4_RoadOutside08/RoadStripe_13"
+   ],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C1_HongKong/C1_3.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": [
+    21
+   ]
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/Items.zip/Items/AmuletRedDragon/AmuletRedDragon",
+    "<clip>/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/Items.zip/Items/CloseCombatKnifeOyabun/KnifeOyabun",
+    "<clip>/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle",
+    "<clip>/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_Slide",
+    "<clip>/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_SlideMatPos",
+    "<clip>/AllLevels/Items.zip/Items/GunSawnOffShotgun/SawnOffShotgun",
+    "<clip>/AllLevels/Items.zip/Items/KeyToilet/KeyToilet",
+    "<clip>/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/Items.zip/Items/SubUzi/Uzi"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [
+    "<clip>/EnemyPositions/C1-3__EnemyPoses/Pedestrian03/Pedestrian03-P06"
+   ],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [
+    "C1-3__ExitBoxes/Stop_NoHero_02"
+   ],
+   "moved": [
+    "C1-3__ExitBoxes/Stop_NoHero_02",
+    "C1-3__ExitBoxes/Stop_NoHero_03",
+    "C1-3__ExitBoxes/Stop_NoHero_05"
+   ],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_01a/RoadStripe_139",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_01a/RoadStripe_140",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_01a/RoadStripe_141",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_05a/RoadStripe_142",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_05a/RoadStripe_143",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_05a/RoadStripe_144",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_07a/RoadStripe_145",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_07a/RoadStripe_146",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_07a/RoadStripe_147",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_08a/RoadStripe_151",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_08a/RoadStripe_152",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_08a/RoadStripe_153",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_10a/RoadStripe_163",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_10a/RoadStripe_164",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_10a/RoadStripe_165",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_10a/RoadStripe_166",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_12a/RoadStripe_148",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_12a/RoadStripe_149",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_12a/RoadStripe_150",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_13a/RoadStripe_160",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_13a/RoadStripe_161",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_13a/RoadStripe_162",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_14a/RoadStripe_157",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_14a/RoadStripe_158",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_14a/RoadStripe_159",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_15a/RoadStripe_154",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_15a/RoadStripe_155",
+    "C1_HongKong/C1_3-Outside.zip/C1-3_RoadSection_15a/RoadStripe_156"
+   ],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C1_HongKong/C1_4.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": [
+    22
+   ]
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/BottleFoodpoison/BottleFoodPoison",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/BrothelInvitation/BrothelInvitation",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifeOyabun/KnifeOyabun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/FigureJade/FigureJade",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_SlideMatPos",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunSawnOffShotgun/SawnOffShotgun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleKalashnikovAK47/KalashnikovAK47",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleM16A2/M16A2",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleR93Tactical/R93Tactical",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubUzi/Uzi",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SuitcaseSniper/Barrel",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SuitcaseSniper/Kolbe"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C2_RotterdamHarbor/C2_1.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": [
+    14
+   ]
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifePentagon/KnifePentagon",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunSawnOffShotgun/SawnOffShotgun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleFranchiPA3Pumpgun/PA3Pumpgun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleKalasknikovAK103/KalashnikovAK103",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleWaltherWA2000/WaltherWA2000",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubHKMP5/HKMP5",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubHKMP5SD/HKMP5SD",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubUzi/Uzi"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C2_RotterdamHarbor/C2_2.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": [
+    11
+   ]
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/BombCar/BombCar",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifePentagon/KnifePentagon",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleFranchiPA3Pumpgun/PA3Pumpgun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleM16A2/M16A2",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleWaltherWA2000/WaltherWA2000",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubHKMP5/HKMP5",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubHKMP5SD/HKMP5SD"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C3_BudapestHotel/C3_1.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": [
+    80
+   ]
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifeOyabun/KnifeOyabun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifePentagon/KnifePentagon",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_SlideMatPos",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleFranchiPA3Pumpgun/PA3Pumpgun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleR93Tactical/R93Tactical",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubHKMP5/HKMP5",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SuitcaseSniper/Barrel",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SuitcaseSniper/Kolbe"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "unsupported": {
+   "meshes": [
+    "Characters/2ndFloor/Terrorist_Guard_03/Ground"
+   ]
+  }
+ },
+ "C4_ColombianRainForest/C4_1.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifePentagon/KnifePentagon",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/FigureHoly/FigureHoly",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_SlideMatPos",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleBlowgun/Blowgun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleKalashnikovAK47/KalashnikovAK47",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleKalasknikovAK103/KalashnikovAK103",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleM16A2/M16A2",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleR93Tactical/R93Tactical"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C4_ColombianRainForest/C4_2.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifePentagon/KnifePentagon",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_SlideMatPos",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleBlowgun/Blowgun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleKalashnikovAK47/KalashnikovAK47",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleKalasknikovAK103/KalashnikovAK103",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleM16A2/M16A2",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleR93Tactical/R93Tactical",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SuitcaseSniper/Barrel",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SuitcaseSniper/Kolbe"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C4_ColombianRainForest/C4_3.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifeOyabun/KnifeOyabun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifePentagon/KnifePentagon",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_SlideMatPos",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleKalashnikovAK47/KalashnikovAK47",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleKalasknikovAK103/KalashnikovAK103",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleM16A2/M16A2",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleR93Tactical/R93Tactical"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C5_Sanitarium/C5_1.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": [
+    5
+   ]
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/ChildrensBook/ChildrensBook",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_SlideMatPos",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleFranchiPA3Pumpgun/PA3Pumpgun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleM16A2/M16A2",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleWaltherWA2000/WaltherWA2000",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RubberDuck/RubberDuck",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubHKMP5/HKMP5",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubUzi/Uzi"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  }
+ },
+ "C5_Sanitarium/C5_2.zip": {
+  "hires_suit": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": [
+    5
+   ]
+  },
+  "hires_weapons": {
+   "hide": [],
+   "meshes": [
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/Binoculars/Binoculars",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/ChildrensBook/ChildrensBook",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/CloseCombatKnifePentagon/KnifePentagon",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunBeretta92/Beretta92_SlideMatPos_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_Slide",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/GunDeserteagle/DesertEagle_SlideMatPos",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/PoisonInjection/PoisonInjectionFull",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleFranchiPA3Pumpgun/PA3Pumpgun",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleKalasknikovAK103/KalashnikovAK103",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleM16A2/M16A2",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RiflePersuaderWood/PersuaderWood_SlideHandle_Activate",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleR93Tactical/R93Tactical",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RifleWaltherWA2000/WaltherWA2000",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/RubberDuck/RubberDuck",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubHKMP5/HKMP5",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubHKMP5SD/HKMP5SD",
+    "<clip>/AllLevels/MainSetup.zip/AllLevels/IngameDisplayItems.zip/AllLevels/Items.zip/Items/SubUzi/Uzi"
+   ],
+   "moved": [],
+   "textures": []
+  },
+  "level_edits": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "no_invisible_walls": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  },
+  "restored_crosswalks": {
+   "hide": [],
+   "meshes": [],
+   "moved": [],
+   "textures": []
+  }
+ }
+}
