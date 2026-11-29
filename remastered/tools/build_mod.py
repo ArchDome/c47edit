@@ -153,6 +153,9 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("guard_escort"):           # WoA-style trespass warnings + escort out
         import rr_trespass
         out, _ = rr_trespass.patch(read); swap.update(out); notes.append("guard escort")
+    if tag == "C1_4" and on("disguise_enforcers"):     # WoA-style enforcers: Lee Hong's guards see through disguises
+        import rr_enforcers
+        swap.update(rr_enforcers.patch(read)); notes.append("enforcers")
     if on("free_speech_guards"):                       # guard warnings without the dialog cutscene
         import rr_free_speech
         want = set(n.lower() for n in rr_free_speech.TARGETS.get(tag, []))
@@ -260,6 +263,11 @@ def patch_locale(src, dst):
         import rr_trespass
         anchor = b'<resource id="Recievedsafecombination">'
         extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_trespass.LOCALE)
+        if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
+    if on("disguise_enforcers"):
+        import rr_enforcers
+        anchor = b'<resource id="Recievedsafecombination">'
+        extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_enforcers.LOCALE)
         if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
     for old, new in edits:
         n = x.count(old); x = x.replace(old, new); log("  locale: %d x %s" % (n, new.decode()[:60].replace(chr(10), " ")))
