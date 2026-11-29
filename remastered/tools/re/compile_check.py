@@ -24,7 +24,7 @@ def check(rel, errors=False):
     if not os.path.exists(src): src = os.path.join(C47, "Hitman Codename 47 GOG FRESH", rel)
     orig = entries(src); now = set(entries(os.path.join(C47, "build", "release", rel)))
     lv = os.path.basename(rel)[:-4]
-    g = Game(rel)
+    g = Game(rel, lock=True)             # lockstep: frame-exact, uncapped startup
     try:
         n = g.scripts
         ok = n >= len(orig)          # more is fine: C4_2 compiles one script at load that is not in its PSCR at all
