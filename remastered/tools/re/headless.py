@@ -363,11 +363,14 @@ class Game:
     def key_up(self, name):
         vk, sc = self.KEYS[name]; u32.PostMessageW(self.hwnd, 0x0101, vk, 1 | (sc << 16) | (3 << 30))
 
-    def hold(self, name, secs):
-        """Hold a game key for secs of WALL time (with key repeat, like a real keyboard)."""
-        vk, sc = self.KEYS[name]; self.key_down(name); end = time.time() + secs
-        while time.time() < end:
-            time.sleep(0.05); u32.PostMessageW(self.hwnd, 0x0100, vk, 1 | (sc << 16) | (1 << 30))
+    def hold(self, name, secs, game_time=True):
+        """Hold a game key for `secs` of GAME time (default; same distance walked at any speed or CPU load) or of
+        wall time (game_time=False), with key repeat like a real keyboard."""
+        vk, sc = self.KEYS[name]; self.key_down(name)
+        clock = self.time if game_time else time.time
+        end = clock() + secs; wall_end = time.time() + max(secs * 20, 30)
+        while clock() < end and time.time() < wall_end and self.alive():
+            time.sleep(0.02); u32.PostMessageW(self.hwnd, 0x0100, vk, 1 | (sc << 16) | (1 << 30))
         self.key_up(name)
 
     def press(self, name):
