@@ -89,7 +89,10 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
 - Dialogue subtitles as text for vanilla (non-RR) dialogue: Dialog.ShowText is a native interface implemented in
   HitmanDlc (descriptor table in gsc.dll). Our scripted speech prints `RRSAY <key>`.
 - NPC positions: a script ref (TrackLinkObj.Ref()) resolves to the track-link object (HitmanDlc vtable RVA
-  0x20a998), not the character body, and a ragdolled body's position isn't at +0x8e8. 47 works (below).
+  0x20a998), not the character body, and a ragdolled body's position isn't at +0x8e8. 47 works (below). Only 47's
+  class (0x209eb4) has the +0x8c4 matrix / +0x8e8 position layout; of the 17k table objects (181 classes) the float
+  triples near a standing C1_4 guard sit in generic classes (0x2046c8 +0x8, 0x1ffe48 +0x8, 0x1fc95c +0x250) that
+  are not character-specific. Next idea: from the track-link object follow pointers to its linked geometry.
 - Switching levels inside one process: the engine's reload path (sysinterface+0x3bca = 1, what the ini command
   `reloadengine` sets; `startscene` only stores the DefaultScene setting via [sysinterface+0x59]->vt[0x44](2, name, 0))
   shuts the engine down cleanly and then the process exits (code 1) instead of restarting. Console text never reaches
