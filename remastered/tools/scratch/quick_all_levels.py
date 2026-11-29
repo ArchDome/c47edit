@@ -19,8 +19,13 @@ for rel in levels:
         out = []; bad = False
         for k in ["3", "3", "4", "4", "6", "6"]:
             g.press(k); settle(g, 2.0)
+            g.advance(2.0)                                      # let 47 finish swapping items before checking
+
             lst, _ = menu(g); closed = not g.p.u32(lst + 0x3c) & 0x100000
             n, _ = held(g)
+            qv = g.plugin_call(ASI, "c47menu_quick"); fast = bool(qv & 0x40000000)
+            if os.environ.get("QDBG"): n = n + "{row %d of %d}" % ((qv >> 8) & 0x3f, qv & 0xff)
+            n = n + ("" if fast else "[stepped]")
             good = closed and (cat[k](n) or n == "InvNothing")
             bad |= not good
             out.append("%s:%s%s" % (k, n, "" if good else "(!)"))

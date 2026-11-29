@@ -26,13 +26,23 @@ try:
                 gap = float(np.linalg.norm((np.array(g.char_pos(guard)) - np.array(g.hero_pos()))[[0, 2]]))
                 if gap < 260: break
                 g.hold("forward", 0.15)
-            he = test_lure.aim.heading_err
-            for _ in range(40):                                  # face him again (the same loop as the test's aim)
+            # target = the guard nearest to 47 NOW; heading from 47's yaw + the walk-direction offset (as the test's aim)
+            h = np.array(g.hero_pos())
+            others = [t for t in g.characters() if np.linalg.norm(np.array(g.char_pos(t)) - h) > 60]
+            guard = min(others, key=lambda t: np.linalg.norm(np.array(g.char_pos(t)) - h))
+            p0 = np.array(g.hero_pos()); g.hold("back", 0.2); dd = np.array(g.hero_pos()) - p0
+            off = math.degrees(math.atan2(-dd[2], -dd[0])) - g.hero_yaw()     # walked backwards: facing = -dd
+            def he():
+                h = np.array(g.hero_pos()); gp = np.array(g.char_pos(guard))
+                want = math.degrees(math.atan2(gp[2] - h[2], gp[0] - h[0]))
+                return (want - (g.hero_yaw() + off) + 180) % 360 - 180
+            for _ in range(60):
                 e = he()
-                if abs(e) < 2: break
+                if abs(e) < 1.5: break
                 u32.PostMessageW(g.hwnd, 0x001C, 1, 0); u32.PostMessageW(g.hwnd, 0x0006, 1, 0)
                 g.turn(-e * 4, 0); g.step(4)
                 if abs(he()) > abs(e): g.turn(e * 8, 0); g.step(4)
+            gap = float(np.linalg.norm((np.array(g.char_pos(guard)) - np.array(g.hero_pos()))[[0, 2]]))
             e = he()
             g.press("6"); settle(g, 2.0)                         # Uzi
             gp0 = np.array(g.char_pos(guard))

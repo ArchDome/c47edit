@@ -620,6 +620,12 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     All 13 levels checked (`scratch/quick_all_levels.py`, giveall, 3 3 4 4 6 6): right category every time, menu
     closed; C5_1 has no wire/knife: slot 1 also takes its `PoisonInjection` and `Stun Gun` (names can have spaces).
     HitmanDlc loads at another base in C2_1 / C5_1: the plugin relocates its vtables (tests must too).
+    Faster picks - researched 2026-11-29, NOT shipped: the menu's selection object (vtable 0xfeb3a3c, slot +0x1c =
+    its per-frame update while shown, 0xfd15b00) has +0x50 = the selected row's ZBUTTON; writing the target button
+    there and clicking takes that item at once (menu visible ~170 ms instead of stepping). A stub in that vtable
+    slot can capture the object. Not shipped: repeated presses then misjudged the item in hand in some runs, and my
+    debug scripts turned out to disturb lockstep runs themselves (plugin_call / shot() between presses), so it
+    needs a clean harness first (`scratch/quick_bar_log.py` style: only key presses + memory reads).
     Soak 2026-11-29 (`re/soak.py 120`, all 13 levels, ~1500 seeded random actions with every shipped plugin: views,
     quick keys, firing, item menu, laptop Esc/Backspace, arrows): no crash.
     garrote_drag stress 2026-11-29 (`scratch/repeat_test.py tests/test_garrote_drag.py 12 4`): 12/12 PASS, identical runs -
