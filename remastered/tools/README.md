@@ -26,8 +26,9 @@ https://github.com/ArchDome/c47edit, branch `remastered-restored`, folder `remas
 
 ## Ship loop
 `python ship.py "message"`: build_mod -> every automated test (`tests/run_all.py --compile --smoke`) -> Nexus
-package -> backup to ArchDome/c47edit, stopping at the first failure (~100 s in all). `--no-package`, `--no-backup`
-for quicker iterations.
+package -> the packaged installer on a fresh GOG copy (`installer/test_install_cli.py`: installed = release,
+uninstall = fresh) -> backup to ArchDome/c47edit, stopping at the first failure (~3 min in all). `--no-package`,
+`--no-install-check`, `--no-backup` for quicker iterations.
 
 ## Fast testing
 **Headless (preferred):** `re/headless.py` runs the game off-screen, no focus or mouse grabbing, several at once,

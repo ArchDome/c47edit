@@ -3,6 +3,7 @@
 python ship.py "commit message"            build, test (tests/run_all.py --compile --smoke), package, back up
 python ship.py --no-package "message"      skip the PyInstaller package (fast iteration)
 python ship.py --no-backup                 everything but the push to ArchDome/c47edit
+python ship.py --no-install-check          skip installing the packaged exe on a fresh GOG copy
 Stops at the first failing step (nothing untested gets packaged or backed up) and prints a timing summary.
 """
 import os, subprocess, sys, time
@@ -24,7 +25,10 @@ def main():
     py = sys.executable
     plan = [("build", [py, "build_mod.py"]),
             ("test", [py, os.path.join("tests", "run_all.py"), "--compile", "--smoke"])]
-    if "--no-package" not in sys.argv: plan.append(("package", [py, "package_nexus.py"]))
+    if "--no-package" not in sys.argv:
+        plan.append(("package", [py, "package_nexus.py"]))
+        if "--no-install-check" not in sys.argv:          # the packaged exe on a fresh GOG copy (~80 s)
+            plan.append(("install-check", [py, os.path.join("installer", "test_install_cli.py")]))
     if "--no-backup" not in sys.argv: plan.append(("backup", [py, "backup_to_fork.py"] + ([msg] if msg else [])))
     times = []
     for name, cmd in plan:
