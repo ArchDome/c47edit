@@ -21,6 +21,9 @@
 //!                   reach the game in missions. Enter without a fresh arrow choice works as before.
 //!   FirstPerson     V in a mission toggles a first-person camera (the gameplay camera's follow distance 150/100 cm
 //!                   -> 0, live; the game eases between them). Ignored while a menu pointer is shown.
+//!   QuickItems      number keys in a mission (Quick1..4 / Quick1Key..4; default 3 = wire / knives, 4 = pistols,
+//!                   6 = SMGs / rifles / shotguns) pick the next carried item of that kind through the item menu
+//!                   (PageDown, bar steps, click - see the QuickItems section).
 //! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
@@ -93,6 +96,7 @@ type FnFlushIC = unsafe extern "system" fn(isize, *const u8, usize) -> i32;
 type FnGetModuleFileNameA = unsafe extern "system" fn(*const u8, *mut u8, u32) -> u32;
 type FnGetPrivateProfileIntA = unsafe extern "system" fn(*const u8, *const u8, i32, *const u8) -> u32;
 type FnGetTickCount = unsafe extern "system" fn() -> u32;
+type FnGetPrivateProfileStringA = unsafe extern "system" fn(*const u8, *const u8, *const u8, *mut u8, u32, *const u8) -> u32;
 type FnLoadLibraryA = unsafe extern "system" fn(*const u8) -> *const u8;
 type EnumProc = unsafe extern "system" fn(usize, isize) -> i32;
 type FnEnumWindows = unsafe extern "system" fn(EnumProc, isize) -> i32;
@@ -462,6 +466,196 @@ unsafe fn nav_click(h: usize) -> bool {
 }
 static CLICK_AT: AtomicUsize = AtomicUsize::new(0);
 
+// ---------------------------------------------------------------- QuickItems: number keys pick an item category
+// The in-mission item menu (HitmanDlc ZWindows list "InventoryList", vtable 0xfeb41c8) has no pointer: SelectNext /
+// SelectPrev (PageDown / PageUp) move a highlight bar, the fire button takes the highlighted item. Its rows are
+// ZBUTTON children named after the item objects (GunHardBaller, CloseCombatPianoWire, ...; only owned items are shown,
+// plus InvNothing = holster and InvCancel), 16 layout units apart with a gap between weapons and items. The bar's
+// y is InventoryList +0xd4 (= row y + 4), and the first PageDown opens the menu with the bar on the item in hand.
+// A quick key: PageDown (opens the menu), read the rows and the held item, pick the next owned item of the key's
+// category after the held one (so pressing again cycles), step the bar there with PageDown / PageUp one press per
+// ~50 ms (the game's own path; writing +0xd4 only moves the picture), then a left click takes it. All posted to the
+// game window from the worker; the key itself never reaches the game.
+const VT_INVLIST: usize = 0x0feb_41c8;
+const QI_SLOTS: usize = 4;
+static mut QI_KEY: [usize; QI_SLOTS] = [0; QI_SLOTS];             // virtual key per slot (0 = unused)
+static mut QI_PAT: [[u8; 256]; QI_SLOTS] = [[0; 256]; QI_SLOTS];  // "A,B*,-C" patterns, case-insensitive
+static QI_READY: AtomicUsize = AtomicUsize::new(0);
+static QI_SLOT: AtomicUsize = AtomicUsize::new(0);                // pending slot + 1 (0 = idle)
+static QI_PHASE: AtomicUsize = AtomicUsize::new(0);
+static QI_AT: AtomicUsize = AtomicUsize::new(0);                  // next action (GetTickCount)
+static QI_UNTIL: AtomicUsize = AtomicUsize::new(0);               // give up after this
+static QI_HWND: AtomicUsize = AtomicUsize::new(0);
+static QI_LIST: AtomicUsize = AtomicUsize::new(0);                // cached InventoryList object
+static QI_PRESSES: AtomicUsize = AtomicUsize::new(0);
+static QI_TARGET: AtomicUsize = AtomicUsize::new(0);              // target row y (f32 bits)
+static QI_DIR: AtomicUsize = AtomicUsize::new(0);                 // key held down in phase 4 (0x22 / 0x21)
+static mut QI_ROWS: [(f32, usize); 64] = [(0.0, 0); 64];          // (row y, button) sorted by y
+static mut QI_NROWS: usize = 0;
+/// Last pick for tests: bit 31 = done, low bits = rows seen; QI_LAST_NAME = the picked button's name pointer.
+static QI_LAST: AtomicUsize = AtomicUsize::new(0);
+#[no_mangle]
+pub extern "system" fn c47menu_quick() -> usize { QI_LAST.load(SeqCst) }
+
+fn lower(c: u8) -> u8 { c.to_ascii_lowercase() }
+
+/// Does the item name (C string at `nm`) match one pattern (`p`, no commas; trailing '*' = prefix)?
+unsafe fn qi_match(nm: usize, p: &[u8]) -> bool {
+    let (pre, star) = if p.last() == Some(&b'*') { (&p[..p.len() - 1], true) } else { (p, false) };
+    for (i, &c) in pre.iter().enumerate() {
+        let x = *((nm + i) as *const u8);
+        if x == 0 || lower(x) != lower(c) { return false; }
+    }
+    star || *((nm + pre.len()) as *const u8) == 0
+}
+
+/// Patterns of a slot: calls f(pattern, excluded) for each comma-separated entry.
+unsafe fn qi_patterns(slot: usize, f: &mut dyn FnMut(&[u8], bool)) {
+    let s = &QI_PAT[slot];
+    let n = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+    for part in s[..n].split(|&c| c == b',') {
+        let mut a = 0; let mut b = part.len();
+        while a < b && part[a] == b' ' { a += 1; }
+        while b > a && part[b - 1] == b' ' { b -= 1; }
+        if a == b { continue; }
+        if part[a] == b'-' { if b > a + 1 { f(&part[a + 1..b], true); } } else { f(&part[a..b], false); }
+    }
+}
+
+/// Rank of a row's item in the slot's list (pattern order), None = not in this category.
+unsafe fn qi_rank(slot: usize, nm: usize) -> Option<usize> {
+    let mut excluded = false; let mut rank = None; let mut i = 0;
+    qi_patterns(slot, &mut |p, ex| {
+        if qi_match(nm, p) { if ex { excluded = true; } else if rank.is_none() { rank = Some(i); } }
+        i += 1;
+    });
+    if excluded { None } else { rank }
+}
+
+unsafe fn qi_list(nv: &Nav) -> usize {
+    let vt = rl(nv, VT_INVLIST);
+    let c = QI_LIST.load(SeqCst);
+    if c != 0 && ok(c, 0xd8) && u32at(c) == vt { return c; }
+    let mut found = 0;
+    for_objects(nv, &mut |p| {
+        if found != 0 || u32at(p) != vt { return; }
+        let nm = u32at(p + 0x34);
+        if ok(nm, 14) && core::slice::from_raw_parts(nm as *const u8, 14) == b"InventoryList\0" { found = p; }
+    });
+    QI_LIST.store(found, SeqCst);
+    found
+}
+
+/// The rows of the open menu, sorted by y.
+unsafe fn qi_rows(nv: &Nav, list: usize) {
+    let vt = rl(nv, VT_BUTTON);
+    QI_NROWS = 0;
+    for_objects(nv, &mut |b| {
+        if QI_NROWS >= 64 || u32at(b) != vt || u32at(b + 0x44) != list || u32at(b + 0x3c) & SHOWN == 0 { return; }
+        if !ok(u32at(b + 0x34), 1) { return; }
+        let y = f32at(b + 0xc);
+        let mut i = QI_NROWS;
+        while i > 0 && QI_ROWS[i - 1].0 > y { QI_ROWS[i] = QI_ROWS[i - 1]; i -= 1; }
+        QI_ROWS[i] = (y, b); QI_NROWS += 1;
+    });
+}
+
+/// Index of the row under the highlight bar.
+unsafe fn qi_cur(list: usize) -> usize {
+    let bar = f32at(list + 0xd4) - 4.0;
+    let mut best = 0; let mut bd = f32::MAX;
+    for i in 0..QI_NROWS { let d = (QI_ROWS[i].0 - bar).abs(); if d < bd { bd = d; best = i; } }
+    best
+}
+
+/// The row to pick for `slot` with row `held` in hand: the next owned item of the category after the held one in the
+/// slot's order (wrapping), else its first; None = nothing of that kind owned.
+unsafe fn qi_pick(slot: usize, held: usize) -> Option<usize> {
+    let nm_of = |i: usize| u32at(QI_ROWS[i].1 + 0x34);
+    let key = |i: usize| qi_rank(slot, nm_of(i)).map(|r| r * 64 + i);     // pattern order, then menu order
+    let mut first: Option<(usize, usize)> = None; let mut next: Option<(usize, usize)> = None;
+    let hk = if held < QI_NROWS { key(held) } else { None };
+    for i in 0..QI_NROWS {
+        let k = match key(i) { Some(k) => k, None => continue };
+        if first.map_or(true, |f| k < f.0) { first = Some((k, i)); }
+        if let Some(h) = hk { if k > h && next.map_or(true, |n| k < n.0) { next = Some((k, i)); } }
+    }
+    next.or(first).map(|v| v.1)
+}
+
+unsafe fn qi_key(h: usize, vk: usize, up: bool) {
+    if let Some(nv) = &NAV {
+        let sc: isize = if vk == 0x22 { 0x51 } else { 0x49 };
+        let lp = 1 | (sc << 16) | (1 << 24) | if up { 3 << 30 } else { 0 };
+        (nv.post.unwrap())(h, if up { 0x0101 } else { 0x0100 }, vk, lp);
+    }
+}
+
+/// Worker side (every ~10 ms): open the menu, read it, step the bar, click.
+unsafe fn qi_tick(now: u32) {
+    let slot = QI_SLOT.load(SeqCst);
+    if slot == 0 { return; }
+    let due = |at: usize| now.wrapping_sub(at as u32) < 0x8000_0000;
+    if !due(QI_AT.load(SeqCst)) { return; }
+    let h = QI_HWND.load(SeqCst);
+    let nv = match &NAV { Some(n) => n, None => { QI_SLOT.store(0, SeqCst); return } };
+    let stop = |release: bool| {
+        if release { let d = QI_DIR.swap(0, SeqCst); if d != 0 { qi_key(h, d, true); } }
+        QI_SLOT.store(0, SeqCst); QI_PHASE.store(0, SeqCst);
+    };
+    if due(QI_UNTIL.load(SeqCst)) && QI_PHASE.load(SeqCst) != 0 { stop(true); return; }
+    let list = qi_list(nv);
+    let open = list != 0 && u32at(list + 0x3c) & SHOWN != 0;
+    match QI_PHASE.load(SeqCst) {
+        0 => {                                                   // open the menu (unless it already is)
+            QI_UNTIL.store(now.wrapping_add(3000) as usize, SeqCst);
+            QI_PRESSES.store(0, SeqCst);
+            if open { QI_PHASE.store(2, SeqCst); return; }
+            qi_key(h, 0x22, false); QI_DIR.store(0x22, SeqCst);
+            QI_PHASE.store(1, SeqCst); QI_AT.store(now.wrapping_add(40) as usize, SeqCst);
+        }
+        1 => { qi_key(h, 0x22, true); QI_DIR.store(0, SeqCst); QI_PHASE.store(2, SeqCst);
+               QI_AT.store(now.wrapping_add(30) as usize, SeqCst); }
+        2 => {                                                   // wait for the menu, read rows + held item
+            if !open { QI_AT.store(now.wrapping_add(10) as usize, SeqCst); return; }
+            qi_rows(nv, list);
+            if QI_NROWS == 0 { stop(false); return; }
+            let held = qi_cur(list);
+            let target = qi_pick(slot - 1, held).unwrap_or(held);    // none owned: take what's in hand (closes)
+            QI_TARGET.store(QI_ROWS[target].0.to_bits() as usize, SeqCst);
+            QI_LAST.store(QI_NROWS, SeqCst);
+            QI_PHASE.store(3, SeqCst);
+        }
+        3 => {                                                   // bar on the target? click : one more press
+            if !open { stop(false); return; }
+            let cur = qi_cur(list);
+            let ty = f32::from_bits(QI_TARGET.load(SeqCst) as u32);
+            let ti = (0..QI_NROWS).find(|&i| QI_ROWS[i].0 == ty).unwrap_or(cur);
+            if ti == cur {
+                let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
+                let c = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
+                (nv.post.unwrap())(h, 0x0201, 1, c); CLICK_AT.store(c as usize, SeqCst);
+                QI_LAST.store(QI_NROWS | (ti << 8) | 0x8000_0000, SeqCst);
+                QI_PHASE.store(5, SeqCst); QI_AT.store(now.wrapping_add(50) as usize, SeqCst);
+                return;
+            }
+            if QI_PRESSES.fetch_add(1, SeqCst) > 80 { stop(false); return; }
+            // the bar wraps at both ends: go the shorter way round
+            let fwd = (ti + QI_NROWS - cur) % QI_NROWS;
+            let vk = if fwd * 2 <= QI_NROWS { 0x22 } else { 0x21 };
+            qi_key(h, vk, false); QI_DIR.store(vk, SeqCst);
+            QI_PHASE.store(4, SeqCst); QI_AT.store(now.wrapping_add(25) as usize, SeqCst);
+        }
+        // (a press the game missed - down and up in one frame - costs a retry: the bar is re-read every step)
+        4 => { let d = QI_DIR.swap(0, SeqCst); if d != 0 { qi_key(h, d, true); }
+               QI_PHASE.store(3, SeqCst); QI_AT.store(now.wrapping_add(25) as usize, SeqCst); }
+        _ => {                                                   // release the click
+            (nv.post.unwrap())(h, 0x0202, 0, CLICK_AT.load(SeqCst) as isize);
+            stop(false);
+        }
+    }
+}
+
 // ---------------------------------------------------------------- FirstPerson: V toggles a first-person camera
 // The gameplay camera (MouseConCam update, HitmanDlc 0xfce714f / 0xfce7158) sets its follow distance [esi+0x55] to
 // 150.0 (or 100.0); the camera eases to it and sits that far behind its target at 47's eye height. 0.0 = the camera
@@ -635,6 +829,19 @@ unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) ->
             fp_set(next); return 0;
         }
     }
+    if (msg == 0x0100 || msg == 0x0101) && QI_READY.load(SeqCst) == 1 {    // quick item keys (never reach the game)
+        if let Some(slot) = (0..QI_SLOTS).find(|&i| QI_KEY[i] != 0 && QI_KEY[i] == wp) {
+            if msg == 0x0101 { return 0; }
+            let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+            if menu || laptop_up() { return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp); }
+            if lp & (1 << 30) == 0 && QI_SLOT.load(SeqCst) == 0 {
+                QI_HWND.store(h, SeqCst); QI_PHASE.store(0, SeqCst);
+                if let Some(t) = TICKS { QI_AT.store(t() as usize, SeqCst); }
+                QI_SLOT.store(slot + 1, SeqCst);
+            }
+            return 0;
+        }
+    }
     if NAV.is_some() && NAV_LOOKUP_ONLY.load(SeqCst) == 0 && (msg == 0x0100 || msg == 0x0101) {
         let dir = match wp { 0x25 => Some((-1.0, 0.0)), 0x26 => Some((0.0, -1.0)), 0x27 => Some((1.0, 0.0)),
                              0x28 => Some((0.0, 1.0)), _ => None };
@@ -798,15 +1005,46 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         }
         FP_READY.store(1, SeqCst); state |= 16;
     }
+    let gps = export(k, b"GetPrivateProfileStringA");
+    // (both vtables must look like vtables of this game version: first entries point into HitmanDlc)
+    if on(b"QuickItems\0") && gps != 0 && gpi != 0 && gtc != 0
+        && [VT_INVLIST, VT_BUTTON].iter().all(|&v| { let e = rd32(at(v)) as usize; e > dlc && e < dlc + 0x300000 }) {
+        if NAV.is_none() {
+            let g = module(b"globals.dll"); let user = module(b"user32.dll");
+            let (si, sm, bad) = (export(g, b"?g_pSysInterface@@3PAVZSysInterface@@A"),
+                                 export(g, b"?g_pSysMem@@3PAVZSysMem@@A"), export(k, b"IsBadReadPtr"));
+            if si != 0 && sm != 0 && bad != 0 { NAV_LOOKUP_ONLY.store(1, SeqCst);
+                NAV = Some(Nav { dlc, sysi_var: si, sysmem_var: sm, bad: Some(core::mem::transmute(bad)),
+                                 post: Some(core::mem::transmute(export(user, b"PostMessageA"))),
+                                 rect: Some(core::mem::transmute(export(user, b"GetClientRect"))),
+                                 tx: 0.0, ty: 0.0, valid: false, k: (0.0, 0.0) }); }
+        }
+        let gps: FnGetPrivateProfileStringA = core::mem::transmute(gps);
+        let gpi: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        let ini = core::ptr::addr_of!(INI) as *const u8;
+        // defaults: 3 = fibre wire / knives, 4 = pistols (silenced first), 6 = SMGs, rifles, shotguns
+        const KEYS: [&[u8]; QI_SLOTS] = [b"Quick1Key\0", b"Quick2Key\0", b"Quick3Key\0", b"Quick4Key\0"];
+        const NAMES: [&[u8]; QI_SLOTS] = [b"Quick1\0", b"Quick2\0", b"Quick3\0", b"Quick4\0"];
+        const DEF_KEY: [i32; QI_SLOTS] = [0x33, 0x34, 0x36, 0];
+        const DEF: [&[u8]; QI_SLOTS] = [b"CloseCombatPianoWire,CloseCombat*\0",
+            b"GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\0",
+            b"Sub*,Rifle*,GunSawnOffShotgun\0", b"\0"];
+        for i in 0..QI_SLOTS {
+            QI_KEY[i] = gpi(b"Menu\0".as_ptr(), KEYS[i].as_ptr(), DEF_KEY[i], ini) as usize & 0xff;
+            gps(b"Menu\0".as_ptr(), NAMES[i].as_ptr(), DEF[i].as_ptr(), QI_PAT[i].as_mut_ptr(), 255, ini);
+            if QI_PAT[i][0] == 0 { QI_KEY[i] = 0; }
+        }
+        if NAV.is_some() { QI_READY.store(1, SeqCst); state |= 32; }
+    }
     STATE = state;
-    if state & (2 | 8 | 16) == 0 { return 0; }
+    if state & (2 | 8 | 16 | 32) == 0 { return 0; }
     if TICKS.is_none() && gtc != 0 { TICKS = Some(core::mem::transmute(gtc)); }
     // keep the window hooked (it can be recreated, e.g. on a resolution or driver change); run slider drags
     let mut hooked = 0usize;
     let mut n = 0u32;
     loop {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
-        if let Some(t) = TICKS { slide_tick(t()); }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); }
         pitch_tick();
         n = n.wrapping_add(1);
         sleep(10);

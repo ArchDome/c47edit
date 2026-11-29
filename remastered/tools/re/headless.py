@@ -663,7 +663,8 @@ class Game:
             "minus": (0xBD, 0x0C), "equals": (0xBB, 0x0D), "enter": (0x0D, 0x1C), "esc": (0x1B, 0x01), "backspace": (0x08, 0x0E),
             "turnleft": (0x31, 0x02), "turnright": (0x32, 0x03),      # keys 1 / 2 (TurnLeft/Right in this Hitman.cfg)
             "v": (0x56, 0x2F),                                         # c47menu first-person toggle
-            "tilde": (0xC0, 0x29)}                                     # in-game console
+            "tilde": (0xC0, 0x29),                                     # in-game console
+            "3": (0x33, 0x04), "4": (0x34, 0x05), "6": (0x36, 0x07), "7": (0x37, 0x08)}   # c47menu quick item keys
 
     def _async_keys(self, base):
         """system.dll's key query (ZSysInterface vtable +0x48, e.g. the briefing laptop's Esc check) is

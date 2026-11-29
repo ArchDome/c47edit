@@ -358,7 +358,7 @@ def main():
             log("scripts/c47turn.asi (steady turning on the spot)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
-    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
+    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
         asi = os.path.join(ASSETS, "plugins", "c47menu.asi")
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
@@ -375,12 +375,19 @@ def main():
                         ";   PitchSpeed = degrees per 100 mouse counts, PitchMax = limit in degrees.\n"
                         ";   FirstPersonForward / FirstPersonDrop: camera cm ahead of / below the stock eye point\n"
                         ";   (less forward or drop can show the inside of 47's head while he walks).\n"
+                        "; QuickItems=1: number keys pick items in a mission (the item menu opens and takes it).\n"
+                        ";   QuickNKey = Windows virtual key code (51 = '3', 52 = '4', 54 = '6'; 0 = off), QuickN = item\n"
+                        ";   object names in order ('*' at the end = any name starting so, '-' = never). Pressing the\n"
+                        ";   key again takes the next one you carry.\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
                         "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
                         "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\n"
-                        % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person")))
+                        "QuickItems=%d\nQuick1Key=51\nQuick1=CloseCombatPianoWire,CloseCombat*\n"
+                        "Quick2Key=52\nQuick2=GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\n"
+                        "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\n"
+                        % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
-                n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys"), ("first person", "first_person")) if on(k)))
+                n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys"), ("first person", "first_person"), ("quick items", "quick_items")) if on(k)))
         else:
             log("  ingame_graphics / laptop_keys: mod/assets/plugins/c47menu.asi missing (run tools/build_plugins.py)")
     # drop files identical to fresh (nothing to ship)

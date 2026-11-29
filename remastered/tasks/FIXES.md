@@ -498,7 +498,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       derives from the accumulated vertical mouse (sysinterface +0xa99; 0.08 deg/count, +-50 deg, baseline follows
       at the limits). The game aims along the camera: bullet ray elevation level +1.6, up +19.7, down -18.7 deg
       (bullets are projectiles; their per-frame raycast is called from 0xfdd7123 -> tests/test_first_person_aim.py,
-      breakpoint trace with the ray read at call time). Formerly NOT YET: (a) up/down look - the stock
+      breakpoint trace with the ray read at call time). All 13 levels checked 2026-11-29 (`scratch/fps_all_levels.py`
+      + `scratch/fps_shots.py`): V -> shoulder -> first person -> stock, walking, turning, looking up/down, no crash,
+      first-person view in every level (the camera's +8 position is parent-relative, so a raw distance check is
+      only meaningful where the camera hangs off the world root). Formerly NOT YET: (a) up/down look - the stock
       camera has a fixed pitch (vertical mouse unused; view dir [esi+0x2d] from 0xfce6300 with mouse x only);
       (b) the gun in view - 47 holds it low, the game has no view model: next try = in first person, set the
       held weapon object's world matrix each frame to camera matrix x offset (after the camera set call at
@@ -579,9 +582,21 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     Tried on the way: the sibling message "CarryDeadBody" (+0x975) does nothing visible on a fresh body (no carry).
   - Other WoA features, roughly easiest first: guard warnings/escorts and small talk (done), disguise suspicion
     (partly done for Tzun - generalise to all "enforcer" NPCs per disguise), HUD scaling (done), quick weapon/item
-    hotkeys, mission objectives/HUD prompts via HUD messages, coin/item throwing distraction (AI already reacts to
+    hotkeys (done, see below), mission objectives/HUD prompts via HUD messages, coin/item throwing distraction (AI already reacts to
     sounds - Msg_Sound), body hiding in containers, non-lethal subdue (knock-out instead of kill), save anywhere,
     over-the-shoulder aim camera, cover system, instinct-style target highlight. Each needs its own spike.
+  - [x] Quick item keys (done 2026-11-29, switch `quick_items`, c47menu, test `tests/test_quick_items.py`): 3 = fibre
+    wire then knives, 4 = pistols (silenced first), 6 = SMGs / rifles / shotguns; pressing again takes the next one
+    carried; ini Quick1..4 / Quick1Key..4 (item object names, '*' prefix match, '-' exclude). How: the item menu
+    (ZWindows list `InventoryList`, vtable 0xfeb41c8) has no pointer - PageDown/PageUp move a highlight bar
+    (+0xd4 = row y + 4; writing it only moves the picture), the fire button takes the row; rows are ZBUTTON
+    children named after the item objects, only owned ones shown (+ InvNothing = holster, InvCancel), and the
+    first PageDown opens it with the bar on the item in hand; the bar wraps at both ends. The plugin posts
+    PageDown, reads rows + held item, steps the bar the shorter way (one press per ~50 ms, re-reading the bar
+    every step, so a dropped press is just retried), then a left click. Nothing of that kind carried = the
+    menu closes on the item in hand. Gameplay keys are window messages (only system.dll's key query reads
+    GetAsyncKeyState), checked with RR_NO_KEYTAB=1 too. Item names seen across levels: CloseCombat*/Closecombat*
+    (wire, knives), Gun* (pistols + GunSawnOffShotgun), Sub*, Rifle* (incl. snipers, blowgun, minigun).
 - **Nexus release**: `build/release` is the upload folder; draft notes in
   `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
   Screenshots (2026-11-29): `python tools/nexus_shots.py` takes 1920x1080 shots headless with the HUD plugin into
@@ -605,7 +620,7 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   Silverballer $550" row appears and both can be bought ($550 charged twice), but in the mission 47 has ONE Loud
   Silverballer (Clip 7; the item menu lists it once): the inventory merges items of the same name. So dual pistols
   need either an engine change (inventory count -> dual mode) or finding how a picked-up second pistol triggers it.
-- Keyboard selection in the level list (needs an ASI plugin; no C++ compiler on this PC yet).
+- [x] Keyboard selection in the level list (done 2026-11-29: c47menu MenuKeys, arrows + Enter).
 
 ## Tips
 - Esc skips the intro and cutscenes; on the laptop, the **power button** skips straight to the mission.
