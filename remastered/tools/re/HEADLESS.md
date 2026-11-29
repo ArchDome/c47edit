@@ -42,6 +42,10 @@ scripts, so a rebuild of the mod invalidates it): a single behaviour test now ta
 Menu shortcuts (lockstep, `Game(None)`): `g.menu_level_list()` boots to the level list; `g.menu_start_level("C2_1",
 laptop_pages=4)` clicks that level (`LEVEL_ROWS`, the list's order: C1, C4, C3, C2, C5), Enter, waits for its briefing
 laptop and pages on (4 Enters = Equipment in C1_2). Verified rows: C1_2, C2_1, C5_2 (no laptop: the mission).
+`python re/menu_smoke.py` (60 s): the REAL route into every mission - menu -> level -> briefing laptop -> power
+button -> mission running with 47, and the scene pushed must be the clicked level. 12 levels OK; C5_1 "The Setup"
+can't be selected in the list with the test profile. Serial by default: parallel menu games still lose some clicks
+(the activation fix covers the 2-game case of the suite, not 4 menu games at once). It restores Hitman.sav.
 Menu and laptop by mouse (lockstep): `g.menu_point(x, y)` / `g.menu_click(x, y)` put the cursor tip on a 640x480
 screenshot pixel and click. The menu cursor moves by posted deltas from the window centre, linearly (0.32 cursor px
 per posted px, `MENU_SCALE`), so the helpers slam it into the top-left corner and walk it over, one move per
