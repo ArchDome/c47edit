@@ -1,9 +1,9 @@
-"""Automated headless test: first-person toggle (feature first_person, scripts\\c47menu.asi, key V).
+"""Automated headless test: camera views (features first_person / over-the-shoulder, scripts\\c47menu.asi, key V).
 
 C1_2 with c47menu loaded. The gameplay camera (MouseConCam, found by name in the engine's object table, world
-position at +8) normally sits ~1.5 m behind 47 (horizontal distance). V -> first person: the camera eases to 47
-(horizontal distance < 40 cm, eye height above his feet); V again -> back behind him. 47 still walks in first person.
-`--stock`: without the plugin (expected to FAIL: V does nothing).
+position at +8) normally sits ~1.5 m behind 47. V cycles: over the shoulder (camera 80-140 cm behind, 30-60 cm to
+his right) -> first person (camera within 40 cm of 47 horizontally, 120-170 cm up; 47 still walks) -> stock again.
+Screens: test-results/fps/view_<n>.png. `--stock`: without the plugin (expected to FAIL: V does nothing).
 """
 import os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -12,8 +12,10 @@ import headless
 import numpy as np
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
+OUT = os.path.join(TOOLS, "test-results", "fps")
 
 def main():
+    os.makedirs(OUT, exist_ok=True)
     stock = "--stock" in sys.argv
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1"], plugins=[] if stock else [ASI])
     ok = False
@@ -25,16 +27,25 @@ def main():
             try:
                 if g.p.cstr(g.p.u32(int(p) + 0x34), 16) == "MouseConCam": cam = int(p); break
             except OSError: pass
-        def gap():
+        # 47's facing: walk a moment first, then measure the camera in his walking frame (behind, right, up)
+        h0 = np.array(g.hero_pos()); g.hold("forward", 0.5); h1 = np.array(g.hero_pos())
+        f = (h1 - h0)[[0, 2]]; f /= np.linalg.norm(f) + 1e-9
+        right = np.array([f[1], -f[0]])                   # left-handed, Y up: right of the walking direction
+        def where(tag):
             c = np.array(struct.unpack("<3f", g.p.read(cam + 8, 12))); h = np.array(g.hero_pos())
-            return float(np.linalg.norm((c - h)[[0, 2]])), float(c[1] - h[1])
-        third = gap()
-        g.press("v"); g.advance(2.0); first = gap()
+            o = (c - h)[[0, 2]]
+            g.shot(os.path.join(OUT, "view_%s.png" % tag))
+            return float(-(o @ f)), float(o @ right), float(c[1] - h[1])
+        stock_v = where("0_stock")
+        g.press("v"); g.advance(2.0); shoulder = where("1_shoulder")
+        g.press("v"); g.advance(2.0); first = where("2_first")
         p0 = np.array(g.hero_pos()); g.hold("forward", 1.0); walked = float(np.linalg.norm(np.array(g.hero_pos()) - p0))
-        g.press("v"); g.advance(2.0); back = gap()
-        print("camera behind 47 (horizontal, height): third %s, first %s, back %s; walked %.0f cm in first person"
-              % (tuple(round(v) for v in third), tuple(round(v) for v in first), tuple(round(v) for v in back), walked))
-        ok = third[0] > 100 and first[0] < 40 and 120 < first[1] < 220 and back[0] > 100 and walked > 50
+        g.press("v"); g.advance(2.0); back = where("3_back")
+        fmt = lambda v: "(behind %.0f, right %.0f, up %.0f)" % v
+        print("stock %s, shoulder %s, first %s, back %s; walked %.0f cm in first person"
+              % (fmt(stock_v), fmt(shoulder), fmt(first), fmt(back), walked))
+        ok = (stock_v[0] > 100 and 80 < shoulder[0] < 140 and 30 < shoulder[1] < 60 and 110 < shoulder[2] < 170
+              and abs(first[0]) < 40 and 120 < first[2] < 170 and back[0] > 100 and walked > 50)
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

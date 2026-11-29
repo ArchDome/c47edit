@@ -455,7 +455,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       before the camera set call (0xfce7ea1) moves the camera 30 cm along view-matrix row 0 (forward, measured)
       and 40 cm down: no head/body in view in any movement, 47's hand + pistol show at the bottom when drawn and
       firing (ini FirstPersonForward / FirstPersonDrop; 15/15 clips the head, 20/25 shows the gun only when
-      firing, a negative follow distance breaks the look-at = grey screen). NOT YET: (a) up/down look - the stock
+      firing, a negative follow distance breaks the look-at = grey screen). Over-the-shoulder view added (V
+      cycles shoulder -> first -> stock): distance 110, 45 cm right (view row 2), 40 cm lower; raising the
+      camera pushes 47 out of frame because the view direction is computed before the offset.
+      NOT YET: (a) up/down look - the stock
       camera has a fixed pitch (vertical mouse unused; view dir [esi+0x2d] from 0xfce6300 with mouse x only);
       (b) the gun in view - 47 holds it low, the game has no view model: next try = in first person, set the
       held weapon object's world matrix each frame to camera matrix x offset (after the camera set call at

@@ -125,7 +125,7 @@ static mut INI: [u8; 300] = [0; 300];
 static mut DATA: *mut u32 = core::ptr::null_mut();
 static mut TICKS: Option<FnGetTickCount> = None;
 
-struct Code { b: [u8; 128], n: usize }
+struct Code { b: [u8; 256], n: usize }       // stubs are built here; overflow = panic = a stuck worker
 impl Code {
     fn put(&mut self, x: &[u8]) { for &c in x { self.b[self.n] = c; self.n += 1; } }
     fn u32(&mut self, v: usize) { self.put(&(v as u32).to_le_bytes()); }
@@ -159,7 +159,7 @@ unsafe fn build_laptop(mem: *mut u8, dlc: usize) -> usize {
     let r = |va: usize| va - PREF_BASE + dlc;
     let d = mem as usize;
     let code_at = d + 16;
-    let mut c = Code { b: [0; 128], n: 0 };
+    let mut c = Code { b: [0; 256], n: 0 };
     c.put(&[0x56, 0x8b, 0xf1]);
     c.put(&[0xa1]); c.u32(r(SYS_IAT));
     c.put(&[0x8b, 0x00, 0x8b, 0x48, 0x59, 0x8b, 0x01, 0xff, 0x90, 0x20, 0x01, 0x00, 0x00]);
@@ -454,19 +454,22 @@ const FP_HOOK_ORIG: [u8; 8] = [0x8b, 0x4e, 0x08, 0x8b, 0x11, 0x8d, 0x45, 0x98];
 static mut FP_DATA: *mut u32 = core::ptr::null_mut();        // [0] first person on, [1] drop (f32, cm)
 static mut FP_FORWARD: f32 = 0.0;                             // cm in front of the target (ini FirstPersonForward)
 
-unsafe fn fp_hook(mem: *mut u8, dlc: usize, drop: f32, fwd: f32, axis: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
+/// Hook data d: [0] on, [1] drop (f32), [2] forward (f32, view row 0), [3] side (f32, view row 2 = right).
+unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
     let d = mem as usize; let code = d + 16;
-    *(mem as *mut u32) = 0; *((d + 4) as *mut f32) = drop; *((d + 8) as *mut f32) = fwd;
+    for i in 0..4 { *((d + 4 * i) as *mut u32) = 0; }
     let site = FP_HOOK - PREF_BASE + dlc;
-    let mut c = Code { b: [0; 128], n: 0 };
+    let mut c = Code { b: [0; 256], n: 0 };
     c.put(&[0x83, 0x3d]); c.u32(d); c.put(&[0x00]);                  // cmp dword [on],0
     c.put(&[0x74, 0x00]); let j = c.n;                               // je orig
-    // pos[i] += fwd * view matrix element (3x3 at [ebp-0x104]; axis 0-2 = row, 3-5 = column)
+    // pos[i] += fwd * view[0][i] + side * view[2][i]   (view = 3x3 at [ebp-0x104], row-major)
     for i in 0..3usize {
-        let el = if axis < 3 { 3 * axis + i } else { 3 * i + (axis - 3) };
-        let disp = (-0x104i32 + 4 * el as i32) as u32;
-        c.put(&[0xd9, 0x85]); c.u32(disp as usize);                   // fld dword [ebp+disp32]
+        let (r0, r2) = ((-0x104i32 + 4 * i as i32) as u32, (-0x104i32 + 4 * (6 + i) as i32) as u32);
+        c.put(&[0xd9, 0x85]); c.u32(r0 as usize);                     // fld dword [ebp+row0]
         c.put(&[0xd8, 0x0d]); c.u32(d + 8);                           // fmul dword [fwd]
+        c.put(&[0xd9, 0x85]); c.u32(r2 as usize);                     // fld dword [ebp+row2]
+        c.put(&[0xd8, 0x0d]); c.u32(d + 12);                          // fmul dword [side]
+        c.put(&[0xde, 0xc1]);                                         // faddp st(1)
         c.put(&[0xd8, 0x45, (0x98 + 4 * i) as u8]);                   // fadd dword [ebp-0x68+4i]
         c.put(&[0xd9, 0x5d, (0x98 + 4 * i) as u8]);                   // fstp dword [ebp-0x68+4i]
     }
@@ -483,23 +486,38 @@ unsafe fn fp_hook(mem: *mut u8, dlc: usize, drop: f32, fwd: f32, axis: usize, vp
     write(site as *mut u8, &jmp, vprot, fic)
 }
 
-unsafe fn fp_set(on: bool) {
-    if !FP_DATA.is_null() { *FP_DATA = on as u32; }
+/// Camera views: 0 = stock, 1 = over the shoulder, 2 = first person.
+/// (follow distance, forward, side, drop) per view; set from the ini at start.
+static mut VIEWS: [(f32, f32, f32, f32); 3] = [(150.0, 0.0, 0.0, 0.0), (80.0, 0.0, 35.0, 0.0), (0.0, 30.0, 0.0, 40.0)];
+static mut SHOULDER: bool = true;
+
+unsafe fn fp_set(view: usize) {
+    let (dist, fwd, side, drop) = VIEWS[view];
+    if !FP_DATA.is_null() {
+        *FP_DATA.add(1) = drop.to_bits(); *FP_DATA.add(2) = fwd.to_bits(); *FP_DATA.add(3) = side.to_bits();
+        *FP_DATA = (view != 0) as u32;
+    }
     let vp = match FP_VPROT { Some(f) => f, None => return };
-    for (va, orig) in FP_SITES.iter() {
+    for (k, (va, orig)) in FP_SITES.iter().enumerate() {
         let p = (va - PREF_BASE + FP_DLC) as *mut u8;
         let mut old = 0u32;
         if vp(p, 4, 0x40, &mut old) == 0 { return; }
-        for i in 0..4 { *p.add(i) = if on { 0 } else { orig[i] }; }
+        // stock: the original 150 / 100; other views: their distance (the 100 slot scaled the same way)
+        let bytes = if view == 0 { *orig } else { (if k == 0 { dist } else { dist * 100.0 / 150.0 }).to_le_bytes() };
+        for i in 0..4 { *p.add(i) = bytes[i]; }
         vp(p, 4, old, &mut old);
     }
-    FP_ON.store(on as usize, SeqCst);
+    FP_ON.store(view, SeqCst);
 }
 
 unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
-    if msg == 0x0100 && wp == 0x56 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 {   // V
+    if msg == 0x0100 && wp == 0x56 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 {   // V: next view
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
-        if !menu { fp_set(FP_ON.load(SeqCst) == 0); return 0; }
+        if !menu {
+            let cur = FP_ON.load(SeqCst);
+            let next = match cur { 0 => if SHOULDER { 1 } else { 2 }, 1 => 2, _ => 0 };
+            fp_set(next); return 0;
+        }
     }
     if NAV.is_some() && NAV_LOOKUP_ONLY.load(SeqCst) == 0 && (msg == 0x0100 || msg == 0x0101) {
         let dir = match wp { 0x25 => Some((-1.0, 0.0)), 0x26 => Some((0.0, -1.0)), 0x27 => Some((1.0, 0.0)),
@@ -649,12 +667,15 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         // no head or body in view while walking, running, strafing, sneaking; 47's hand and pistol show at the
         // bottom with the gun drawn and when firing (20/25 shows the gun only when firing; 15/15 clips the head).
         // View matrix row 0 = forward (scratch/fps_axis_measure.py).
-        FP_FORWARD = ini_int(b"FirstPersonForward\0", 30);
+        // Over the shoulder (view row 2 = right, measured; scratch/try_shoulder.py): 110 cm behind, 45 cm to the right,
+        // 40 cm lower = 47's head and shoulders on the left third (raising it pushes him out of frame: the view
+        // direction is computed before the offset).
+        VIEWS[2] = (0.0, ini_int(b"FirstPersonForward\0", 30), 0.0, ini_int(b"FirstPersonDrop\0", 40));
+        VIEWS[1] = (ini_int(b"ShoulderDistance\0", 110), 0.0, ini_int(b"ShoulderSide\0", 45), ini_int(b"ShoulderDrop\0", 40));
+        SHOULDER = ini_int(b"ShoulderView\0", 1) != 0.0;
         if same(at(FP_HOOK), &FP_HOOK_ORIG) {
-            let drop = ini_int(b"FirstPersonDrop\0", 40);
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
-            let axis = ini_int(b"FirstPersonAxis\0", 0) as usize;
-            if !mem.is_null() { fp_hook(mem, dlc, drop, FP_FORWARD, if axis > 5 { 5 } else { axis }, vprot, fic); }
+            if !mem.is_null() { fp_hook(mem, dlc, vprot, fic); }
         }
         FP_READY.store(1, SeqCst); state |= 16;
     }
