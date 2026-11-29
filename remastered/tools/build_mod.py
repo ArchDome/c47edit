@@ -171,6 +171,10 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_small_talk
         out = rr_small_talk.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("small talk x%d" % len(out))
+    if on("noise_lure") and BIG_SCRIPTS:               # silenced shot impacts lure idle guards over (WoA "coin")
+        import rr_lure
+        out = rr_lure.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("noise lure")
     if on("garrote_drag") and BIG_SCRIPTS:             # fibre-wire kill -> 47 drags the body at once
         import rr_garrote_drag
         out = rr_garrote_drag.patch(tag, read, zr.namelist())
