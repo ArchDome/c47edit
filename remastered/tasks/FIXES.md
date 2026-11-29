@@ -39,6 +39,14 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       show level loads are deterministic, which may even allow restoring after a fresh load of the same level.
       Research first: what lives outside ZSysMem (render objects, sound, DirectInput), and a headless test that
       snapshots, plays on, restores and compares. Risky; weeks rather than days.
+      Snapshot spike 2026-11-29 (`tools/scratch/try_snapshot.py`, lockstep holds the game between frames): restoring
+      only the game DLLs' writable sections is harmless but restores nothing; the 6 heap regions holding engine
+      objects (2 MB each, found via the object table) crash when restored alone (inconsistent with the rest);
+      restoring every writable private region (83 MB, minus thread stacks + headless control memory) makes the game
+      quit cleanly with exit code 1 a frame later (no exception). Region 0 alone rewinds the game clock (8.4 -> 4.4 s)
+      but not 47. Next, if picked up: breakpoint ExitProcess/exit after a full restore to see what check quits
+      (heap/allocator consistency?), then exclude or fix up that state; or go structured (save positions, script
+      states, inventory, alarms per object). Stays on the back burner.
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
