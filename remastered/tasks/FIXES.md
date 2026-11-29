@@ -56,6 +56,17 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       bookkeeping back is not safe and engine objects reference NT-heap memory. => raw memory snapshots are a dead
       end; a save system has to be structured (per object: position/rotation, health, script state machine +
       variables, inventory, alarms, doors, scene ints) and replayed into a fresh load of the level. Back burner.
+      Structured-save scoping 2026-11-29 (what a restore could use): scripts have TrackLinkObj.MoveHitman(ref),
+      SetAbsolutePosition / SetFacing (NPCs), ChangeSuit, Die(), COM.Set/GetSceneInt/Float, IsObjectCarrying,
+      IsDeadBody; the plugins already reach 47's position/rotation (+0x8e8/+0x8c4 + the pivot the c47turn hook
+      sees), the item menu (quick keys) and the object table. Staged plan if wanted:
+        1. 'checkpoint lite' (plugin + small script hook): save = 47 position/facing/suit/health, items + ammo,
+           which characters are dead and where their bodies lie, every scene int/float; load = fresh level load,
+           then replay (kill + move bodies, place 47, give items, set scene values). Honest limits: living NPCs
+           restart their routines from the beginning, alarms/escorts in progress are lost, doors reset.
+        2. per-NPC position + script state (current state name + member variables via the GSC VM) - research.
+      Stage 1 is days, not hours, and could confuse mission scripts (e.g. a target killed on replay counts
+      again) - needs your go-ahead before starting.
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
@@ -611,7 +622,15 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     HitmanDlc loads at another base in C2_1 / C5_1: the plugin relocates its vtables (tests must too).
     Soak 2026-11-29 (`re/soak.py 120`, all 13 levels, ~1500 seeded random actions with every shipped plugin: views,
     quick keys, firing, item menu, laptop Esc/Backspace, arrows): no crash.
+    garrote_drag stress 2026-11-29 (`scratch/repeat_test.py tests/test_garrote_drag.py 12 4`): 12/12 PASS, identical runs -
+    the one earlier crash under the full parallel suite did not reproduce.
     Same at 1280x720 WITH the widescreen fix (h1w.asi, like the playtest copy; `re/soak.py 120 --wide`): no crash.
+- [ ] **Frame rate** (checked 2026-11-29, `scratch/fps_dependence.py`, `scratch/ragdoll_fps.py`): the game renders
+  through OpenGL with no frame cap (hundreds of fps; DDrawCompat's FpsLimiter only covers the D3D path). 47's
+  walking / running distance per game second is identical at 30, 60, 144 and 300 fps (logic runs at a fixed
+  30 Hz). Ragdolls: an uncontrolled Uzi kill moved the body ~3 m at 30-144 fps but 0.55 m at 300 fps - not a
+  fair comparison (different hits per run; the aiming harness picks the wrong door guard up close). If bodies
+  do behave differently at high fps, an optional frame cap in c47menu would fix it cheaply.
 - **Nexus release**: `build/release` is the upload folder; draft notes in
   `mod/handmade/README - Remastered and Restored.txt`. Needs screenshots, a short video, final changelog.
   Screenshots (2026-11-29): `python tools/nexus_shots.py` takes 1920x1080 shots headless with the HUD plugin into
