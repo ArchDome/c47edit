@@ -44,6 +44,10 @@ scripts, so a rebuild of the mod invalidates it): a single behaviour test now ta
 `Game("C1_HongKong/C1_1_Laptop.zip")` opens a laptop directly (its Enter at the last page exits: launcher limit).
 Plugins: `Game(..., plugins=[path.asi])` loads our Rust .asi builds before the renderer, like the ASI loader.
 
+Memory patches: `Game(..., patches=[(module, rva, bytes)])` writes them the moment the module maps (read-only pages
+too, `patch_memory`). Note: for HitmanDlc's laptop shop table that is already too late - test such data patches on
+a temporary file copy instead.
+
 Objects: `g.hero_pos()` (x, y, z in cm, Y up) and `g.hero_yaw()` (degrees) read 47 straight from memory -
 `g.hero()` finds his object by scanning the ZSysMem object table ([sysmem+0xd], refs are (serial << 18) | index
 with serials at [sysmem+0x9]) for the player class vtable (HitmanDlc 0xfec9eb4, only 47 has it); character objects

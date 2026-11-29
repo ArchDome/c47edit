@@ -271,6 +271,15 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       (clone of GunHardBaller with the Silverballer model + its own LocaleID) in every laptop and mission level,
       plus its inventory-list button and monitor picture; (4) the shop name in locale. The Hardballer then goes back
       to its original model/name. Next step: (1)+(2) on C1_1 only and check the shop lists it headless.
+      Verified headless (2026-11-29, `tools/scratch/try_shopslot.py`, C1_1 laptop copy):
+      - mask edit alone: pistol mask 1 -> 0 removes the Silverballer row; 1 | 0x04 adds "Beretta 92 $475" (so any
+        mission can sell any existing item: a cheap "more shop choices" feature if wanted);
+      - table slot 7 set to pistols bit 0x80 (here pointing at the Beretta's names) + mask 0x81 adds the row (listed
+        first: slot order). This only works with HitmanDlc.dlc patched ON DISK - patching the table in memory when the
+        DLL maps is too late for the laptop. So step (1) = a file patch of HitmanDlc.dlc (backed up, like gsc.dll).
+      Left for the Silverballer: a free 16-byte spot in HitmanDlc for the "GunSilverballer" name (e.g. reuse the
+      unused 66-byte "WARNING TIO KOON ... pItem=NULL" message), the GunSilverballer item group in laptops + levels,
+      its inventory-list button + monitor picture, the locale name, and the Hardballer back to its own model.
 - [x] Patched files mirrored into `mods/Remastered and Restored` (C0_1, C1_1, C1_2, C1_3, plus new
       `Intro.zip` and `Setup/locale.zip`); changelog lines added to `C1_HongKong/BARCODE.txt`.
 

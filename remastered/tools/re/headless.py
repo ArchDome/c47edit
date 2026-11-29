@@ -169,13 +169,14 @@ class LogListener:
 
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
-                 text=False, plugins=(), deterministic=None, lock=False, drop_ini=()):
+                 text=False, plugins=(), deterministic=None, lock=False, drop_ini=(), patches=()):
         """text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed.
         plugins: DLL paths (e.g. our Rust .asi builds) loaded with LoadLibraryA as soon as System.dll is mapped, i.e.
         before the renderer and the level - like the ASI loader does for a normal install.
         deterministic=dt (e.g. 1/30): virtual clock from the first frame + random numbers seeded from game time
         (SEED_PATCH), so a run depends only on game time and input, not on frame rate or wall clock."""
         self.want_text = text; self._text = None; self.plugins = list(plugins); self.plugin_handles = {}
+        self.patches = [(m.lower(), rva, data) for m, rva, data in patches]   # applied when each module maps
         self.lock = lock                          # lock=True: lockstep from the first frame (implies deterministic)
         self.deterministic = deterministic or (1.0 / 30 if lock else None)
         os.makedirs(RUNS, exist_ok=True)
@@ -415,6 +416,8 @@ class Game:
                     t_sys = time.time()
                 focus = True
                 for dll in self.plugins: self.load_plugin(dll, mods)
+            for pt in [pt for pt in self.patches if pt[0] in mods]:     # memory patches, before the module runs
+                self.patch_memory(mods[pt[0]] + pt[1], pt[2]); self.patches.remove(pt)
             if not render:
                 for name in RENDER_FILES:
                     if name in mods: self._patch_render(name, mods[name]); render = True
@@ -493,6 +496,13 @@ class Game:
                 code = SHOWWINDOW_PRE + b"\x68" + struct.pack("<I", real) + b"\xC3"
                 self._write_ptr(slot, self.remote.alloc(code))
         self.render = name
+
+    def patch_memory(self, addr, data):
+        """Write bytes into the game even where the page is read-only (data tables, code)."""
+        old = wintypes.DWORD()
+        k32.VirtualProtectEx(self.p.h, addr, len(data), 0x40, ctypes.byref(old))
+        self.p.write(addr, data)
+        k32.VirtualProtectEx(self.p.h, addr, len(data), old.value, ctypes.byref(old))
 
     def _write_ptr(self, addr, value):
         old = wintypes.DWORD()
