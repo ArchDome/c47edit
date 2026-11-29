@@ -297,7 +297,15 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       empty ZGROUP, with refs renumbered, scripts recompiled, headers rewritten in tree order, and even as the last
       child of the last clip group (no clip id shifts at all). The scene header has no clip count (words: 10,
       textured faces); PLCP's count is raised. Next idea: compare with a level c47edit itself saved after adding a
-      clip object, or watch where loading exits (trace the exit path). Also not valid parents:
+      clip object, or watch where loading exits (trace the exit path).
+      Crash caught (headless `Game(crash=[])` = debugger from process start, `re/watch.py catch_crash`): access
+      violation in HitmanDlc 0xfe33fd7 (camera code: CamFollowGeom / CameraControlList / SelectNotify, func
+      0xfe33d70), reading [obj+0x54] = 1. The notify struct (message MSG_CHOICEMADE) holds runtime ref 0x411d6 =
+      object-table index 4566 = "MouseConCam" (a camera control, class 0x1fd728) in a normal run; after any clip insert
+      that index is the next camera object (creation order shifted by one), not initialised -> crash. So some camera
+      data stores an object INDEX outside the typed refs (not T_MSG: those are 0-35 message ids). Also: the earlier
+      "empty group" tests cloned SoundRefGroup (random-sound routines); re-done with a routine-free group - same crash.
+      Next: find what feeds that ref (watch writes to the notify struct's first dword during load). Also not valid parents:
       a sound object, C1-4_BackDrop. Ruled out: header order, the tag state byte (now copied from a sibling: 1 =
       clip, 2 = included scene), PSCR, the pathfinder (rooms by name), AllLevels/*.zip (fonts only). Found on the way:
       a clip root and its main-tree instance SHARE one object header (e.g. AllLevels/MainSetup.zip ids 64 and 2284),

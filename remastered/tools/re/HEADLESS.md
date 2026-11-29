@@ -44,6 +44,10 @@ scripts, so a rebuild of the mod invalidates it): a single behaviour test now ta
 `Game("C1_HongKong/C1_1_Laptop.zip")` opens a laptop directly (its Enter at the last page exits: launcher limit).
 Plugins: `Game(..., plugins=[path.asi])` loads our Rust .asi builds before the renderer, like the ASI loader.
 
+Crash catching: `Game(..., crash=[])` attaches a debugger before the game runs (`watch.catch_crash`) and records every
+exception: code, address, registers, the memory they point at, the stack and the module map (HitmanDlc may load at a
+non-preferred base in such runs). First-chance exceptions are passed on to the game's own handlers.
+
 Memory patches: `Game(..., patches=[(module, rva, bytes)])` writes them the moment the module maps (read-only pages
 too, `patch_memory`). Note: for HitmanDlc's laptop shop table that is already too late - test such data patches on
 a temporary file copy instead.

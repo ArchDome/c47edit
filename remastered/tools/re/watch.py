@@ -61,6 +61,55 @@ def _set_dr(tid, addr, size, kind):
     finally:
         k32.ResumeThread(h); k32.CloseHandle(h)
 
+def catch_crash(pid, out, secs=120.0, stack=24):
+    """Debugger loop for a whole run: appends every exception the game raises to `out` as dicts
+    {code, addr, first_chance, esp, stack: [u32...], regs}, plus {"exit": code} when the process ends.
+    First-chance exceptions are passed back to the game (its own handlers run). Run it in a thread that attached
+    before the process got far (e.g. Game(..., crash=list) starts it while the process is still suspended)."""
+    import struct as _s
+    if not k32.DebugActiveProcess(pid): out.append({"error": "DebugActiveProcess %d" % k32.GetLastError()}); return
+    k32.DebugSetProcessKillOnExit(False)
+    hp = k32.OpenProcess(0x0010, False, pid)
+    ev = DEBUG_EVENT(); end = time.time() + secs
+    try:
+        while time.time() < end:
+            if not k32.WaitForDebugEvent(ctypes.byref(ev), 200): continue
+            status = 0x00010002
+            if ev.dwDebugEventCode == 1:
+                rec = EXCEPTION_RECORD.from_buffer_copy(bytes(ev.u)[:ctypes.sizeof(EXCEPTION_RECORD)])
+                c = rec.ExceptionCode
+                if c in (0x80000003, 0x4000001F, 0x80000004, 0x4000001E):
+                    pass                                      # breakpoints / single steps (attach, other tools)
+                else:
+                    h = k32.OpenThread(0x0008, False, ev.dwThreadId)
+                    ctx = WOW64_CONTEXT(); ctx.ContextFlags = 0x00010000 | 0x01 | 0x02
+                    stk = []; regs = {}
+                    if h and k32.Wow64GetThreadContext(h, ctypes.byref(ctx)):
+                        buf = ctypes.create_string_buffer(4 * stack); got = ctypes.c_size_t()
+                        k32.ReadProcessMemory(hp, ctypes.c_void_p(ctx.Esp), buf, 4 * stack, ctypes.byref(got))
+                        stk = list(_s.unpack("<%dI" % stack, buf.raw))
+                        regs = {r: getattr(ctx, r) for r in ("Eax", "Ebx", "Ecx", "Edx", "Esi", "Edi", "Ebp", "Esp", "Eip")}
+                        for r in ("Eax", "Esi", "Edi"):                     # what the registers point at
+                            b2 = ctypes.create_string_buffer(64); g2 = ctypes.c_size_t()
+                            if k32.ReadProcessMemory(hp, ctypes.c_void_p(regs[r]), b2, 64, ctypes.byref(g2)):
+                                regs["[" + r + "]"] = list(_s.unpack("<16I", b2.raw))
+                    if h: k32.CloseHandle(h)
+                    info = [rec.ExceptionInformation[i] for i in range(min(rec.NumberParameters, 2))]
+                    try:
+                        from mem import Proc as _P
+                        mods = _P(pid).modules()
+                    except Exception: mods = {}
+                    out.append({"code": c, "addr": rec.ExceptionAddress or 0, "info": info, "stack": stk, "regs": regs,
+                                "thread": ev.dwThreadId, "modules": mods})
+                    status = 0x80010001                       # not handled: let the game's handlers see it
+            elif ev.dwDebugEventCode == 5:
+                out.append({"exit": True}); k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status); break
+            k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status)
+    finally:
+        try: k32.DebugActiveProcessStop(pid)
+        except Exception: pass
+        k32.CloseHandle(hp)
+
 def trace_calls(pid, func, nargs=4, secs=2.0, max_hits=2000):
     """Calls of the function at `func` during `secs`: list of (return_address, [stack args as raw u32], ecx).
     Execution breakpoint (DR0) on its first instruction; each hit reads [esp] and the arguments, then continues with

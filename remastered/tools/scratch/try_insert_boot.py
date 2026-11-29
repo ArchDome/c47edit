@@ -20,26 +20,26 @@ def run(mode):
             par = parent if mode == "group" else [o for o in lv.objects if o.path == [] and o.chunk.subchunks][0]
             lv.insert_object(par, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16), keep_exc=False)
         elif mode == "lastchild":                   # insert_object under the very last object: no id shifts at all
-            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries][0]
+            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries and o.get("Routs") == "" and o.get("Create") == 0][0]
             lv.insert_object(lv.objects[-1], "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16))
         elif mode == "lastgroup":                   # last child of the last TOP-LEVEL group: still no id shifts
-            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries][0]
+            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries and o.get("Routs") == "" and o.get("Create") == 0][0]
             top = [o for o in lv.objects if o.path == []][-1]
             print("   parent", top.name, top.classname)
             lv.insert_object(top, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16))
         elif mode == "cliplast":                    # last child of the last top-level CLIP group: no clip id shifts
-            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries][0]
+            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries and o.get("Routs") == "" and o.get("Create") == 0][0]
             tops = [o for o in lv.objects if o.path == ["<clip>"] and o.chunk.subchunks and o.classname == "ZGROUP"]
             par = tops[-1]
             print("   parent", par.id, par.name, "(clip has", sum(1 for o in lv.objects if o.path[:1] == ["<clip>"]), "objects)")
             lv.insert_object(par, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16))
         elif mode in ("exitboxes", "checkinside"):  # plain main-tree groups (not inside an included scene)
-            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries][0]
+            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries and o.get("Routs") == "" and o.get("Create") == 0][0]
             par = lv.find("C1-4__ExitBoxes" if mode == "exitboxes" else "CheckInsideBoxes")
             print("   parent", par.id, par.name, "children", len(par.chunk.subchunks))
             lv.insert_object(par, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16))
         elif mode == "afterincluded":               # main tree, after every included-scene object, not at the end
-            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries][0]
+            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries and o.get("Routs") == "" and o.get("Create") == 0][0]
             last_inc = max(o.id for o in lv.objects if o.chunk.tag >> 24 in (2, 3))
             par = [o for o in lv.objects if o.id > last_inc and o.classname == "ZGROUP" and o.chunk.subchunks
                    and o.id < len(lv.objects) - 500][0]

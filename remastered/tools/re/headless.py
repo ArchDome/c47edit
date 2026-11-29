@@ -169,7 +169,7 @@ class LogListener:
 
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
-                 text=False, plugins=(), deterministic=None, lock=False, drop_ini=(), patches=()):
+                 text=False, plugins=(), deterministic=None, lock=False, drop_ini=(), patches=(), crash=None):
         """text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed.
         plugins: DLL paths (e.g. our Rust .asi builds) loaded with LoadLibraryA as soon as System.dll is mapped, i.e.
         before the renderer and the level - like the ASI loader does for a normal install.
@@ -198,6 +198,10 @@ class Game:
         if self.p.read(addr, len(old)) == old: self.p.write(addr, new)
         self.remote = inject.Remote(self.p)
         self.stubs = {n: self.remote.alloc(c) for n, c in STUB_CODE.items()}
+        if crash is not None:                    # debugger thread from the very start (watch.catch_crash)
+            import threading, watch
+            self._crash_thread = threading.Thread(target=watch.catch_crash, args=(self.pid, crash), daemon=True)
+            self._crash_thread.start(); time.sleep(0.3)
         k32.ResumeThread(pi.hThread); k32.CloseHandle(pi.hThread)
         self.log = []; self._listener = None
         try:
