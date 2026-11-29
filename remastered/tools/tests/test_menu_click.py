@@ -7,6 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
+RUN_ALONE = True        # run_all: after the parallel batch (with many games at once, menu clicks get lost)
 TO_LEVEL_LIST = "w3,esc,w3,esc,w4,esc,w4,esc,w4,enter,w4,enter,w4"
 ROW_Y = lambda i: 190 + 18 * i          # level list rows in 640x480 screenshot pixels (0 = Training)
 

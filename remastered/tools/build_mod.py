@@ -338,6 +338,14 @@ def main():
             log("scripts/c47hud.asi + c47hud.ini (HUD scaling)")
         else:
             log("  hud_scale: mod/assets/plugins/c47hud.asi missing (run tools/build_plugins.py)")
+    if on("steady_turn"):                                # Rust plugin (plugins/c47turn): no sway when turning on the spot
+        asi = os.path.join(ASSETS, "plugins", "c47turn.asi")
+        if os.path.exists(asi):
+            os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
+            shutil.copy2(asi, os.path.join(RELEASE, "scripts", "c47turn.asi"))
+            log("scripts/c47turn.asi (steady turning on the spot)")
+        else:
+            log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
     # drop files identical to fresh (nothing to ship)
     for d, ds, fs in os.walk(RELEASE):
         for f in fs:

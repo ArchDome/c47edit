@@ -25,6 +25,7 @@ def run(row):
     return snap, mods
 
 def main():
+    run(2)                                            # warm-up: the first run of a series differs
     A, ma = run(2); B, mb = run(3); C, mc = run(5)
     print("modules", ma == mb == mc, ma)
     hits = []
