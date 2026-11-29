@@ -57,6 +57,8 @@ def main():
             else:
                 os.makedirs(os.path.join(data, "handmade", os.path.dirname(rel)), exist_ok=True)
                 shutil.copy2(p, os.path.join(data, "handmade", rel))
+    if os.path.isdir(os.path.join(ASSETS, "plugins")):                 # built Rust plugins (.asi)
+        shutil.copytree(os.path.join(ASSETS, "plugins"), os.path.join(data, "assets", "plugins"))
     os.makedirs(os.path.join(data, "assets", "icons"))
     for f in os.listdir(os.path.join(ASSETS, "icons")):
         shutil.copy2(os.path.join(ASSETS, "icons", f), os.path.join(data, "assets", "icons", f))

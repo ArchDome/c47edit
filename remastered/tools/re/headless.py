@@ -143,9 +143,11 @@ class LogListener:
 
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
-                 text=False):
-        """text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed."""
-        self.want_text = text; self._text = None
+                 text=False, plugins=()):
+        """text=True: install the shown-text hook (capture_text) as soon as Locale.dll loads, so nothing is missed.
+        plugins: DLL paths (e.g. our Rust .asi builds) loaded with LoadLibraryA as soon as System.dll is mapped, i.e.
+        before the renderer and the level - like the ASI loader does for a normal install."""
+        self.want_text = text; self._text = None; self.plugins = list(plugins); self.plugin_handles = {}
         os.makedirs(RUNS, exist_ok=True)
         self.id = uuid.uuid4().hex[:8]; self.ini = os.path.join(RUNS, "run_%s.ini" % self.id)
         lines = [l for l in base_ini() if sound or not l.strip().lower().startswith("sounddll")]
@@ -288,6 +290,7 @@ class Game:
                 rva, old, new = FOCUS_PATCH; a = mods["system.dll"] + rva
                 if self.p.read(a, 2) == old: self.p.write(a, new)
                 focus = True
+                for dll in self.plugins: self.load_plugin(dll, mods)
             if not render:
                 for name in RENDER_FILES:
                     if name in mods: self._patch_render(name, mods[name]); render = True
@@ -306,10 +309,32 @@ class Game:
                     n = 0
                 stable = stable + 1 if (n and n == last) else 0; last = n
                 if stable >= 8: self.scripts = n; return
+                if not n:
+                    if not hasattr(self, "_t_win"): self._t_win = time.time()
+                    if time.time() - self._t_win > 6:      # scenes without scripts (laptop, menus): ready after 6 s
+                        self.scripts = 0; return
                 time.sleep(0.25)
             else:
                 time.sleep(0.002)
         raise TimeoutError("level did not finish loading (system %s, render %s, window %s)" % (focus, render, bool(self.hwnd)))
+
+    def load_plugin(self, path, mods=None):
+        """LoadLibraryA(path) inside the game. Returns the module handle (0 = failed)."""
+        from pe_util import Bin
+        mods = mods or self.p.modules()
+        if not hasattr(Game, "_k32"):
+            kb = Bin(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "SysWOW64", "kernel32.dll"))
+            Game._k32 = {n: kb.exports[n] - kb.base for n in ("LoadLibraryA", "GetProcAddress")}
+        h = self.remote.call(mods["kernel32.dll"] + Game._k32["LoadLibraryA"], (self.remote.alloc(os.path.abspath(path).encode() + b"\0"),))
+        self.plugin_handles[path] = h
+        return h
+
+    def plugin_call(self, path, export, args=()):
+        """Call a stdcall export of a loaded plugin."""
+        k = self.p.modules()["kernel32.dll"] + Game._k32["GetProcAddress"]
+        f = self.remote.call(k, (self.plugin_handles[path], self.remote.alloc(export.encode() + b"\0")))
+        if not f: raise KeyError(export)
+        return self.remote.call(f, tuple(args))
 
     def _patch_render(self, name, base):
         from pe_util import Bin

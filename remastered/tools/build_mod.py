@@ -322,6 +322,18 @@ def main():
             os.remove(src); log("%s [fresh] %s" % (rel, ", ".join(notes) or "unchanged"))
         else:
             shutil.copy2(src, dst); log("%s [%s] copied" % (rel, base))
+    if on("hud_scale"):                                  # Rust plugin (plugins/c47hud), loaded by the ASI loader
+        asi = os.path.join(ASSETS, "plugins", "c47hud.asi")
+        if os.path.exists(asi):
+            os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
+            shutil.copy2(asi, os.path.join(RELEASE, "scripts", "c47hud.asi"))
+            with open(os.path.join(RELEASE, "scripts", "c47hud.ini"), "w", newline="\r\n") as f:
+                f.write("; Remastered and Restored HUD scaling (needs the Ultimate ASI Loader, e.g. from the widescreen fix)\n"
+                        "; Scale = auto (screen height / 480) or a number such as 1.5; 1 = original size.\n"
+                        "; In game: Ctrl+PageUp / Ctrl+PageDown, applies from the next level load.\n[HUD]\nScale=auto\n")
+            log("scripts/c47hud.asi + c47hud.ini (HUD scaling)")
+        else:
+            log("  hud_scale: mod/assets/plugins/c47hud.asi missing (run tools/build_plugins.py)")
     # drop files identical to fresh (nothing to ship)
     for d, ds, fs in os.walk(RELEASE):
         for f in fs:

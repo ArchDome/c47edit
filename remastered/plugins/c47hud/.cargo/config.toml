@@ -1,0 +1,9 @@
+[build]
+target = "i686-pc-windows-gnu"
+
+# 32-bit DLLs for hitman.exe with only what rustup ships: rust-lld, no MinGW/MSVC. The crates are no_std and
+# import-free (APIs resolved at runtime), so the MinGW default libraries rustc asks for are empty stand-ins.
+[target.i686-pc-windows-gnu]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "panic=abort", "-C", "link-arg=-mi386pe",
+             "-L", "J:/GameDev/C47/plugins/stublibs"]

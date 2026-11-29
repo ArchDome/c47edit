@@ -199,14 +199,16 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       `archive/mods/Play as Pablo Ochoa (downloaded, C4_3)`). The build now uses your HiRes-weapons C4_3,
       and the build copies your small HUD crosshair into it. Boots fine, 47 starts at the camp.
 ### Menus / UI
-- [ ] **HUD scaling** (asked 2026-11-29): the HUD shrinks as the resolution goes up (it is drawn in pixels). Make it
-      keep the same on-screen size at any resolution, and add an in-game HUD size setting (options menu or console
-      command, saved).
-      HUD findings 2026-11-29 (headless experiments): the 2D layer's glOrtho size comes from ZSysInterface
-      +0x19/+0x1d (m_resWidth/Height) every frame - halving them at runtime draws the HUD 2x (top-left anchored
-      elements correct), but right-anchored elements (holster box) use another cached width and go off-screen.
-      57 reads of +0x19/+0x1d in HitmanDlc; needs Ghidra-level analysis to find the layout source. PFResMultiplier
-      on ZWINGROUPs is not a layout scale. Plan: Rust ASI that sets the 2D size + patches the layout width source.
+- [x] **HUD scaling** (2026-11-29, switch `hud_scale`, Rust plugin `plugins/c47hud` -> `scripts\c47hud.asi` + `c47hud.ini`):
+      the HUD is laid out once per level load in pixels of ZSysInterface +0x19/+0x1d (e.g. weapon box at x = width
+      - 175, HitmanDlc 0xfd164cf) and the 2D layer is mapped with the same fields, while the renderer keeps its copy
+      at +0x21/+0x25. The plugin (thread started from DllMain, no imports) sets +0x19/+0x1d = copy / scale whenever
+      the renderer (re)sets them -> HUD drawn `scale`x with corners anchored, 3D at full resolution. Scale=auto =
+      height/480 (so 640x480 laptop screens still fit; also the cap). Ctrl+PageUp/PageDown change it (saved, from the
+      next level load). Verified headless at 1280x720 through the real ASI loader + widescreen fix (logical 853x480,
+      render 1280x720, screenshot) and `tests/test_hud_scale.py`. Not yet checked: the hotkeys, the laptop at other
+      resolutions, aiming/picking with a scaled logical resolution (crosshair stays centred).
+      How found: hardware-breakpoint watcher `tools/re/watch.py` on +0x19 during a level load.
 - [ ] **Display modes** (later goal): "Sharp" = full resolution, HiRes textures and models; "Retro" = lower render
       resolution upscaled with a CRT effect (scanlines / curvature / bloom). Pieces: render resolution vs window
       size in the render DLL, a post-process pass (OpenGL renderer, or a dgVoodoo/ReShade-style wrapper), a switch.
