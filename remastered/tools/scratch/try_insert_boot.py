@@ -7,7 +7,7 @@ import headless, c47spk as S
 def run(mode):
     path, rel = headless.private_level("C1_HongKong")
     try:
-        lv = S.Level(os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"))
+        lv = S.Level(os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")); lv.reorder_on_insert = "--reorder" in sys.argv
         g = [o for o in lv.objects if o.name == "GunHardBaller" and o.classname == "ZITEMGROUPWEAPON"][0]
         parent = [o for o in lv.objects if any(sc is g.chunk for sc in o.chunk.subchunks)][0]
         if mode == "single":
@@ -27,6 +27,18 @@ def run(mode):
             top = [o for o in lv.objects if o.path == []][-1]
             print("   parent", top.name, top.classname)
             lv.insert_object(top, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16))
+        elif mode in ("exitboxes", "checkinside"):  # plain main-tree groups (not inside an included scene)
+            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries][0]
+            par = lv.find("C1-4__ExitBoxes" if mode == "exitboxes" else "CheckInsideBoxes")
+            print("   parent", par.id, par.name, "children", len(par.chunk.subchunks))
+            lv.insert_object(par, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16))
+        elif mode == "afterincluded":               # main tree, after every included-scene object, not at the end
+            z = [o for o in lv.objects if o.classname == "ZGROUP" and not o.chunk.subchunks and o.dbl.entries][0]
+            last_inc = max(o.id for o in lv.objects if o.chunk.tag >> 24 in (2, 3))
+            par = [o for o in lv.objects if o.id > last_inc and o.classname == "ZGROUP" and o.chunk.subchunks
+                   and o.id < len(lv.objects) - 500][0]
+            print("   last included id", last_inc, "parent", par.id, par.name, "of", len(lv.objects))
+            lv.insert_object(par, "RRDummyGroup", list(lv.header(z.hoff)), copy.deepcopy(z.dbl), (0.0, 0.0, 0.0), bytes(16))
         elif mode == "last":                 # insert as last object of the main tree (ids of others unchanged)
             top = lv.objects[-1]
             lv.append_object("RRDummy", list(lv.header(g.hoff)), copy.deepcopy(g.dbl), (0.0, 0.0, 0.0), bytes(16))
