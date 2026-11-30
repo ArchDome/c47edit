@@ -314,6 +314,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       scripts (`SendCommand_i(rCutSequence, "CutSequence_Start")`, wait for CutSequence_End); there is no skip property,
       but the engine knows a "CutSequence_LastFrame" message - next: try sending it from the script to jump to the end,
       then a way for Esc to trigger that.
+- [ ] "Remove invisible walls around guard tower" (C1_4): the two C1_4_TowerGuard guards stand 4 m up at about
+      (-3122, 410, 9253) and (-3921, 410, 9152) (garden towers); no NoWalk objects there - nearest blockers are
+      `pathfinder_pos` ZBoxPrimitives (C1-4_GardenBalcony) 0.6-2 m from them. Removing those needs a test with a
+      real shot (ragdoll impulse) off the tower.
+- [ ] "Make the sea wider than a puddle" (C1_4): the sea is one plane, `OceanWater` (C1-4_TriadLeaderHQOutside, at
+      -1600, -687, 12800). Object matrices are stored as two compressed unit vectors + a position (no scale), so it
+      can't be stretched with a transform - it needs its mesh vertices edited (or a bigger plane added).
 - [ ] Not started yet: lower C1_1 rooftop railings; Diana explaining rules (C1_1);
       C1_2 bulletproof vest / kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
       knife, shutter shadows; C1_4 derringer audio, Agent Smith run + skippable breakout, skippable Lei Ling
