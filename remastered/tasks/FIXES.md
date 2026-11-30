@@ -342,6 +342,9 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [?] "Bulletproof vest in middle of road??" (C1_2): the KevlarVest item template sits at world (0,0,0) - on the
       street in front of the restaurant - but nothing is drawn there in the current build (`scratch/vest_check.py`,
       47 placed 3 m from it, four directions). Where did you see it (maybe the old hand-made level)?
+- [ ] "Lower rooftop railings for better sniping" (C1_1): possible now - a mesh's vertices can be scaled in place
+      (REVP chunk, header p[6]/p[10]; tried on the C1_4 sea). C1_1 has many parapet pieces (Build01_Top*Reg /
+      Top*Crnr / Reg*Top / Crnr*Top at y 1338-2600); which rooftop do you snipe from (or a screenshot)?
 - [ ] Not started yet: lower C1_1 rooftop railings; Diana explaining rules (C1_1);
       C1_2 kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
       knife, shutter shadows; C1_4 derringer audio, skippable Smith breakout, skippable Lei Ling
