@@ -747,6 +747,28 @@ unsafe fn qi_tick(now: u32) {
     }
 }
 
+// ---------------------------------------------------------------- FastForward: hold a key to speed time up
+// Like Phantom Pain's cigar: while the key is held in a mission, the game runs FF_SPEED times faster (the engine scales
+// every frame's time step by the float at ZSysInterface +0x398d, normally 1.0; one step is capped at 0.1 s, so very
+// low frame rates get less). Released, focus lost, or a menu / laptop / console comes up -> normal speed again.
+// Only ever writes 1.0 back, and only if it set the speed itself.
+static FF_ON: AtomicUsize = AtomicUsize::new(0);
+static FF_KEY: AtomicUsize = AtomicUsize::new(0);
+static FF_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+static mut FF_SPEED: f32 = 4.0;
+
+unsafe fn ff_set(active: bool) {
+    let nv = match &NAV { Some(n) => n, None => return };
+    let si = u32at(nv.sysi_var);
+    if !ok(si, 0x3991) { return; }
+    let f = (si + 0x398d) as *mut f32;
+    if active {
+        if FF_ACTIVE.load(SeqCst) == 0 && f.read_unaligned() == 1.0 { f.write_unaligned(FF_SPEED); FF_ACTIVE.store(1, SeqCst); }
+    } else if FF_ACTIVE.swap(0, SeqCst) != 0 {
+        f.write_unaligned(1.0);
+    }
+}
+
 // ---------------------------------------------------------------- WheelItems: the mouse wheel cycles items
 // The game ignores WM_MOUSEWHEEL. In a mission the wheel now steps through the item menu like modern Hitman: the first
 // notch opens it (PageDown - the bar starts on the item in hand) and every notch steps one row (down = PageDown =
@@ -1055,6 +1077,16 @@ unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) ->
             fp_set(next); return 0;
         }
     }
+    if FF_ON.load(SeqCst) == 1 {                                     // fast forward key (held)
+        if msg == 0x0008 || (msg == 0x001C && wp == 0) { ff_set(false); }   // WM_KILLFOCUS / deactivated
+        if (msg == 0x0100 || msg == 0x0101) && wp == FF_KEY.load(SeqCst) && CONSOLE.load(SeqCst) == 0 {
+            if msg == 0x0101 { ff_set(false); return 0; }
+            let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+            if menu || laptop_up() { ff_set(false); }
+            else if lp & (1 << 30) == 0 { ff_set(true); }
+            return 0;
+        }
+    }
     if msg == 0x020A && WHEEL_ON.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0 {   // mouse wheel: cycle items
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
         if !menu && !laptop_up() && QI_SLOT.load(SeqCst) == 0 {
@@ -1276,6 +1308,9 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if NAV.is_some() {
             QI_READY.store(1, SeqCst); state |= 32;
             if gpi(b"Menu\0".as_ptr(), b"WheelItems\0".as_ptr(), 1, ini) != 0 { WHEEL_ON.store(1, SeqCst); state |= 128; }
+            let ffk = gpi(b"Menu\0".as_ptr(), b"FastForwardKey\0".as_ptr(), 0x54, ini) as usize & 0xff;   // T
+            let ffs = gpi(b"Menu\0".as_ptr(), b"FastForwardSpeed\0".as_ptr(), 4, ini);
+            if ffk != 0 && ffs > 1 { FF_KEY.store(ffk, SeqCst); FF_SPEED = (if ffs > 8 { 8 } else { ffs }) as f32; FF_ON.store(1, SeqCst); state |= 256; }
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);      // fast path (else the bar is stepped)
             if !mem.is_null() && qi_hook(mem, dlc, vprot) { QI_HOOKED.store(1, SeqCst); state |= 64; }
         }
@@ -1289,6 +1324,10 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     loop {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); }
+        if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
+            let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
+            if menu || laptop_up() || CONSOLE.load(SeqCst) != 0 { ff_set(false); }
+        }
         pitch_tick();
         n = n.wrapping_add(1);
         sleep(10);

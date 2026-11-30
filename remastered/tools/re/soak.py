@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)   # tools/re -> tools
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
+headless.Game.KEYS["t"] = (0x54, 0x14)
 from headless import u32, wintypes, ctypes
 PLUG = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 # c47menu LAST: remote calls suspend every game thread, and a plugin worker suspended inside the loader lock (it
@@ -61,8 +62,9 @@ def run(rel):
             "arrows": lambda: ([g.press(rnd.choice(["arrowup", "arrowdown", "arrowleft", "arrowright"])) for _ in range(3)]),
             "wheel": lambda: ([(u32.PostMessageW(g.hwnd, 0x020A, ((rnd.choice([-120, 120])) & 0xffff) << 16, 0), g.step(2))
                                for _ in range(rnd.randint(1, 4))], pause(1.2)),
+            "fastfwd": lambda: (g.key_down("t"), g.advance(rnd.uniform(0.5, 2.0)), g.key_up("t"), g.step(2)),
         }
-        names = list(actions); weights = [6, 3, 2, 5, 2, 3, 3, 1, 1, 1, 1, 2]
+        names = list(actions); weights = [6, 3, 2, 5, 2, 3, 3, 1, 1, 1, 1, 2, 1]
         start = g.time()
         while g.time() - start < SECS:
             if not g.alive(): return rel, "CRASH after %s" % acts[-5:]

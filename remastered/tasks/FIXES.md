@@ -94,6 +94,8 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       `scratch/item_state_diff.py`): no pointers or object refs to item groups from the player object (or one level
       below), no items parented under Hero, and the item group objects are byte-identical whether owned or not
       (giveall) - ownership lives in another object (a player controller / the HUD inventory list's source).
+      The item menu's row flags are set by generic window show/hide code (0xfd53398 / 0xfd55172) - the ownership
+      check is further up (`scratch/menu_row_writer.py`).
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
@@ -290,6 +292,20 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] Fixed holes in Find Uwa - which level / where (C4_x)? Not in the hand-made diff notes.
 - [ ] Fix guards yelling at you in Pablo's drug den - which level (C4_3?) and when (in a disguise?).
 - [ ] Make Bomb Illegal item / bomb remote crash - see "Balance" below.
+### From your Levels.xlsx (checked 2026-11-29; items not listed above)
+- [x] "Phantom Pain like cigar to fast forward time" -> hold T (switch `fast_forward`, c47menu FastForward: the
+      engine's time-step scale ZSysInterface +0x398d = 4.0 while held; back to 1.0 on release, focus loss, a menu,
+      the laptop or the console; test `tests/test_fast_forward.py`: 4.0x held, 1x released, no effect in the console).
+- [x] "New binds? number key to equip weapon" -> quick item keys 3/4/6 + mouse wheel (switch `quick_items`).
+- [x] "Flyer still has default crosshairs" -> item crosshair (small crosshair for held items).
+- [x] "typo his planes crash (a) few days ago" -> C4_1 briefing typo fixed. "give Tzun a deagle" -> done.
+- [ ] Not started yet: first-shot accuracy script; lower C1_1 rooftop railings; Diana explaining rules (C1_1);
+      C1_2 bulletproof vest / kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
+      knife, shutter shadows; C1_4 derringer audio, Agent Smith run + skippable breakout, skippable Lei Ling
+      cutscenes, safe location, leave in the car, wider sea, guard tower walls; suit-only routes; C4_1 suit
+      illegal / tribesmen vs officers / suit map marker / idol / chief textures / tree aliasing; C4_2 jaguar;
+      economy rework; Oyabun knife grip; more F1 camera angles; more disguises; cut pre-mission briefing;
+      C0_1 agility intro, crates, "holding Ctrl for dual wielding" message.
 ### Customisation
 - [x] (done 2026-11-29: switches hires_weapons / hires_suit / restored_crosswalks / no_invisible_walls / level_edits,
       see "Hand-made split" above; history below)
