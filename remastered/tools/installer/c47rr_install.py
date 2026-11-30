@@ -94,11 +94,13 @@ def install(game, uninstall=False):
     backup = os.path.join(game, BACKUP_NAME)
     os.makedirs(backup, exist_ok=True)
     # every mission level + menu + locale + the hand-made files
-    rels = touched_files() | {"Intro.zip", "Setup/locale.zip", "gsc.dll"}
+    # + HitmanDlc.dlc and Repeat.PAL/.DXT (read by the laptop hi-res preview step: the build treats this backup as the clean game; the mod
+    # never changes it) and every mission laptop (C?_?_Laptop.zip: donors for that step, and rewritten by it)
+    rels = touched_files() | {"Intro.zip", "Setup/locale.zip", "gsc.dll", "HitmanDlc.dlc", "Repeat.PAL", "Repeat.DXT"}
     for d in os.listdir(game):
         if os.path.isdir(os.path.join(game, d)) and d[:1] == "C" and d[1:2].isdigit():
             for f in os.listdir(os.path.join(game, d)):
-                if len(f) == 8 and f.endswith(".zip"): rels.add(d + "/" + f)
+                if (len(f) == 8 and f.endswith(".zip")) or f.lower().endswith("_laptop.zip"): rels.add(d + "/" + f)
     new_backups = 0; added = read_added(game)
     for rel in sorted(rels - added):          # never back up a file the mod itself added (e.g. BARCODE.txt)
         src, dst = os.path.join(game, rel), os.path.join(backup, rel)

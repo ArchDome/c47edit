@@ -111,7 +111,18 @@ def main():
     stock = "--stock" in sys.argv
     out = os.path.join(TOOLS, "test-results", "graphics_resolution"); os.makedirs(out, exist_ok=True)
     checks = {}
-    for run in (run_a, run_b, run_c): run(stock, out, checks)
+    for run in (run_a, run_b): run(stock, out, checks)
+    # part C runs the real ASI loader WITH sound: the game itself sometimes dies there under the harness (access
+    # violation in HitmanDlc 0fdb7e40's call chain with zeroed registers) - also with NONE of our plugins loaded
+    # (scratch/gfx_c_crash.py --bare), so it is not this mod. A dead process = one more try, up to 3; a failed
+    # CHECK is never retried.
+    for attempt in range(3):
+        try:
+            run_c(stock, out, checks); break
+        except (OSError, RuntimeError) as e:
+            print("C: game process died (%s) - environment crash, retrying (%d/3)" % (str(e)[:60], attempt + 1))
+    else:
+        checks["C ran (3 process deaths)"] = False
     for k, v in checks.items(): print("%-26s %s" % (k, "ok" if v else "FAIL"))
     ok = bool(checks) and all(checks.values())
     print("PASS" if ok else "FAIL")

@@ -19,6 +19,7 @@ import c47spk as S
 import c47_fence
 from c47_icon_patch import encode_like
 from c47_transplant import transplant
+from rr_laptop_hires import add_hires
 from PIL import Image
 
 C47 = os.path.normpath(os.path.join(HERE, ".."))
@@ -354,6 +355,8 @@ def is_mission(rel):
     b = os.path.basename(rel)
     return len(b) == 8 and b.endswith(".zip") and b[0] == "C" and b[1].isdigit() and b[2] == "_"
 
+def is_laptop(rel): return os.path.basename(rel).lower().endswith("_laptop.zip")
+
 def file_md5(p): return hashlib.md5(open(p, "rb").read()).hexdigest()
 
 # ------------------------------------------------------------------ main
@@ -388,6 +391,8 @@ def main():
             rel = os.path.relpath(os.path.join(d, f), FRESH).replace("\\", "/")
             if rel.count("/") == 1 and is_mission(rel): rels.add(rel)
     rels |= {"Intro.zip", "Setup/locale.zip"}
+    if on("laptop_hires_previews"):                      # laptops whose shop lacks hi-res weapon models
+        rels |= {os.path.relpath(z, FRESH).replace("\\", "/") for z in glob.glob(os.path.join(FRESH, "C*", "*_Lap[tT]op.zip"))}
 
     for rel in sorted(rels):
         hm = use_handmade(rel)
@@ -401,6 +406,10 @@ def main():
             src, split_notes = split_base(rel, os.path.join(FRESH, rel), skip)     # fresh + hand-made groups
             notes = split_notes + patch_level(src, dst, os.path.basename(rel)[:4], False)
             os.remove(src); log("%s [fresh] %s" % (rel, ", ".join(notes) or "unchanged"))
+        elif is_laptop(rel) and on("laptop_hires_previews"):
+            added = add_hires(src, dst, FRESH, log=lambda m: None)
+            if added: log("%s [%s] hi-res previews: %s" % (rel, base, ", ".join(added)))
+            elif hm: shutil.copy2(src, dst); log("%s [%s] copied" % (rel, base))
         else:
             shutil.copy2(src, dst); log("%s [%s] copied" % (rel, base))
     if on("hud_scale"):                                  # Rust plugin (plugins/c47hud), loaded by the ASI loader
@@ -429,8 +438,12 @@ def main():
                         ";   Dragging a body always stays at dragging speed, whatever the run key does.\n"
                         "; DisguiseNoSkip=1: taking clothes can't be cut short by walking until the suit is on (first half);\n"
                         ";   the pat-down after that can still be skipped by moving (0 = the original: any move cancels).\n"
-                        "[Turn]\nSteadyHead=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\n")
-            log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped)")
+                        "; FreeCamera=1: while 47 strangles someone with the fibre wire, the mouse turns the camera around\n"
+                        ";   him so you can look any way; afterwards it swings back behind him (0 = the original locked view).\n"
+                        "; NoActionBreak=1: the action key (take clothes, pick up the victim's gun) can't cut a fibre-wire\n"
+                        ";   strangle short; do it once he has finished (0 = the original: the strangle breaks off).\n"
+                        "[Turn]\nSteadyHead=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\n")
+            log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped, fibre-wire camera + no break-out)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
     if on("graphics_menu"):                              # Rust plugin (plugins/c47gfx): an honest Options > Graphics
@@ -450,7 +463,8 @@ def main():
                 f.write("; Remastered and Restored menu tweaks (needs the Ultimate ASI Loader, e.g. from the widescreen fix)\n"
                         "; InGameGraphics=1: Options > Graphics also works during a mission (light settings apply and are\n"
                         ";   saved; resolution, colour depth and display driver still change from the main menu only).\n"
-                        "; LaptopKeys=1: on the laptop Backspace = back a page, Esc = the power button (start the mission).\n"
+                        "; LaptopKeys=1: on the laptop Backspace = the back button, Esc = the power button (start the mission),\n"
+                        ";   both clicked like the mouse does (with their sounds); the mouse wheel zooms the map.\n"
                         "; MenuKeys=1: arrow keys move between the buttons of any menu / laptop screen, Enter clicks.\n"
                         "; FirstPerson=1: V in a mission cycles the camera: over the shoulder -> first person -> stock.\n"
                         ";   ShoulderView=0 skips the shoulder view. Shoulder*: cm behind / to the right / below.\n"

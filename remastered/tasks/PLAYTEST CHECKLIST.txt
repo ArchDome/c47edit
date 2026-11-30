@@ -28,12 +28,24 @@ NEW IN THIS BUILD - check these first (2026-11-29 evening)
   G. Sprint (modern Hitman): hold Shift with W / S / A / D to run that way - Shift + A or D runs straight
      sideways, Shift alone does nothing now. Dragging a body stays slow even with Shift (and you keep the body).
      Old behaviour: SprintModifier=0 in scripts\c47turn.ini.
+  G2. Fibre wire: while 47 strangles someone, move the mouse - the camera turns around him so you can look any way
+     (he and the victim keep still); when the strangle is over the camera swings back behind him. The action key
+     (take clothes / pick up the victim's gun) no longer breaks the strangle - use it once he has finished.
+     Old behaviour: FreeCamera=0 / NoActionBreak=0 in scripts\c47turn.ini.
   H. First person looking left / right: F1 is "toggle mouse control" in your key setup - one press turns mouse turning
      off in every view, and the game keeps it off into later missions. First person now always keeps the mouse
      on. If looking left / right still fails, please tell me: does the mouse do nothing, turn too slowly, or drift
      back? And does it turn 47 in the normal view?
   I. Disguises: after you start taking someone's clothes, walking can't cut it short until the suit is on; the
      pat-down after that can still be skipped by moving.
+  J. Weapons: sniper rifles (R93, WA2000) kill a guard with one chest shot, knives in 2-3 stabs from the front.
+     (The game ignored damage boosts at close range - that's why the old buffs did nothing.)
+  K. Sharper textures: keep Options > Graphics > Anisotropic filtering ticked - it is 16x now (the game used 2x).
+     Look along a long street or floor: far textures should stay crisp.
+  L. F9 twice in a mission = restart the mission (one press shows "Press F9 again..."; 47 drops, the briefing
+     laptop comes up, then the mission restarts by itself in ~25 s).
+  M. Controller (Xbox-style pad): in the menus and on the laptop - D-pad / left stick move, A clicks, B goes back,
+     Start = the laptop's power button, LB/RB = page up/down. Missions still use mouse + keyboard for now.
   Your hand-edited ini files were kept as *.ini.yours next to the new ones (scripts\), if you had any.
 
 1. Trespassing (C1_4, Lee Hong's restaurant)

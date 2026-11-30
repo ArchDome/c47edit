@@ -12,9 +12,10 @@
 //!                       Right on a selected slider knob drag it; the release ends the drag / nudges the pointer.
 //!   Accept              MenuKeys: click the button the directions picked (button down on press, up on release);
 //!                       otherwise the key passes on (keyboard) / the pad sends the game's Enter.
-//!   Back                the game's back key (Esc) - on the laptop that is back a page (LaptopKeys' Backspace).
-//!   Menu                laptop: the power button (LaptopKeys' Esc); elsewhere the game's Esc.
-//!   PageNext/PagePrev   the game's PageDown / PageUp.
+//!   Back                laptop: click the on-screen back button (laptop.rs laptop_back, LaptopKeys' Backspace);
+//!                       elsewhere / without one the game's back key (Esc).
+//!   Menu                laptop: click the power button (laptop_power, LaptopKeys' Esc); elsewhere the game's Esc.
+//!   PageNext/PagePrev   the game's PageDown / PageUp (on the laptop map page these are its zoom out / in keys).
 //! Keyboard mapping (unchanged behaviour): arrows -> directions, Enter -> Accept while MenuKeys is on; on the laptop
 //! Esc -> Menu and Backspace -> Back.
 #![allow(unused_imports)]
@@ -44,6 +45,7 @@ pub(crate) unsafe fn game_key(h: usize, vk: usize, scan: isize, down: bool, repe
 
 /// Press (or auto-repeat) an action. true = used.
 pub(crate) unsafe fn do_action(h: usize, a: Action, repeat: bool) -> bool {
+    if laptop_action(h, a, repeat) { return true; }             // laptop.rs: back / power buttons
     if let Some((dx, dy)) = a.dir() {
         return menu_keys_on() && nav_step(h, dx, dy, repeat);
     }
@@ -53,10 +55,7 @@ pub(crate) unsafe fn do_action(h: usize, a: Action, repeat: bool) -> bool {
             false
         }
         Action::Back => { game_key(h, 0x1B, 0x01, true, repeat); true }
-        Action::Menu => {
-            if laptop_up() { if !repeat { *DATA.add(1) = 1; } return true; }   // the laptop's power button
-            game_key(h, 0x1B, 0x01, true, repeat); true
-        }
+        Action::Menu => { game_key(h, 0x1B, 0x01, true, repeat); true }
         Action::PageNext => { game_key(h, 0x22, 0x151, true, repeat); true }
         Action::PagePrev => { game_key(h, 0x21, 0x149, true, repeat); true }
         _ => false,
@@ -65,6 +64,7 @@ pub(crate) unsafe fn do_action(h: usize, a: Action, repeat: bool) -> bool {
 
 /// Release an action. true = used.
 pub(crate) unsafe fn end_action(h: usize, a: Action) -> bool {
+    if laptop_end_action(h, a) { return true; }
     if a.dir().is_some() {
         if !menu_keys_on() { return false; }
         if SLIDE_ROOT.load(SeqCst) != 0 {                       // end a slider drag ~60 ms later
@@ -83,7 +83,7 @@ pub(crate) unsafe fn end_action(h: usize, a: Action) -> bool {
             false
         }
         Action::Back => { game_key(h, 0x1B, 0x01, false, false); true }
-        Action::Menu => { if !laptop_up() { game_key(h, 0x1B, 0x01, false, false); } true }
+        Action::Menu => { game_key(h, 0x1B, 0x01, false, false); true }
         Action::PageNext => { game_key(h, 0x22, 0x151, false, false); true }
         Action::PagePrev => { game_key(h, 0x21, 0x149, false, false); true }
         _ => false,

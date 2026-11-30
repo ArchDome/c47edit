@@ -23,6 +23,7 @@ def copy_tree(src, dst):
     for d, ds, fs in os.walk(src):
         ds[:] = [x for x in ds if x not in SKIP_DIRS and not x.startswith("_tmp")]
         for f in fs:
+            if f.lower().endswith(".log"): continue          # run logs (e.g. DDrawCompat's) are not inputs
             s = os.path.join(d, f); t = os.path.join(dst, os.path.relpath(s, src))
             if not os.path.exists(t) or not filecmp.cmp(s, t, shallow=True):
                 os.makedirs(os.path.dirname(t), exist_ok=True); shutil.copy2(s, t); n += 1

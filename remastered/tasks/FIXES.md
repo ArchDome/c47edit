@@ -6,9 +6,40 @@ Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a leve
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
 ## Playtest feedback 2026-11-29 evening (your list, in your order)
-- [ ] Laptop buy menu: on some screens the weapon preview (the (i) button on the right) shows nothing.
-- [ ] Laptop: Backspace / Esc should really press the on-screen back / power buttons (with their click sounds).
-- [ ] Map screen: zoom with the mouse wheel.
+- [x] Laptop buy menu: on some screens the weapon preview (the (i) button on the right) shows nothing.
+      Fixed 2026-11-30 (feature laptop_hires_previews, `tools/rr_laptop_hires.py`, `tests/test_laptop_previews.py`).
+      The (i) screen (StateWeapon, HitmanDlc 0xfd408a0) looks the model up by the engine's item table (0x0feb63b0,
+      24-byte rows: flags, item name, hi-res name - e.g. GunBeretta92 -> "Weapons\Beretta92_Hires"; weapons, then
+      equipment "Items\...") under the laptop's clip group AllLevels/LapTopMain.zip/AllLevels/Items_hires.zip
+      (0xfd302f0 builds the path). The stock C1_4, C2_2, C3_1 and C4_3 laptops have no "Weapons" group there at all
+      (only Items), so every weapon preview was empty; the other laptops render (glReadPixels probe,
+      `scratch/probe_weapon_preview.py`). The build copies each missing model subtree from a stock laptop that has it
+      (`c47spk.insert_object` + `c47_transplant`, textures included; fresh laptops get full Pack.PAL/.DXT first via
+      c47_unrepeat). Lightmapped faces (e.g. the Oyabun knife) are copied as plain textured faces
+      (`transplant(drop_lightmaps=True)`) - they render fine under the preview's own lights. Not fixable this way:
+      GunDerringer (C1_4) and RifleMinigun (C2_2) - no stock laptop has their hi-res models. C4_3's shop lists
+      nothing (it gets the models anyway; the test only checks it still boots to its Equipment page). C1_1 (M16A2), C2_1 (Uzi) and C5_1 (Pentagon knife,
+      fibre wire) also hold a weapon or two without a model; they get them too (in C2_1 / C5_1 those aren't on the shop
+      page - every row there already rendered). Only weapons:
+      the laptops also list non-shop items (envelopes ...) without models, left alone.
+- [x] Laptop: Backspace / Esc should really press the on-screen back / power buttons (with their click sounds).
+      Done 2026-11-30 (c47menu laptop.rs, `tests/test_laptop_buttons.py`; `test_laptop_keys.py` still passes).
+      The stock back key (Esc, 0xfd229c0) calls the state's [vtable+0xc0] directly - no sound. Now Backspace puts the
+      menu cursor on StateBackgroundBase/ButtonBack and clicks it (WM_LBUTTONDOWN/UP at the window centre, 30 ms apart,
+      from the worker like QuickRestart's OK), Esc does the same with StateMain/ButtonPower (fallback: the old
+      StateExit call when no power button is shown; Backspace falls back to the game's Esc when no back button is).
+      `laptop_back(hwnd)` / `laptop_power(hwnd)` are what input.rs's Back / Menu actions call on the laptop (keyboard
+      and controller alike);
+      export `c47menu_lap()` counts finished clicks (back | power << 16) for tests.
+- [x] Map screen: zoom with the mouse wheel.
+      Done 2026-11-30 (c47menu laptop.rs, `tests/test_map_zoom.py`). The map page (Enter x3 on a briefing laptop)
+      is StateLocation (vtable 0x0feb7798, not in the object table - the test finds it by a heap scan). +0x8c = Update
+      0xfd37320, every frame while the page is up: PageUp / PageDown (KeyDown 0xfd38410 sets bits 0x10 / 0x20 of
+      [this+0x9e]; arrows pan) zoom at -/+2000 a second through 0xfd37d40(double* pan, double zoom_delta): distance
+      [this+0xa3] *= 1 + delta * 0.00025, clamped to 1200..[this+0xab] (10000 on C1_2, the page opens fully zoomed out).
+      c47menu hooks the vtable slot; each wheel notch = delta 600 (x0.85 / x1.15), applied on the next map frame.
+      C1_2: 9999 -> 6141 after 3 notches in. `map_zoom_step(steps)` is callable from any input source; the
+      controller's PageNext / PagePrev already send PageDown / PageUp = the map's own zoom keys.
 - [x] First person: can't look left / right. Not reproduced as such (2026-11-29, branch fp-sprint); the likely cause
       (mouse control switched off, below) is now fixed - please confirm. If it still fails: does the mouse do
       nothing, turn too slowly, or drift back, and does it turn 47 in the normal view?
@@ -89,7 +120,18 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       +0x1fa..+0x20e: limbs/torso 0.15-0.3, chest (part 5, armour applies) x4 = 0.6-1.2, head x10); ammo NearDamage:
       sniper 12, knife 3, pistol 3, SMG 4. Now R93 + WA2000 x3 (36 -> one chest shot), knives x4 (12 -> 2-3 stabs).
       Enemy weapons keep DamageMul 1. `tests/test_damage.py` (stock 12/3, mod 36/12).
-- [ ] Fibre wire: free camera (look any way) while strangling.
+- [x] Fibre wire: free camera (look any way) while strangling. DONE 2026-11-30 (c47turn Garrote section, c47turn.ini
+      [Garrote] FreeCamera=1, `tests/test_garrote_camera.py`). The strangle (HitmanDlc 0xfde7db0) sets bit 0x8000000 in
+      47's state word hero+0x3034 (~120 frames after the fire button is released in the test_garrote_real set-up;
+      cleared by the animation callback 0xfdf2250 -> 0xfde7d70). Stock, mouse X does nothing during it (two lockstep
+      runs with / without 2400 px are identical); the camera just follows the animated body (it swings ~100 deg with
+      the animation). The follow camera (MouseConCam update 0xfce6f20) builds its whole orbit from 47's matrix (vfunc
+      0x190 at 0xfce7253 -> [ebp-0x14c]; target object in [ebp-0x20]): a hook just after it (0xfce7259) rotates that
+      matrix about world Y by a yaw that mouse X drives while the bit is set (same scale as 47's own mouse turn: delta
+      x mouse speed sysi+0x37dd x 0.02 x 5 deg = 0.032 deg/px here), easing back to 0 afterwards (x0.85 per camera
+      frame). 47 and the victim don't turn. Measured: 2400 px -> camera +76.8 deg vs the run without mouse, 47 0.0 deg;
+      the strangle keeps its 119 frames and ends in the drag; 1.5 s later the camera is back behind 47 (0.0 deg).
+      The test reads the final view with a test-only stub after the camera set call (0xfce7eb7), so it works stock.
 - [x] Bug: a body can be dragged while sprinting sideways. FIXED 2026-11-29 (same c47turn hook, also with
       SprintModifier=0): while dragging (state bit 0x200000) the run bits are cleared, so 47 moves at drag speed and
       keeps the body. Stock (`scratch/drag_probe.py`, real fibre-wire kill as in test_garrote_real): A+run while
@@ -104,7 +146,22 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       the movement bits instead. Lead (found 2026-11-29 on the sprint work): 47's input handler, right after setting the
       movement bits, tests hero+0x3034 & 0x380007f at 0xfdf1320 and if any is set and "Change_Clothes" is playing
       (vfunc 0x548) stops it (vfunc 0x4fc / 0x844 / 0x4f8) - the place to hold the first half.
-- [ ] Bug: during a fibre-wire strangle, grabbing the enemy's weapon breaks out of the animation.
+- [x] Bug: during a fibre-wire strangle, grabbing the enemy's weapon breaks out of the animation. FIXED 2026-11-30
+      (c47turn Garrote section, c47turn.ini [Garrote] NoActionBreak=1, `tests/test_garrote_action.py`). Any action
+      animation on 47 replaces the strangle animation and fires its end callback early (write watch on hero+0x3034:
+      0xfde7d70 <- anim callback flush 0xfdb26b0 <- play-animation 0xfdb5536); the victim's script still dies, but 47
+      is free at once (stock: 26 frames instead of 119). Two ways in, both from the action key: (1) "Take clothes" (the
+      action list's default next to the victim) = 47's message handler 0xfddeec0, message [hero+0x96d] at 0xfddf3fb ->
+      vfunc 0x950 / 0x958 (0xfdd97e0 / 0xfdd9ec0, "Change_Clothes"); (2) "Pickup <gun>" (the victim drops his AK ~10
+      frames in) = a different message passed to the base handler 0xfda51c0, which queues it with 47's vfunc 0x5b0
+      (0xfd9b030(0x2000, item), queue run by vfunc 0x5b8 -> pickup animation; traced in a plain pickup: the 0x96d branch
+      is not reached). Now, while the strangle bit is set, (1) is dropped (handler returns at 0xfddf6d5) and (2) is
+      refused at 0xfd9b030's entry for 47 (other characters untouched). Test: real strangle + action at frame 25 ->
+      119 frames, drag as usual (stock 26); gun case: the action list is scrolled by the mouse wheel (SelectNext1 /
+      SelectPrev1 = MW_DOWN / MW_UP), which headless input can't send, so the test drops the Beretta at 47's feet in
+      C1_4, sets his strangle bit from the test and presses action: stock he picks it up, fixed refused; with the bit
+      cleared the pickup works again. Note for test writers: a remote call (capture_text, plugin_call, vfunc calls)
+      during the strangle disturbed the lockstep run (once ended the strangle by itself) - read memory instead.
 - [x] C1_4: make the agent-rescue cutscene skippable. FIXED 2026-11-29 (switch `skip_smith_cutscene`,
       `tools/rr_skip_cutscene.py`, `tests/test_skip_smith_cutscene.py`): the engine already skips cut sequences on Esc -
       HitmanDlc CutSequence.cpp: a FullScreen sequence enables the action "DropCutSequence" (default key VK_ESCAPE,
@@ -154,7 +211,8 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       source on, bit 1 XInput found, bit 2 real pad answered, bits 8+ actions sent. Test: D-pad Right x3 -> pointer on
       Options (497,409), A opens OptionsScreen, B pops it; stick down x3 -> C1_2 row (y 225), A A -> C1_2 laptop;
       a held D-pad sends press + repeats (6 actions in 0.75 s wall).
-      LAPTOP HOOK-IN (laptop.rs, owned by another agent - not edited): laptop features should not read keys. Add
+      LAPTOP HOOK-IN: done (branch laptop-finish) - laptop.rs `laptop_action` / `laptop_end_action` are called first in
+      do_action / end_action (Back / Menu click ButtonBack / ButtonPower). Original note: laptop features should not read keys. Add
       `pub(crate) unsafe fn laptop_action(h: usize, a: Action, repeat: bool) -> bool` to laptop.rs and call it first
       in `input::do_action` (and a `laptop_end_action` from `end_action` if a press needs its release), returning true
       for what it handles; Back (back a page) and Menu (power) already work there through input.rs, and laptop
@@ -595,6 +653,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       + 6 cloth parts), so the crown and earrings are faces of that mesh: one-sided crown = needs back faces added,
       square earrings = the texture's transparency not used. Mesh/texture surgery - best in your c47edit/Blender
       pipeline; `scratch/chief_look.py` teleports 47 next to him for screenshots.
+      2026-11-30: his mesh uses ONE texture atlas (id 13, 628 faces), so crown / earring faces must be picked by
+      geometry (`scratch/chief_flags.py MASK TOP_CM`: ORs face flags on the faces in the top TOP_CM of the mesh in a
+      private copy and photographs him in first person from 4 sides; the front shot works, the facing for the other
+      sides still needs fixing). c47edit's face flags (editors/c47edit-master gameobj.h FTXFlag): 0x200 opac =
+      alpha-tested (-> earrings, if the atlas has alpha there), 0x800 'mirror' = candidate for double-sided (crown).
 - [ ] Not started yet: lower C1_1 rooftop railings; Diana explaining rules (C1_1);
       C1_2 kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
       knife, shutter shadows; C1_4 derringer audio, safe location, leave in the car, wider sea, guard tower walls; suit-only routes; C4_1 suit

@@ -29,9 +29,11 @@ def find_by_suffix(lv, suffix):
 def tex_ids(pack):
     return {struct.unpack_from("<I", c.maindata, 0)[0]: c for c in pack.subchunks if len(c.maindata) >= 4}
 
-def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing=False, reuse_textures=False):
+def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing=False, reuse_textures=False,
+               drop_lightmaps=False):
     """reuse_textures: keep the donor's texture id when the target already has the identical texture under it.
-    Lit faces (lightmaps) are copied only when donor and target have the identical Pack.LGT."""
+    Lit faces (lightmaps) are copied only when donor and target have the identical Pack.LGT; drop_lightmaps=True
+    copies them as plain textured faces instead (lightmap flag 0xC0 cleared, no lightmap UVs)."""
     D, T = S.Level(donor_zip), S.Level(target_zip)
     if skip_missing:
         def present(lv, s):
@@ -83,7 +85,11 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
         mk = tuple(p[6:13]) + (p[14],)
         if mk not in done:
             faces = [list(struct.unpack_from("<6H", m["ftx"], i * 12)) for i in range(len(m["ftx"]) // 12)]
-            if any(f[0] & 0xC0 for f in faces) and not same_lgt: raise SystemExit("%s: lit faces need the identical Pack.LGT" % suf)
+            uv2 = m["uv2"]
+            if any(f[0] & 0xC0 for f in faces) and not same_lgt:
+                if not drop_lightmaps: raise SystemExit("%s: lit faces need the identical Pack.LGT" % suf)
+                for f in faces: f[0] &= ~0xC0
+                uv2 = b""
             for f in faces:
                 if f[0] & 0x30: f[2] = map_tex(f[2])
             rev, caf, xtf, cvu = (bytearray(R(t).maindata) for t in ("REVP", "CAFP", "XTFP", "CVUP"))
@@ -92,9 +98,9 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
             toff = len(caf) // 2; caf += m["tris"]
             ftxo = 0
             if m["ftx"]:
-                uv1 = len(cvu) // 4; cvu += m["uv1"]; uv2 = len(cvu) // 4; cvu += m["uv2"]
+                uv1o = len(cvu) // 4; cvu += m["uv1"]; uv2o = len(cvu) // 4; cvu += uv2
                 ftxo = len(xtf) + 1
-                xtf += struct.pack("<III", uv1, uv2, len(faces)) + b"".join(struct.pack("<6H", *f) for f in faces)
+                xtf += struct.pack("<III", uv1o, uv2o, len(faces)) + b"".join(struct.pack("<6H", *f) for f in faces)
                 T.add_ftx_faces(len(faces))
             R("REVP").maindata, R("CAFP").maindata, R("XTFP").maindata, R("CVUP").maindata = bytes(rev), bytes(caf), bytes(xtf), bytes(cvu)
             done[mk] = (voff, qoff, toff, ftxo)

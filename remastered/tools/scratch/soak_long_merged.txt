@@ -1,0 +1,14 @@
+C0_Training/C0_1.zip             OK  180 actions, 241 s game, 88 s wall
+C1_HongKong/C1_1.zip             OK  181 actions, 242 s game, 101 s wall
+C1_HongKong/C1_2.zip             OK  192 actions, 240 s game, 95 s wall
+C1_HongKong/C1_3.zip             OK  192 actions, 240 s game, 99 s wall
+C1_HongKong/C1_4.zip             OK  178 actions, 242 s game, 85 s wall
+headless: waited 6 s for a game slot
+C2_RotterdamHarbor/C2_1.zip      OK  195 actions, 242 s game, 96 s wall
+C2_RotterdamHarbor/C2_2.zip      OK  198 actions, 241 s game, 88 s wall
+C3_BudapestHotel/C3_1.zip        OK  187 actions, 241 s game, 93 s wall
+C4_ColombianRainForest/C4_1.zip  OK  192 actions, 241 s game, 92 s wall
+C4_ColombianRainForest/C4_2.zip  OK  188 actions, 243 s game, 94 s wall
+C4_ColombianRainForest/C4_3.zip  OK  193 actions, 242 s game, 90 s wall
+C5_Sanitarium/C5_1.zip           OK  169 actions, 242 s game, 82 s wall
+C5_Sanitarium/C5_2.zip           OK  200 actions, 245 s game, 87 s wall

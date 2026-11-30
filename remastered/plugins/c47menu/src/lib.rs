@@ -7,7 +7,8 @@
 //!                   light settings (shadows, texture quality, filtering, vertex lighting) to the game's ini in place;
 //!                   resolution / colour depth / display driver only apply from the main menu, as before.
 //!   LaptopKeys      on the laptop (briefing, or F2 in a mission): Backspace = back a page (was Esc) and Esc = the
-//!                   power button (closes the laptop; before a mission that starts it).
+//!                   power button (closes the laptop; before a mission that starts it) - both click the on-screen
+//!                   buttons (their sounds play; laptop.rs); the mouse wheel zooms the map page.
 //!                   How: the laptop main state's per-frame update (vtable +0x8c, 0xfd39970) - the main menu runs the
 //!                   same class, so it only counts while more than one scene is loaded (the laptop sits on its
 //!                   mission; the main menu is alone) - stamps "laptop active" (GetTickCount) and, when the window
@@ -152,7 +153,8 @@ pub(crate) const SYS_IAT: usize = 0x0feb_000c;                   // import slot:
 pub(crate) const STATE_EXIT: usize = 0x0fee_7e68;                // "StateExit"
 pub(crate) const ACTIVE_MS: u32 = 400;                           // laptop counts as up this long after its last frame
 
-/// Exported for tests: bit 0 = graphics patched, bit 1 = laptop keys patched, bit 2 = window hooked;
+/// Exported for tests: bit 0 = graphics patched, bit 1 = laptop keys patched, bit 2 = window hooked,
+/// bit 14 (16384) = laptop map wheel zoom hooked;
 /// -1 = unknown game version (left alone).
 pub(crate) static mut STATE: i32 = 0;
 #[no_mangle]
@@ -223,6 +225,8 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             let rel = (stub as i32 - (at(LAP_FUNC) as usize + 5) as i32).to_le_bytes();
             j[1..5].copy_from_slice(&rel);
             if write(at(LAP_FUNC), &j, vprot, fic) { state |= 2; }
+            let map_mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+            if !map_mem.is_null() && build_map_zoom(map_mem, dlc, vprot, gtc) { state |= 16384; }
         }
     }
     let w = match win_api(k) { Some(w) => w, None => { STATE = state; return 0 } };
@@ -330,6 +334,19 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
         if !mem.is_null() && dm_hook(mem, dlc, vprot, fic) { state |= 8192; }
     }
+    // LaptopKeys clicks the laptop's own buttons: it needs the object lookups even when MenuKeys is off
+    if state & 2 != 0 && NAV.is_none() {
+        let g = module(b"globals.dll"); let user = module(b"user32.dll");
+        let (si, sm, bad) = (export(g, b"?g_pSysInterface@@3PAVZSysInterface@@A"),
+                             export(g, b"?g_pSysMem@@3PAVZSysMem@@A"), export(k, b"IsBadReadPtr"));
+        let vt_ok = [VT_POINTER, VT_WINDOWS, VT_BUTTON].iter().all(|&v| {
+            let e = rd32(at(v)) as usize; e > dlc && e < dlc + 0x300000 });
+        if si != 0 && sm != 0 && bad != 0 && vt_ok { NAV_LOOKUP_ONLY.store(1, SeqCst);
+            NAV = Some(Nav { dlc, sysi_var: si, sysmem_var: sm, bad: Some(core::mem::transmute(bad)),
+                             post: Some(core::mem::transmute(export(user, b"PostMessageA"))),
+                             rect: Some(core::mem::transmute(export(user, b"GetClientRect"))),
+                             tx: 0.0, ty: 0.0, valid: false, k: (0.0, 0.0) }); }
+    }
     let msgs = on(b"Messages\0");
     let af = if gpi != 0 { let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
         f(b"Menu\0".as_ptr(), b"MaxAnisotropy\0".as_ptr(), 16, core::ptr::addr_of!(INI) as *const u8) as usize } else { 16 };
@@ -351,7 +368,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if msgs && n % 50 == 25 && STATE & 1024 == 0 && ov_install(vprot) { STATE |= 1024; }
         if af > 1 && n % 5 == 2 && STATE & 4096 == 0 && af_install(vprot) { STATE |= 4096; }
-        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); rs_tick(t()); pad_tick(hooked, t()); }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); }
         if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
             if menu || laptop_up() || CONSOLE.load(SeqCst) != 0 { ff_set(false); }

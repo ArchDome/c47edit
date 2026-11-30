@@ -57,6 +57,11 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             return 0;
         }
     }
+    if msg == 0x020A && CONSOLE.load(SeqCst) == 0 && map_up() {     // mouse wheel on the laptop map: zoom
+        let delta = ((wp >> 16) & 0xffff) as u16 as i16;
+        if delta != 0 { map_zoom_step(if delta > 0 { -1 } else { 1 }); }
+        return 0;
+    }
     if msg == 0x020A && WHEEL_ON.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0 {   // mouse wheel: cycle items
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
         if !menu && !laptop_up() && QI_SLOT.load(SeqCst) == 0 {

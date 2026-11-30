@@ -14,6 +14,9 @@
 //! Sprint (c47turn.ini [Move] SprintModifier, default 1): the run key is a modifier like modern Hitman - run +
 //! forward / back / left / right runs that way, run alone does nothing; dragging a body never runs (the playtest
 //! bug "a body can be dragged by sideways sprint running" - fixed with SprintModifier=0 too). See the Sprint section.
+//! Garrote (c47turn.ini [Garrote] FreeCamera / NoActionBreak, default 1): during a fibre-wire strangle the mouse
+//! orbits the camera around 47, and the action key (take clothes, pick up the victim's gun) can't break the strangle
+//! off. See the Garrote section.
 //! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
@@ -364,6 +367,157 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
     CL_STATE = 1;
 }
 
+// ---------------------------------------------------------------- Garrote: free camera + no action break-out
+// The strangle (HitmanDlc 0xfde7db0) sets bit 0x8000000 in 47's state word [hero+0x3034], plays the strangle animation
+// (slot +0x2e25 / +0x2e21) and registers an animation callback (frame 40 / 100: 0xfdb2800(.., 0xfdf2250)) that ends
+// it (0xfde7d70 clears the bit). Measured stock (scratch/wire_probe.py, the real kill of test_garrote_real): the bit is
+// set for ~120 frames after the fire button is released; mouse X does nothing meanwhile (camera and 47 identical with
+// and without 300 px/10 frames), the camera just follows the animated body.
+// FreeCamera: the follow camera (MouseConCam update 0xfce6f20) builds its whole orbit from 47's matrix (vfunc 0x190 at
+// 0xfce7253 -> [ebp-0x14c], target object in [ebp-0x20]). Just after that call (0xfce7259) the hook rotates that matrix
+// about world Y by YAW: while strangling, mouse X (sysinterface +0xa95, scaled like 47's own mouse turn: delta x
+// mouse speed +0x37dd x 0.02 = 47's turn, x 5 deg per unit -> 0.032 deg/px with the test profile's speed 0.32) adds
+// to YAW; afterwards it eases back to 0 so the camera returns behind 47. 47 himself is untouched (the camera's wall
+// checks use the rotated orbit too).
+// NoActionBreak: the action key during the strangle started another animation on 47, which replaced the strangle and
+// fired its end callback early (write watch: 0xfde7d70 <- 0xfdb26b0 <- play-animation 0xfdb5536). Stock the strangle
+// lasted 26 frames instead of 119 (the victim's script still died). Two ways in (call traces scratch/wire_watch.py,
+// pick_trace.py):
+//   take clothes (the action list's default next to the victim): 47's message handler 0xfddeec0, message [hero+0x96d]
+//     tested at 0xfddf3fb -> vfunc 0x950 / 0x958 (0xfdd97e0 / 0xfdd9ec0, "Change_Clothes") - dropped whole while the
+//     bit is set (the handler returns at 0xfddf6d5);
+//   pick up an item (the victim drops his AK ~10 frames in): another message, passed on to the base handler 0xfda51c0,
+//     which queues it with 47's vfunc 0x5b0 (0xfd9b030(0x2000, item); the queue runs via vfunc 0x5b8 -> pickup
+//     animation) - 47's requests are refused at its entry while the bit is set.
+const GC_SITE: usize = 0x0fce_7259;                    // lea edx,[ebp-0x14c]
+const GC_ORIG: [u8; 6] = [0x8d, 0x95, 0xb4, 0xfe, 0xff, 0xff];
+const GA_SITE: usize = 0x0fdd_f3fb;                    // cmp ebx,[esi+0x96d] ; jne 0xfddf4ad
+const GA_ORIG: [u8; 12] = [0x3b, 0x9e, 0x6d, 0x09, 0x00, 0x00, 0x0f, 0x85, 0xa6, 0x00, 0x00, 0x00];
+const GA_NEXT: usize = 0x0fdd_f4ad;                    // the handler's next message test
+const GA_DO: usize = 0x0fdd_f407;                      // the action branch
+const GA_SKIP: usize = 0x0fdd_f6d5;                    // handler epilogue (message dropped)
+const GP_SITE: usize = 0x0fd9_b030;                    // push -1 ; push 0xfead02b (vfunc 0x5b0 entry, ret 8)
+const GP_ORIG: [u8; 7] = [0x6a, 0xff, 0x68, 0x2b, 0xd0, 0xea, 0x0f];
+const SYS_IAT: usize = 0x0feb_000c;                    // HitmanDlc's import of g_pSysInterface
+const STRANGLE: u32 = 0x0800_0000;
+static mut GC_ON: bool = true;
+static mut GA_ON: bool = true;
+static mut GC_YAW: f32 = 0.0;                          // radians
+static mut GC_PREV: f32 = 0.0;
+static mut GC_HAVE: bool = false;                    // GC_PREV holds last frame's mouse x
+static mut GC_DLC: usize = 0;
+/// Exported for tests: [0] camera hook (1 in, -1 unknown version), [1] action hooks, [2] action messages dropped,
+/// [3] camera yaw offset (f32 degrees), [4] camera frames seen while strangling, [5] camera frames,
+/// [6] 47's interaction requests (pick up) refused.
+#[no_mangle]
+pub static mut c47turn_garrote: [u32; 8] = [0; 8];
+
+fn wrap_pi(mut a: f32) -> f32 {
+    const TAU: f32 = 6.283_185_3;
+    while a > 3.141_592_7 { a -= TAU; }
+    while a < -3.141_592_7 { a += TAU; }
+    a
+}
+
+fn sin_cos(a: f32) -> (f32, f32) {                       // |a| <= pi: series on a/4, then two double-angle steps
+    let x = a * 0.25; let x2 = x * x;
+    let mut s = x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0)));
+    let mut c = 1.0 - x2 / 2.0 * (1.0 - x2 / 12.0 * (1.0 - x2 / 30.0));
+    for _ in 0..2 { let (s2, c2) = (2.0 * s * c, c * c - s * s); s = s2; c = c2; }
+    (s, c)
+}
+
+/// Game thread, every follow-camera update, right after it read its target's matrix into [ebp-0x14c].
+unsafe extern "C" fn garrote_cam(target: usize, ebp: usize) {
+    let dbg = core::ptr::addr_of_mut!(c47turn_garrote) as *mut u32;
+    *dbg.add(5) = (*dbg.add(5)).wrapping_add(1);
+    if target < 0x10000 || rd32(target as *const u8) as usize != HERO_VTABLE - PREF_BASE + GC_DLC { return; }
+    let si = rd32(rd32((SYS_IAT - PREF_BASE + GC_DLC) as *const u8) as *const u8) as usize;
+    if si < 0x10000 { return; }
+    let cur = ((si + 0xa95) as *const f32).read_unaligned();
+    let speed = ((si + 0x37dd) as *const f64).read_unaligned() as f32;
+    let st = rd32((target + 0x3034) as *const u8);
+    if st & STRANGLE != 0 {
+        *dbg.add(4) = (*dbg.add(4)).wrapping_add(1);
+        let d = GC_PREV - cur;                                         // same sign as 47's turn (0xfdf106a)
+        if GC_HAVE && d == d { GC_YAW = wrap_pi(GC_YAW - d * speed * 0.1 * 0.017_453_292); }
+    } else if GC_YAW != 0.0 {
+        GC_YAW *= 0.85;                                                // back behind 47 in ~0.5 s
+        if GC_YAW.abs() < 0.002 { GC_YAW = 0.0; }
+    }
+    GC_PREV = cur; GC_HAVE = true;
+    *dbg.add(3) = (GC_YAW * 57.295_78).to_bits();
+    if GC_YAW == 0.0 { return; }
+    let (s, c) = sin_cos(GC_YAW);
+    let m = (ebp - 0x14c) as *mut f32;
+    for r in 0..3 {                                                    // each row about world Y
+        let (x, z) = (*m.add(3 * r), *m.add(3 * r + 2));
+        *m.add(3 * r) = x * c + z * s;
+        *m.add(3 * r + 2) = z * c - x * s;
+    }
+}
+
+unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) {
+    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    let same = |p: *mut u8, o: &[u8]| (0..o.len()).all(|i| *p.add(i) == o[i]);
+    let dbg = core::ptr::addr_of_mut!(c47turn_garrote) as *mut u32;
+    GC_DLC = dlc;
+    let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+    if mem.is_null() { return; }
+    let jrel = |c: &mut Code, base: usize, to: usize| { c.put(&[0xe9]); let p = c.n; c.u32(0);
+        let v = (to as i32 - (base + p + 4) as i32).to_le_bytes(); c.b[p..p + 4].copy_from_slice(&v); };
+    if GC_ON {
+        if !same(at(GC_SITE), &GC_ORIG) { *dbg = -1i32 as u32; } else {
+            // pushad ; push ebp ; push dword [ebp-0x20] ; call garrote_cam ; add esp,8 ; popad ; (orig) ; jmp back
+            let base = mem as usize;
+            let mut c = Code { b: [0; 256], n: 0 };
+            c.put(&[0x60, 0x55, 0xff, 0x75, 0xe0, 0xb8]); c.u32(garrote_cam as usize);
+            c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x08, 0x61]);
+            c.put(&GC_ORIG);
+            jrel(&mut c, base, GC_SITE + 6 - PREF_BASE + dlc);
+            for i in 0..c.n { *mem.add(i) = c.b[i]; }
+            if put_jmp(at(GC_SITE), 6, base, vprot, fic) { *dbg = 1; }
+        }
+    }
+    if GA_ON {
+        if !same(at(GA_SITE), &GA_ORIG) { *dbg.add(1) = -1i32 as u32; } else {
+            // cmp ebx,[esi+0x96d] ; jne next ; test dword [esi+0x3034],STRANGLE ; jnz drop ; jmp do
+            // drop: inc dword [count] ; jmp skip ; next: jmp NEXT
+            let base = mem as usize + 0x200;
+            let mut c = Code { b: [0; 256], n: 0 };
+            c.put(&[0x3b, 0x9e, 0x6d, 0x09, 0x00, 0x00]);
+            c.put(&[0x75, 0x00]); let j_next = c.n;
+            c.put(&[0xf7, 0x86, 0x34, 0x30, 0x00, 0x00]); c.u32(STRANGLE as usize);
+            c.put(&[0x75, 0x00]); let j_drop = c.n;
+            jrel(&mut c, base, GA_DO - PREF_BASE + dlc);
+            c.b[j_drop - 1] = (c.n - j_drop) as u8;
+            c.put(&[0xff, 0x05]); c.u32(dbg.add(2) as usize);
+            jrel(&mut c, base, GA_SKIP - PREF_BASE + dlc);
+            c.b[j_next - 1] = (c.n - j_next) as u8;
+            jrel(&mut c, base, GA_NEXT - PREF_BASE + dlc);
+            for i in 0..c.n { *mem.add(0x200 + i) = c.b[i]; }
+            if !put_jmp(at(GA_SITE), 12, base, vprot, fic) { return; }
+        }
+        if *dbg.add(1) == -1i32 as u32 { return; }
+        if !same(at(GP_SITE), &GP_ORIG) { *dbg.add(1) = -1i32 as u32; return; }
+        // mov eax,[ecx] ; cmp eax,HERO ; jne orig ; test dword [ecx+0x3034],STRANGLE ; jz orig ; inc [count] ; ret 8
+        // orig: push -1 ; push 0xfead02b (relocated) ; jmp site+7
+        let base = mem as usize + 0x300;
+        let mut c = Code { b: [0; 256], n: 0 };
+        c.put(&[0x8b, 0x01, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
+        c.put(&[0x75, 0x00]); let j1 = c.n;
+        c.put(&[0xf7, 0x81, 0x34, 0x30, 0x00, 0x00]); c.u32(STRANGLE as usize);
+        c.put(&[0x74, 0x00]); let j2 = c.n;
+        c.put(&[0xff, 0x05]); c.u32(dbg.add(6) as usize);
+        c.put(&[0xc2, 0x08, 0x00]);
+        c.b[j1 - 1] = (c.n - j1) as u8; c.b[j2 - 1] = (c.n - j2) as u8;
+        c.put(&[0x6a, 0xff, 0x68]); c.u32(0x0fea_d02b - PREF_BASE + dlc);
+        jrel(&mut c, base, GP_SITE + 7 - PREF_BASE + dlc);
+        for i in 0..c.n { *mem.add(0x300 + i) = c.b[i]; }
+        if put_jmp(at(GP_SITE), 7, base, vprot, fic) { *dbg.add(1) = 1; }
+    }
+}
+
 unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let k = module(b"kernel32.dll");
     let (sl, va, vp, fic) = (export(k, b"Sleep"), export(k, b"VirtualAlloc"), export(k, b"VirtualProtect"),
@@ -376,6 +530,8 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         HEAD_ON = f(b"Turn\0".as_ptr(), b"SteadyHead\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         SPRINT_MOD = f(b"Move\0".as_ptr(), b"SprintModifier\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         CL_ON = f(b"Move\0".as_ptr(), b"DisguiseNoSkip\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        GC_ON = f(b"Garrote\0".as_ptr(), b"FreeCamera\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        GA_ON = f(b"Garrote\0".as_ptr(), b"NoActionBreak\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
     }
     let valloc: FnVirtualAlloc = core::mem::transmute(va);
     let vprot: FnVirtualProtect = core::mem::transmute(vp);
@@ -386,6 +542,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let dlc = dlc as usize;
     sprint_install(dlc, valloc, vprot, fic);
     if CL_ON { disguise_install(dlc, valloc, vprot, fic); }
+    garrote_install(dlc, valloc, vprot, fic);
     let site = (SITE - PREF_BASE + dlc) as *mut u8;
     for i in 0..ORIG.len() { if *site.add(i) != ORIG[i] { STATE = -1; return 1; } }
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);

@@ -162,6 +162,10 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
   these commands (they are ini/command-line only). A new process costs ~4.5 s, so tests just start one each.
 - Truly no rendering (a null render DLL): not needed so far; a hidden 800x600 window costs little.
 - Dying in a DefaultScene boot ends in "Game Release only supports packed scenes": use `god 1`.
+- Real ASI loader + sound (Game(..., sound=True) on the test install, menu keys): the game sometimes dies with an
+  access violation (EIP mid-instruction in HitmanDlc 0fdb7e40, called from 0fdb72c2; registers zeroed) - also with
+  NONE of our plugins, only h1w (`scratch/gfx_c_crash.py --bare`, 2026-11-30). Not the mod; tests on that path retry a
+  dead process (test_graphics_resolution part C).
 
 ## Keys the engine polls (2026-11-29)
 system.dll's key query (ZSysInterface vtable +0x48) is `GetAsyncKeyState` - the physical keyboard. Posted

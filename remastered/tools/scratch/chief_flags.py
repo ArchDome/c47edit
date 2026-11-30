@@ -41,22 +41,38 @@ shutil.copy2(src, path)
 if MASK: patch(path)
 tiles = []
 try:
-    g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=["god 1", "invisible 1"])
+    g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=["god 1", "invisible 1"], plugins=[os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")])
     try:
         g.advance(2); g.press("esc"); g.advance(2)
+        import math
+        u32 = headless.u32
         h = g.hero(); m = g.p.read(h + 0x8c4, 36)
-        bm = g.remote.alloc(m + bytes(16)); bp = g.remote.alloc(struct.pack("<3f", *(cp + np.array([150.0, 20.0, 0.0]))) + bytes(4))
-        g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (bm, bp), this=h); g.advance(1.0)
-        g.press("v"); g.advance(0.5); g.press("v"); g.advance(1.0)
-        for k in range(8):
-            headless.u32.PostMessageW(g.hwnd, 0x001C, 1, 0); headless.u32.PostMessageW(g.hwnd, 0x0006, 1, 0)
-            g.turn(1300, 0); g.step(15)
+        g.press("v"); g.advance(0.5); g.press("v"); g.advance(1.0)        # first person
+        live = min((t for t in g.characters() if t != h), key=lambda t: np.linalg.norm(np.array(g.char_pos(t)) - cp))
+        print("chief: data position %s, live %s" % ([round(v) for v in cp], [round(v) for v in g.char_pos(live)]))
+        cp = np.array(g.char_pos(live))
+        for k in range(4):                                                 # 4 sides, 1.3 m away, facing him
+            a = k * math.pi / 2
+            spot = cp + np.array([130.0 * math.cos(a), 20.0, 130.0 * math.sin(a)])
+            bm = g.remote.alloc(m + bytes(16)); bp = g.remote.alloc(struct.pack("<3f", *spot) + bytes(4))
+            g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (bm, bp), this=h); g.advance(0.5)
+            p0 = np.array(g.hero_pos()); g.hold("back", 0.2); dd = np.array(g.hero_pos()) - p0
+            off = math.degrees(math.atan2(-dd[2], -dd[0])) - g.hero_yaw()
+            def he():
+                hp = np.array(g.hero_pos()); return (math.degrees(math.atan2(cp[2] - hp[2], cp[0] - hp[0])) - (g.hero_yaw() + off) + 180) % 360 - 180
+            for _ in range(60):
+                e = he()
+                if abs(e) < 3: break
+                u32.PostMessageW(g.hwnd, 0x001C, 1, 0); u32.PostMessageW(g.hwnd, 0x0006, 1, 0)
+                g.turn(-e * 4, 0); g.step(4)
+                if abs(he()) > abs(e): g.turn(e * 8, 0); g.step(4)
+            g.turn(0, -60); g.step(6)                                      # look up a little (his head)
             tiles.append(g.shot().resize((320, 240)))
     finally:
         g.close()
 finally:
     os.remove(path)
-s = Image.new("RGB", (1280, 480))
+s = Image.new("RGB", (1280, 240))
 for i, im in enumerate(tiles): s.paste(im, (320 * (i % 4), 240 * (i // 4)))
 s.save(os.path.join(TOOLS, "test-results", "chief_%s.png" % TAG))
 print("saved test-results/chief_%s.png" % TAG)

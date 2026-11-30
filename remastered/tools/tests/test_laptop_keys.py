@@ -1,7 +1,8 @@
 """Automated headless test: laptop keys (feature laptop_keys, scripts\\c47menu.asi).
 
 Real menu route to the C1_2 briefing laptop with c47menu loaded:
-  1. Enter, Enter (Mission page, Target page), Backspace -> back on the Mission page (screen matches page 1, not 2)
+  1. Enter, Enter (Mission page, Target page), Backspace -> back on the Mission page (screen matches page 1, not 2; the cursor
+     now rests on the back button it clicked, so page 1 differs by that cursor)
   2. Esc -> the laptop closes like the power button ("Pop Scene") and the mission runs with 47 in it
 `--stock`: same without the plugin (expected to FAIL: Backspace does nothing, Esc pages back / does nothing).
 """
@@ -37,7 +38,7 @@ def main():
         try: hero = [round(v) for v in g.hero_pos()]
         except Exception: hero = None
         print("backspace: diff to page 1 %.1f, to page 2 %.1f; esc: laptop closed %s, 47 at %s" % (d1, d2, popped, hero))
-        ok = d1 < 1.0 and d2 > 3.0 and popped and hero is not None and hero != [0, 0, 0] and g.alive()
+        ok = d1 < 2.5 and d2 > d1 + 2.0 and popped and hero is not None and hero != [0, 0, 0] and g.alive()
     finally:
         g.close()
     print("PASS" if ok else "FAIL")
