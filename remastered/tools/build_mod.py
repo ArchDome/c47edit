@@ -372,7 +372,7 @@ def main():
             log("scripts/c47turn.asi (steady turning on the spot)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
-    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
+    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
         asi = os.path.join(ASSETS, "plugins", "c47menu.asi")
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
@@ -396,15 +396,16 @@ def main():
                         ";   items in a mission and takes the one you stop on 0.7 s after the last notch.\n"
                         "; FastForwardKey: hold it in a mission and time runs FastForwardSpeed times faster (Windows\n"
                         ";   virtual key code, 84 = T; 0 = off; speed 2-8).\n"
+                        "; FirstShotAccurate=1: 47's first shot after FirstShotPauseMs (ms) without firing has no spread.\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
                         "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
                         "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\n"
                         "QuickItems=%d\nQuick1Key=51\nQuick1=CloseCombatPianoWire,CloseCombat*,PoisonInjection,Stun*\n"
                         "Quick2Key=52\nQuick2=GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\n"
                         "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\nWheelItems=1\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\n"
+                        "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\n"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items"),
-                           84 if on("fast_forward") else 0))
+                           84 if on("fast_forward") else 0, on("first_shot_accuracy")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
                 n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys"), ("first person", "first_person"), ("quick items", "quick_items"), ("fast forward", "fast_forward")) if on(k)))
         else:

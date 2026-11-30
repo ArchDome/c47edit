@@ -296,6 +296,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [x] "Phantom Pain like cigar to fast forward time" -> hold T (switch `fast_forward`, c47menu FastForward: the
       engine's time-step scale ZSysInterface +0x398d = 4.0 while held; back to 1.0 on release, focus loss, a menu,
       the laptop or the console; test `tests/test_fast_forward.py`: 4.0x held, 1x released, no effect in the console).
+- [x] "Make a first shot increased accuracy script" -> switch `first_shot_accuracy` (c47menu FirstShotAccurate, test
+      `tests/test_first_shot.py`): the shot code holds the weapon's spread in st0 at HitmanDlc 0xfdb07fc with ebx = the
+      held Item and [Item+0x48] = its holder; a hook zeroes the spread when the holder is 47 and his previous shot is
+      >= 0.8 s of game time ago. Measured (silenced Silverballer, first person, shots 1.5 s apart): shots 2-5 within
+      0.02-0.06 deg of each other (the view's own drift) vs 0.27-0.6 deg with spread. NPC shots untouched.
 - [x] "New binds? number key to equip weapon" -> quick item keys 3/4/6 + mouse wheel (switch `quick_items`).
 - [x] "Flyer still has default crosshairs" -> item crosshair (small crosshair for held items).
 - [x] "typo his planes crash (a) few days ago" -> C4_1 briefing typo fixed. "give Tzun a deagle" -> done.
@@ -309,7 +314,7 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       scripts (`SendCommand_i(rCutSequence, "CutSequence_Start")`, wait for CutSequence_End); there is no skip property,
       but the engine knows a "CutSequence_LastFrame" message - next: try sending it from the script to jump to the end,
       then a way for Esc to trigger that.
-- [ ] Not started yet: first-shot accuracy script; lower C1_1 rooftop railings; Diana explaining rules (C1_1);
+- [ ] Not started yet: lower C1_1 rooftop railings; Diana explaining rules (C1_1);
       C1_2 bulletproof vest / kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
       knife, shutter shadows; C1_4 derringer audio, Agent Smith run + skippable breakout, skippable Lei Ling
       cutscenes, safe location, leave in the car, wider sea, guard tower walls; suit-only routes; C4_1 suit
