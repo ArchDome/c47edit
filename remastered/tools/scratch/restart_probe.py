@@ -20,7 +20,7 @@ try:
         else: g.press(s); g.advance(0.4)
     for k in ("arrowdown", "arrowdown", "arrowdown", "enter", "enter"): g.press(k); g.advance(0.6)
     g.advance(4); g.press("esc"); g.advance(10); print("mission:", sc())
-    g.hold("w", 2.0) if hasattr(g, "hold") else None
+    g.hold("forward", 2.0)
     g.advance(1); p0 = g.hero_pos(); t0 = g.time(); shots.append(g.shot())
     print("before: 47 at", [round(v) for v in p0], "game time %.1f" % t0)
     gsi = g._globals()["?g_pSysInterface@@3PAVZSysInterface@@A"]

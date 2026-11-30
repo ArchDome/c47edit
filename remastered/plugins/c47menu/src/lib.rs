@@ -29,6 +29,8 @@
 //!   Messages        short text drawn by the plugin itself (OpenGL renderer): "Fast forward xN" while the key is
 //!                   held, "Nothing of that kind" for a quick key with no such item, the camera view V picked
 //!                   (see the Messages section).
+//!   QuickRestartKey F9 twice in a mission = restart it the game's own way (see QuickRestart).
+//!   MaxAnisotropy   "Anisotropic filtering" in Options > Graphics gives 16x instead of the game's 2x.
 //! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
@@ -1128,6 +1130,114 @@ unsafe fn fp_set(view: usize) {
 // (searched every game DLL's data, ZSysInterface, ZSysCom), so the hook follows it: that key toggles, Esc closes.
 static CONSOLE: AtomicUsize = AtomicUsize::new(0);
 
+// ---------------------------------------------------------------- QuickRestart: F9 twice = restart the mission
+// The game's own route, nothing forced: 47 dies the way a fatal hit ends him (the bullet-hit handler, HitmanDlc
+// 0xfddf965: health 0, then this->vfunc 0x920(1)); the death screen pops the mission and pushes its briefing laptop
+// (Enter skips the wait); on the laptop the power button (Esc, LaptopKeys) asks to restart and Enter = OK, which
+// reloads the level from scratch (StatePreScene). The worker presses those keys. Calling the scene switch directly
+// ([sysi+0x59]->vfunc 0x88) mid-frame ends the process (tools/scratch/restart_probe.py) - this is why.
+// This is also the "load" half of the planned checkpoints (tasks/FIXES.md, In-mission save / load).
+const VT_PLAYER: usize = 0x0fec_9eb4;
+static RS_KEY: AtomicUsize = AtomicUsize::new(0);
+static RS_ARMED: AtomicUsize = AtomicUsize::new(0);               // GetTickCount of the first press (0 = not armed)
+static RS_STATE: AtomicUsize = AtomicUsize::new(0);               // 0 idle, 1 dying, 2 laptop: power pressed, 3 OK pressed
+static RS_AT: AtomicUsize = AtomicUsize::new(0);                  // next action due (GetTickCount)
+static RS_UNTIL: AtomicUsize = AtomicUsize::new(0);               // give up then
+static RS_HWND: AtomicUsize = AtomicUsize::new(0);
+const TOAST_RS_ARM: usize = 5;
+const TOAST_RS_GO: usize = 6;
+
+unsafe fn hero(nv: &Nav) -> usize {
+    let vt = rl(nv, VT_PLAYER);
+    let mut out = 0;
+    for_objects(nv, &mut |p| { if out == 0 && u32at(p) == vt { out = p; } });
+    out
+}
+
+/// Game thread (window hook): end 47 the way a fatal hit does. true = done.
+unsafe fn rs_kill() -> bool {
+    let nv = match &NAV { Some(n) => n, None => return false };
+    let h = hero(nv);
+    if h == 0 || !ok(h, 0x3030) { return false; }
+    if ((h + 0x3024) as *const i32).read_unaligned() <= 0 { return false; }       // already dead
+    ((h + 0x3024) as *mut i32).write_unaligned(0);
+    let f: unsafe extern "thiscall" fn(usize, i32) = core::mem::transmute(u32at(u32at(h) + 0x920));
+    f(h, 1);
+    true
+}
+
+/// The shown button named `name` (the laptop's power button, the restart OK), if one is up.
+unsafe fn button_named(nv: &Nav, name: &[u8]) -> Option<usize> {
+    let vt = rl(nv, VT_BUTTON);
+    let mut hit = None;
+    for_objects(nv, &mut |b| {
+        if hit.is_some() || u32at(b) != vt || u32at(b + 0x3c) & SHOWN == 0 { return; }
+        let nm = u32at(b + 0x34);
+        if ok(nm, name.len() + 1) && core::slice::from_raw_parts(nm as *const u8, name.len()) == name
+            && *((nm + name.len()) as *const u8) == 0 { hit = Some(b); }
+    });
+    hit
+}
+unsafe fn button_shown(nv: &Nav, name: &[u8]) -> bool { button_named(nv, name).is_some() }
+
+unsafe fn rs_press(h: usize, vk: usize, sc: isize) {
+    if let Some(nv) = &NAV {
+        (nv.post.unwrap())(h, 0x0100, vk, 1 | (sc << 16));
+        (nv.post.unwrap())(h, 0x0101, vk, 1 | (sc << 16) | (3 << 30));
+    }
+}
+
+static RS_DBG: AtomicUsize = AtomicUsize::new(0);
+/// For tests: state | power button seen (bit 8) | OK seen (bit 9) | ticks run (bits 16+).
+#[no_mangle]
+pub extern "system" fn c47menu_rs() -> usize { RS_DBG.load(SeqCst) | RS_STATE.load(SeqCst) }
+
+/// Worker side (every ~10 ms): press through the death screen and the laptop's restart.
+unsafe fn rs_tick(now: u32) {
+    let st = RS_STATE.load(SeqCst);
+    if st == 0 { return; }
+    let due = |at: usize| now.wrapping_sub(at as u32) < 0x8000_0000;
+    if due(RS_UNTIL.load(SeqCst)) { RS_STATE.store(0, SeqCst); return; }
+    if !due(RS_AT.load(SeqCst)) { return; }
+    let nv = match &NAV { Some(n) => n, None => { RS_STATE.store(0, SeqCst); return } };
+    let h = RS_HWND.load(SeqCst);
+    RS_DBG.fetch_add(1 << 16, SeqCst);
+    match st {
+        1 => {                                       // death screen: Enter until the briefing laptop is up
+            if button_shown(nv, b"ButtonPower") {
+                RS_DBG.fetch_or(1 << 8, SeqCst);
+                rs_press(h, 0x1b, 0x01);             // power (LaptopKeys: Esc) -> "restart?" box
+                RS_STATE.store(2, SeqCst); RS_AT.store(now.wrapping_add(1200) as usize, SeqCst);
+            } else {
+                rs_press(h, 0x0d, 0x1c);
+                RS_AT.store(now.wrapping_add(1500) as usize, SeqCst);
+            }
+        }
+        2 => {                                       // OK: the laptop polls the real keyboard, so click it (like MenuKeys)
+            let b = button_named(nv, b"ButtonOk");
+            let p = pointer(nv);
+            if let (Some(b), Some((_, px, py, root))) = (b, p) {
+                RS_DBG.fetch_or(1 << 9, SeqCst);
+                let (ox, oy, _) = ancestry(nv, b);
+                let (bx, by) = (f32at(b + 8) + ox + f32at(b + 0x20), f32at(b + 0xc) + oy + f32at(b + 0x24));
+                if let Some(nvm) = &mut NAV { put_cursor(nvm, root, px, py, bx, by); nvm.valid = false; }
+                RS_STATE.store(3, SeqCst); RS_AT.store(now.wrapping_add(500) as usize, SeqCst);
+            } else { RS_AT.store(now.wrapping_add(300) as usize, SeqCst); }
+        }
+        3 => {                                       // button down (window centre = no cursor movement), then up
+            let c = click_lparam(nv, h, 0.0, 0.0);
+            (nv.post.unwrap())(h, 0x0201, 1, c);
+            RS_STATE.store(4, SeqCst); RS_AT.store(now.wrapping_add(250) as usize, SeqCst);
+        }
+        4 => {
+            let c = click_lparam(nv, h, 0.0, 0.0);
+            (nv.post.unwrap())(h, 0x0202, 0, c);
+            RS_STATE.store(0, SeqCst);
+        }
+        _ => RS_STATE.store(0, SeqCst),
+    }
+}
+
 unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
     if msg == 0x0100 && lp & (1 << 30) == 0 {
         if (lp >> 16) & 0xff == 0x29 { CONSOLE.fetch_xor(1, SeqCst); }
@@ -1143,6 +1253,25 @@ unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) ->
         let r = (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);   // then update the pitch at once
         pitch_tick();                                      // (game thread: always current for the next frame)
         return r;
+    }
+    let rk = RS_KEY.load(SeqCst);
+    if msg == 0x0100 && rk != 0 && wp == rk && lp & (1 << 30) == 0 && RS_STATE.load(SeqCst) == 0 {   // F9: restart
+        let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+        if !menu && !laptop_up() {
+            if let Some(t) = TICKS {
+                let now = t();
+                let armed = RS_ARMED.load(SeqCst);
+                if armed != 0 && now.wrapping_sub(armed as u32) < 2500 {
+                    RS_ARMED.store(0, SeqCst);
+                    if rs_kill() {
+                        toast(TOAST_RS_GO);
+                        RS_HWND.store(h, SeqCst); RS_AT.store(now.wrapping_add(2500) as usize, SeqCst);
+                        RS_UNTIL.store(now.wrapping_add(60_000) as usize, SeqCst); RS_STATE.store(1, SeqCst);
+                    }
+                } else { RS_ARMED.store(now as usize | 1, SeqCst); toast(TOAST_RS_ARM); }
+            }
+            return 0;
+        }
     }
     if msg == 0x0100 && wp == 0x56 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 {   // V: next view
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
@@ -1321,7 +1450,9 @@ unsafe fn ov_text() -> Option<&'static [u8]> {
         if t().wrapping_sub(TOAST_UNTIL.load(SeqCst) as u32) < 0x8000_0000 { TOAST.store(0, SeqCst); return None; }
     }
     match id { TOAST_NOTHING => Some(b"Nothing of that kind\0"), 2 => Some(b"Classic camera\0"),
-               3 => Some(b"Over the shoulder\0"), 4 => Some(b"First person\0"), _ => None }
+               3 => Some(b"Over the shoulder\0"), 4 => Some(b"First person\0"),
+               TOAST_RS_ARM => Some(b"Press F9 again to restart the mission\0"), TOAST_RS_GO => Some(b"Restarting the mission\0"),
+               _ => None }
 }
 
 unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
@@ -1408,6 +1539,53 @@ unsafe fn iat_slot(base: *const u8, dll: &[u8], func: &[u8]) -> usize {
         d = d.add(20);
     }
     0
+}
+
+// Anisotropic filtering: the Graphics menu's checkbox is the ini's Anisotropy (system.dll clamps it to 0..2) and
+// RenderOpenGL passes that number straight on as glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, n)
+// (0xfb724cf) - so "on" meant 2x. RenderOpenGL's glTexParameteri import goes through af_tex: any anisotropy above 1
+// becomes MaxAnisotropy (ini, default 16; the driver clamps it to what the card supports).
+type FnTexParami = unsafe extern "system" fn(u32, u32, i32);
+static mut AF_REAL: usize = 0;
+static AF_MAX: AtomicUsize = AtomicUsize::new(16);
+static AF_SEEN: AtomicUsize = AtomicUsize::new(0);                // for tests: last anisotropy asked for / set (lo/hi)
+static AF_SYSI: AtomicUsize = AtomicUsize::new(0);               // &g_pSysInterface (its +0x45 = the menu setting)
+unsafe extern "system" fn af_tex(target: u32, pname: u32, param: i32) {
+    let real: FnTexParami = core::mem::transmute(AF_REAL);
+    let m = AF_MAX.load(SeqCst) as i32;
+    if pname == 0x84fe && param > 1 {
+        let v = if m > param { m } else { param };
+        AF_SEEN.store((param as usize & 0xffff) | ((v as usize & 0xffff) << 16), SeqCst);
+        return real(target, pname, v);
+    }
+    real(target, pname, param);
+    // the setter above only runs when the setting is applied (on the texture bound then); every texture gets its
+    // filter set when it is created - add the anisotropy there, while the menu's setting is on
+    if pname == 0x2801 {
+        let sv = AF_SYSI.load(SeqCst);
+        let si = if sv != 0 { u32at(sv) } else { 0 };
+        if si != 0 && ok(si, 0x50) && ((si + 0x45) as *const i32).read_unaligned() > 0 {
+            real(target, 0x84fe, m);
+            AF_SEEN.store((AF_SEEN.load(SeqCst) & 0xffff) | ((m as usize & 0xffff) << 16) | (1 << 31), SeqCst);
+        }
+    }
+}
+#[no_mangle]
+pub extern "system" fn c47menu_af() -> usize { AF_SEEN.load(SeqCst) }
+
+unsafe fn af_install(vprot: FnVirtualProtect) -> bool {
+    let rgl = module(b"renderopengl.dll");
+    if rgl.is_null() { return false; }
+    let slot = iat_slot(rgl, b"opengl32.dll", b"glTexParameteri");
+    if slot == 0 { return false; }
+    let p = slot as *mut usize;
+    if p.read() == af_tex as usize { return true; }
+    AF_REAL = p.read();
+    let mut old = 0u32;
+    if vprot(p as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
+    p.write(af_tex as usize);
+    vprot(p as *mut u8, 4, old, &mut old);
+    true
 }
 
 /// Once RenderOpenGL.dll is loaded: resolve the GL / GDI functions and redirect its SwapBuffers import.
@@ -1591,6 +1769,16 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if !mem.is_null() && fs_hook(mem, dlc, vprot, fic, gap) { state |= 512; }
     }
     let msgs = on(b"Messages\0");
+    let af = if gpi != 0 { let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        f(b"Menu\0".as_ptr(), b"MaxAnisotropy\0".as_ptr(), 16, core::ptr::addr_of!(INI) as *const u8) as usize } else { 16 };
+    if af > 1 { AF_MAX.store(if af > 16 { 16 } else { af }, SeqCst);
+        AF_SYSI.store(export(module(b"globals.dll"), b"?g_pSysInterface@@3PAVZSysInterface@@A"), SeqCst); }
+    // QuickRestart needs the laptop's Esc = power (LaptopKeys) and the object lookups (NAV)
+    if state & 2 != 0 && NAV.is_some() && gpi != 0 {
+        let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        let k = f(b"Menu\0".as_ptr(), b"QuickRestartKey\0".as_ptr(), 0x78, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
+        if k != 0 { RS_KEY.store(k, SeqCst); state |= 2048; }
+    }
     STATE = state;
     if state & (2 | 8 | 16 | 32) == 0 { return 0; }
     if TICKS.is_none() && gtc != 0 { TICKS = Some(core::mem::transmute(gtc)); }
@@ -1600,7 +1788,8 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     loop {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if msgs && n % 50 == 25 && STATE & 1024 == 0 && ov_install(vprot) { STATE |= 1024; }
-        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); }
+        if af > 1 && n % 5 == 2 && STATE & 4096 == 0 && af_install(vprot) { STATE |= 4096; }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); rs_tick(t()); }
         if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
             if menu || laptop_up() || CONSOLE.load(SeqCst) != 0 { ff_set(false); }

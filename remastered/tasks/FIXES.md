@@ -5,6 +5,45 @@ Started 2026-11-28 from playtesting with Claude. The older task lists are `Level
 Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a level in ~20 s).
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
+## Playtest feedback 2026-11-29 evening (your list, in your order)
+- [ ] Laptop buy menu: on some screens the weapon preview (the (i) button on the right) shows nothing.
+- [ ] Laptop: Backspace / Esc should really press the on-screen back / power buttons (with their click sounds).
+- [ ] Map screen: zoom with the mouse wheel.
+- [ ] First person: can't look left / right.
+- [ ] First person: walking isn't straight relative to where the camera looks.
+- [x] Anisotropic filtering (textures blurry at low angles). FIXED: the menu's checkbox = ini Anisotropy, clamped
+      to 0..2 by system.dll and passed to GL as the max anisotropy (2x), and the renderer's setter only runs when the
+      setting is applied. c47menu now hooks RenderOpenGL's glTexParameteri import: whenever a texture's min filter is
+      set (every texture, at creation) and the setting is on, it also gets MaxAnisotropy (16x) (`tests/test_anisotropy.py`,
+      `test-results/anisotropy_compare.png`). Keep "Anisotropic filtering" ticked in Options > Graphics.
+- [ ] Sprint as a modifier (modern Hitman): hold the run key + any direction = sprint that way, instead of run
+      overriding walk forward.
+- [ ] C1_4 garden guard (path to the fountain): says "leave immediately" but does nothing when you walk in; 47 stays
+      in the talking animation after the conversation.
+- [ ] Damage buffs not taking effect: sniper rifle should one-shot with chest hits; knife should kill from the front
+      in 2-3 stabs.
+- [ ] Fibre wire: free camera (look any way) while strangling.
+- [ ] Bug: a body can be dragged while sprinting sideways.
+- [ ] Bug: the disguise animation can be skipped by moving - force the first half (the pat-down second half may
+      stay skippable).
+- [ ] Bug: during a fibre-wire strangle, grabbing the enemy's weapon breaks out of the animation.
+- [ ] C1_4: make the agent-rescue cutscene skippable.
+- [ ] C1_4: Agent Smith still disappears a few steps outside the door (needs exit points farther out).
+- [ ] Graphics menu: what is real? Several features show unchecked. (Accessibility: the menu must tell the truth.)
+- [ ] Graphics menu: every available resolution, widescreen included. Started: the slider text is built in HitmanDlc
+      0xfd2b420 ("%d x %d" from entry [index] of a mode list = [this+0xf3]->vfunc 0x10, 16-byte entries {w, h, ..});
+      next: where that list is filled (renderer enumeration or a fixed table) and whether the widescreen fix
+      (h1w, forces 1280x720 while the ini says 640x480) needs to know about a pick.
+      What the Graphics checkboxes mean with your playtest ini (Anisotropy 2, DisableDXT, DisablePAL, no AA / vertex
+      lighting keys): "Texture compression" and "Palette compression" UNticked = full-quality textures (good);
+      "Vertex lighting" unticked = light maps (better); "Anisotropic filtering" ticked = now 16x; the resolution
+      shown (640x480) is NOT what you see - the widescreen fix renders 1280x720.
+- [ ] Graphics: default to maximum settings and have the Options menu show them.
+- [x] (from the session) F9 twice = restart mission (c47menu QuickRestart, `tests/test_quick_restart.py`): 47 dies the
+      way a fatal hit ends him (HitmanDlc hit handler 0xfddf965: health 0 + vfunc 0x920(1)); the death screen goes to the
+      briefing laptop by itself (~20 s; Enter does not skip it), the plugin presses power (Esc via LaptopKeys) and
+      clicks OK (the laptop polls the real keyboard, so a posted Enter does nothing) -> the level reloads.
+
 ## Done 2026-11-28 (all verified in game)
 - [x] **C1_4 enforcers** (2026-11-29, switch `disguise_enforcers`, `tools/rr_enforcers.py`): Lee Hong's personal
       guards (C1_4_TriadLeaderGuard, 14 of them) see through a Red Dragon / bodyguard disguise if 47 lingers within
@@ -117,6 +156,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       opens no menu (`scratch/esc_menu_buttons.py`). Next: let damage kill 47 (health 1 + a guard's shot or a
       fall) on the real route and record the after-death laptop's buttons; the plugin can then press "restart"
       the same way MenuKeys clicks buttons. Alternatively re-run the level list's Push Scene for the current level.
+      Scene switch found: StatePreScene (HitmanDlc 0xfd3b600, "Prescene push %s") starts a level with
+      [sysi+0x59]->vfunc 0x88(name, 0, 0) after calling vfunc 0x90. Called from the start of a frame on the game thread
+      mid-mission (`scratch/restart_probe.py pop|push`, real route into C1_2), both "0x90 + 0x88" and "0x88 alone"
+      end the process within 3 s - the switch has to happen where the engine expects it (inside a state's update,
+      like the prescene, or the after-death laptop's own restart). Next: the after-death route above.
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to

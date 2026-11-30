@@ -402,13 +402,17 @@ def main():
                         "; FirstShotAccurate=1: 47's first shot after FirstShotPauseMs (ms) without firing has no spread.\n"
                         "; Messages=1: short text on screen (\"Fast forward x4\" while held, a quick key with nothing of\n"
                         ";   its kind, the camera view V picked). OpenGL display driver only.\n"
+                        "; QuickRestartKey: press it twice in a mission to restart the mission (Windows virtual key\n"
+                        ";   code, 120 = F9; 0 = off). Needs LaptopKeys=1.\n"
+                        "; MaxAnisotropy: texture sharpness at low angles when Options > Graphics > Anisotropic\n"
+                        ";   filtering is ticked (the game itself only used 2; 16 = most cards' maximum; 0 = game's own).\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
                         "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
                         "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\n"
                         "QuickItems=%d\nQuick1Key=51\nQuick1=CloseCombatPianoWire,CloseCombat*,PoisonInjection,Stun*\n"
                         "Quick2Key=52\nQuick2=GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\n"
                         "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\nWheelItems=1\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\n"
+                        "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=120\nMaxAnisotropy=16\n"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items"),
                            84 if on("fast_forward") else 0, on("first_shot_accuracy")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
