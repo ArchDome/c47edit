@@ -5,6 +5,20 @@ use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 
 pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
     if msg == WM_PAD { pad_message(h, wp); return 0; }          // controller actions (input.rs, posted by the worker)
+    if msg == WM_CK { ck_message(wp); return 0; }               // checkpoint replay (checkpoint.rs, from the worker)
+    // checkpoint keys (F5 save / F8 load) - in a mission only (no menu pointer, laptop down, console closed)
+    if msg == 0x0100 && lp & (1 << 30) == 0 && CONSOLE.load(SeqCst) == 0 {
+        let (sk, lk) = (CK_SAVE_KEY.load(SeqCst), CK_LOAD_KEY.load(SeqCst));
+        if (sk != 0 && wp == sk) || (lk != 0 && wp == lk) {
+            let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+            if !menu && !laptop_up() {
+                if wp == sk { if ck_save() { toast(TOAST_CK_SAVED); } }
+                else if !(*core::ptr::addr_of!(CK)).valid { toast(TOAST_CK_NONE); }
+                else if ck_load(h) { toast(TOAST_CK_LOADING); }
+                return 0;
+            }
+        }
+    }
     if msg == 0x0100 && lp & (1 << 30) == 0 {
         if (lp >> 16) & 0xff == 0x29 { CONSOLE.fetch_xor(1, SeqCst); }
         else if wp == 0x1B && CONSOLE.load(SeqCst) == 1 {

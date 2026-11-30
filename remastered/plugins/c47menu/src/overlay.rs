@@ -48,6 +48,10 @@ pub(crate) static mut FF_TEXT: [u8; 24] = *b"Fast forward x4\0\0\0\0\0\0\0\0\0";
 pub(crate) const TOAST_NOTHING: usize = 1;
 pub(crate) const TOAST_VIEW0: usize = 2;                                      // 2..4: the camera view V just picked
 pub(crate) const TOAST_MS: u32 = 1500;
+pub(crate) const TOAST_CK_SAVED: usize = 7;
+pub(crate) const TOAST_CK_LOADING: usize = 8;
+pub(crate) const TOAST_CK_LOADED: usize = 9;
+pub(crate) const TOAST_CK_NONE: usize = 10;
 
 pub(crate) unsafe fn toast(id: usize) {
     if let Some(t) = TICKS { TOAST_UNTIL.store(t().wrapping_add(TOAST_MS) as usize, SeqCst); TOAST.store(id, SeqCst); }
@@ -68,6 +72,8 @@ pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
     match id { TOAST_NOTHING => Some(b"Nothing of that kind\0"), 2 => Some(b"Classic camera\0"),
                3 => Some(b"Over the shoulder\0"), 4 => Some(b"First person\0"),
                TOAST_RS_ARM => Some(b"Press F9 again to restart the mission\0"), TOAST_RS_GO => Some(b"Restarting the mission\0"),
+               TOAST_CK_SAVED => Some(b"Checkpoint saved\0"), TOAST_CK_LOADING => Some(b"Loading the checkpoint\0"),
+               TOAST_CK_LOADED => Some(b"Checkpoint loaded\0"), TOAST_CK_NONE => Some(b"No checkpoint saved yet (F5)\0"),
                _ => None }
 }
 

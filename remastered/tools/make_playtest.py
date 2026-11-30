@@ -7,6 +7,9 @@ python make_playtest.py [--check]
   3. the PACKAGED Nexus installer's command-line install on it (features.ini as packaged) - exactly what a player
      who downloads the mod gets
   --check  afterwards boot every level headless from the playtest folder (re/smoke.py, ~1 min)
+  --to NAME  build a SECOND copy in ../NAME instead (e.g. "Hitman Codename 47 PLAYTEST NEW"), taking the save, key
+             bindings and hand-edited plugin settings from the main playtest copy, which stays untouched (so a new
+             build can wait for the owner while they may be mid-mission in the old one); shortcut "Play NAME.lnk"
 Run package_nexus.py (or ship.py) first so the installer is current.
 """
 import os, shutil, subprocess, sys, time
@@ -33,17 +36,25 @@ def remember_inis():
         if os.path.exists(p): shutil.copy2(p, os.path.join(PREV_BUILD, name))
 
 def main():
+    global DEST
     if not os.path.exists(EXE): sys.exit("no packaged installer - run package_nexus.py first")
+    src_state = DEST                                     # where the player's save / keys / ini edits come from
+    if "--to" in sys.argv:
+        name = sys.argv[sys.argv.index("--to") + 1]
+        # the target folder is deleted and rebuilt: only ever a "Hitman Codename 47 PLAYTEST <something>" folder
+        if os.path.basename(name) != name or not name.startswith("Hitman Codename 47 PLAYTEST ") or len(name) <= 29:
+            sys.exit('--to: a folder name like "Hitman Codename 47 PLAYTEST NEW"')
+        DEST = os.path.join(C47, name)
     t0 = time.time()
     kept = {}
     for name in KEEP:
-        p = os.path.join(DEST, name)
+        p = os.path.join(src_state, name)
         if os.path.exists(p): kept[name] = open(p, "rb").read()
     # the plugin ini files are regenerated (new options, new comments); keep the old ones to compare with if they
     # were edited by hand (i.e. differ from what the build wrote for that copy)
     old_inis = {}
     for name in ("c47menu.ini", "c47hud.ini", "c47turn.ini"):
-        p = os.path.join(DEST, "scripts", name)
+        p = os.path.join(src_state, "scripts", name)
         if os.path.exists(p): old_inis[name] = open(p, "rb").read()
     if os.path.exists(DEST): shutil.rmtree(DEST)
     shutil.copytree(FRESH, DEST)
@@ -60,7 +71,8 @@ def main():
             open(new + ".yours", "wb").write(data); saved_inis.append(name + ".yours")
     # GOG's shortcut points at C:\GOG Games (an unmodded game): repoint it, plus one in the C47 folder
     exe = os.path.join(DEST, "hitman.exe")
-    for lnk in (os.path.join(DEST, "Launch Hitman Codename 47.lnk"), os.path.join(C47, "Play PLAYTEST.lnk")):
+    play = "Play PLAYTEST.lnk" if DEST == src_state else "Play %s.lnk" % os.path.basename(DEST).replace("Hitman Codename 47 ", "")
+    for lnk in (os.path.join(DEST, "Launch Hitman Codename 47.lnk"), os.path.join(C47, play)):
         ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s');$s.TargetPath='%s';"
               "$s.WorkingDirectory='%s';$s.Save()" % (lnk, exe, DEST))
         subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True, capture_output=True)
@@ -68,7 +80,7 @@ def main():
     if os.path.exists(readme): shutil.copy2(readme, os.path.join(DEST, "README - Remastered and Restored.txt"))
     checklist = os.path.join(C47, "tasks", "PLAYTEST CHECKLIST.txt")         # what to try (kept current by hand)
     if os.path.exists(checklist): shutil.copy2(checklist, os.path.join(DEST, "PLAYTEST CHECKLIST.txt"))
-    remember_inis()
+    if DEST == src_state: remember_inis()
     asis = sorted(f for f in os.listdir(os.path.join(DEST, "scripts")) if f.lower().endswith(".asi"))
     print("playtest install ready in %.0f s: %s" % (time.time() - t0, DEST))
     print("  plugins: " + ", ".join(asis))

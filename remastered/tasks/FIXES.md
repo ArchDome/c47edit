@@ -386,10 +386,25 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
            5284 table objects nor anywhere in 47's object (0x3400 bytes); hero+0x4c is a generic 'Item' wrapper.
            Next: follow the item-menu rows (InventoryList children) to their item objects and check whether shots
            consume ammo at all in a DefaultScene boot (HUD ammo text before/after).
+           SOLVED (ammo) 2026-11-30: shots do consume ammo (HUD Clip 7 -> 4; "Total" = clip + reserve, 7 + 999).
+           The reserve per item is an engine API (found via the "lAmmoLeft" message, decompile ~0xfda...): 47's
+           vfunc 0x7d8(item) = reserve ammo for that item, vfunc 0x7dc(item, n) = set it (`scratch/ammo_api.py`:
+           999 -> set 50 -> HUD Total 55 with Clip 5). With the owned items from the item menu rows (items.rs
+           qi_rows), a save can store item + reserve, and a load can set them back (clips reload full).
         c. F5 = save to <level>.ckpt next to the profile: 47 position/facing/health/armour/suit, inventory, dead
            NPCs (name + body position), scene ints/floats
         d. F9 = restart the mission, then replay the file on the game thread (place 47, kill + place bodies, items,
            scene values); headless test: save, change things, load, compare
+           v1 SHIPPED 2026-11-30 (c47menu checkpoint.rs, F5 / F8, `tests/test_checkpoint.py`: real route, 47 4 cm from
+           the saved spot with health 90, both killed NPCs dead again with bodies 0 cm off; NPCs keyed by their unique
+           group name = the parent of their track-link object). In memory only (one per game session).
+           PROTOTYPE WORKS 2026-11-30 (`scratch/save_proto.py`, Python + headless, C1_2): game 1 moves 47 3.3 m,
+           kills 2 NPCs (Die native), health 90 -> save {47 pos + matrix, health/armour, dead NPCs + body pos/matrix};
+           game 2 = fresh boot -> load (47 vfunc 0x5a0 + health; per dead NPC Die + vfunc 0x5a0) -> 47 within 4 cm,
+           health 90, both NPCs dead with bodies 0 cm from the saved spots. To do for the plugin: identify NPCs by
+           their unique group name (the prototype uses mesh name + order), items + reserve ammo (vfunc 0x7d8/0x7dc,
+           giving items: via the briefing laptop's strHitmanInventory on the F9 route), scene ints/floats, the file
+           format, F5/F9 keys and the game-thread replay after the restart.
       Findings so far: the game's own restart lives in the mission-status code: HitmanDlc 0xfd04f40 reads the scene
       value lHitmanMissionStatus and, when it is 2, the profile value "lNumberRestarts" into [obj+0x3d0/+0x3d4];
       0xfd30a70 (laptop side) writes lNumberRestarts - i.e. the after-death laptop offers the restart. The death

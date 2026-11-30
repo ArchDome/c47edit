@@ -68,6 +68,8 @@ mod input;
 pub(crate) use input::*;
 mod pad_game;
 pub(crate) use pad_game::*;
+mod checkpoint;
+pub(crate) use checkpoint::*;
 
 #[panic_handler]
 pub(crate) fn panic(_: &PanicInfo) -> ! { loop {} }
@@ -359,6 +361,10 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
         let k = f(b"Menu\0".as_ptr(), b"QuickRestartKey\0".as_ptr(), 0x78, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
         if k != 0 { RS_KEY.store(k, SeqCst); state |= 2048; }
+        // checkpoints (checkpoint.rs) load through the same restart route
+        let ks = f(b"Menu\0".as_ptr(), b"CheckpointSaveKey\0".as_ptr(), 0x74, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
+        let kl = f(b"Menu\0".as_ptr(), b"CheckpointLoadKey\0".as_ptr(), 0x77, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
+        if ks != 0 && kl != 0 { CK_SAVE_KEY.store(ks, SeqCst); CK_LOAD_KEY.store(kl, SeqCst); state |= 0x4000; }
     }
     STATE = state;
     if state & (2 | 8 | 16 | 32) == 0 { return 0; }
@@ -370,7 +376,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if msgs && n % 50 == 25 && STATE & 1024 == 0 && ov_install(vprot) { STATE |= 1024; }
         if af > 1 && n % 5 == 2 && STATE & 4096 == 0 && af_install(vprot) { STATE |= 4096; }
-        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); }
         if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
             if menu || laptop_up() || CONSOLE.load(SeqCst) != 0 { ff_set(false); }
