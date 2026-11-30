@@ -12,6 +12,7 @@ import headless, watch
 from headless import u32, wintypes, ctypes
 import numpy as np
 
+RUN_ALONE = True      # mouse pitch timing: under other agents' game load the look-down move gets lost
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 
 def main():

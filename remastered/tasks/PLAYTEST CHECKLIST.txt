@@ -13,6 +13,8 @@ NEW IN THIS BUILD - check these first (2026-11-29 evening)
      see through the wall into the void.
   D. Agent Smith (C1_4): after you free him he now runs out through the basement and up the far stairs (about
      20 m) before disappearing. Esc now skips the cut scene where you free him.
+     Lei Ling (C1_4): Esc skips her two cut scenes too (over the roof and down the fire stairs; goodbye). Skipping
+     the roof one should leave you both at the bottom of the fire stairs in the backyard.
      Garden door guard (C1_4, the door by the meeting room): after "leave immediately" walk on to his door -
      final warning, then he attacks; walk away and he leaves you alone. 47 should no longer keep a talking
      animation after any guard's in-world warning.
@@ -48,6 +50,9 @@ NEW IN THIS BUILD - check these first (2026-11-29 evening)
 
 4. Menus by keyboard
    - Arrow keys + Enter in the main menu, level list, options (Left/Right move a slider) and on the laptop.
+   - NEW: an Xbox-style controller does the same in menus and on the laptop: D-pad or left stick = arrows (hold
+     to repeat), A = Enter, B = back (a laptop page), Start = the laptop's power button, LB/RB = PageUp/PageDown.
+     Not in missions yet. Buttons: scripts\c47menu.ini [Controller].
 
 5. Camera views (key V in a mission)
    - Over the shoulder -> first person -> classic. In first person: walk, sneak, shoot, look up/down (shots follow).

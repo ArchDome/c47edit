@@ -177,6 +177,9 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("skip_smith_cutscene"):     # Esc skips the free-the-agent cut sequence (MustFinish 0)
         import rr_skip_cutscene
         if rr_skip_cutscene.apply(lv): notes.append("skippable agent cutscene")
+    if tag == "C1_4" and on("skip_lei_cutscenes"):      # Esc skips Lei Ling's ladder + goodbye sequences
+        import rr_skip_cutscene
+        if rr_skip_cutscene.apply(lv, rr_skip_cutscene.LEI) + rr_skip_cutscene.add_lei_refs(lv): notes.append("skippable Lei cutscenes")
     if lv.dirty: lv.save(dst)
     else: shutil.copy2(src, dst)
     # scripts: the game runs precompiled scripts (PSCR); a script missing from PSCR is compiled from the zip's .sdl
@@ -196,6 +199,9 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("smith_escape"):           # Agent Smith runs off before he disappears
         import rr_smith_escape
         swap.update(rr_smith_escape.patch(read)); notes.append("Smith escape")
+    if tag == "C1_4" and on("skip_lei_cutscenes"):     # a skipped ladder sequence puts 47 and Lei on the ground
+        import rr_skip_cutscene
+        swap.update(rr_skip_cutscene.patch_lei(read))
     if tag == "C1_4" and on("door_guard_teeth") and on("guard_escort"):   # door guards act on their warning (HUD lines: guard_escort)
         import rr_door_guard
         swap.update(rr_door_guard.patch(read)); notes.append("door guard teeth")
@@ -469,6 +475,13 @@ def main():
                         ";   applied them beyond a weapon's NearRange - why the sniper / knife buffs did nothing).\n"
                         "; MaxAnisotropy: texture sharpness at low angles when Options > Graphics > Anisotropic\n"
                         ";   filtering is ticked (the game itself only used 2; 16 = most cards' maximum; 0 = game's own).\n"
+                        "; [Controller] Enabled=1: an Xbox-style (XInput) controller drives the menus and the laptop\n"
+                        ";   (needs MenuKeys=1; gameplay is not touched yet). Each action lists the buttons that do it,\n"
+                        ";   comma-separated, empty = none: A B X Y LB RB LS RS Start View DpadUp DpadDown DpadLeft\n"
+                        ";   DpadRight. Up/Down/Left/Right move between buttons, Accept clicks, Back = back (a laptop\n"
+                        ";   page), Menu = the laptop's power button (elsewhere Esc), PageNext/PagePrev = PageDown/Up.\n"
+                        ";   Stick=1: the left stick moves too (DeadZone 0-32767). RepeatDelay / RepeatRate: ms before\n"
+                        ";   a held direction repeats / between repeats.\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
                         "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
                         "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\n"
@@ -476,6 +489,9 @@ def main():
                         "Quick2Key=52\nQuick2=GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\n"
                         "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\nWheelItems=1\n"
                         "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=120\nMaxAnisotropy=16\nDamageMulAllRanges=1\n"
+                        "[Controller]\nEnabled=1\nStick=1\nDeadZone=8000\nRepeatDelay=400\nRepeatRate=120\n"
+                        "Up=DpadUp\nDown=DpadDown\nLeft=DpadLeft\nRight=DpadRight\nAccept=A\nBack=B\nMenu=Start\n"
+                        "PageNext=RB\nPagePrev=LB\n"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items"),
                            84 if on("fast_forward") else 0, on("first_shot_accuracy")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(

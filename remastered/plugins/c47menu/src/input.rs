@@ -1,0 +1,290 @@
+//! c47menu: input ACTIONS - what menus react to, whatever the source (keyboard, controller; see lib.rs for the
+//! feature list and AGENTS.md "Input: build for controllers").
+//!
+//! Menus never look at keys: a source maps its keys / buttons onto an `Action` and calls `do_action` (press, with
+//! `repeat` for auto-repeat) and `end_action` (release); both return true when the action was used (the source then
+//! eats its key). Everything runs on the GAME thread (the window procedure): the keyboard source is the window hook
+//! itself (window.rs), the controller source is polled by the worker thread and posts its presses / releases to the
+//! game window as a private message (WM_PAD), which the window hook hands to `pad_message`.
+//!
+//! What each action does now (stage 1, menus + laptop only):
+//!   Up/Down/Left/Right  MenuKeys: move the pointer to the nearest shown button that way (menu.rs nav_step); Left /
+//!                       Right on a selected slider knob drag it; the release ends the drag / nudges the pointer.
+//!   Accept              MenuKeys: click the button the directions picked (button down on press, up on release);
+//!                       otherwise the key passes on (keyboard) / the pad sends the game's Enter.
+//!   Back                the game's back key (Esc) - on the laptop that is back a page (LaptopKeys' Backspace).
+//!   Menu                laptop: the power button (LaptopKeys' Esc); elsewhere the game's Esc.
+//!   PageNext/PagePrev   the game's PageDown / PageUp.
+//! Keyboard mapping (unchanged behaviour): arrows -> directions, Enter -> Accept while MenuKeys is on; on the laptop
+//! Esc -> Menu and Backspace -> Back.
+#![allow(unused_imports)]
+use crate::*;
+use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Action { Up = 0, Down, Left, Right, Accept, Back, PageNext, PagePrev, Menu }
+pub(crate) const ACTIONS: [Action; 9] = [Action::Up, Action::Down, Action::Left, Action::Right, Action::Accept,
+    Action::Back, Action::PageNext, Action::PagePrev, Action::Menu];
+impl Action {
+    pub(crate) fn dir(self) -> Option<(f32, f32)> {
+        match self { Action::Up => Some((0.0, -1.0)), Action::Down => Some((0.0, 1.0)),
+                     Action::Left => Some((-1.0, 0.0)), Action::Right => Some((1.0, 0.0)), _ => None }
+    }
+}
+
+/// Is MenuKeys (the pointer navigation) on? (NAV exists only as a lookup for other features otherwise.)
+pub(crate) unsafe fn menu_keys_on() -> bool { NAV.is_some() && NAV_LOOKUP_ONLY.load(SeqCst) == 0 }
+
+/// A key message straight to the game (original window procedure), e.g. Back = Esc (scan 0x01).
+pub(crate) unsafe fn game_key(h: usize, vk: usize, scan: isize, down: bool, repeat: bool) {
+    let lp = 1 | (scan << 16) | if down { if repeat { 1 << 30 } else { 0 } } else { 3 << 30 };
+    (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, if down { 0x0100 } else { 0x0101 }, vk, lp);
+}
+
+/// Press (or auto-repeat) an action. true = used.
+pub(crate) unsafe fn do_action(h: usize, a: Action, repeat: bool) -> bool {
+    if let Some((dx, dy)) = a.dir() {
+        return menu_keys_on() && nav_step(h, dx, dy, repeat);
+    }
+    match a {
+        Action::Accept => {
+            if menu_keys_on() && !repeat && nav_click(h) { EAT_ENTER_UP.store(1, SeqCst); return true; }
+            false
+        }
+        Action::Back => { game_key(h, 0x1B, 0x01, true, repeat); true }
+        Action::Menu => {
+            if laptop_up() { if !repeat { *DATA.add(1) = 1; } return true; }   // the laptop's power button
+            game_key(h, 0x1B, 0x01, true, repeat); true
+        }
+        Action::PageNext => { game_key(h, 0x22, 0x151, true, repeat); true }
+        Action::PagePrev => { game_key(h, 0x21, 0x149, true, repeat); true }
+        _ => false,
+    }
+}
+
+/// Release an action. true = used.
+pub(crate) unsafe fn end_action(h: usize, a: Action) -> bool {
+    if a.dir().is_some() {
+        if !menu_keys_on() { return false; }
+        if SLIDE_ROOT.load(SeqCst) != 0 {                       // end a slider drag ~60 ms later
+            if let Some(t) = TICKS { SLIDE_UP_AT.store(t().wrapping_add(60) as usize, SeqCst); }
+            return true;
+        }
+        nav_settle();
+        return false;
+    }
+    match a {
+        Action::Accept => {
+            if EAT_ENTER_UP.swap(0, SeqCst) != 0 {
+                if let Some(nv) = &NAV { (nv.post.unwrap())(h, 0x0202, 0, CLICK_AT.load(SeqCst) as isize); }
+                return true;
+            }
+            false
+        }
+        Action::Back => { game_key(h, 0x1B, 0x01, false, false); true }
+        Action::Menu => { if !laptop_up() { game_key(h, 0x1B, 0x01, false, false); } true }
+        Action::PageNext => { game_key(h, 0x22, 0x151, false, false); true }
+        Action::PagePrev => { game_key(h, 0x21, 0x149, false, false); true }
+        _ => false,
+    }
+}
+
+// ---------------------------------------------------------------- keyboard source
+/// The keyboard's mapping onto actions (None = not an action key here: the key goes to the game as before).
+pub(crate) unsafe fn key_action(vk: usize) -> Option<Action> {
+    if menu_keys_on() {
+        match vk { 0x25 => return Some(Action::Left), 0x26 => return Some(Action::Up), 0x27 => return Some(Action::Right),
+                   0x28 => return Some(Action::Down), 0x0D => return Some(Action::Accept), _ => {} }
+    }
+    if laptop_up() {                                            // LaptopKeys: Esc = power, Backspace = back a page
+        match vk { 0x1B => return Some(Action::Menu), 0x08 => return Some(Action::Back), _ => {} }
+    }
+    None
+}
+
+/// WM_KEYDOWN / WM_KEYUP from the window hook. true = eaten.
+pub(crate) unsafe fn key_message(h: usize, msg: u32, wp: usize, lp: isize) -> bool {
+    let a = match key_action(wp) { Some(a) => a, None => return false };
+    if msg == 0x0100 { do_action(h, a, lp & (1 << 30) != 0) } else { end_action(h, a) }
+}
+
+// ---------------------------------------------------------------- controller source (XInput)
+// XInputGetState(index, &XINPUT_STATE) from xinput1_4.dll (Windows 8+) or xinput9_1_0.dll (Vista+), both part of
+// Windows; resolved at runtime (the plugin has no import table). XINPUT_STATE = dwPacketNumber, then XINPUT_GAMEPAD
+// { WORD wButtons; BYTE bLeftTrigger, bRightTrigger; SHORT sThumbLX, sThumbLY, sThumbRX, sThumbRY } (16 bytes).
+// Polled by the worker every ~10 ms; a pad that isn't connected is retried once a second (XInputGetState on an empty
+// slot is slow). Stage 1: only while a menu pointer is shown or the laptop is up - gameplay never sees the pad.
+pub(crate) const WM_PAD: u32 = 0x8000 + 0x0c47;                 // WM_APP + x; wParam = action | 0x100 repeat | 0x200 release
+pub(crate) type FnXInputGetState = unsafe extern "system" fn(u32, *mut [u8; 16]) -> u32;
+pub(crate) static mut XGET: Option<FnXInputGetState> = None;
+pub(crate) static PAD_ON: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static mut PAD_MAP: [u16; 9] = [0x1, 0x2, 0x4, 0x8, 0x1000, 0x2000, 0x200, 0x100, 0x10];
+pub(crate) static mut PAD_STICK: bool = true;
+pub(crate) static mut PAD_DEAD: i32 = 8000;
+pub(crate) static mut PAD_DELAY: u32 = 400;
+pub(crate) static mut PAD_RATE: u32 = 120;
+// worker-side state
+pub(crate) static mut PAD_HELD: u16 = 0;                         // actions active at the last poll (bit = Action)
+pub(crate) static mut PAD_POSTED: u16 = 0;                       // of them, the presses sent to the game
+pub(crate) static mut PAD_NEXT: [u32; 4] = [0; 4];               // next auto-repeat per direction
+pub(crate) static mut PAD_RETRY_AT: u32 = 0;
+// fake pad for tests (c47menu_fake_pad): fed through the same poll path as XInput
+pub(crate) static FAKE_ON: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static FAKE_BTN: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static FAKE_LX: AtomicIsize = AtomicIsize::new(0);
+pub(crate) static FAKE_LY: AtomicIsize = AtomicIsize::new(0);
+/// For tests: bit 0 controller source on, bit 1 XInput found, bit 2 a real pad answered the last poll,
+/// bits 8-31 = number of actions sent to the game.
+pub(crate) static PAD_DBG: AtomicUsize = AtomicUsize::new(0);
+// game-thread side: an Accept that found no picked button went to the game as Enter (its release follows)
+pub(crate) static PAD_ENTER: AtomicUsize = AtomicUsize::new(0);
+
+/// Tests: pretend controller 0 has these XInput buttons / left stick (-32768..32767); buttons = 0xffffffff turns
+/// the fake off again (back to the real pad).
+#[no_mangle]
+pub extern "system" fn c47menu_fake_pad(buttons: u32, lx: i32, ly: i32) -> u32 {
+    if buttons == 0xffff_ffff { FAKE_ON.store(0, SeqCst); return 0; }
+    FAKE_BTN.store(buttons as usize & 0xffff, SeqCst);
+    FAKE_LX.store(lx as isize, SeqCst); FAKE_LY.store(ly as isize, SeqCst);
+    FAKE_ON.store(1, SeqCst);
+    1
+}
+#[no_mangle]
+pub extern "system" fn c47menu_paddbg() -> usize { PAD_DBG.load(SeqCst) }
+
+/// XInput button names for the ini ([Controller] Up=DpadUp, Accept=A, ...; several = comma-separated).
+pub(crate) fn pad_button(name: &[u8]) -> u16 {
+    const NAMES: [(&[u8], u16); 16] = [(b"dpadup", 0x1), (b"dpaddown", 0x2), (b"dpadleft", 0x4), (b"dpadright", 0x8),
+        (b"start", 0x10), (b"view", 0x20), (b"select", 0x20), (b"ls", 0x40), (b"rs", 0x80), (b"lb", 0x100),
+        (b"rb", 0x200), (b"a", 0x1000), (b"b", 0x2000), (b"x", 0x4000), (b"y", 0x8000), (b"back", 0x20)];
+    for (n, bit) in NAMES.iter() {
+        if n.len() == name.len() && n.iter().zip(name).all(|(a, b)| *a == b.to_ascii_lowercase()) { return *bit; }
+    }
+    0
+}
+
+pub(crate) fn parse_buttons(s: &[u8]) -> u16 {
+    let mut m = 0u16;
+    for tok in s.split(|&c| c == b',' || c == b' ' || c == b'+') { if !tok.is_empty() { m |= pad_button(tok); } }
+    m
+}
+
+/// Worker, once at start (MenuKeys on): read [Controller], load XInput.
+pub(crate) unsafe fn pad_init(k: *const u8, gpi: usize, gps: usize) {
+    let ini = core::ptr::addr_of!(INI) as *const u8;
+    let int = |key: &[u8], def: i32| -> i32 {
+        if gpi == 0 { return def; }
+        let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        f(b"Controller\0".as_ptr(), key.as_ptr(), def, ini) as i32
+    };
+    if int(b"Enabled\0", 1) == 0 || !menu_keys_on() { return; }
+    PAD_STICK = int(b"Stick\0", 1) != 0;
+    PAD_DEAD = int(b"DeadZone\0", 8000).clamp(1000, 30000);
+    PAD_DELAY = int(b"RepeatDelay\0", 400).clamp(100, 2000) as u32;
+    PAD_RATE = int(b"RepeatRate\0", 120).clamp(30, 1000) as u32;
+    if gps != 0 {
+        let f: FnGetPrivateProfileStringA = core::mem::transmute(gps);
+        const KEYS: [&[u8]; 9] = [b"Up\0", b"Down\0", b"Left\0", b"Right\0", b"Accept\0", b"Back\0", b"PageNext\0",
+                                  b"PagePrev\0", b"Menu\0"];
+        for i in 0..9 {
+            let mut buf = [0u8; 64];
+            let n = f(b"Controller\0".as_ptr(), KEYS[i].as_ptr(), b"?\0".as_ptr(), buf.as_mut_ptr(), 64, ini) as usize;
+            if n == 1 && buf[0] == b'?' { continue; }               // key missing: default
+            PAD_MAP[i] = parse_buttons(&buf[..n]);
+        }
+    }
+    let ll = export(k, b"LoadLibraryA");
+    if ll != 0 {
+        let load: FnLoadLibraryA = core::mem::transmute(ll);
+        for dll in [&b"xinput1_4.dll\0"[..], &b"xinput9_1_0.dll\0"[..]] {
+            let m = load(dll.as_ptr());
+            let f = export(m, b"XInputGetState");
+            if f != 0 { XGET = Some(core::mem::transmute(f)); PAD_DBG.fetch_or(2, SeqCst); break; }
+        }
+    }
+    PAD_ON.store(1, SeqCst); PAD_DBG.fetch_or(1, SeqCst);
+}
+
+/// Controller 0 now: (buttons, left stick x, y), None = no pad.
+pub(crate) unsafe fn pad_read(now: u32) -> Option<(u16, i32, i32)> {
+    if FAKE_ON.load(SeqCst) != 0 {
+        return Some((FAKE_BTN.load(SeqCst) as u16, FAKE_LX.load(SeqCst) as i32, FAKE_LY.load(SeqCst) as i32));
+    }
+    let get = XGET?;
+    if PAD_RETRY_AT != 0 && now.wrapping_sub(PAD_RETRY_AT) >= 0x8000_0000 { return None; }
+    let mut s = [0u8; 16];
+    if get(0, &mut s) != 0 { PAD_RETRY_AT = now.wrapping_add(1000) | 1; PAD_DBG.fetch_and(!4, SeqCst); return None; }
+    PAD_RETRY_AT = 0; PAD_DBG.fetch_or(4, SeqCst);
+    let b = u16::from_le_bytes([s[4], s[5]]);
+    let lx = i16::from_le_bytes([s[8], s[9]]) as i32;
+    let ly = i16::from_le_bytes([s[10], s[11]]) as i32;
+    Some((b, lx, ly))
+}
+
+/// Worker, every ~10 ms: turn the pad's state into action presses / repeats / releases for the game window.
+pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
+    if PAD_ON.load(SeqCst) == 0 || h == 0 { return; }
+    let (b, lx, ly) = pad_read(now).unwrap_or((0, 0, 0));
+    let mut act = 0u16;
+    for i in 0..9 { if PAD_MAP[i] != 0 && b & PAD_MAP[i] != 0 { act |= 1 << i; } }
+    if PAD_STICK {                                               // left stick: its dominant axis past the dead zone
+        let (ax, ay) = (lx.abs(), ly.abs());
+        if ax > PAD_DEAD && ax >= ay { act |= 1 << if lx < 0 { Action::Left as u8 } else { Action::Right as u8 }; }
+        else if ay > PAD_DEAD { act |= 1 << if ly > 0 { Action::Up as u8 } else { Action::Down as u8 }; }
+    }
+    // one direction at a time (key-like): keep a held one, else the first newly pressed
+    let dirs = act & 0xf;
+    if dirs.count_ones() > 1 {
+        let keep = PAD_HELD & dirs;
+        let one = if keep != 0 { keep & keep.wrapping_neg() } else { dirs & dirs.wrapping_neg() };
+        act = (act & !0xf) | one;
+    }
+    let post = match &NAV { Some(nv) => nv.post.unwrap(), None => return };
+    let send = |i: usize, flags: usize| {
+        post(h, WM_PAD, i | flags, 0);
+        PAD_DBG.fetch_add(1 << 8, SeqCst);
+    };
+    let prev = PAD_HELD;
+    let pressed = act & !prev;
+    let mut menu: Option<bool> = None;                           // looked up only when something is pressed
+    for i in 0..9 {
+        let bit = 1u16 << i;
+        if pressed & bit != 0 {
+            let m = *menu.get_or_insert_with(|| laptop_up() || match &NAV { Some(nv) => pointer(nv).is_some(), None => false });
+            if m {
+                send(i, 0); PAD_POSTED |= bit;
+                if i < 4 { PAD_NEXT[i] = now.wrapping_add(PAD_DELAY); }
+            }
+        } else if act & bit != 0 && PAD_POSTED & bit != 0 && i < 4 && now.wrapping_sub(PAD_NEXT[i]) < 0x8000_0000 {
+            send(i, 0x100);                                      // key-style auto-repeat
+            PAD_NEXT[i] = now.wrapping_add(PAD_RATE);
+        } else if act & bit == 0 && PAD_POSTED & bit != 0 {
+            send(i, 0x200); PAD_POSTED &= !bit;
+        }
+    }
+    PAD_HELD = act;
+}
+
+/// Game thread: a WM_PAD message (from pad_tick). Always eaten.
+pub(crate) unsafe fn pad_message(h: usize, wp: usize) {
+    let i = wp & 0xff;
+    if i >= 9 || CONSOLE.load(SeqCst) == 1 { return; }
+    let a = ACTIONS[i];
+    if wp & 0x200 != 0 {
+        if !end_action(h, a) && a == Action::Accept && PAD_ENTER.swap(0, SeqCst) != 0 {
+            game_key(h, 0x0D, 0x1C, false, false);
+        }
+        return;
+    }
+    // presses only while a menu is up (the worker checked when it sent; check again, a frame may have passed)
+    let menu = laptop_up() || match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
+    if !menu { return; }
+    let repeat = wp & 0x100 != 0;
+    if !do_action(h, a, repeat) && a == Action::Accept && !repeat {
+        // A without a fresh choice by the directions: the game's own Enter, exactly like the keyboard (e.g. the
+        // level list: the first Enter clicks the picked row, the second one is the game's Enter = start it)
+        game_key(h, 0x0D, 0x1C, true, false);
+        PAD_ENTER.store(1, SeqCst);
+    }
+}

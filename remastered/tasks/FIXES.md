@@ -114,7 +114,7 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       Esc ends it within 0.1 s at any point (tested 0.5 / 4 / 12 / 17.5 s of ~19 s, with the shipped plugins
       loaded); the agent gets CutSequence_End as usual -> "received safe location", Leaving. Only difference: 47 keeps
       his pose of that moment (0.1-1.2 m from where a full viewing leaves him), the last frame isn't played.
-      Lei Ling's sequences (FreeConcubine, C1_4_ConcubineExit) also have MustFinish = 1 - same one-flag change if wanted.
+      Lei Ling's two sequences: done 2026-11-30 (skip_lei_cutscenes, see the backlog entry below).
 - [x] C1_4: Agent Smith still disappears a few steps outside the door (needs exit points farther out). FIXED
       2026-11-29 (`rr_smith_escape.py`, `tests/test_smith_escape.py`): after PosPreExitCia1/2 he runs on with
       RunToAbsolute(3700, 0, 2550) - the level's pathfinder takes him up the cell-block stairs, along the basement
@@ -130,6 +130,35 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       Stage 2 (gameplay): left stick -> movement (run as a modifier, matching the sprint change), right stick ->
       camera/aim via the mouse path first person uses, triggers -> aim/fire, D-pad -> quick items. Every new menu or
       laptop feature (e.g. the laptop button presses) should go through the action layer.
+      [x] STAGE 1 DONE (2026-11-30, branch controller-menus, `tests/test_controller_menus.py`, `--stock` fails):
+      `plugins/c47menu/src/input.rs` = `enum Action` + `do_action(hwnd, a, repeat)` (press / auto-repeat) and
+      `end_action(hwnd, a)` (release; a press needs its release: Enter's button-up, the slider drag's end), both
+      return "used" (the source eats its key). Everything runs on the GAME thread. Keyboard source = `key_message`,
+      one call in window.rs replacing the old arrow / Enter / laptop Esc / Backspace blocks: arrows + Enter -> actions
+      while MenuKeys is on, on the laptop Esc -> Menu and Backspace -> Back. Behaviour unchanged (test_menu_keys incl.
+      --wide, test_laptop_keys, test_menu_click pass). Actions: directions = nav_step / slide / nav_settle, Accept =
+      nav_click (button down / up), Back = the game's Esc (vk 0x1B scan 1 to the original window proc; = back a
+      laptop page), Menu = laptop power (DATA[1] = 1), elsewhere the game's Esc; PageNext/PagePrev = the game's
+      PageDown / PageUp (nothing in the menus uses them yet).
+      XInput source: `XInputGetState` from xinput1_4.dll, else xinput9_1_0.dll (LoadLibraryA + the plugin's export
+      walker), controller 0 polled by the worker every 10 ms (`pad_tick`; a disconnected pad retried once a second -
+      XInputGetState on an empty slot is slow). Buttons -> actions via [Controller] (Up=DpadUp ... Accept=A, Back=B,
+      Menu=Start, PageNext=RB, PagePrev=LB, Stick=1 + DeadZone=8000, RepeatDelay=400, RepeatRate=120, Enabled=1;
+      needs MenuKeys). One direction at a time; the left stick's dominant axis past the dead zone. A press is only
+      sent while a menu pointer is shown (`pointer()`) or the laptop is up - gameplay never sees the pad. The worker
+      posts WM_APP+0xc47 (wParam = action | 0x100 repeat | 0x200 release) to the game window; the hook hands it to
+      `pad_message` (re-checks the menu, then do_action). Finding: an Accept with no fresh direction choice must go
+      to the game as Enter (as the keyboard's Enter passes through): in the level list the 1st Enter clicks the row,
+      the 2nd is the GAME's Enter = start the level; a plain mouse click there does not start it (first try failed).
+      Test hook: `c47menu_fake_pad(buttons, lx, ly)` (0xffffffff = off) feeds pad_read; `c47menu_paddbg()` = bit 0
+      source on, bit 1 XInput found, bit 2 real pad answered, bits 8+ actions sent. Test: D-pad Right x3 -> pointer on
+      Options (497,409), A opens OptionsScreen, B pops it; stick down x3 -> C1_2 row (y 225), A A -> C1_2 laptop;
+      a held D-pad sends press + repeats (6 actions in 0.75 s wall).
+      LAPTOP HOOK-IN (laptop.rs, owned by another agent - not edited): laptop features should not read keys. Add
+      `pub(crate) unsafe fn laptop_action(h: usize, a: Action, repeat: bool) -> bool` to laptop.rs and call it first
+      in `input::do_action` (and a `laptop_end_action` from `end_action` if a press needs its release), returning true
+      for what it handles; Back (back a page) and Menu (power) already work there through input.rs, and laptop
+      buttons are ordinary ZBUTTONs, so the directions + Accept already reach them. `laptop_up()` says when to act.
 - [x] Graphics menu: what is real? FIXED (2026-11-30, new plugin scripts\c47gfx.asi, switch `graphics_menu`,
       `tests/test_graphics_menu.py`, `--stock` fails). The screen (HitmanDlc StateConfigDisplay, vtable 0xfeb5b88) keeps
       its settings at this+0x11f: w, h, depth, fullscreen (+0x12b), shadows 0..2 (+0x12f), texture 0..3 (+0x133), bytes
@@ -519,9 +548,20 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] "Fix muted derringer audio" (C1_4): the Derringer's weapon properties match C3_1's (DropSound, ammo, ...) and it
       has the same children; the firing sound isn't on those objects (item templates / sound packs) - needs a listen
       test in the real game, which headless can't do.
-- [~] "Skippable Agent Smith breakout / Lei Ling cutscenes" (C1_4): Agent Smith's DONE 2026-11-29 evening - the engine
+- [x] "Skippable Agent Smith breakout / Lei Ling cutscenes" (C1_4): Agent Smith's DONE 2026-11-29 evening - the engine
       has an Esc skip (action DropCutSequence) that the list's MustFinish flag blocks; see the playtest list above.
-      Lei Ling's (FreeConcubine, C1_4_ConcubineExit) have MustFinish = 1 too: same change, not done yet (asked).
+      Lei Ling's DONE 2026-11-30 (switch `skip_lei_cutscenes`, `rr_skip_cutscene.py`, `tests/test_skip_lei_cutscenes.py`):
+      MustFinish 1 -> 0 on her ladder list (FreeConcubine.zip/Cuts, state CutSeq_Ladder) and goodbye list
+      (C1_4_ConcubineExit.zip, PlayCutSeq_GoodBye); she starts them with a plain sendcommand (no requester) and the
+      skip works all the same. Goodbye: a skip leaves 47 15 cm from where a full viewing does, Lei runs off as usual.
+      Ladder: the sequence carries both from the brothel roof down the backyard fire stairs, so a skip 3 s in left 47
+      ON THE ROOF (3170, 1249, 4246) and Lei with no path to her safe spot. Now her script checks how long the
+      sequence ran (< 13.5 s of ~14.9 = skipped) and puts them on the sequence's own ground marks - 47 with
+      TrackLinkObj.MoveHitman(Pos_hitman06) (as C1_3's police chief after his throw-out), Lei with
+      SetAbsolutePosition(Pos_Concubine04); measured: 47 1.6 m from the full-viewing spot, Lei runs on to the backyard.
+      The refs are two new script parameters on her character (ZGEOMREF appended to her script DBL: declaration
+      string + value entry before the end marker - first time we add a script parameter). A full viewing is unchanged.
+      Found on the way: NIF call arguments must be variables (`SendCommand_i(..., GeomObj.Ref())` = no AI).
       Older notes: these are in-level CutSequence objects started by
       scripts (`SendCommand_i(rCutSequence, "CutSequence_Start")`, wait for CutSequence_End); there is no skip property,
       but the engine knows a "CutSequence_LastFrame" message - next: try sending it from the script to jump to the end,
@@ -557,8 +597,7 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       pipeline; `scratch/chief_look.py` teleports 47 next to him for screenshots.
 - [ ] Not started yet: lower C1_1 rooftop railings; Diana explaining rules (C1_1);
       C1_2 kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
-      knife, shutter shadows; C1_4 derringer audio, skippable Smith breakout, skippable Lei Ling
-      cutscenes, safe location, leave in the car, wider sea, guard tower walls; suit-only routes; C4_1 suit
+      knife, shutter shadows; C1_4 derringer audio, safe location, leave in the car, wider sea, guard tower walls; suit-only routes; C4_1 suit
       illegal / tribesmen vs officers / suit map marker / idol / chief textures / tree aliasing; C4_2 jaguar;
       economy rework; Oyabun knife grip; more disguises; cut pre-mission briefing;
       C0_1 agility intro, crates, "holding Ctrl for dual wielding" message.

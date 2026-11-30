@@ -4,6 +4,7 @@ use crate::*;
 use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 
 pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
+    if msg == WM_PAD { pad_message(h, wp); return 0; }          // controller actions (input.rs, posted by the worker)
     if msg == 0x0100 && lp & (1 << 30) == 0 {
         if (lp >> 16) & 0xff == 0x29 { CONSOLE.fetch_xor(1, SeqCst); }
         else if wp == 0x1B && CONSOLE.load(SeqCst) == 1 {
@@ -81,35 +82,8 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             return 0;
         }
     }
-    if NAV.is_some() && NAV_LOOKUP_ONLY.load(SeqCst) == 0 && (msg == 0x0100 || msg == 0x0101) {
-        let dir = match wp { 0x25 => Some((-1.0, 0.0)), 0x26 => Some((0.0, -1.0)), 0x27 => Some((1.0, 0.0)),
-                             0x28 => Some((0.0, 1.0)), _ => None };
-        if let Some((dx, dy)) = dir {
-            if msg == 0x0100 { if nav_step(h, dx, dy, lp & (1 << 30) != 0) { return 0; } }
-            else if SLIDE_ROOT.load(SeqCst) != 0 {
-                if let Some(t) = TICKS { SLIDE_UP_AT.store(t().wrapping_add(60) as usize, SeqCst); }
-                return 0;
-            }
-            else { nav_settle(); }
-        }
-        if wp == 0x0D {
-            if msg == 0x0100 && lp & (1 << 30) == 0 && nav_click(h) { EAT_ENTER_UP.store(1, SeqCst); return 0; }
-            if msg == 0x0101 && EAT_ENTER_UP.swap(0, SeqCst) != 0 {
-                if let Some(nv) = &NAV { (nv.post.unwrap())(h, 0x0202, 0, CLICK_AT.load(SeqCst) as isize); }
-                return 0;
-            }
-        }
-    }
-    if (msg == 0x0100 || msg == 0x0101) && laptop_up() {         // WM_KEYDOWN / WM_KEYUP
-        if wp == 0x1B {                                          // Esc: the power button
-            if msg == 0x0100 && lp & (1 << 30) == 0 { *DATA.add(1) = 1; }
-            return 0;
-        }
-        if wp == 0x08 {                                          // Backspace: the game's back key (Esc, scan 0x01)
-            let lp2 = (lp & !0x01FF_0000) | (0x01 << 16);
-            return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, 0x1B, lp2);
-        }
-    }
+    // menu / laptop keys -> input actions (input.rs): arrows + Enter (MenuKeys), laptop Esc / Backspace (LaptopKeys)
+    if (msg == 0x0100 || msg == 0x0101) && key_message(h, msg, wp, lp) { return 0; }
     (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp)
 }
 

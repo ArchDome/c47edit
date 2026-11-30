@@ -30,6 +30,9 @@
 //!                   held, "Nothing of that kind" for a quick key with no such item, the camera view V picked
 //!                   (see the Messages section).
 //!   QuickRestartKey F9 twice in a mission = restart it the game's own way (see QuickRestart).
+//!   Controller      ([Controller] section) an XInput pad drives the menus and the laptop through the same input
+//!                   actions as the keys (input.rs): D-pad / left stick move, A clicks, B back, Start = menu /
+//!                   laptop power, LB/RB = PageUp/PageDown. Only while a menu pointer is shown or the laptop is up.
 //!   MaxAnisotropy   "Anisotropic filtering" in Options > Graphics gives 16x instead of the game's 2x.
 //! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
@@ -60,6 +63,8 @@ mod window;
 pub(crate) use window::*;
 mod overlay;
 pub(crate) use overlay::*;
+mod input;
+pub(crate) use input::*;
 
 #[panic_handler]
 pub(crate) fn panic(_: &PanicInfo) -> ! { loop {} }
@@ -236,6 +241,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             state |= 8;
         }
     }
+    pad_init(k, gpi, export(k, b"GetPrivateProfileStringA"));      // controller source (input.rs; needs MenuKeys)
     if on(b"FirstPerson\0") && FP_SITES.iter().all(|(va, orig)| same(at(*va), orig)) {
         FP_DLC = dlc; FP_VPROT = Some(vprot);
         // the toggle needs to know whether a menu is up: set up the menu pointer lookup even when MenuKeys is off
@@ -345,7 +351,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if msgs && n % 50 == 25 && STATE & 1024 == 0 && ov_install(vprot) { STATE |= 1024; }
         if af > 1 && n % 5 == 2 && STATE & 4096 == 0 && af_install(vprot) { STATE |= 4096; }
-        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); rs_tick(t()); }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); rs_tick(t()); pad_tick(hooked, t()); }
         if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
             if menu || laptop_up() || CONSOLE.load(SeqCst) != 0 { ff_set(false); }
