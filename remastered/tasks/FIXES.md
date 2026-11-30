@@ -43,9 +43,24 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       setting is applied. c47menu now hooks RenderOpenGL's glTexParameteri import: whenever a texture's min filter is
       set (every texture, at creation) and the setting is on, it also gets MaxAnisotropy (16x) (`tests/test_anisotropy.py`,
       `test-results/anisotropy_compare.png`). Keep "Anisotropic filtering" ticked in Options > Graphics.
-<<<<<<< HEAD
-- [ ] Sprint as a modifier (modern Hitman): hold the run key + any direction = sprint that way, instead of run
-      overriding walk forward.
+- [x] Sprint as a modifier (modern Hitman): hold the run key + any direction = sprint that way, instead of run
+      overriding walk forward. DONE 2026-11-29 (c47turn Sprint section, c47turn.ini [Move] SprintModifier=1,
+      `tests/test_sprint_modifier.py`). How the game moves 47: the input handler (HitmanDlc ~0xfdf0c80, key actions
+      by name) clears the state word hero+0x3034 and ORs Run 0x10002 (walk forward 1 instead while byte +0x77a is
+      set), WalkForward 1, RunBackward 6, WalkBackward 5, WalkLeft 8, WalkRight 0x10, TurnLeft/Right 0x20/0x40;
+      0x200000 = dragging, 0x100 = standing. The picker 0xfdeae00 chooses the animation slot (+0x945) and the
+      direction: bit 1 (walk) is tested BEFORE bit 2 (run); run + left/right plays Run*Str*Left/Right (slots
+      +0x18f9 / +0x199d; the cached run set also has Run +0x1855 and Run*Backward* +0x1a41 - the walk-backward slot
+      +0x1d75 is the same animation) but still subtracts the forward row -> a 45 deg diagonal. Stock numbers
+      (C1_4, fresh game per combo): run alone = run forward 500-573 cm/s, W+run = walk 144-152, A/D+run = 525 at
+      +-45 deg, W+A+run = walk diagonal 140. Fix: hook at 0xfdf118b (after the handler's last write): run + W/S ->
+      walk bit cleared (Run / Run*Backward), run + A/D only -> flag for a second hook at 0xfdeb148 that skips the
+      "dir -= forward row" -> straight sideways; run alone -> cleared (stands). Now: W+run 500 cm/s at +0.6 deg,
+      A+run 525 at +90.7, D+run 506 at -90.3, W+A+run 500 at +43, run alone 0, S+run 173 at -178 (the game has no
+      faster backward run: Run*Backward* is the back-pedal walk-backward uses too). The run-strafes are real
+      sideways run animations (`test-results/sprint/sprint_strip.png`, `scratch/sprint_shots.py`); per frame the
+      motion is purely sideways (`scratch/sprint_vel.py`).
+      Open question for you: should S + run be faster than walking back (it would slide the back-pedal animation)?
 - [x] C1_4 garden guard (path to the fountain): says "leave immediately" but does nothing when you walk in; 47 stays
       in the talking animation after the conversation. FIXED 2026-11-29 (branch c1-4-scripts, `tests/test_door_guard.py`):
       - The guard is a C1_4_DoorGuard (garden: AsianBodyguard_YoungGardenNearMeetingRoom, door DDoor12_03 to the
@@ -66,28 +81,6 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
         the log gets a harmless "Unable to locate actor B"). Fixes it in every level with in-world warnings.
         Detector (no anim-name field found): the buffer at [hero+0x8c] (per-vertex colours of 47's mesh) changes
         ~37 % per 0.3 s while he talks, ~6 % idle; found by diffing 47's object at the same lockstep frame in two runs.
-=======
-- [x] Sprint as a modifier (modern Hitman): hold the run key + any direction = sprint that way, instead of run
-      overriding walk forward. DONE 2026-11-29 (c47turn Sprint section, c47turn.ini [Move] SprintModifier=1,
-      `tests/test_sprint_modifier.py`). How the game moves 47: the input handler (HitmanDlc ~0xfdf0c80, key actions
-      by name) clears the state word hero+0x3034 and ORs Run 0x10002 (walk forward 1 instead while byte +0x77a is
-      set), WalkForward 1, RunBackward 6, WalkBackward 5, WalkLeft 8, WalkRight 0x10, TurnLeft/Right 0x20/0x40;
-      0x200000 = dragging, 0x100 = standing. The picker 0xfdeae00 chooses the animation slot (+0x945) and the
-      direction: bit 1 (walk) is tested BEFORE bit 2 (run); run + left/right plays Run*Str*Left/Right (slots
-      +0x18f9 / +0x199d; the cached run set also has Run +0x1855 and Run*Backward* +0x1a41 - the walk-backward slot
-      +0x1d75 is the same animation) but still subtracts the forward row -> a 45 deg diagonal. Stock numbers
-      (C1_4, fresh game per combo): run alone = run forward 500-573 cm/s, W+run = walk 144-152, A/D+run = 525 at
-      +-45 deg, W+A+run = walk diagonal 140. Fix: hook at 0xfdf118b (after the handler's last write): run + W/S ->
-      walk bit cleared (Run / Run*Backward), run + A/D only -> flag for a second hook at 0xfdeb148 that skips the
-      "dir -= forward row" -> straight sideways; run alone -> cleared (stands). Now: W+run 500 cm/s at +0.6 deg,
-      A+run 525 at +90.7, D+run 506 at -90.3, W+A+run 500 at +43, run alone 0, S+run 173 at -178 (the game has no
-      faster backward run: Run*Backward* is the back-pedal walk-backward uses too). The run-strafes are real
-      sideways run animations (`test-results/sprint/sprint_strip.png`, `scratch/sprint_shots.py`); per frame the
-      motion is purely sideways (`scratch/sprint_vel.py`).
-      Open question for you: should S + run be faster than walking back (it would slide the back-pedal animation)?
-- [ ] C1_4 garden guard (path to the fountain): says "leave immediately" but does nothing when you walk in; 47 stays
-      in the talking animation after the conversation.
->>>>>>> fp-sprint
 - [x] Damage buffs not taking effect: sniper rifle should one-shot with chest hits; knife should kill from the front
       in 2-3 stabs. FIXED: engine bug - weapon damage (HitmanDlc 0xfdaf9b0, weapon vfunc 0x4e0(distance)) returns the
       ammo's NearDamage WITHOUT DamageMul below NearRange (R93 NearRange = 200 m in game units here, knives always

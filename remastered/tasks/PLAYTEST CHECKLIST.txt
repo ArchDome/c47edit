@@ -17,22 +17,19 @@ NEW IN THIS BUILD - check these first (2026-11-29 evening)
      final warning, then he attacks; walk away and he leaves you alone. 47 should no longer keep a talking
      animation after any guard's in-world warning.
   E. Quick keys (3/4/6) are near-instant now: no menu picture left on screen afterwards.
-<<<<<<< HEAD
   F. Options > Graphics tells the truth now (scripts\c47gfx.asi). Every box ticked = better quality:
      Anisotropic filtering, Trilinear filtering (was the greyed antialiasing box), Uncompressed textures, Full-colour
      textures, Detailed light maps. "Screen" lists every size your monitor offers and shows the size you really
      play at (1280x720 with your widescreen fix). Pick another size + Ok: with the widescreen fix it is saved to
      scripts\h47.ini and used from the next start ("(restart)" after the size); without the fix the game switches
      at once (a widescreen size is "(stretched)" then). "Load default" = maximum quality.
-=======
-  Sprint (modern Hitman): hold Shift with W / S / A / D to run that way - Shift + A or D runs straight
+  G. Sprint (modern Hitman): hold Shift with W / S / A / D to run that way - Shift + A or D runs straight
      sideways, Shift alone does nothing now. Dragging a body stays slow even with Shift (and you keep the body).
      Old behaviour: SprintModifier=0 in scripts\c47turn.ini.
-  First person looking left / right: F1 is "toggle mouse control" in your key setup - one press turns mouse turning
+  H. First person looking left / right: F1 is "toggle mouse control" in your key setup - one press turns mouse turning
      off in every view, and the game keeps it off into later missions. First person now always keeps the mouse
      on. If looking left / right still fails, please tell me: does the mouse do nothing, turn too slowly, or drift
      back? And does it turn 47 in the normal view?
->>>>>>> fp-sprint
   Your hand-edited ini files were kept as *.ini.yours next to the new ones (scripts\), if you had any.
 
 1. Trespassing (C1_4, Lee Hong's restaurant)

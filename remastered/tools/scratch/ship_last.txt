@@ -22,3 +22,9 @@
    mirrored 2 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (5 s)
    -> OK in 7 s
 == backup: backup_to_fork.py Merged: sprint as a modifier (run + any direction), no running while dragging a body, first person forces mouse turning on
+   branch 'remastered-restored' set up to track 'origin/remastered-restored'.
+   To https://github.com/ArchDome/c47edit.git
+      7bc16e5..65ab080  remastered-restored -> remastered-restored
+   -> OK in 3 s
+
+all done: build 65 s, test 292 s, package 21 s, install-check 78 s, local-backup 7 s, backup 3 s (total 466 s)
