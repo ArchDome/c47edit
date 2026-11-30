@@ -18,6 +18,7 @@ import math, os, re, subprocess, sys, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, testcopy, rr_door_guard, rr_free_speech
+RUN_ALONE = True      # measures 47's animation (mesh buffer changes): under parallel game load the settle phase reads high
 import numpy as np
 
 GUARD = "AsianBodyguard_YoungGardenNearMeetingRoom"
