@@ -82,6 +82,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       them see no calls while C1_4's guards poll scene values: compiled scripts call the interface's vtable directly
       (`scratch/scene_com_trace.py`). Next: break on the vtable target instead (needs the object: e.g. watch the
       compiled code's call site).
+      FOUND the store (2026-11-29, `scratch/scene_value_scan.py`, `scratch/scene_vars_dump.py`: a probe script sets a
+      distinctive value, memory scan): one list = [count][pointer array]; each pointer p -> record at p+4 =
+      {EngineData vtable (+0x37b48 int, +0x37b5c float, +0x37b70 'dTime' type, +0x37b84 object ref), dword 4, name
+      (C string), value right after the name (packed)}. Variables appear when first set (C1_4 after 8 s:
+      StatusSafeLocation, StatusSafeCombination, SafePosition). The list object is referenced from engine memory
+      but not at a fixed offset from the scene object ([sysi+0x59]->vfunc 0x30) - path from a global still open; a
+      save could also find it the way the probe does (scan for a record of a known name).
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
