@@ -17,6 +17,16 @@ Load paths:
 - development: inject into a running/headless game (`Game.remote.call(LoadLibraryA, path)`),
 - release: as an `.asi` plugin in `scripts\` (the widescreen fix already ships the Ultimate ASI Loader as dsound.dll).
 
-Shipped: c47hud (HUD scaling + Ctrl+=/- size), c47turn (steady turning on the spot, code cave in HitmanDlc), c47menu (Graphics in game + laptop keys: byte patch, code cave and a window subclass; switches in c47menu.ini).
-Planned plugins: Retro display mode (CRT post-process), keyboard level-list
-navigation, headless helpers.
+Shipped (each feature checks its patch bytes first and leaves other game versions alone):
+- **c47hud** - HUD scaling + Ctrl+= / Ctrl+- size (c47hud.ini).
+- **c47turn** - steady turning on the spot: position hold in the player's position step (code cave) and SteadyHead
+  (the standing-pose animation slot copied over the turn slots on the game thread; c47turn.ini).
+- **c47menu** - c47menu.ini switches: InGameGraphics (byte patch), LaptopKeys (code cave + window subclass), MenuKeys
+  (arrows/Enter in every menu, slider drags), FirstPerson (V: shoulder / first person / classic; camera hook with
+  pitch and a wall ray), QuickItems (3/4/6 item categories; item-menu selection jump done by a vtable stub on the game
+  thread) and WheelItems (mouse wheel steps the item menu).
+Every feature has a headless test in tools/tests (see tools/tests/run_all.py); `tools/re/soak.py` plays every level
+with random input and all plugins.
+
+Planned plugins: Retro display mode (CRT post-process), HUD messages from the plugins (research notes in
+tasks/FIXES.md).
