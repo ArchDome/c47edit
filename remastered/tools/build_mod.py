@@ -486,7 +486,7 @@ def main():
                         "; CheckpointSaveKey / CheckpointLoadKey (116 = F5 / 119 = F8; 0 = off): save a checkpoint in a\n"
                         ";   mission (47's spot, health, armour and who is dead where) and load it (the mission restarts,\n"
                         ";   start it from the laptop, then everything is put back). Items come from the laptop loadout;\n"
-                        ";   living guards start their routines again. Kept until you quit the game. Needs LaptopKeys=1.\n"
+                        ";   living guards start their routines again. Saved in c47_checkpoint.bin (per mission). Needs LaptopKeys=1.\n"
                         "; QuickRestartKey: press it twice in a mission to restart the mission (Windows virtual key\n"
                         ";   code, 120 = F9; 0 = off). Needs LaptopKeys=1.\n"
                         "; DamageMulAllRanges=1: weapon damage multipliers count at close range too (the game only\n"

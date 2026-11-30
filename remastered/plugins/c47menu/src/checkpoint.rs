@@ -35,6 +35,73 @@ pub(crate) static CK_DBG: AtomicUsize = AtomicUsize::new(0);    // for tests: sa
 #[no_mangle]
 pub extern "system" fn c47menu_checkpoint() -> usize { CK_DBG.load(SeqCst) | (CK_PHASE.load(SeqCst) << 28) }
 
+// ---- the checkpoint file: <game>\c47_checkpoint.bin, so a checkpoint survives quitting the game.
+// Stamped with a fingerprint of the level (FNV-1a over every character's group name, order-independent: XOR of the
+// per-name hashes) - F8 only loads a file that belongs to the mission being played.
+const CK_MAGIC: u32 = 0x4b43_3437;                     // "47CK"
+pub(crate) static CK_LEVEL: AtomicUsize = AtomicUsize::new(0);   // fingerprint the checkpoint in memory belongs to
+pub(crate) static CK_PRINT_HERE: AtomicUsize = AtomicUsize::new(0);
+/// For tests: (fingerprint of the checkpoint in memory, fingerprint of the level at the last F8).
+#[no_mangle]
+pub extern "system" fn c47menu_ck_prints() -> u64 { ((CK_LEVEL.load(SeqCst) as u64) << 32) | CK_PRINT_HERE.load(SeqCst) as u64 }
+type FnCreateFileA = unsafe extern "system" fn(*const u8, u32, u32, usize, u32, u32, usize) -> isize;
+type FnRWFile = unsafe extern "system" fn(isize, *mut u8, u32, *mut u32, usize) -> i32;
+type FnCloseHandle = unsafe extern "system" fn(isize) -> i32;
+
+unsafe fn level_print(nv: &Nav) -> usize {
+    let vt = rl(nv, VT_TLO);
+    let mut acc: u32 = 0;
+    for_objects(nv, &mut |t| {
+        if u32at(t) != vt { return; }
+        let nm = group_name(t);
+        if !ok(nm, 1) { return; }
+        let mut h: u32 = 0x811c_9dc5; let mut i = 0;
+        while i < 64 { let c = *((nm + i) as *const u8); if c == 0 { break; } h = (h ^ c as u32).wrapping_mul(0x0100_0193); i += 1; }
+        acc ^= h;
+    });
+    acc as usize
+}
+
+type FnGetModuleFileNameA2 = unsafe extern "system" fn(usize, *mut u8, u32) -> u32;
+unsafe fn ck_path(out: &mut [u8; 300]) -> bool {
+    // <folder of hitman.exe>\c47_checkpoint.bin (GetModuleFileNameA(NULL) = the game's own exe)
+    let f = export(module(b"kernel32.dll"), b"GetModuleFileNameA");
+    if f == 0 { return false; }
+    let f: FnGetModuleFileNameA2 = core::mem::transmute(f);
+    let n = f(0, out.as_mut_ptr(), 260) as usize;
+    if n == 0 || n >= 260 { return false; }
+    let mut cut = 0; let mut i = n;
+    while i > 0 { i -= 1; if out[i] == b'\\' || out[i] == b'/' { cut = i + 1; break; } }
+    if cut == 0 { return false; }
+    for (j, c) in b"c47_checkpoint.bin\0".iter().enumerate() { out[cut + j] = *c; }
+    true
+}
+
+unsafe fn ck_file(write: bool) -> bool {
+    let k = module(b"kernel32.dll");
+    let (cf, rw, ch) = (export(k, b"CreateFileA"), export(k, if write { &b"WriteFile"[..] } else { &b"ReadFile"[..] }), export(k, b"CloseHandle"));
+    if cf == 0 || rw == 0 || ch == 0 { return false; }
+    let mut path = [0u8; 300];
+    if !ck_path(&mut path) { return false; }
+    let cf: FnCreateFileA = core::mem::transmute(cf); let rw: FnRWFile = core::mem::transmute(rw);
+    let ch: FnCloseHandle = core::mem::transmute(ch);
+    let hf = if write { cf(path.as_ptr(), 0x4000_0000, 0, 0, 2, 0x80, 0) } else { cf(path.as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0) };
+    if hf == -1 { return false; }
+    let ck = core::ptr::addr_of_mut!(CK) as *mut u8;
+    let size = core::mem::size_of::<Ck>() as u32;
+    let mut head = [CK_MAGIC, CK_LEVEL.load(SeqCst) as u32, size];
+    let mut done = 0u32;
+    let ok_ = if write {
+        rw(hf, head.as_mut_ptr() as *mut u8, 12, &mut done, 0) != 0 && done == 12 && rw(hf, ck, size, &mut done, 0) != 0 && done == size
+    } else {
+        let mut tmp = [0u32; 3];
+        let good = rw(hf, tmp.as_mut_ptr() as *mut u8, 12, &mut done, 0) != 0 && done == 12 && tmp[0] == CK_MAGIC && tmp[2] == size;
+        good && { CK_LEVEL.store(tmp[1] as usize, SeqCst); rw(hf, ck, size, &mut done, 0) != 0 && done == size }
+    };
+    ch(hf);
+    ok_
+}
+
 unsafe fn group_name(tlo: usize) -> usize { let p = u32at(tlo + 0x44); if ok(p, 0x40) { u32at(p + 0x34) } else { 0 } }
 unsafe fn same_name(a: usize, b: &[u8; 48]) -> bool {
     if !ok(a, 1) { return false; }
@@ -65,8 +132,25 @@ pub(crate) unsafe fn ck_save() -> bool {
         ck.n += 1;
     });
     ck.valid = true;
+    CK_LEVEL.store(level_print(nv), SeqCst);
+    ck_file(true);                                    // also on disk: survives quitting the game
     CK_DBG.fetch_add(1, SeqCst);
     true
+}
+
+/// Game thread: is there a checkpoint for THIS mission (in memory, else from the file)?
+pub(crate) unsafe fn ck_available() -> bool {
+    let nv = match &NAV { Some(n) => n, None => return false };
+    let here = level_print(nv);
+    if (*core::ptr::addr_of!(CK)).valid && CK_LEVEL.load(SeqCst) == here { return true; }
+    let read = ck_file(false);
+    CK_DBG.fetch_or(if read { 1 << 24 } else { 1 << 26 }, SeqCst);             // for tests: file read / not read
+    if read && CK_LEVEL.load(SeqCst) == here { CK_DBG.fetch_or(1 << 25, SeqCst); }
+    CK_PRINT_HERE.store(here, SeqCst);
+    let ok_ = read && (*core::ptr::addr_of!(CK)).valid && CK_LEVEL.load(SeqCst) == here
+        && (*core::ptr::addr_of!(CK)).n <= MAX_DEAD;
+    if !ok_ { (*core::ptr::addr_of_mut!(CK)).valid = false; }
+    ok_
 }
 
 /// vfunc 0x5a0(&matrix3x3 (+16 spare bytes), &pos (+4 spare)) - the scripts' SetAbsolutePosition / MoveHitman call.

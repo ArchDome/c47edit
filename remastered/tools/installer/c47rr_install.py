@@ -117,7 +117,7 @@ def install(game, uninstall=False):
             if os.path.exists(p): os.remove(p)
         if os.path.exists(os.path.join(game, INI_COPY)):        # max_graphics: your Hitman.ini from before the mod
             os.replace(os.path.join(game, INI_COPY), os.path.join(game, "Hitman.ini"))
-        for extra in (ADDED_NAME, "RemasteredRestored_install_log.txt"):
+        for extra in (ADDED_NAME, "RemasteredRestored_install_log.txt", "c47_checkpoint.bin"):   # + the F5 checkpoint
             if os.path.exists(os.path.join(game, extra)): os.remove(os.path.join(game, extra))
         print("Original files restored%s." % (", %d added files removed" % len(added) if added else "")); return
 

@@ -13,7 +13,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
             if !menu && !laptop_up() {
                 if wp == sk { if ck_save() { toast(TOAST_CK_SAVED); } }
-                else if !(*core::ptr::addr_of!(CK)).valid { toast(TOAST_CK_NONE); }
+                else if !ck_available() { toast(TOAST_CK_NONE); }
                 else if ck_load(h) { toast(TOAST_CK_LOADING); }
                 return 0;
             }
