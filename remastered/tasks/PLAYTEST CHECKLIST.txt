@@ -44,6 +44,11 @@ PLAYTEST CHECKLIST - what changed recently and how to try it
 
 10. HUD size (Ctrl+= / Ctrl+-), small talk, in-world guard warnings - as before.
 
-Still waiting for your call (see tasks/FIXES.md): Silverballer naming, whether steady turning fixed "the jitter",
-Retro mode, the C1_4 garden spot for render distance, Tzun's voice, "bomb/suit illegal", enforcers_all on or off,
-and whether to start the "checkpoint lite" save system.
+Still waiting for your call (details in tasks/FIXES.md):
+- Silverballer naming (separate shop item or replacing the Hardballer); Retro mode approach; Tzun's voice;
+  the C1_4 garden spot where Lee Hong isn't drawn; enforcers_all on or off by default.
+- From your CONTRACTS list: "Make suit illegal" (C4_1 - which suit?), "Make bomb illegal" (should a visible bomb
+  make guards hostile?), the bomb-remote crash (not reproduced in C1_2 - where did it happen?), "Restored death
+  sounds" (which?), "holes in Find Uwa" (where?), "guards yelling in Pablo's drug den" (C4_3 - when?), and
+  "47 stands up when the mouse is moved while crouched" (not reproduced with sneak - which key?).
+- Whether to start the "checkpoint lite" save system (plan and engine pieces found so far in FIXES.md).
