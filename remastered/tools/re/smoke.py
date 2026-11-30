@@ -35,7 +35,7 @@ def run(level, secs, cmds, timescale, lock=False, plugins=()):
             if not g.alive():
                 c = ctypes.c_ulong(); k32.GetExitCodeProcess(g.hproc, ctypes.byref(c))
                 status, note = "CRASH", "exit 0x%08x after %.0f s" % (c.value, time.time() - t0); break
-            dlg = [h for h, cls in windows_of(g.pid) if cls == "#32770"]
+            dlg = [h for h, cls in windows_of(g.pid, g.desk) if cls == "#32770"]
             if dlg:
                 buf = ctypes.create_unicode_buffer(512)
                 texts = []

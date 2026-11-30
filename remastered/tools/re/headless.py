@@ -37,6 +37,7 @@ try: u32.SetProcessDPIAware()
 except Exception: pass
 
 MUTEX_PATCH = (0x401062, bytes.fromhex("0f846e010000"), bytes(6) .replace(bytes(1), b"\x90"))   # je -> 6 nops
+MUTEX_NAME = 0x4070f4                    # hitman.exe "Hitboy" (CreateMutexA name): renamed per test game
 FOCUS_PATCH = (0x0ffae12e - 0x0ffa0000, bytes.fromhex("7529"), bytes.fromhex("eb29"))         # jne -> jmp
 # Engine RNG: ZSysInterface vtable[0xf4] is an LCG (state * 69069 + 1, returns (state >> 8) & 0x7fff) on the dword
 # at sysinterface+0x3a37. Every frame System.dll 0xffb17bb reseeds it (vtable[0xf0]) from vtable[0x128](file, line), a
@@ -178,7 +179,21 @@ def load_strings():
         else: out["/".join(stack + [m.group(2)]).lower()] = m.group(3)
     return out
 
-def windows_of(pid):
+TEST_DESKTOP = "C47Tests"
+_desk_handle = None
+def test_desktop():
+    """Handle of the hidden desktop the test games run on (created once per Python process; None = env C47_DESKTOP=0).
+    Windows on another desktop can never take the owner's foreground, keystrokes or mouse - a game started from the
+    app the owner is typing in may otherwise grab focus when its window first shows (2026-11-30)."""
+    global _desk_handle
+    if os.environ.get("C47_DESKTOP", "1") == "0": return None
+    if _desk_handle is None:
+        u32.OpenDesktopW.restype = wintypes.HANDLE; u32.CreateDesktopW.restype = wintypes.HANDLE
+        h = u32.OpenDesktopW(TEST_DESKTOP, 0, False, 0x10000000) or u32.CreateDesktopW(TEST_DESKTOP, None, None, 0, 0x10000000, None)
+        _desk_handle = h or 0
+    return _desk_handle or None
+
+def windows_of(pid, desk=None):
     found = []; p = wintypes.DWORD()
     @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
     def cb(h, l):
@@ -186,7 +201,9 @@ def windows_of(pid):
         if p.value == pid:
             cls = ctypes.create_unicode_buffer(64); u32.GetClassNameW(h, cls, 64); found.append((h, cls.value))
         return True
-    u32.EnumWindows(cb, 0); return found
+    if desk: u32.EnumDesktopWindows(wintypes.HANDLE(desk), cb, 0)
+    else: u32.EnumWindows(cb, 0)
+    return found
 
 class COPYDATASTRUCT(ctypes.Structure):
     _fields_ = [("dwData", ctypes.c_size_t), ("cbData", wintypes.DWORD), ("lpData", ctypes.c_void_p)]
@@ -198,7 +215,7 @@ u32.DefWindowProcW.restype = ctypes.c_ssize_t
 class LogListener:
     """Hidden message-only window in its own thread that collects WM_COPYDATA strings into a list."""
     _class_done = False
-    def __init__(self, sink):
+    def __init__(self, sink, desk=None):
         import threading
         self.sink = sink; self.hwnd = None; ready = threading.Event()
         def proc(h, msg, wp, lp):
@@ -214,6 +231,7 @@ class LogListener:
                             ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE), ("hIcon", wintypes.HICON),
                             ("hCursor", ctypes.c_void_p), ("hbrBackground", wintypes.HBRUSH), ("lpszMenuName", wintypes.LPCWSTR),
                             ("lpszClassName", wintypes.LPCWSTR)]
+            if desk: u32.SetThreadDesktop(wintypes.HANDLE(desk))          # the game's desktop: messages stay on one desktop
             name = "C47HeadlessLog_%d" % id(self)
             wc = WNDCLASS(); wc.lpfnWndProc = self._proc; wc.lpszClassName = name
             wc.hInstance = k32.GetModuleHandleW(None)
@@ -318,6 +336,8 @@ class Game:
         open(self.ini, "w", encoding="latin-1", newline="\r\n").write("\n".join(lines) + "\n")
         self.visible = visible; self.pos = pos; self.hwnd = None
         si = STARTUPINFO(); si.cb = ctypes.sizeof(si); si.dwFlags = 1; si.wShowWindow = 4   # SW_SHOWNOACTIVATE
+        self.desk = None if visible else test_desktop()
+        if self.desk: si.lpDesktop = "WinSta0\\" + TEST_DESKTOP     # hidden desktop: can't touch the owner's focus
         pi = PROCESS_INFORMATION()
         cmdline = ctypes.create_unicode_buffer('"%s" @%s' % (os.path.join(GAME, "hitman.exe"), self.ini))
         if not k32.CreateProcessW(None, cmdline, None, None, False, 0x4, None, GAME, ctypes.byref(si), ctypes.byref(pi)):
@@ -327,6 +347,9 @@ class Game:
         self.p = Proc(self.pid)
         addr, old, new = MUTEX_PATCH
         if self.p.read(addr, len(old)) == old: self.p.write(addr, new)
+        # ...and its OWN mutex name: hitman.exe starts with CreateMutexA("Hitboy") and silently exits when it already
+        # exists - so while any test game ran, the owner's real game closed without a message (2026-11-30)
+        if self.p.read(MUTEX_NAME, 7) == b"Hitboy\0": self.p.write(MUTEX_NAME, ("T" + uuid.uuid4().hex[:5]).encode())
         self.remote = inject.Remote(self.p)
         self.stubs = {n: self.remote.alloc(c) for n, c in STUB_CODE.items()}
         on_load = None
@@ -365,7 +388,7 @@ class Game:
         """Route the engine's debug log to self.log. ZSysCom::LogMessage sends WM_COPYDATA to the "ZDebug" viewer
         window at syscom+0x1F once syscom+0x12 (viewer ready) is set and the debug-options float at
         sysinterface+0xa75 is non-zero; here every game gets its own hidden listener window."""
-        if self._listener is None: self._listener = LogListener(self.log)
+        if self._listener is None: self._listener = LogListener(self.log, self.desk)
         sc = self.syscom(); si = self.sysinterface()
         if self.p.read(si + 0xa75, 4) == bytes(4): self.p.write(si + 0xa75, struct.pack("<f", 1.0))
         self.p.write(sc + 0x1F, struct.pack("<I", self._listener.hwnd))
@@ -581,6 +604,11 @@ class Game:
             if "user32.dll" in mods and "user32!" not in self._iat_done and not self.visible:
                 try: self._neuter_user32(mods["user32.dll"]); self._iat_done.add("user32!")
                 except OSError: pass                       # mapped but not writable yet: next poll
+            if "system.dll" in mods and "system!" not in self._iat_done and not self.visible:
+                # system.dll creates and shows the game window (ZSystemClass): the same no-activate wrappers as the
+                # renderer's, else a freshly started game took the foreground (and the owner's keystrokes) once
+                try: self._patch_window_imports(os.path.join(GAME, "system.dll"), mods["system.dll"]); self._iat_done.add("system!")
+                except OSError: pass
             if not render:
                 for name in RENDER_FILES:
                     if name in mods: self._patch_render(name, mods[name]); render = True
@@ -590,7 +618,7 @@ class Game:
             if self.want_text and self._text is None and "locale.dll" in mods and "globals.dll" in mods:
                 self.capture_text()
             if self.hwnd is None:
-                for h, cls in windows_of(self.pid):
+                for h, cls in windows_of(self.pid, self.desk):
                     if cls.startswith("ZSystemClass"):
                         self.hwnd = h
                         if not self.visible:
@@ -663,7 +691,10 @@ class Game:
 
     USER32_NOOPS = {"SetForegroundWindow": "b801000000c20400",    # mov eax,1 ; ret 4
                     "ClipCursor":          "b801000000c20400",
-                    "SetCursorPos":        "b801000000c20800"}
+                    "SetCursorPos":        "b801000000c20800",
+                    # (2026-11-30, the owner's typing went into test windows) never activate / raise the game window
+                    "SetActiveWindow":     "31c0c20400",            # xor eax,eax ; ret 4  (previous active: none)
+                    "BringWindowToTop":    "b801000000c20400"}
     def _neuter_user32(self, base):
         """The calls that reach OUTSIDE the game process - taking the foreground, clipping or moving the shared cursor
         - are turned into no-ops at their entry in this game's own copy of user32 (copy-on-write: other programs
@@ -674,6 +705,40 @@ class Game:
         for fn, code in self.USER32_NOOPS.items():
             va = b.exports.get(fn)
             if va: self.patch_memory(base + (va - b.base), bytes.fromhex(code))
+
+    def _install_glcap(self, slot):
+        """RenderOpenGL's SwapBuffers import -> a wrapper that, when shot() asks (cells: request, w, h, buffer),
+        copies the finished frame with glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, buffer) - on the render
+        thread, context current, just before the swap - then swaps as usual. For the hidden test desktop (_gl_shot)."""
+        from pe_util import Bin
+        gl = self.p.modules().get("opengl32.dll")
+        if not gl: return
+        b = Bin(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "SysWOW64", "opengl32.dll"))
+        rp = b.exports.get("glReadPixels")
+        if not rp: return
+        P = lambda v: struct.pack("<I", v)
+        cells = self.remote.alloc(bytes(16)); req, cw, ch, cbuf = cells, cells + 4, cells + 8, cells + 12
+        real = self.p.u32(slot)
+        body = (b"\xFF\x35" + P(cbuf) + b"\x68" + P(0x1401) + b"\x68" + P(0x80E1)        # push [buf]; GL_UNSIGNED_BYTE; GL_BGRA
+                + b"\xFF\x35" + P(ch) + b"\xFF\x35" + P(cw) + b"\x6A\x00\x6A\x00"        # push [h]; push [w]; push 0; push 0
+                + b"\xB8" + P(gl + (rp - b.base)) + b"\xFF\xD0"                          # call glReadPixels (stdcall)
+                + b"\xC7\x05" + P(req) + P(0))                                            # mov dword [req], 0
+        code = (b"\x60" + b"\xA1" + P(req) + b"\x85\xC0" + b"\x74" + bytes([len(body)])   # pushad; if [req]:
+                + body + b"\x61" + b"\x68" + P(real) + b"\xC3")                           # popad; jmp real SwapBuffers
+        self._write_ptr(slot, self.remote.alloc(code)); self._glcap = (req, cw, ch, cbuf)
+
+    def _patch_window_imports(self, path, base):
+        """ShowWindow -> show without activating; CreateWindowExA / SetWindowPos / MoveWindow -> the no-activate,
+        off-screen wrappers (_wrap_window_call)."""
+        from pe_util import Bin
+        b = Bin(path)
+        for va, (dll, fn) in b.imports.items():
+            slot = base + (va - b.base)
+            if fn == "ShowWindow":
+                real = self.p.u32(slot)
+                self._write_ptr(slot, self.remote.alloc(SHOWWINDOW_PRE + b"\x68" + struct.pack("<I", real) + b"\xC3"))
+            else:
+                self._wrap_window_call(slot, fn)
 
     def _wrap_window_call(self, slot, fn):
         """SetWindowPos / MoveWindow imports -> wrappers that never move the window on screen or activate it."""
@@ -694,6 +759,8 @@ class Game:
                 real = self.p.u32(slot)
                 code = SHOWWINDOW_PRE + b"\x68" + struct.pack("<I", real) + b"\xC3"
                 self._write_ptr(slot, self.remote.alloc(code))
+            elif fn == "SwapBuffers" and name == "renderopengl.dll" and self.desk:
+                self._install_glcap(slot)
             else:
                 self._wrap_window_call(slot, fn)
         self.render = name
@@ -1023,9 +1090,34 @@ class Game:
                 self.p.write(self._vdt, dt)
         return self._shot(path)
 
+    def _gl_shot(self, w, h):
+        """The frame read inside the game (SwapBuffers wrapper -> glReadPixels of the back buffer just before it is
+        shown): works on the hidden test desktop, where PrintWindow only returns black (Windows doesn't compose a
+        desktop nobody sees). The game must be running frames (shot() lets it run with dt = 0)."""
+        from PIL import Image
+        req, cw, ch, cbuf = self._glcap
+        need = w * h * 4
+        if getattr(self, "_glbuf_size", 0) < need:
+            k32.VirtualAllocEx.restype = ctypes.c_void_p
+            self._glbuf = k32.VirtualAllocEx(self.p.h, None, need, 0x3000, 0x04); self._glbuf_size = need
+        self.p.write(cw, struct.pack("<i", w)); self.p.write(ch, struct.pack("<i", h))
+        self.p.write(cbuf, struct.pack("<I", self._glbuf)); self.p.write(req, struct.pack("<I", 1))
+        t0 = time.time()
+        while self.p.u32(req) != 0:
+            if time.time() - t0 > 10 or not self.alive(): raise TimeoutError("in-game screenshot: no frame drawn")
+            time.sleep(0.002)
+        data = self.p.read(self._glbuf, need)
+        return Image.frombuffer("RGBA", (w, h), data, "raw", "BGRA", 0, -1).convert("RGB")   # GL rows: bottom-up
+
     def _shot(self, path=None):
         from PIL import Image
         r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); w, h = r.right, r.bottom
+        if self.desk and getattr(self, "_glcap", None):
+            # the GL surface is the RENDER size (sysinterface +0x21/+0x25), anchored top-left in the window; reading
+            # the larger client size returns undefined (black) rows
+            rw, rh = self._render_size() or (w, h)
+            rw, rh = min(rw, w), min(rh, h)
+            return self._finish_shot(self._gl_shot(rw, rh), rw, rh, path)
         gdi = ctypes.windll.gdi32
         hdc = u32.GetDC(self.hwnd); mdc = gdi.CreateCompatibleDC(hdc); bmp = gdi.CreateCompatibleBitmap(hdc, w, h)
         gdi.SelectObject(mdc, bmp)
@@ -1039,6 +1131,9 @@ class Game:
         gdi.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bi), 0)
         gdi.DeleteObject(bmp); gdi.DeleteDC(mdc); u32.ReleaseDC(self.hwnd, hdc)
         img = Image.frombuffer("RGBA", (w, h), buf.raw, "raw", "BGRA", 0, 1).convert("RGB")
+        return self._finish_shot(img, w, h, path)
+
+    def _finish_shot(self, img, w, h, path):
         rs = self._render_size() if self._wide_layout() else None
         if rs and rs[0] <= w and rs[1] <= h:
             # wide logical screen: the render fills its size at 1:1 from the top-left. Crop to exactly that - a

@@ -31,7 +31,8 @@ EXE = os.path.join(PKG, "C47 Remastered and Restored.exe")
 CHECKLIST = os.path.join(C47, "tasks", "PLAYTEST CHECKLIST.txt")
 CONTRACTS = os.path.join(C47, "other hitman titles", "Hitman Contracts")
 LATEST_LNK = os.path.join(C47, "Play latest playtest.lnk")
-KEEP = ("Hitman.sav", "Hitman.cfg", "c47_checkpoint.bin")   # player state that carries over
+KEEP = ("Hitman.sav", "Hitman.cfg", "c47_checkpoint.bin",   # player state that carries over
+        os.path.join("scripts", "h47.ini"))                 # + the screen size picked in Options > Graphics (widescreen fix)
 KEEP_AS_YOURS = ("Hitman.ini",)                      # rewritten by the installer: the old one is kept as <name>.yours
 PLUGIN_INIS = ("c47menu.ini", "c47hud.ini", "c47turn.ini")
 PREV_BUILD = os.path.join(C47, "build", "playtest_inis")       # the plugin inis the last build installed

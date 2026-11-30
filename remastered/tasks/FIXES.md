@@ -5,6 +5,46 @@ Started 2026-11-28 from playtesting with Claude. The older task lists are `Level
 Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a level in ~20 s).
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
+## Playtest 003 feedback 2026-11-30 afternoon (your list, grouped)
+Praise: crouch "looks seamless"; Agent Smith skip + longer run works; map mouse zoom works.
+
+Camera / view (plugins c47menu camera + c47turn)
+- [ ] First person still broken: mouse can't look left/right (only up/down), walking direction is off. Use Hitman 2 /
+      Contracts / Blood Money first-person code as reference (H2SA + BM decompressed dumps, Contracts exe).
+- [ ] Camera modes to switch between: CLASSIC (camera locked behind 47's back, as now) and UNLOCKED free-orbit like
+      Blood Money (look at 47's face). Plus camera DISTANCE settings incl. a far one showing 47's full body.
+- [ ] After recovering from a fall animation the mouse can't turn 47 left/right.
+- [ ] Sniper rifle + binoculars: keep WASD movement while zoomed; scroll wheel controls zoom. Binoculars: wheel flick
+      up = start zooming in until any flick stops it; flick down = same, zooming out.
+Movement / animation (c47turn / c47menu crouch.rs)
+- [ ] Crouching or sneaking stationary: moving the mouse makes 47 pop up (turn-in-place plays the standing turn) -
+      he must stay down. (Crouch: turn slots are swapped - check the mouse-turn path; sneak: needs sneak turn clips.)
+- [ ] Crouch while reloading (stay behind cover).
+- [ ] Sprint omnidirectional: backwards, strafe and diagonals (Hitman 2+ have it - reference their code).
+- [ ] Disable auto-drag after a melee kill from behind (the garrote_drag flow).
+Disguise / bodies
+- [ ] While dragging a body, taking its clothes is instant - make the clothes animation play out; and any movement
+      still skips the clothes animation (both halves must play).
+Items / quick select
+- [ ] NEW BUG: while scrolling through weapons 47 sometimes selects one without the confirm click (quick-select /
+      wheel code).
+Laptop / menus / HUD (c47menu laptop, c47gfx, c47hud)
+- [ ] Map zoom with widescreen: zoom heads into a corner instead of the mouse / map centre.
+- [ ] Loud Silverballer texture broken in the buy-menu preview.
+- [ ] BACK BURNER: zoom + pan the gun preview in the buy screen.
+- [ ] Higher-resolution HUD elements, especially the laptop briefing and its text.
+- [ ] Graphics: when an applied setting needs a restart, ask "Restart now?".
+- [ ] 1440p: everything too big and the window bleeds onto the second monitor (likely Windows display scaling: the
+      game isn't DPI-aware).
+- [ ] Renderers: explain OpenGL / Direct3D / 3dfx (Glide) and their unique features; mark the best "(recommended)"
+      in the Graphics menu.
+Levels / AI / physics
+- [ ] C1_4 Agent Smith: continue his escape - out of the restaurant, down the street, around a roadblock (out of
+      bounds), on until he turns the corner out of sight.
+- [ ] C1_4 restaurant: a guard by Lee Hong's table walks INSIDE a pillar - keep him out (screenshot to resend).
+- [ ] C1_4: glass shot out of the skylight above Lee Hong's table freezes in mid-air (physics objects frozen after a
+      time even when airborne) - let gravity finish (screenshot to resend).
+
 ## Playtest feedback 2026-11-29 evening (your list, in your order)
 - [x] Laptop buy menu: on some screens the weapon preview (the (i) button on the right) shows nothing.
       Fixed 2026-11-30 (feature laptop_hires_previews, `tools/rr_laptop_hires.py`, `tests/test_laptop_previews.py`).

@@ -199,3 +199,15 @@ game input is message-based (keymaps, laptop pages); the polled path matters for
   own scratch area (inject.Remote VirtualAllocEx, ~0x1d0000: lockstep counters live there), so something in the game
   process frees or re-protects it. mem.read now says what the region became (FREE / protection / error code) -
   read that on the next occurrence. re/soak.py now also holds Ctrl (crouch) as a random action.
+
+- FIXED 2026-11-30: the owner's real game closed silently whenever a test game was running. hitman.exe starts with
+  CreateMutexA("Hitboy") and exits without a message if it already exists; MUTEX_PATCH only removed the CHECK in test
+  games, they still CREATED "Hitboy". Now each test game renames it in memory first (MUTEX_NAME 0x4070f4 ->
+  "T" + 5 hex): the owner can play while tests run.
+
+- HIDDEN DESKTOP (2026-11-30, the owner's focus / keystrokes were taken by test games): non-visible games start on
+  the desktop "C47Tests" (STARTUPINFO.lpDesktop; env C47_DESKTOP=0 = old behaviour). Windows there can never take the
+  owner's foreground. Window lookups use EnumDesktopWindows; the log listener thread SetThreadDesktop's there. Windows
+  doesn't compose a desktop nobody sees, so PrintWindow returns black: shot() instead reads the frame INSIDE the
+  game - RenderOpenGL's SwapBuffers import -> wrapper calling glReadPixels(back buffer, render size) on request
+  (_install_glcap / _gl_shot). tests/test_no_focus.py checks no game ever owns the foreground.

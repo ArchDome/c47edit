@@ -92,7 +92,8 @@ def refresh_hwnd(g):
         buf = ctypes.create_unicode_buffer(64); u32.GetClassNameW(h, buf, 64)
         if pid.value == g.pid and buf.value.startswith("ZSystemClass"): found.append(h)
         return True
-    u32.EnumWindows(cb(f), 0)
+    if getattr(g, "desk", None): u32.EnumDesktopWindows(wintypes.HANDLE(g.desk), cb(f), 0)   # games run on the test desktop
+    else: u32.EnumWindows(cb(f), 0)
     if found and found[0] != g.hwnd: g.hwnd = found[0]
 
 def on_graphics(g, wide=False):
