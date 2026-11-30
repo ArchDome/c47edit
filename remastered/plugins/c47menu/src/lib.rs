@@ -66,6 +66,8 @@ mod overlay;
 pub(crate) use overlay::*;
 mod input;
 pub(crate) use input::*;
+mod pad_game;
+pub(crate) use pad_game::*;
 
 #[panic_handler]
 pub(crate) fn panic(_: &PanicInfo) -> ! { loop {} }

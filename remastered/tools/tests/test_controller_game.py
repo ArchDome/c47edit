@@ -1,0 +1,55 @@
+"""Automated headless test: a controller plays a mission (c47menu stage 2: pad_game.rs, [Controller] Gameplay).
+
+C1_2 with c47menu; the XInput source is fed by the test exports c47menu_fake_pad (buttons, left stick) and
+c47menu_fake_pad2 (right stick, triggers) through the plugin's own poll path. Checks, each with real-time pauses
+(the plugin polls the pad every ~10 ms on its own thread):
+  1. left stick forward 1.2 s -> 47 walks > 100 cm, mostly straight ahead
+  2. right stick right 1.0 s -> 47's heading turns > 20 deg
+  3. D-pad up (quick key 4) -> a pistol in hand (read through the item menu at the end)
+  4. RT held 0.3 s -> the gun fires (c47menu's first-shot counter grows)
+`--stock`: without the plugin (expected to FAIL).
+"""
+import os, sys, time, struct, math
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
+import headless
+import numpy as np
+
+RUN_ALONE = True      # wall-clock polling by the plugin
+ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
+
+def main():
+    stock = "--stock" in sys.argv
+    g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1", "giveall"], plugins=[] if stock else [ASI])
+    ok = False
+    def pad(buttons=0, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0):
+        if stock: return
+        g.plugin_call(ASI, "c47menu_fake_pad2", (rx & 0xffffffff, ry & 0xffffffff, lt, rt))
+        g.plugin_call(ASI, "c47menu_fake_pad", (buttons, lx & 0xffffffff, ly & 0xffffffff))
+    def run(secs):
+        end = time.time() + secs
+        while time.time() < end: g.step(1); time.sleep(0.02)
+    try:
+        g.advance(2); g.press("esc"); g.advance(1)
+        shots0 = 0 if stock else g.plugin_call(ASI, "c47menu_firstshots")
+        p0 = np.array(g.hero_pos()); y0 = g.hero_yaw()
+        pad(ly=32000); run(1.2); pad(); run(0.4)
+        p1 = np.array(g.hero_pos()); walked = float(np.linalg.norm((p1 - p0)[[0, 2]]))
+        pad(rx=26000); run(1.0); pad(); run(0.3)
+        turned = abs((g.hero_yaw() - y0 + 180) % 360 - 180)
+        pad(buttons=0x1); run(0.15); pad(); run(2.0)                      # D-pad up = quick key 4 (pistols)
+        pad(rt=255); run(0.3); pad(); run(0.8)                            # RT = fire
+        shots = 0 if stock else g.plugin_call(ASI, "c47menu_firstshots")
+        if not stock: g.plugin_call(ASI, "c47menu_fake_pad", (0xffffffff, 0, 0))   # back to the real pad (none)
+        import test_quick_items as Q
+        held = Q.held(g)[0]
+        print("left stick: walked %.0f cm; right stick: turned %.1f deg; D-pad up -> holding %s; RT -> shots %d -> %d"
+              % (walked, turned, held, shots0, shots))
+        ok = walked > 100 and turned > 60 and held and held.startswith("Gun") and shots > shots0
+    finally:
+        g.close()
+    print("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__":
+    main()

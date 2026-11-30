@@ -203,12 +203,15 @@ pub(crate) unsafe fn pad_init(k: *const u8, gpi: usize, gps: usize) {
             if f != 0 { XGET = Some(core::mem::transmute(f)); PAD_DBG.fetch_or(2, SeqCst); break; }
         }
     }
+    padg_init(k, &int);                                              // stage 2: the pad in missions (pad_game.rs)
     PAD_ON.store(1, SeqCst); PAD_DBG.fetch_or(1, SeqCst);
 }
 
 /// Controller 0 now: (buttons, left stick x, y), None = no pad.
 pub(crate) unsafe fn pad_read(now: u32) -> Option<(u16, i32, i32)> {
     if FAKE_ON.load(SeqCst) != 0 {
+        PAD_RX = FAKE_RX.load(SeqCst) as i32; PAD_RY = FAKE_RY.load(SeqCst) as i32;
+        let t = FAKE_TRIG.load(SeqCst); PAD_LT = (t & 0xff) as u8; PAD_RT = (t >> 8) as u8;
         return Some((FAKE_BTN.load(SeqCst) as u16, FAKE_LX.load(SeqCst) as i32, FAKE_LY.load(SeqCst) as i32));
     }
     let get = XGET?;
@@ -219,13 +222,41 @@ pub(crate) unsafe fn pad_read(now: u32) -> Option<(u16, i32, i32)> {
     let b = u16::from_le_bytes([s[4], s[5]]);
     let lx = i16::from_le_bytes([s[8], s[9]]) as i32;
     let ly = i16::from_le_bytes([s[10], s[11]]) as i32;
+    PAD_LT = s[6]; PAD_RT = s[7];                                    // the rest for the gameplay stage (pad_game.rs)
+    PAD_RX = i16::from_le_bytes([s[12], s[13]]) as i32; PAD_RY = i16::from_le_bytes([s[14], s[15]]) as i32;
     Some((b, lx, ly))
+}
+
+/// Is a menu pointer shown? For the worker's every-tick check: its own scan at most every 100 ms, WITHOUT pointer()'s
+/// "no pointer" cache - that cache, set here during a screen change, made the game thread drop the next pad press
+/// as "not in a menu" for 300 ms (B in Options did nothing).
+static MENU_SEEN: AtomicUsize = AtomicUsize::new(1);
+static MENU_AT: AtomicUsize = AtomicUsize::new(0);
+pub(crate) unsafe fn menu_up_worker(now: u32) -> bool {
+    let nv = match &NAV { Some(n) => n, None => return true };
+    let c = PTR_CACHE.load(SeqCst);
+    if c != 0 && ok(c, 0x48) && u32at(c) == rl(nv, VT_POINTER) && u32at(c + 0x3c) & SHOWN != 0 { return true; }
+    if now.wrapping_sub(MENU_AT.load(SeqCst) as u32) < 100 { return MENU_SEEN.load(SeqCst) != 0; }
+    let up = pointer_scan(nv, rl(nv, VT_POINTER)).is_some();
+    MENU_SEEN.store(up as usize, SeqCst); MENU_AT.store(now as usize, SeqCst);
+    up
 }
 
 /// Worker, every ~10 ms: turn the pad's state into action presses / repeats / releases for the game window.
 pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
     if PAD_ON.load(SeqCst) == 0 || h == 0 { return; }
-    let (b, lx, ly) = pad_read(now).unwrap_or((0, 0, 0));
+    let (b, lx, ly) = match pad_read(now) { Some(v) => v, None => { padg_release(h); (0, 0, 0) } };
+    // no menu pointer and no laptop = a mission: the gameplay stage drives the game (pad_game.rs); the menu
+    // actions below only run with a menu up (their presses were only ever sent then)
+    let in_menu = laptop_up() || menu_up_worker(now);
+    if !in_menu && PADG_ON.load(SeqCst) != 0 && PAD_POSTED == 0 {
+        padg_tick(h, b, lx, ly);
+        // buttons held now must not count as menu presses when a menu comes up (e.g. Start = Esc opens the options);
+        // nothing held = a clean slate, so the first menu press after a screen change still registers
+        PAD_HELD = if b != 0 || lx.abs() > PAD_DEAD || ly.abs() > PAD_DEAD { 0xffff } else { 0 };
+        return;
+    }
+    if in_menu { padg_release(h); }
     let mut act = 0u16;
     for i in 0..9 { if PAD_MAP[i] != 0 && b & PAD_MAP[i] != 0 { act |= 1 << i; } }
     if PAD_STICK {                                               // left stick: its dominant axis past the dead zone

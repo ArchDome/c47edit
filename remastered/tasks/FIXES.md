@@ -178,6 +178,12 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       corridor past the "Stairs2" guard post and up the far stairwell (C1-4_BasementStairs02) to its door; measured
       19.6 m from the cell, 12 s, three corners out of sight, then he vanishes (was 4.6 m / 1.5 s). No new level
       objects needed (`scratch/smith_probe.py X Y Z` shows where any target takes him).
+- [x] **Controller stage 2 - gameplay** DONE 2026-11-30 (c47menu `pad_game.rs`, [Controller] Gameplay/LookSpeed/RunAt,
+  `tests/test_controller_game.py`: left stick walked 366 cm, right stick turned 84 deg in 1 s, D-pad up -> pistol, RT
+  fired). Keys are posted as messages with the scan codes of the player's own Hitman.cfg; the right stick adds to the
+  engine's mouse accumulators (ZSysInterface +0xa95 / +0xa99). Lesson: the worker must not call pointer() every tick -
+  its 300 ms "no pointer" cache made the game thread drop a pad press during a screen change (input.rs
+  menu_up_worker has its own uncached check).
 - [ ] **Input actions + controller support (planned, asked 2026-11-29)**: menus / laptop must react to ACTIONS
       (Up, Down, Left, Right, Accept, Back, PageNext, PagePrev, Menu), never to hard-coded keys; keyboard, mouse wheel
       and controller are sources mapped onto them (one remappable table in c47menu.ini). Controller = XInput (part of

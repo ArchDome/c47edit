@@ -32,6 +32,11 @@ NEW IN THIS BUILD - check these first (2026-11-29 evening)
      (he and the victim keep still); when the strangle is over the camera swings back behind him. The action key
      (take clothes / pick up the victim's gun) no longer breaks the strangle - use it once he has finished.
      Old behaviour: FreeCamera=0 / NoActionBreak=0 in scripts\c47turn.ini.
+  H0. Found the cause of "can't look left/right": in YOUR controls F1 is bound twice - Show laptop AND Toggle mouse
+     control (secondary key). So F1 opens the laptop and silently switches mouse turning off, and it stays off into
+     later missions. Your other mouse toggle key is numpad /. Tell me if I should remove F1 from Toggle mouse control
+     in your setup (I won't change your controls without asking). Until then: if the mouse stops turning 47, press F1
+     (or numpad /) once more outside the laptop.
   H. First person looking left / right: F1 is "toggle mouse control" in your key setup - one press turns mouse turning
      off in every view, and the game keeps it off into later missions. First person now always keeps the mouse
      on. If looking left / right still fails, please tell me: does the mouse do nothing, turn too slowly, or drift
@@ -45,7 +50,11 @@ NEW IN THIS BUILD - check these first (2026-11-29 evening)
   L. F9 twice in a mission = restart the mission (one press shows "Press F9 again..."; 47 drops, the briefing
      laptop comes up, then the mission restarts by itself in ~25 s).
   M. Controller (Xbox-style pad): in the menus and on the laptop - D-pad / left stick move, A clicks, B goes back,
-     Start = the laptop's power button, LB/RB = page up/down. Missions still use mouse + keyboard for now.
+     Start = the laptop's power button, LB/RB = page up/down.
+     NEW: in missions too - left stick walk (push fully = run), right stick look, RT fire, LT sneak, A action,
+     X reload, Y holster, B drop, LB/RB step through items, D-pad left/up/right = wire / pistol / SMG-rifle,
+     D-pad down = map, right-stick click = camera view, Start = Esc, View = laptop. Turn speed: LookSpeed in
+     scripts\c47menu.ini [Controller]. Tell me which buttons feel wrong.
   Your hand-edited ini files were kept as *.ini.yours next to the new ones (scripts\), if you had any.
 
 1. Trespassing (C1_4, Lee Hong's restaurant)
