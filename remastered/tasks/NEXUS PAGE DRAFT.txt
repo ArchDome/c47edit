@@ -21,6 +21,7 @@ press again for the next one you carry. Or step through everything with the mous
 [*][b]Sharper textures[/b] - real 16x anisotropic filtering (the game only used 2x).
 [*][b]An honest Graphics menu[/b] - ticked = better, every screen size your monitor offers (widescreen too), maximum quality out of the box.
 [*][b]Quick restart[/b] - F9 twice restarts the mission.
+[*][b]Checkpoints[/b] - F5 saves mid-mission, F8 loads (even after quitting the game): where 47 stood, his health, disguise, items and spare ammo, and everyone he took out.
 [*][b]On-screen messages[/b] - short feedback for the new keys: fast forward, the camera view you picked, a quick key with nothing to pick.
 [*][b]Distractions[/b] - a silenced shot into a wall or the floor near an idle guard who can't see you brings him over to
 check it out. Lure him away from his door.
@@ -60,6 +61,7 @@ Mouse wheel      step through all items (taken when you stop)
 T (hold)         fast forward
 Shift + W/A/S/D  sprint that way
 F9, F9           restart the mission
+F5 / F8          save / load a checkpoint
 Arrow keys       menus and laptop: move between buttons (Left/Right move a selected slider)
 Enter            click the chosen button
 Backspace / Esc  laptop: back a page / power button

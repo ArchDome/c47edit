@@ -63,8 +63,10 @@ def run(rel):
             "wheel": lambda: ([(u32.PostMessageW(g.hwnd, 0x020A, ((rnd.choice([-120, 120])) & 0xffff) << 16, 0), g.step(2))
                                for _ in range(rnd.randint(1, 4))], pause(1.2)),
             "fastfwd": lambda: (g.key_down("t"), g.advance(rnd.uniform(0.5, 2.0)), g.key_up("t"), g.step(2)),
+            # F5 = c47menu checkpoint save: reads 47's inventory + Items_Group templates (checkpoint.rs) in every level
+            "ck_save": lambda: (g.press("f5"), pause(0.5)),
         }
-        names = list(actions); weights = [6, 3, 2, 5, 2, 3, 3, 1, 1, 1, 1, 2, 1]
+        names = list(actions); weights = [6, 3, 2, 5, 2, 3, 3, 1, 1, 1, 1, 2, 1, 1]
         start = g.time()
         while g.time() - start < SECS:
             if not g.alive(): return rel, "CRASH after %s" % acts[-5:]
@@ -77,5 +79,9 @@ def run(rel):
     finally:
         g.close()
 
+headless.Game.KEYS.setdefault("f5", (0x74, 0x3F))
 with ThreadPoolExecutor(4) as ex:
     for rel, res in ex.map(run, levels): print("%-32s %s" % (rel, res), flush=True)
+# the F5 action writes <game>\c47_checkpoint.bin: don't leave it for other tests / runs
+_ck = os.path.join(headless.GAME, "c47_checkpoint.bin")
+if os.path.exists(_ck): os.remove(_ck)
