@@ -89,6 +89,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       StatusSafeLocation, StatusSafeCombination, SafePosition). The list object is referenced from engine memory
       but not at a fixed offset from the scene object ([sysi+0x59]->vfunc 0x30) - path from a global still open; a
       save could also find it the way the probe does (scan for a record of a known name).
+      47's health = player object +0x3024 (int, 150 full), armour +0x3028 (int, 50 full) (`scratch/health_probe.py`:
+      door guard shooting 47: 150 -> 126 / 50 -> 14). Inventory NOT found yet (`scratch/inventory_probe.py`,
+      `scratch/item_state_diff.py`): no pointers or object refs to item groups from the player object (or one level
+      below), no items parented under Hero, and the item group objects are byte-identical whether owned or not
+      (giveall) - ownership lives in another object (a player controller / the HUD inventory list's source).
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
