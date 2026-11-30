@@ -27,11 +27,16 @@ def run(rel):
     rnd = random.Random(rel)
     time.sleep(4 * (levels.index(rel) % 4))      # stagger start-ups: 4 loading the widescreen fix at once can time out
     t0 = time.time(); acts = []
-    try:
-        g = headless.Game(rel, lock=True, cmds=["god 1", "giveall"], plugins=PLUGINS, timeout=120,
-                          **({"res": "1280x720"} if WIDE else {}))
-    except Exception as e:
-        return rel, "START FAIL %s" % e
+    g = None
+    for attempt in range(2):        # a start can time out in the harness (remote calls suspend the game's threads)
+        try:
+            g = headless.Game(rel, lock=True, cmds=["god 1", "giveall"], plugins=PLUGINS, timeout=120,
+                              **({"res": "1280x720"} if WIDE else {}))
+            break
+        except Exception as e:
+            err = e; time.sleep(3)
+    if g is None:
+        return rel, "START FAIL %s" % err
     try:
         g.advance(2); g.press("esc"); g.advance(1)
         r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)
