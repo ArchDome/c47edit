@@ -335,8 +335,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       (see Dual-wield) - was this a planned feature, or does it work in your game?
 - [?] "Add more F1 camera angles": V now cycles over the shoulder / first person / classic (switch `first_person`) -
       does that cover it, or did you mean the F1 key itself / other angles?
+- [?] "Bulletproof vest in middle of road??" (C1_2): the KevlarVest item template sits at world (0,0,0) - on the
+      street in front of the restaurant - but nothing is drawn there in the current build (`scratch/vest_check.py`,
+      47 placed 3 m from it, four directions). Where did you see it (maybe the old hand-made level)?
 - [ ] Not started yet: lower C1_1 rooftop railings; Diana explaining rules (C1_1);
-      C1_2 bulletproof vest / kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
+      C1_2 kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
       knife, shutter shadows; C1_4 derringer audio, skippable Smith breakout, skippable Lei Ling
       cutscenes, safe location, leave in the car, wider sea, guard tower walls; suit-only routes; C4_1 suit
       illegal / tribesmen vs officers / suit map marker / idol / chief textures / tree aliasing; C4_2 jaguar;
