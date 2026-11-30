@@ -153,6 +153,9 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("guard_escort"):           # WoA-style trespass warnings + escort out
         import rr_trespass
         out, _ = rr_trespass.patch(read); swap.update(out); notes.append("guard escort")
+    if tag == "C1_4" and on("smith_escape"):           # Agent Smith runs off before he disappears
+        import rr_smith_escape
+        swap.update(rr_smith_escape.patch(read)); notes.append("Smith escape")
     if tag == "C1_4" and on("disguise_enforcers"):     # WoA-style enforcers: Lee Hong's guards see through disguises
         import rr_enforcers
         swap.update(rr_enforcers.patch(read)); notes.append("enforcers")

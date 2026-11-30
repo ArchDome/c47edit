@@ -301,6 +301,12 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       held Item and [Item+0x48] = its holder; a hook zeroes the spread when the holder is 47 and his previous shot is
       >= 0.8 s of game time ago. Measured (silenced Silverballer, first person, shots 1.5 s apart): shots 2-5 within
       0.02-0.06 deg of each other (the view's own drift) vs 0.27-0.6 deg with spread. NPC shots untouched.
+- [x] "Let agent smith run farther before disappearing" (C1_4) -> switch `smith_escape` (`tools/rr_smith_escape.py`,
+      test `tests/test_smith_escape.py`): his Leaving state waited for OBS_PATHREQUEST (= path requested) and then
+      teleported/hid him at once; the run to the first exit point was commented out. Now he runs to PosPreExitCia1
+      then PosPreExitCia2 (top of the basement stairs), each until within 1.2 m (horizontal, GetPosition vs
+      GetObjectPos - GetDistanceToObject only works for characters) or 10 s, then vanishes. Measured: 4.6 m / 1.5 s of
+      running vs 3.9 m / 0.75 s stock - the level's exit points are close to the cell; farther needs new points.
 - [x] "New binds? number key to equip weapon" -> quick item keys 3/4/6 + mouse wheel (switch `quick_items`).
 - [x] "Flyer still has default crosshairs" -> item crosshair (small crosshair for held items).
 - [x] "typo his planes crash (a) few days ago" -> C4_1 briefing typo fixed. "give Tzun a deagle" -> done.
@@ -331,7 +337,7 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       does that cover it, or did you mean the F1 key itself / other angles?
 - [ ] Not started yet: lower C1_1 rooftop railings; Diana explaining rules (C1_1);
       C1_2 bulletproof vest / kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
-      knife, shutter shadows; C1_4 derringer audio, Agent Smith run + skippable breakout, skippable Lei Ling
+      knife, shutter shadows; C1_4 derringer audio, skippable Smith breakout, skippable Lei Ling
       cutscenes, safe location, leave in the car, wider sea, guard tower walls; suit-only routes; C4_1 suit
       illegal / tribesmen vs officers / suit map marker / idol / chief textures / tree aliasing; C4_2 jaguar;
       economy rework; Oyabun knife grip; more disguises; cut pre-mission briefing;
