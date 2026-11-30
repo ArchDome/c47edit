@@ -844,7 +844,7 @@ class Game:
     def _wide_layout(self):
         """(lw, lh) of the logical screen when menus sit centred in a WIDER window (C47_WIDE), else None. The window's
         own shape decides: the laptop runs as a plain 4:3 screen even with the widescreen fix (stock coordinates)."""
-        if os.environ.get("C47_WIDE") != "1": return None
+        if os.environ.get("C47_WIDE") != "1" or getattr(self, "pixel_coords", False): return None
         r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r))
         if r.bottom <= 0 or abs(r.right / r.bottom - 4 / 3) < 0.05: return None
         try:
@@ -858,8 +858,7 @@ class Game:
         wl = self._wide_layout()
         if wl is None: return int(x), int(y)
         lw, lh = wl
-        if size is None:
-            r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); size = (r.right, r.bottom)
+        if size is None: size = (lw, lh)                    # shot() crops wide renders to the logical size
         return int((x + (lw - 640) / 2) * size[0] / lw), int((y + (lh - 480) / 2) * size[1] / lh)
 
     def _menu_point_wide(self, x, y):
@@ -1015,8 +1014,15 @@ class Game:
         gdi.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bi), 0)
         gdi.DeleteObject(bmp); gdi.DeleteDC(mdc); u32.ReleaseDC(self.hwnd, hdc)
         img = Image.frombuffer("RGBA", (w, h), buf.raw, "raw", "BGRA", 0, 1).convert("RGB")
-        bbox = img.getbbox()                                             # drop the unused black border
-        if bbox: img = img.crop((0, 0, bbox[2], bbox[3]))
+        wl = self._wide_layout()
+        if wl and wl[0] <= w and wl[1] <= h:
+            # wide logical screen: the render fills (lw, lh) at 1:1 from the top-left. Crop to exactly that - a
+            # bbox crop would also cut black margins INSIDE the render (the laptop leaves its right third black),
+            # which breaks menu_px's scaling
+            img = img.crop((0, 0, wl[0], wl[1]))
+        else:
+            bbox = img.getbbox()                                         # drop the unused black border
+            if bbox: img = img.crop((0, 0, bbox[2], bbox[3]))
         if path: img.save(path)
         return img
 

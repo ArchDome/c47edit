@@ -79,8 +79,10 @@ def main():
         print("level list: pointer after stick down x3 %s, A A -> %s" % (row, pushed[-1:] if pushed else []))
     finally:
         g.close()
-    ok = (at is not None and abs(at[0] - 497) < 4 and abs(at[1] - 409) < 4 and opt and back
-          and row is not None and abs(row[1] - 225) < 4 and laptop)
+    # C47_WIDE (widescreen fix, 1280x720): the 640x480 menus sit centred, offset (320, 120) in pointer units
+    ox, oy = (320, 120) if os.environ.get("C47_WIDE") == "1" else (0, 0)
+    ok = (at is not None and abs(at[0] - 497 - ox) < 4 and abs(at[1] - 409 - oy) < 4 and opt and back
+          and row is not None and abs(row[1] - 225 - oy) < 4 and laptop)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

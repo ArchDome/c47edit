@@ -391,6 +391,25 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
            vfunc 0x7d8(item) = reserve ammo for that item, vfunc 0x7dc(item, n) = set it (`scratch/ammo_api.py`:
            999 -> set 50 -> HUD Total 55 with Clip 5). With the owned items from the item menu rows (items.rs
            qi_rows), a save can store item + reserve, and a load can set them back (clips reload full).
+           But (2026-11-30): vfunc 0x7d8 wants the item's 'Item' wrapper (class 0fec78fc - like hero+0x4c, the one
+           in hand); the weapon template objects (class 0fec827c, e.g. "SubUzi") crash it; no object has 47 as holder
+           (+0x48) except the one in hand; the item menu's row buttons hold no pointer to a wrapper. Still needed:
+           the inventory container that owns the wrappers (watch who reads the rows when the menu opens).
+           Lead: CUI Inventory.cpp's constructor HitmanDlc 0xfcf3560 (this+8 = owner, this+0x14 = a growable list
+           from 0xfe7e040(0x20,0); registers MSG_PICKUPITEM / InventoryOwnerDied). The only heap object with 47 at
+           +8 and a list at +0x14 (vtable 0feb2f38, `scratch/inv_component.py`) holds just 2 refs (0x40553/4) after
+           giveall - probably not it; next: break on 0xfcf3560 at level start to catch 47's real inventory.
+           `scratch/inv_trace.py`: none of Inventory.cpp's 6 functions runs during console `giveall` - that file is
+           the item MENU's side, not where ownership is stored. Next idea: watch writes while picking up ONE item from
+           the floor (the pickup action path, "Pickup" / BasePickupTarget) instead of giveall.
+           `scratch/inv_drop_diff.py` (hold the pistol, note the in-hand wrapper + its object ref, drop it, diff all
+           private memory): 8 places lost it; the most list-like is a run [count=4, ref 0x81350, 0x81354, 0x81358,
+           ref of the pistol] (heap, e.g. 0x129240cc) - consecutive refs = item objects created together; check it
+           grows when an item is picked up and whether its other refs are 47's other items.
+           Checked (`scratch/inv_list_check.py`): that run's refs are all 'Item' wrappers (class 0fec78fc), only the
+           held one reports ammo; and there are 6 wrappers before AND after giveall - wrappers are made on demand (in
+           hand / lying in the world), so they are not the ownership store. The owned set is still unidentified;
+           the item MENU rows are the only reliable owned list found so far.
         c. F5 = save to <level>.ckpt next to the profile: 47 position/facing/health/armour/suit, inventory, dead
            NPCs (name + body position), scene ints/floats
         d. F9 = restart the mission, then replay the file on the game thread (place 47, kill + place bodies, items,
@@ -1189,3 +1208,6 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
 
 ## Tips
 - Esc skips the intro and cutscenes; on the laptop, the **power button** skips straight to the mission.
+
+## Sneak is already a toggle (2026-11-30)
+hero+0x3034 bit 0x40000 = sneak. Measured: press sneak -> 0x40100, stays set 60 frames after key-up, a second press clears it. Stock behaviour is press-to-toggle, so no SneakToggle option is needed.

@@ -45,7 +45,9 @@ def centre(g, b):
         if not par: break
         px, py = struct.unpack("<2f", g.p.read(par + 8, 8)); ox += px; oy += py; cur = par
     x, y = struct.unpack("<2f", g.p.read(b + 8, 8)); hx, hy = struct.unpack("<2f", g.p.read(b + 0x20, 8))
-    return x + ox + hx, y + oy + hy
+    wl = g._wide_layout()                 # C47_WIDE: positions are logical-screen units, the 640x480 laptop centred
+    dx, dy = ((wl[0] - 640) / 2, (wl[1] - 480) / 2) if wl else (0, 0)
+    return x + ox + hx - dx, y + oy + hy - dy
 
 
 def objects(g):
@@ -88,7 +90,8 @@ def check(rel, stock):
                     ch = g.p.u32(ch + 0x48)
             shot = os.path.join(OUT, "%s_%s.png" % (os.path.basename(rel)[:4], re.sub(r"[^A-Za-z0-9]", "_", label[:20])))
             g.shot(shot)
-            a = np.asarray(Image.open(shot).convert("L"), dtype=np.int16)[155:245, 210:380]
+            im = Image.open(shot).convert("L"); (x0, y0), (x1, y1) = g.menu_px(210, 155, im.size), g.menu_px(380, 245, im.size)
+            a = np.asarray(im, dtype=np.int16)[y0:y1, x0:x1]
             rows.append((label, model, float(a.std())))
             if sw and g.p.u32(sw + 0x3c) & 0x100000: g.press("esc"); g.advance(1.5)   # back to the list
     finally:

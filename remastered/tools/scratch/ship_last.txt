@@ -22,3 +22,9 @@
    mirrored 2 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (5 s)
    -> OK in 7 s
 == backup: backup_to_fork.py Checkpoints keep 47's disguise
+   branch 'remastered-restored' set up to track 'origin/remastered-restored'.
+   To https://github.com/ArchDome/c47edit.git
+      2a50d8d..ac724d0  remastered-restored -> remastered-restored
+   -> OK in 3 s
+
+all done: build 72 s, test 492 s, package 21 s, install-check 87 s, local-backup 7 s, backup 3 s (total 681 s)

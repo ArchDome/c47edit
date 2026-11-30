@@ -29,6 +29,11 @@ def offset(wide):
     scratch/gfx/wide_cursor.py - the cursor and the screenshot agree)."""
     return (320, 120) if wide else (0, 0)
 
+def img_offset(a):
+    """Pixel offset of the centred 640x480 menu in a screenshot array: (0, 0) at stock, (320, 120) in a 1280x720
+    shot (widescreen fix, both C47_WIDE runs and test_graphics_resolution part B)."""
+    return max(0, (a.shape[1] - 640) // 2), max(0, (a.shape[0] - 480) // 2)
+
 def find_screen(g):
     """The open StateConfigDisplay object, or None."""
     vt = g.p.modules()["hitmandlc.dlc"] + VT_CFG
@@ -62,9 +67,8 @@ def mode_table(g):
     return out
 
 def ticks(png, wide=False):
-    """Which of the six checkboxes show a red tick in a screenshot."""
-    ox, oy = offset(wide)
-    a = np.asarray(Image.open(png).convert("RGB")).astype(int)
+    """Which of the six checkboxes show a red tick in a screenshot (wide: unused, the shot's size decides)."""
+    a = np.asarray(Image.open(png).convert("RGB")).astype(int); ox, oy = img_offset(a)
     out = []
     for y in BOX_ROWS:
         box = a[oy + y - 8:oy + y + 8, ox + BOX_X - 9:ox + BOX_X + 9]
@@ -73,8 +77,7 @@ def ticks(png, wide=False):
     return out
 
 def red_at(png, x, y, wide=False):
-    ox, oy = offset(wide)
-    a = np.asarray(Image.open(png).convert("RGB")).astype(int)
+    a = np.asarray(Image.open(png).convert("RGB")).astype(int); ox, oy = img_offset(a)
     box = a[oy + y - 8:oy + y + 8, ox + x - 9:ox + x + 9]
     return int(((box[..., 0] > 140) & (box[..., 1] < 100) & (box[..., 2] < 100)).sum()) >= 6
 

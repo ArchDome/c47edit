@@ -55,6 +55,7 @@ def run_b(stock, out, checks):
     # the harness's next remote LoadLibrary)
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, res="640x480",
                       plugins=([] if stock else [G.GFX]) + plugins)
+    g.pixel_coords = True            # coordinates below are real screenshot pixels, also under C47_WIDE
     try:
         G.boot(g); obj = G.open_graphics(g, wide=True)
         if not obj: checks["B screen opened"] = False; return
