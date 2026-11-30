@@ -9,6 +9,7 @@ import os, struct, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless, watch
+os.environ["C47_CRASHLOG"] = "0"     # this test attaches its own debugger (watch.trace_calls): one per process
 from headless import u32, wintypes, ctypes
 import numpy as np
 

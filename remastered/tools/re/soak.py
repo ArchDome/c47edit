@@ -14,7 +14,10 @@ PLUG = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 # loads user32 at start) would deadlock the next remote LoadLibrary (harness only - the real game never suspends)
 PLUGINS = [os.path.join(PLUG, n) for n in ("c47hud.asi", "c47turn.asi", "c47menu.asi")]
 WIDE = "--wide" in sys.argv          # + the third-party widescreen fix (h1w.asi + h47.ini, private copy), 1280x720
-args = [a for a in sys.argv[1:] if a != "--wide"]
+# --f5: also press F5 (c47menu checkpoint save, reads 47's inventory in every level). It writes the SHARED
+# <game>\c47_checkpoint.bin - never run it alongside tests/test_checkpoint.py (clobbered its file, 2026-11-30)
+F5 = "--f5" in sys.argv
+args = [a for a in sys.argv[1:] if a not in ("--wide", "--f5")]
 if WIDE:
     import shutil, uuid
     _d = os.path.join(headless.RUNS, "soak_" + uuid.uuid4().hex[:6]); os.makedirs(_d)
@@ -66,7 +69,7 @@ def run(rel):
             # F5 = c47menu checkpoint save: reads 47's inventory + Items_Group templates (checkpoint.rs) in every level
             "ck_save": lambda: (g.press("f5"), pause(0.5)),
         }
-        names = list(actions); weights = [6, 3, 2, 5, 2, 3, 3, 1, 1, 1, 1, 2, 1, 1]
+        names = list(actions); weights = [6, 3, 2, 5, 2, 3, 3, 1, 1, 1, 1, 2, 1, 1 if F5 else 0]
         start = g.time()
         while g.time() - start < SECS:
             if not g.alive(): return rel, "CRASH after %s" % acts[-5:]
@@ -84,4 +87,4 @@ with ThreadPoolExecutor(4) as ex:
     for rel, res in ex.map(run, levels): print("%-32s %s" % (rel, res), flush=True)
 # the F5 action writes <game>\c47_checkpoint.bin: don't leave it for other tests / runs
 _ck = os.path.join(headless.GAME, "c47_checkpoint.bin")
-if os.path.exists(_ck): os.remove(_ck)
+if F5 and os.path.exists(_ck): os.remove(_ck)

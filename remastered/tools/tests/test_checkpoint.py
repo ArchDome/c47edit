@@ -54,7 +54,9 @@ def inventory(g):
     h = g.hero(); lst = g.remote.alloc(bytes(1024))
     g.remote.call(0x0fe7e8f0 + _rb(g), (), this=lst)
     g.remote.call(_vf(g, h, 0x268), (_msg(g, "MSG_GETINVENTORYLIST"), lst, 0), this=h)
-    d = g.p.u32(lst + 4); n = g.p.u32(d + 8); out = []
+    d = g.p.u32(lst + 4); out = []
+    if not d: return out
+    n = g.p.u32(d + 8)
     for i in range(n):
         w = g.obj(g.p.u32(d + 12 + 4 * i))
         if w: out.append((w, _name(g, g.p.u32(w + 0x70)), g.remote.call(_vf(g, h, 0x7d8), (w,), this=h)))
@@ -79,13 +81,22 @@ def to_mission(g):
 
 def load_and_check(g, saved, save_pos, stock, tag):
     run(g, 1.0)                                              # "laptop up" is wall-clock (400 ms): let it lapse
+    loads_before = 0 if stock else (g.plugin_call(ASI, "c47menu_checkpoint") >> 8) & 0xff
     g.take_log(); g.press("f8")
     seen = []
     for _ in range(240):                                     # death screen ~20 s, briefing laptop, OK -> level reload
         run(g, 0.25); seen += [l for l in g.take_log() if "cene" in l]
         if any("Prescene push C1_HongKong" in l for l in seen) and any(l.rstrip().endswith("C1_2_Laptop") for l in seen[-3:]): break
     g.advance(3); g.press("esc"); g.advance(1)               # the briefing laptop's power button starts the mission
-    run(g, 4.0)
+    # wait for the plugin to report the replay finished (loads counter up, phase back to idle) - a fixed 4 s was too
+    # short under load (2026-11-30: the check ran before the replay, reading an empty inventory)
+    run(g, 4.0); end = time.time() + 60
+    while not stock and time.time() < end:
+        d = g.plugin_call(ASI, "c47menu_checkpoint")
+        if ((d >> 8) & 0xff) > loads_before and (d >> 28) == 0: break
+        run(g, 0.5)
+    run(g, 0.5)
+    g._hero = 0                                               # the restart made a new 47: don't trust the cached one
     h2 = g.hero(); p = np.array(g.hero_pos()); hp2 = struct.unpack("<i", g.p.read(h2 + 0x3024, 4))[0]
     cs2 = chars(g); res = {}
     for nm, sp in saved.items():

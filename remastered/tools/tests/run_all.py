@@ -14,7 +14,8 @@ TIMEOUT = int(os.environ.get("C47_TEST_TIMEOUT", "900"))      # per test: a hung
 
 def run(cmd):
     t0 = time.time()
-    p = subprocess.Popen([sys.executable] + cmd, cwd=TOOLS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    env = dict(os.environ); env.setdefault("C47_CRASHLOG", "1")        # a game that dies reports where (headless)
+    p = subprocess.Popen([sys.executable] + cmd, cwd=TOOLS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
     try:
         so, _ = p.communicate(timeout=TIMEOUT); rc = p.returncode
     except subprocess.TimeoutExpired:
@@ -45,14 +46,16 @@ def main():
     for cmd, rc, dt, out in res:
         if rc != 0:
             cmd2, rc2, dt2, out2 = run(cmd)
-            if rc2 == 0: final.append((cmd, "FLAKY", dt + dt2, out + ["(failed under load, passed alone: " + (out[-1] if out else "") + ")"]))
+            crashes = [l for l in out if l.startswith("CRASHLOG")][:1]
+            if rc2 == 0: final.append((cmd, "FLAKY", dt + dt2, out + ["(failed under load, passed alone: " + (out[-1] if out else "")
+                                                                        + (" | " + crashes[0] if crashes else "") + ")"]))
             else: final.append((cmd, "FAIL", dt + dt2, out2))
         else: final.append((cmd, "PASS", dt, out))
     fails = 0; lines = []
     for cmd, st, dt, out in final:
         fails += st == "FAIL"
         lines.append("%-5s %5.1f s  %s  | %s" % (st, dt, " ".join(cmd), out[-1] if out else ""))
-        if st == "FAIL": lines.append("      " + "\n      ".join(out[-8:]))
+        if st == "FAIL": lines.append("      " + "\n      ".join([l for l in out if l.startswith("CRASHLOG")][:1] + out[-8:]))
     flaky = sum(st == "FLAKY" for _, st, _, _ in final)
     if flaky: lines.append("%d flaky (passed when re-run alone)" % flaky)
     lines.append("%d of %d passed in %.0f s" % (len(res) - fails, len(res), time.time() - t0))

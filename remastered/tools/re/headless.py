@@ -329,16 +329,25 @@ class Game:
                 pp = Proc(pid)
                 if pp.read(base + 0x3aa70, 4) == b"%3d\0": pp.write(base + 0x3aa70, tag)
             if crash is None: crash = []
+        # C47_CRASHLOG=1 (run_all sets it): every game gets the crash catcher, and close() prints where a game that
+        # died crashed (module + offset) - otherwise a test only says "read failed" when its game is gone
+        crashlog = crash is None and os.environ.get("C47_CRASHLOG") == "1"
+        if crashlog: crash = []
+        self._crash = crash if crashlog else None
         if crash is not None:                    # debugger thread from the very start (watch.catch_crash)
             import threading, watch
             self._crash_thread = threading.Thread(target=watch.catch_crash, args=(self.pid, crash),
                                                   kwargs={"on_exception": crash_hook, "breakpoint": crash_bp,
-                                                          "on_load": on_load}, daemon=True)
+                                                          "on_load": on_load, **({"secs": 7200.0} if crashlog else {})},
+                                                  daemon=True)
             self._crash_thread.start(); time.sleep(0.3)
         k32.ResumeThread(pi.hThread); k32.CloseHandle(pi.hThread)
         self.log = []; self._listener = None
         try:
             self._startup(timeout)
+            if self._crash is not None:
+                try: self._modmap = self.p.modules()                       # for close()'s crash report
+                except Exception: self._modmap = {}
         except Exception:
             self.close(); raise
 
@@ -1033,8 +1042,26 @@ class Game:
         if path: img.save(path)
         return img
 
+    def _crash_report(self):
+        """C47_CRASHLOG: if the game died with an exception, print it (module + offset, a few stack return addresses)."""
+        ev = [e for e in (getattr(self, "_crash", None) or []) if isinstance(e, dict) and "addr" in e
+              and e.get("code") in (0xC0000005, 0xC000001D, 0xC0000094, 0xC00000FD, 0x80000003)]
+        if not ev or self.alive(): return
+        mods = sorted((b, n) for n, b in (getattr(self, "_modmap", None) or {}).items())
+        def where(a):
+            best = None
+            for b, n in mods:
+                if b <= a: best = (b, n)
+            return "%s+0x%x" % (best[1], a - best[0]) if best and a - best[0] < 0x1000000 else "%08x" % a
+        e = ([x for x in ev if x["addr"] < 0x7fff0000] or ev)[-1]     # the 32-bit fault, not WOW64's pass-through
+        rets =[where(v) for v in e.get("stack", []) if any(b <= v < b + 0x400000 for b, _ in mods)][:6]
+        print("CRASHLOG: game died - exception %08x at %s (%08x); stack refs %s" % (e["code"], where(e["addr"]), e["addr"], rets),
+              file=sys.stderr, flush=True)
+
     def close(self, timeout=10):
         """WM_CLOSE (the game quits in ~0.1 s; the "exit" console command does not end the process)."""
+        try: self._crash_report()
+        except Exception: pass
         if self.alive():
             try: self.fixed_step(False)                                  # fixed-step mode blocks quitting
             except Exception: pass
