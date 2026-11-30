@@ -95,8 +95,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       keeps the body. Stock (`scratch/drag_probe.py`, real fibre-wire kill as in test_garrote_real): A+run while
       dragging = 560 cm/s, the body sliding along at 253-267 cm/s and then dropped; run alone drops the body. Now A+run
       = 113 cm in 30 frames like A alone (body 88 cm), still dragging (`tests/test_sprint_modifier.py`).
-- [ ] Bug: the disguise animation can be skipped by moving - force the first half (the pat-down second half may
-      stay skippable). Lead (found 2026-11-29 on the sprint work): 47's input handler, right after setting the
+- [x] Bug: the disguise animation can be skipped by moving - force the first half (the pat-down second half may
+      stay skippable). FIXED 2026-11-30 (c47turn DisguiseNoSkip, `tests/test_disguise_noskip.py`: stock 214 cm walked
+      in the first second, fixed 0 cm, suit swapped, then walks). Taking clothes (HitmanDlc 0xfdd97e0 / 0xfdd9ec0) plays
+      "Change_Clothes" and registers a frame-60 callback (0xfdb2800(60.0, thunk 0xfdf2260 / 0xfdf2200) -> 47's vfunc
+      0x954 / 0x95c = the suit swap); the input handler (0xfdf1320) stopped the animation on any movement bit
+      (state & 0x380007f). Now the start sites clear a flag, the thunks set it, and until then the cancel check drops
+      the movement bits instead. Lead (found 2026-11-29 on the sprint work): 47's input handler, right after setting the
       movement bits, tests hero+0x3034 & 0x380007f at 0xfdf1320 and if any is set and "Change_Clothes" is playing
       (vfunc 0x548) stops it (vfunc 0x4fc / 0x844 / 0x4f8) - the place to hold the first half.
 - [ ] Bug: during a fibre-wire strangle, grabbing the enemy's weapon breaks out of the animation.

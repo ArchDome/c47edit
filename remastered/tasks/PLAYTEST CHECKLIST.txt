@@ -30,6 +30,8 @@ NEW IN THIS BUILD - check these first (2026-11-29 evening)
      off in every view, and the game keeps it off into later missions. First person now always keeps the mouse
      on. If looking left / right still fails, please tell me: does the mouse do nothing, turn too slowly, or drift
      back? And does it turn 47 in the normal view?
+  I. Disguises: after you start taking someone's clothes, walking can't cut it short until the suit is on; the
+     pat-down after that can still be skipped by moving.
   Your hand-edited ini files were kept as *.ini.yours next to the new ones (scripts\), if you had any.
 
 1. Trespassing (C1_4, Lee Hong's restaurant)

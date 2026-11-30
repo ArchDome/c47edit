@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
 REPO = os.path.join(os.path.dirname(C47), "c47edit-archdome")
 BRANCH = "remastered-restored"; DEST = os.path.join(REPO, "remastered")
 INCLUDE = [("tools", True), ("plugins", True), ("mod/features.ini", False), ("tasks", True), ("README.md", False)]
-ALLOW_EXT = {".py", ".md", ".txt", ".json", ".cmd", ".bat", ".ini", ".rs", ".toml", ".spec", ".lock", ".a"}   # .lock/.a: plugin builds (Cargo.lock, empty stublibs)
+ALLOW_EXT = {".py", ".md", ".txt", ".json", ".cmd", ".bat", ".ini", ".rs", ".toml", ".spec", ".lock", ".a", ".java"}   # .lock/.a: plugin builds (Cargo.lock, empty stublibs)
 SKIP_DIRS = {"__pycache__", "test-results", "headless_runs", "_downloads", "target", ".git", "_tmp_install"}
 SKIP_FILES = ["*.png", "*.zip", "*.bin", "*.pkl", "*.sdl", "*.dll", "*.exe", "*.wav", "*.spk", "*_list.txt",
               "*.tmp*", "Levels.xlsx", "CONTRACTS.xlsx"]

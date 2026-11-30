@@ -284,6 +284,86 @@ unsafe fn sprint_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPro
     if put_jmp(b, 6, s2, vprot, fic) && put_jmp(a, 6, s1, vprot, fic) { SPRINT_STATE = 1; }
 }
 
+// ---------------------------------------------------------------- Disguise: the change can't be skipped (first half)
+// Taking clothes plays "Change_Clothes" (HitmanDlc 0xfdd97e0 / 0xfdd9ec0) and registers a callback at animation
+// frame 60 (0xfdb2800(60.0, thunk)): the thunks 0xfdf2260 / 0xfdf2200 call 47's vfunc 0x954 / 0x95c = the suit swap.
+// The input handler cancels the animation whenever a movement bit is set (0xfdf1320: state & 0x380007f and
+// "Change_Clothes" playing -> stop it), so walking skipped the whole change. Now: the start sites clear a flag, the
+// frame-60 thunks set it, and while it is clear the cancel check drops the movement bits instead (47 stands still
+// until the swap); after the swap moving cancels as before - the pat-down half stays skippable.
+const CL_START: [usize; 2] = [0x0fdd_9908, 0x0fdd_9f0f];       // push "Change_Clothes"
+const CL_START_ORIG: [u8; 5] = [0x68, 0x30, 0x02, 0xef, 0x0f];
+const CL_THUNK: [(usize, u32); 2] = [(0x0fdf_2260, 0x954), (0x0fdf_2200, 0x95c)];   // mov eax,[ecx]; jmp [eax+X]
+const CL_CANCEL: usize = 0x0fdf_133d;                           // test al,al ; je +0x23 ; mov eax,[esi]
+const CL_CANCEL_ORIG: [u8; 6] = [0x84, 0xc0, 0x74, 0x23, 0x8b, 0x06];
+const CL_STRING: usize = 0x0fef_0230;                           // "Change_Clothes"
+static mut CL_SWAPPED: u8 = 1;
+static mut CL_ON: bool = true;
+static mut CL_STATE: i32 = 0;
+/// For tests: 1 = disguise hooks in, 0 = off / not yet, -1 = unknown game version; +2 = the swap flag is set.
+#[no_mangle]
+pub extern "system" fn c47turn_disguise_state() -> i32 { unsafe { CL_STATE + if CL_SWAPPED != 0 && CL_STATE == 1 { 2 } else { 0 } } }
+
+unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) {
+    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    let same = |p: *mut u8, o: &[u8]| (0..o.len()).all(|i| *p.add(i) == o[i]);
+    let thunk_ok = |va: usize, disp: u32| { let p = at(va); same(p, &[0x8b, 0x01, 0xff, 0xa0]) && (p.add(4) as *const u32).read_unaligned() == disp };
+    if !CL_START.iter().all(|&s| same(at(s), &CL_START_ORIG)) || !same(at(CL_CANCEL), &CL_CANCEL_ORIG)
+        || !CL_THUNK.iter().all(|&(s, d)| thunk_ok(s, d)) { CL_STATE = -1; return; }
+    let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+    if mem.is_null() { return; }
+    let flag = core::ptr::addr_of_mut!(CL_SWAPPED) as usize;
+    let rel = |from_end: usize, to: usize| (to as i32 - from_end as i32).to_le_bytes();
+    let emit = |off: usize, c: &Code| { for i in 0..c.n { *mem.add(off + i) = c.b[i]; } mem as usize + off };
+    // start stub (called instead of `push "Change_Clothes"`): flag = 0, then leave the string pushed under the return
+    //   mov byte [flag],0 ; push dword [esp] ; mov dword [esp+4], str ; ret
+    let mut c = Code { b: [0; 256], n: 0 };
+    c.put(&[0xc6, 0x05]); c.u32(flag); c.put(&[0x00]);
+    c.put(&[0xff, 0x34, 0x24]);
+    c.put(&[0xc7, 0x44, 0x24, 0x04]); c.u32(CL_STRING - PREF_BASE + dlc);
+    c.put(&[0xc3]);
+    let s_start = emit(0, &c);
+    // frame-60 thunk stubs: mov byte [flag],1 ; mov eax,[ecx] ; jmp [eax+X]
+    let mut s_thunk = [0usize; 2];
+    for (k, &(_, disp)) in CL_THUNK.iter().enumerate() {
+        let mut c = Code { b: [0; 256], n: 0 };
+        c.put(&[0xc6, 0x05]); c.u32(flag); c.put(&[0x01]);
+        c.put(&[0x8b, 0x01, 0xff, 0xa0]); c.u32(disp as usize);
+        s_thunk[k] = emit(0x40 + 0x20 * k, &c);
+    }
+    // cancel stub: test al,al ; jz skip ; cmp byte [flag],0 ; jne cancel ; and dword [esi+0x3034],~0x380007f ;
+    // skip: jmp site_after_cancel ; cancel: mov eax,[esi] ; jmp cancel_path
+    let base = mem as usize + 0x100;
+    let mut c = Code { b: [0; 256], n: 0 };
+    c.put(&[0x84, 0xc0, 0x74, 0x00]); let j_skip = c.n;
+    c.put(&[0x80, 0x3d]); c.u32(flag); c.put(&[0x00]);
+    c.put(&[0x75, 0x00]); let j_cancel = c.n;
+    c.put(&[0x81, 0xa6, 0x34, 0x30, 0x00, 0x00]); c.u32(!0x0380_007fu32 as usize);
+    let skip = c.n; c.b[j_skip - 1] = (skip - j_skip) as u8;
+    c.put(&[0xe9]); let r1 = c.n; c.u32(0);
+    let cancel = c.n; c.b[j_cancel - 1] = (cancel - j_cancel) as u8;
+    c.put(&[0x8b, 0x06, 0xe9]); let r2 = c.n; c.u32(0);
+    let v = rel(base + r1 + 4, CL_CANCEL + 0x27 - PREF_BASE + dlc);       // 0xfdf1364
+    c.b[r1..r1 + 4].copy_from_slice(&v);
+    let v = rel(base + r2 + 4, CL_CANCEL + 6 - PREF_BASE + dlc);          // 0xfdf1343 (after mov eax,[esi])
+    c.b[r2..r2 + 4].copy_from_slice(&v);
+    let s_cancel = emit(0x100, &c);
+    // patch: the cancel check and the thunks with jumps, the start sites with calls
+    let ok = put_jmp(at(CL_CANCEL), 6, s_cancel, vprot, fic)
+        && CL_THUNK.iter().enumerate().all(|(k, &(s, _))| put_jmp(at(s), 8, s_thunk[k], vprot, fic));
+    if !ok { return; }
+    for &s in CL_START.iter() {
+        let p = at(s); let mut old = 0u32;
+        if vprot(p, 5, 0x40, &mut old) == 0 { return; }
+        let r = rel(p as usize + 5, s_start);
+        for i in 0..4 { *p.add(1 + i) = r[i]; }
+        *p = 0xe8;
+        vprot(p, 5, old, &mut old);
+        if fic != 0 { let f: FnFlushIC = core::mem::transmute(fic); f(-1, p, 5); }
+    }
+    CL_STATE = 1;
+}
+
 unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let k = module(b"kernel32.dll");
     let (sl, va, vp, fic) = (export(k, b"Sleep"), export(k, b"VirtualAlloc"), export(k, b"VirtualProtect"),
@@ -295,6 +375,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         let f: unsafe extern "system" fn(*const u8, *const u8, i32, *const u8) -> u32 = core::mem::transmute(gpi);
         HEAD_ON = f(b"Turn\0".as_ptr(), b"SteadyHead\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         SPRINT_MOD = f(b"Move\0".as_ptr(), b"SprintModifier\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        CL_ON = f(b"Move\0".as_ptr(), b"DisguiseNoSkip\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
     }
     let valloc: FnVirtualAlloc = core::mem::transmute(va);
     let vprot: FnVirtualProtect = core::mem::transmute(vp);
@@ -304,6 +385,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     if dlc.is_null() { return 1; }
     let dlc = dlc as usize;
     sprint_install(dlc, valloc, vprot, fic);
+    if CL_ON { disguise_install(dlc, valloc, vprot, fic); }
     let site = (SITE - PREF_BASE + dlc) as *mut u8;
     for i in 0..ORIG.len() { if *site.add(i) != ORIG[i] { STATE = -1; return 1; } }
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);

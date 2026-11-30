@@ -421,8 +421,10 @@ def main():
                         "; SprintModifier=1: the run key works like modern Hitman - hold it with forward, back, left or right\n"
                         ";   to run that way; on its own it does nothing (0 = the original: run key alone runs forward).\n"
                         ";   Dragging a body always stays at dragging speed, whatever the run key does.\n"
-                        "[Turn]\nSteadyHead=1\n[Move]\nSprintModifier=1\n")
-            log("scripts/c47turn.asi (steady turning on the spot, sprint modifier)")
+                        "; DisguiseNoSkip=1: taking clothes can't be cut short by walking until the suit is on (first half);\n"
+                        ";   the pat-down after that can still be skipped by moving (0 = the original: any move cancels).\n"
+                        "[Turn]\nSteadyHead=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\n")
+            log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
     if on("graphics_menu"):                              # Rust plugin (plugins/c47gfx): an honest Options > Graphics

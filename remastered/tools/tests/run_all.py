@@ -10,11 +10,20 @@ import glob, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 
+TIMEOUT = int(os.environ.get("C47_TEST_TIMEOUT", "900"))      # per test: a hung game must not block a whole ship
+
 def run(cmd):
     t0 = time.time()
-    r = subprocess.run([sys.executable] + cmd, cwd=TOOLS, capture_output=True, text=True)
-    out = (r.stdout + r.stderr).strip().splitlines()
-    return cmd, r.returncode, time.time() - t0, out
+    p = subprocess.Popen([sys.executable] + cmd, cwd=TOOLS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        so, _ = p.communicate(timeout=TIMEOUT); rc = p.returncode
+    except subprocess.TimeoutExpired:
+        # end only this hung TEST process (no taskkill): its headless games sit in a job object that closes with it
+        p.kill()
+        so, _ = p.communicate(); rc = 124
+        so = (so or "") + "\nTIMEOUT after %d s (hung test ended)" % TIMEOUT
+    out = (so or "").strip().splitlines()
+    return cmd, rc, time.time() - t0, out
 
 def main():
     files = sorted(glob.glob(os.path.join(HERE, "test_*.py")))

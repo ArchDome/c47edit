@@ -13,7 +13,7 @@ import os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 GHIDRA = r"J:\Tools\ghidra_12.2"
 PROJ_DIR, PROJ = r"J:\Tools\ghidra_projects", "C47"
-SCRIPTS = r"J:\Tools\ghidra_scripts"
+SCRIPTS = os.path.join(HERE, "ghidra_scripts")      # ours (versioned): ExportDecomp.java, CreateVtableFunctions.java
 OUT = r"J:\Tools\ghidra_projects\decomp"
 FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
 DEFAULT = ["HitmanDlc.dlc", "system.dll", "EngineData.dll", "RenderOpenGL.dll", "GSC.dll", "Globals.dll", "Locale.dll",

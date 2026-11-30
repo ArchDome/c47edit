@@ -2,22 +2,23 @@
    scripts/c47gfx.asi (graphics menu: all screen sizes, honest checkboxes, max-quality default)
    scripts/c47menu.asi + c47menu.ini (in-game graphics, laptop keys, menu keys, first person, quick items, fast forward)
    test install ready: J:\GameDev\C47\build\Hitman Codename 47 TEST
-   -> OK in 64 s
+   -> OK in 72 s
 == test: tests\run_all.py --compile --smoke
-   PASS    8.4 s  tests\test_wheel_items.py  | PASS
-   1 flaky (passed when re-run alone)
-   42 of 42 passed in 282 s
-   -> OK in 282 s
+   PASS   29.7 s  tests\test_wheel_items.py  | PASS
+   3 flaky (passed when re-run alone)
+   43 of 43 passed in 461 s
+   -> OK in 461 s
 == package: package_nexus.py
    Setup\locale.zip                              1 changed members, 1 same as original
    
    package: J:\GameDev\C47\build\nexus\C47 Remastered and Restored (522 MB unpacked, upload 231 MB, nested archives: 0)
-   -> OK in 10 s
+   -> OK in 25 s
 == install-check: installer\test_install_cli.py
    installed = release (33 files), uninstall = fresh: PASS
-   -> OK in 79 s
+   -> OK in 93 s
 == local-backup: backup_local.py
-   mod/ unchanged since the last snapshot
-   mirrored 0 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (5 s)
-   -> OK in 5 s
-== backup: backup_to_fork.py c47menu split into feature modules (no behaviour change)
+   snapshot mod_2026-11-30_0057.zip (226 MB, 2 s); 10 kept
+   mirrored mod_2026-11-30_0057.zip -> F:/C47-backups
+   mirrored 3 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (6 s)
+   -> OK in 8 s
+== backup: backup_to_fork.py Disguise change can't be skipped before the suit is on (pat-down still skippable); docs
