@@ -156,7 +156,14 @@ def cached_level(chapter, build, key, depends=()):
     path, rel = private_level(chapter)
     if not os.path.exists(cpath):
         tmp = cpath + ".%s.tmp" % uuid.uuid4().hex[:6]
-        build(tmp); os.replace(tmp, cpath)
+        build(tmp)
+        try: os.replace(tmp, cpath)
+        except PermissionError:
+            # another test built the same key meanwhile and the game it started has the cache file open: theirs is
+            # identical (same key) - use it (2026-11-30, test_garrote_camera vs test_garrote_action in one run)
+            if not os.path.exists(cpath): raise
+            try: os.remove(tmp)
+            except OSError: pass
     shutil.copy2(cpath, path)
     return path, rel
 
@@ -1046,7 +1053,12 @@ class Game:
         """C47_CRASHLOG: if the game died with an exception, print it (module + offset, a few stack return addresses)."""
         ev = [e for e in (getattr(self, "_crash", None) or []) if isinstance(e, dict) and "addr" in e
               and e.get("code") in (0xC0000005, 0xC000001D, 0xC0000094, 0xC00000FD, 0x80000003)]
-        if not ev or self.alive(): return
+        if self.alive() or getattr(self, "_crash", None) is None: return
+        if not ev:                                    # gone without an exception: say how it ended
+            code = wintypes.DWORD(); k32.GetExitCodeProcess(self.hproc, ctypes.byref(code))
+            print("CRASHLOG: game ended with exit code %#x and no exception (%d debug events)" % (code.value, len(self._crash)),
+                  file=sys.stderr, flush=True)
+            return
         mods = sorted((b, n) for n, b in (getattr(self, "_modmap", None) or {}).items())
         def where(a):
             best = None
