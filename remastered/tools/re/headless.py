@@ -338,7 +338,9 @@ class Game:
             if crash is None: crash = []
         # C47_CRASHLOG=1 (run_all sets it): every game gets the crash catcher, and close() prints where a game that
         # died crashed (module + offset) - otherwise a test only says "read failed" when its game is gone
-        crashlog = crash is None and os.environ.get("C47_CRASHLOG") == "1"
+        # (unique_class already attached the catcher with an empty list: report through it too - menu-route tests
+        # like test_shop_buy lost their game with no report, 2026-11-30)
+        crashlog = os.environ.get("C47_CRASHLOG") == "1" and (crash is None or (unique_class and crash == [] and not crash_hook and not crash_bp))
         if crashlog: crash = []
         self._crash = crash if crashlog else None
         if crash is not None:                    # debugger thread from the very start (watch.catch_crash)
