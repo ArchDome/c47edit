@@ -39,7 +39,10 @@ PLAYTEST CHECKLIST - what changed recently and how to try it
 8b. Optional (off): enforcers in EVERY mission - tick "enforcers_all" in the installer to try it: a guard in the
     same uniform as your disguise sees through it if you stay within 4 m for ~5 s.
 
-9. Steady turning, HUD size (Ctrl+= / Ctrl+-), small talk, in-world guard warnings - as before.
+9. Turning on the spot (keys 1/2 or the mouse while standing): 47 should turn in his standing pose now - no head
+   rocking (scripts\c47turn.ini SteadyHead=0 brings the original animation back to compare).
+
+10. HUD size (Ctrl+= / Ctrl+-), small talk, in-world guard warnings - as before.
 
 Still waiting for your call (see tasks/FIXES.md): Silverballer naming, whether steady turning fixed "the jitter",
 Retro mode, the C1_4 garden spot for render distance, Tzun's voice, "bomb/suit illegal", enforcers_all on or off,

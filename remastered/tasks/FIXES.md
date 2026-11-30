@@ -261,7 +261,8 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 ### From your CONTRACTS list ("Codename 47 Unofficial Remaster" + bugs), checked 2026-11-29
 - [x] All guns HiRes -> `hires_weapons`. Fixed crosswalks in Hong Kong -> `restored_crosswalks`. Removes NoWalks ->
       `no_invisible_walls`. Blowguns pickupable -> restored blowgun (level edits).
-- [ ] Turning jitter -> `steady_turn` (done, waiting for your confirmation). "Staying crouched and turning impossible -
+- [ ] Turning jitter -> `steady_turn` (position sway fixed; head rocking reduced by SteadyHead - waiting for your
+      confirmation). "Staying crouched and turning impossible -
       47 stands up when the mouse is moved": NOT reproduced (`scratch/sneak_turn.py`): holding sneak while turning
       with the mouse keeps sneak speed (69-75 cm/s; straight 97, walking 185) and the sneak-in-place pose looks the
       same before and after mouse turns, with and without the plugins. Which key/level shows it?
@@ -596,6 +597,13 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       differ), the hand-back at walk start adds ~5 cm to the stock game's own ~67 cm first step. Patch site checked
       byte for byte (other versions untouched); `c47turn_state()` export (1 patched, -1 unknown version).
       Not yet confirmed by you as THE jitter you meant (the rotation itself was already smooth).
+      SteadyHead (2026-11-29, c47turn.ini [Turn] SteadyHead=1, your CONTRACTS bug "turning has a jittery head
+      animation"): read watches show the two turn slots (+0x20a9 Turn*L*, +0x214d Turn*R*) are read only while
+      turning on the spot; renaming their set-up patterns changes nothing, but copying the standing-pose slot
+      (+0xae1) over them does: he turns in his standing pose. The hook does it on the game thread (only when the
+      slots differ). Measured (`scratch/steady_head_check.py`): head x on screen spread 13.7 -> 7.0 px (range 47 ->
+      20 px) over a 170-degree turn; same turn rate; pistol and sneaking turns and walking off fine; turn-in-place
+      drift 0.59 cm (was 0.01 with only the position fix; stock 8 cm) - test threshold now 1 cm.
   - Crouch-walk behind cover: C47 has only "sneak" (slow walk), no kneeling. Needs a crouch pose + crouched walk cycle
     Animations already in the data (2026-11-29 search of all levels + HitmanDlc): NPC `Crouch_Down` / `Crouch_Ambient`
     / `Crouch_Listen` / `Crouch_Up` (hide-crouch, Neutral.sdl), `Shoot_Kneeling` / `Shoot_Pose_Kneeling`, 47's

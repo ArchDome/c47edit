@@ -364,6 +364,11 @@ def main():
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
             shutil.copy2(asi, os.path.join(RELEASE, "scripts", "c47turn.asi"))
+            with open(os.path.join(RELEASE, "scripts", "c47turn.ini"), "w", newline="\r\n") as f:
+                f.write("; Remastered and Restored steady turning (needs the Ultimate ASI Loader)\n"
+                        "; SteadyHead=1: when 47 turns on the spot he keeps his standing pose - no head and shoulder\n"
+                        ";   rocking from the turn animation (0 = the original turn animation).\n"
+                        "[Turn]\nSteadyHead=1\n")
             log("scripts/c47turn.asi (steady turning on the spot)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")

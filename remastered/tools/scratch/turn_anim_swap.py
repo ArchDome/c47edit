@@ -9,10 +9,13 @@ import numpy as np
 from PIL import Image
 L_RVA, R_RVA = 0xfef04c8 - 0xfcc0000, 0xfef04c0 - 0xfcc0000
 rows = []
-for tag, patches in (("stock", []), ("Std_Po*", [("hitmandlc.dlc", L_RVA, b"Std_Po*\0"), ("hitmandlc.dlc", R_RVA, b"Std_Po*\0")])):
-    g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1"], patches=patches)
+for tag in ("stock", "slot copy"):
+    g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1"])
     try:
         g.advance(2)
+        if tag == "slot copy":                      # Std_Pose slot (+0xae1) over the turn slots (+0x20a9, +0x214d)
+            h = g.hero(); std = g.p.read(h + 0xae1, 0xa4)
+            g.p.write(h + 0x20a9, std); g.p.write(h + 0x214d, std)
         y0 = g.hero_yaw(); p0 = np.array(g.hero_pos()); frames = []; drift = 0.0
         g.key_down("turnleft")
         for k in range(36):

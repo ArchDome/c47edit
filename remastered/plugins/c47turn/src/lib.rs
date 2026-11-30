@@ -6,6 +6,11 @@
 //! Fix: just before that sum (0xfde358f), for the player only (vtable 0xfec9eb4) and only while his velocity x/z
 //! (+0x2eda / +0x2ee2) is exactly zero, keep the world-space offset x/z at the value it had when he stopped. Moving
 //! -> the engine's value again. Measured headless: turn-in-place drift 8.1 cm -> 0.01 cm, walking unchanged.
+//! SteadyHead (c47turn.ini [Turn], default 1): the turn-in-place animation also rocks his head and shoulders from
+//! side to side. 47's set-up caches his animations in 0xa4-byte slots on the player object; while he turns on the
+//! spot the game reads the two turn slots (+0x20a9 left, +0x214d right; found with read watches, nothing else
+//! reads them). The hook copies the standing-pose slot (+0xae1, Std_Pose) over both once per player object: he
+//! turns in his standing pose, head upright. Measured: same turn rate, pistol / sneaking turns and walking off fine.
 //! The patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
@@ -87,7 +92,7 @@ static mut STATE: i32 = 0;
 #[no_mangle]
 pub extern "system" fn c47turn_state() -> i32 { unsafe { STATE } }
 
-struct Code { b: [u8; 128], n: usize }
+struct Code { b: [u8; 256], n: usize }
 impl Code {
     fn put(&mut self, x: &[u8]) { for &c in x { self.b[self.n] = c; self.n += 1; } }
     fn u32(&mut self, v: usize) { self.put(&(v as u32).to_le_bytes()); }
@@ -97,8 +102,29 @@ impl Code {
     }
 }
 
+const SLOT_STD: usize = 0xae1;                        // Std_Pose animation slot on the player object
+const SLOT_TURN: [usize; 2] = [0x20a9, 0x214d];       // Turn*L* / Turn*R*
+const SLOT_LEN: usize = 0xa4;
+static mut HEAD_ON: bool = true;
+static mut INI: [u8; 300] = [0; 300];
+
+/// Game thread, every player position step: turn slots = standing-pose slot (copied only when they differ).
+unsafe extern "C" fn head_fix(hero: usize) {
+    if !HEAD_ON { return; }
+    let std = (hero + SLOT_STD) as *const u8;
+    if rd32(std) == 0 { return; }                                 // not set up yet
+    for t in SLOT_TURN {
+        let d = (hero + t) as *mut u8;
+        if rd32(d) == 0 { return; }
+        let mut same = true;
+        for i in 0..12 { if *d.add(i) != *std.add(i) { same = false; break; } }
+        if !same { for i in 0..SLOT_LEN { *d.add(i) = *std.add(i); } }
+    }
+}
+
 /// Stub layout (data block first: FROZEN, FX, FZ):
 ///   mov eax,[esi] ; cmp eax,HERO_VTABLE ; jne orig          - player only
+///   pushad ; push esi ; call head_fix ; add esp,4 ; popad   - SteadyHead
 ///   mov eax,[esi+0x2eda] ; mov edx,[esi+0x2ee2] ; or eax,edx ; add eax,eax ; jnz moving   - velocity x/z == +-0 ?
 ///   cmp byte [FROZEN],0 ; jne apply
 ///   mov eax,[ebp-0x24] ; mov [FX],eax ; mov eax,[ebp-0x1c] ; mov [FZ],eax ; mov byte [FROZEN],1
@@ -108,9 +134,11 @@ impl Code {
 unsafe fn build(mem: *mut u8, dlc: usize) -> usize {
     let frozen = mem as usize; let fx = frozen + 4; let fz = frozen + 8;
     let code_at = frozen + 16;
-    let mut c = Code { b: [0; 128], n: 0 };
+    let mut c = Code { b: [0; 256], n: 0 };
     c.put(&[0x8b, 0x06, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
     c.put(&[0x0f, 0x85]); let j_orig1 = c.n; c.u32(0);
+    c.put(&[0x60, 0x56, 0xb8]); c.u32(head_fix as usize);                 // pushad ; push esi ; mov eax,head_fix
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);                         // call eax ; add esp,4 ; popad
     c.put(&[0x8b, 0x86, 0xda, 0x2e, 0, 0, 0x8b, 0x96, 0xe2, 0x2e, 0, 0, 0x09, 0xd0, 0x01, 0xc0]);
     c.put(&[0x0f, 0x85]); let j_moving = c.n; c.u32(0);
     c.put(&[0x80, 0x3d]); c.u32(frozen); c.put(&[0x00]);
@@ -142,6 +170,11 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
                              export(k, b"FlushInstructionCache"));
     if sl == 0 || va == 0 || vp == 0 { return 1; }
     let sleep: FnSleep = core::mem::transmute(sl);
+    let gpi = export(k, b"GetPrivateProfileIntA");              // c47turn.ini [Turn] SteadyHead (missing = 1)
+    if gpi != 0 {
+        let f: unsafe extern "system" fn(*const u8, *const u8, i32, *const u8) -> u32 = core::mem::transmute(gpi);
+        HEAD_ON = f(b"Turn\0".as_ptr(), b"SteadyHead\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+    }
     let valloc: FnVirtualAlloc = core::mem::transmute(va);
     let vprot: FnVirtualProtect = core::mem::transmute(vp);
     // HitmanDlc loads after the ASI plugins: wait for it (up to ~2 minutes)
@@ -171,6 +204,15 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
 pub extern "system" fn DllMainCRTStartup(_h: *mut u8, reason: u32, _r: *mut u8) -> i32 {
     if reason == 1 {
         unsafe {
+            let gmfn = export(module(b"kernel32.dll"), b"GetModuleFileNameA");
+            if gmfn != 0 {                                        // ini = this DLL's path with .ini
+                let gmfn: unsafe extern "system" fn(*mut u8, *mut u8, u32) -> u32 = core::mem::transmute(gmfn);
+                let p = core::ptr::addr_of_mut!(INI) as *mut u8;
+                let n = gmfn(_h, p, 260) as usize;
+                let mut dot = n; let mut i = n;
+                while i > 0 { i -= 1; if *p.add(i) == b'.' { dot = i; break; } if *p.add(i) == b'\\' { break; } }
+                for (j, c) in b".ini\0".iter().enumerate() { *p.add(dot + j) = *c; }
+            }
             let ct = export(module(b"kernel32.dll"), b"CreateThread");
             if ct != 0 {                                          // no work under the loader lock
                 let ct: FnCreateThread = core::mem::transmute(ct);

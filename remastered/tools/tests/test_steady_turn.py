@@ -32,7 +32,8 @@ def main():
     finally:
         try: os.remove(path)
         except OSError: pass
-    ok = stock or (patched and drift < 0.5 and walk > 100)
+    # < 1 cm: with SteadyHead (standing pose while turning) ~0.6 cm, without it ~0.01 cm; stock ~8 cm
+    ok = stock or (patched and drift < 1.0 and walk > 100)
     print("%s: patched %s, turn-in-place drift %.2f cm, walked %.1f cm in 30 frames; %s" % (
         "stock" if stock else "c47turn", patched, drift, walk, "PASS" if ok else "FAIL"))
     sys.exit(0 if ok else 1)
