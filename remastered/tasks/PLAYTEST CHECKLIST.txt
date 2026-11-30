@@ -58,7 +58,8 @@ NEW IN THIS BUILD - check these first (2026-11-29 evening)
   N. CHECKPOINTS (first version of the save system you asked for): F5 in a mission = "Checkpoint saved"; F8 =
      load it: the mission restarts (the death screen, then the briefing laptop - press power), and once it runs
      47 is put back where you saved, with that health and the same disguise, and everyone you had killed is dead
-     again, lying where they were. Not yet restored: items/ammo (you get the laptop loadout), living guards' positions and alerts, doors.
+     again, lying where they were, and with the items you carried at F5 (picked-up weapons included, used-up ones gone) and
+     their spare ammo (the clip in the gun starts full). Not yet restored: living guards' positions and alerts, doors.
      Kept in c47_checkpoint.bin in the game folder - it survives quitting (F8 after a restart of the game
      loads it again, in the same mission only).
   Your hand-edited ini files were kept as *.ini.yours next to the new ones (scripts\), if you had any.

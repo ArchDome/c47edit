@@ -410,6 +410,14 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
            held one reports ammo; and there are 6 wrappers before AND after giveall - wrappers are made on demand (in
            hand / lying in the world), so they are not the ownership store. The owned set is still unidentified;
            the item MENU rows are the only reliable owned list found so far.
+           SOLVED 2026-11-30 (shipped: checkpoint.rs ck_items / ck_ammo, test_checkpoint): ask 47 like Doors.cpp does -
+           MSG_GETINVENTORYLIST(&list) via hero vfunc 0x268 -> his 'Item' wrappers (scratch/inv_getlist.py); add with
+           MSG_ADDITEMTOINVENTORY(template ref) from the "Items_Group" templates (what the level start does with the
+           laptop loadout), remove with MSG_REMOVEITEMFROMINVENTORY(wrapper ref) (scratch/inv_add.py). A wrapper's
+           template = the Items_Group child that has a child named like the wrapper's model (+0x70).
+           Signatures checked by `ret n` (scratch/ret_sizes.py): message manager 0xf8(name, file, line) ret 0xc; hero
+           0x268(id, param, param2) ret 0xc - the earlier ChangedClothes call passed 5 and 1 args (stack off by 4;
+           fixed). Pistols share one reserve pool (setting the Hardballer's also sets the Beretta's).
         c. F5 = save to <level>.ckpt next to the profile: 47 position/facing/health/armour/suit, inventory, dead
            NPCs (name + body position), scene ints/floats
         d. F9 = restart the mission, then replay the file on the game thread (place 47, kill + place bodies, items,

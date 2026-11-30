@@ -6,7 +6,8 @@ Real route (menu -> level list -> C1_2 -> laptop -> power), twice:
           from the laptop (Esc = power) and the plugin replays the checkpoint.
   game 2: a NEW game process, no F5 at all -> F8: the checkpoint comes from <game>\\c47_checkpoint.bin (same level
           fingerprint) and is replayed the same way.
-Expected each time: 47 within 50 cm of the saved spot with health 90, still in the Red Dragon outfit, both NPCs dead again, bodies within 50 cm.
+Expected each time: 47 within 50 cm of the saved spot with health 90, still in the Red Dragon outfit, both NPCs dead again, bodies within 50 cm,
+and his items as saved (game 1 adds an Uzi, removes the car bomb and sets the Hardballer reserve to 37 before F5).
 `--stock`: without the plugin (expected to FAIL).
 """
 import os, sys, time, struct
@@ -19,6 +20,7 @@ RUN_ALONE = True      # real menu route + wall-clock plugin logic
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 headless.Game.KEYS["f5"] = (0x74, 0x3F); headless.Game.KEYS["f8"] = (0x77, 0x42)
 DIE = 0xfe009c0
+saved_inv = None
 
 def chars(g):
     out = {}
@@ -39,6 +41,33 @@ def move(g, obj, pos):
 def dress(g):
     h = g.hero(); r = g.remote.call(g.p.u32(g.p.u32(h) + 0x508), (), this=h)
     return g.p.cstr(r, 80) if r else None
+
+# 47's inventory through the engine's item messages (checkpoint.rs; scratch/inv_getlist.py, inv_add.py)
+def _vf(g, o, off): return g.p.u32(g.p.u32(o) + off)
+def _name(g, o): return g.p.cstr(g.p.u32(o + 0x34), 48)
+def _rb(g): return g.p.modules()["hitmandlc.dlc"] - 0x0fcc0000
+def _msg(g, name):
+    mgr = g.p.u32(g.sysinterface() + 0x59)
+    return g.remote.call(_vf(g, mgr, 0xf8), (g.remote.alloc(name.encode() + b"\0"), 0x0fedfc98 + _rb(g), 1), this=mgr)
+def inventory(g):
+    """[(wrapper, model name, reserve ammo)]"""
+    h = g.hero(); lst = g.remote.alloc(bytes(1024))
+    g.remote.call(0x0fe7e8f0 + _rb(g), (), this=lst)
+    g.remote.call(_vf(g, h, 0x268), (_msg(g, "MSG_GETINVENTORYLIST"), lst, 0), this=h)
+    d = g.p.u32(lst + 4); n = g.p.u32(d + 8); out = []
+    for i in range(n):
+        w = g.obj(g.p.u32(d + 12 + 4 * i))
+        if w: out.append((w, _name(g, g.p.u32(w + 0x70)), g.remote.call(_vf(g, h, 0x7d8), (w,), this=h)))
+    return out
+def give(g, template):
+    mgr = g.p.u32(g.sysinterface() + 0x59); db = g.remote.call(_vf(g, mgr, 0x30), (), this=mgr)
+    out = g.remote.alloc(bytes(4)); g.remote.call(_vf(g, db, 0x9c), (g.remote.alloc(b"Items_Group\0"), out), this=db)
+    grp = g.obj(g.p.u32(out)); t = g.remote.call(_vf(g, grp, 0x3fc), (g.remote.alloc(template.encode() + b"\0"), 0), this=grp)
+    h = g.hero(); g.remote.call(_vf(g, h, 0x268), (_msg(g, "MSG_ADDITEMTOINVENTORY"), g.p.u32(t - 4), 0), this=h)
+def take(g, wrapper):
+    h = g.hero(); g.remote.call(_vf(g, h, 0x268), (_msg(g, "MSG_REMOVEITEMFROMINVENTORY"), g.p.u32(wrapper - 4), 0), this=h)
+def set_reserve(g, wrapper, n):
+    h = g.hero(); g.remote.call(_vf(g, h, 0x7dc), (wrapper, n), this=h)
 
 def to_mission(g):
     g.capture_log()
@@ -64,8 +93,12 @@ def load_and_check(g, saved, save_pos, stock, tag):
         res[nm] = (bool(t and g.p.read(t + 0x76e, 1)[0]), round(float(np.linalg.norm(np.array(g.char_pos(t)) - sp))) if t else None)
     dist = float(np.linalg.norm(p - save_pos)); dr = dress(g)
     dbg = 0 if stock else g.plugin_call(ASI, "c47menu_checkpoint")
+    items_dbg = 0 if stock else g.plugin_call(ASI, "c47menu_ck_items")
+    inv = sorted((m, a) for _, m, a in inventory(g))
     print("%s: 47 %.0f cm from the saved spot, health %d (saved 90), wearing %r; NPCs %s; plugin %#x" % (tag, dist, hp2, dr, res, dbg))
-    return dist < 50 and hp2 == 90 and dr == "RedDragonMember" and all(d and (x is not None and x < 50) for d, x in res.values())
+    print("   items %s (saved %s); plugin items %#x" % (inv, saved_inv, items_dbg))
+    return (dist < 50 and hp2 == 90 and dr == "RedDragonMember" and all(d and (x is not None and x < 50) for d, x in res.values())
+            and inv == saved_inv)
 
 def main():
     stock = "--stock" in sys.argv
@@ -87,6 +120,15 @@ def main():
         path = g.p.modules()["hitmandlc.dlc"] + (0x0fee4f04 - 0x0fcc0000)        # the dress path the level start uses
         g.remote.call(g.p.u32(g.p.u32(h) + 0x504), (g.remote.alloc(b"RedDragonMember\0"), path), this=h); g.advance(1)
         saved = {nm: np.array(g.char_pos(t)) for nm, t in near}
+        # items: + an Uzi, - the car bomb, Hardballer reserve 37 (the restart gives back the laptop loadout)
+        inv0 = inventory(g); print("   loadout:", [(m, a) for _, m, a in inv0])
+        give(g, "SubUzi"); g.advance(0.5)
+        for w, m, a in inventory(g):
+            if m == "BombCar": take(g, w)
+            if m == "Hardballer": set_reserve(g, w, 37)
+        g.advance(0.5)
+        global saved_inv
+        saved_inv = sorted((m, a) for _, m, a in inventory(g))
         save_pos = np.array(g.hero_pos())
         g.press("f5"); run(g, 0.5)
         move(g, h, save_pos + np.array([-600.0, 10.0, 0.0])); g.advance(1.0)
