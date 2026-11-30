@@ -20,8 +20,14 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       overriding walk forward.
 - [ ] C1_4 garden guard (path to the fountain): says "leave immediately" but does nothing when you walk in; 47 stays
       in the talking animation after the conversation.
-- [ ] Damage buffs not taking effect: sniper rifle should one-shot with chest hits; knife should kill from the front
-      in 2-3 stabs.
+- [x] Damage buffs not taking effect: sniper rifle should one-shot with chest hits; knife should kill from the front
+      in 2-3 stabs. FIXED: engine bug - weapon damage (HitmanDlc 0xfdaf9b0, weapon vfunc 0x4e0(distance)) returns the
+      ammo's NearDamage WITHOUT DamageMul below NearRange (R93 NearRange = 200 m in game units here, knives always
+      near), so the mod's x2 / x7 never counted. c47menu DamageMulAllRanges multiplies the near branch too. Numbers
+      (found): guards have MaxHitpoints 20 (script member), hit = damage x body-part factor (char vfunc 0x6c8, fields
+      +0x1fa..+0x20e: limbs/torso 0.15-0.3, chest (part 5, armour applies) x4 = 0.6-1.2, head x10); ammo NearDamage:
+      sniper 12, knife 3, pistol 3, SMG 4. Now R93 + WA2000 x3 (36 -> one chest shot), knives x4 (12 -> 2-3 stabs).
+      Enemy weapons keep DamageMul 1. `tests/test_damage.py` (stock 12/3, mod 36/12).
 - [ ] Fibre wire: free camera (look any way) while strangling.
 - [ ] Bug: a body can be dragged while sprinting sideways.
 - [ ] Bug: the disguise animation can be skipped by moving - force the first half (the pat-down second half may
@@ -29,6 +35,15 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] Bug: during a fibre-wire strangle, grabbing the enemy's weapon breaks out of the animation.
 - [ ] C1_4: make the agent-rescue cutscene skippable.
 - [ ] C1_4: Agent Smith still disappears a few steps outside the door (needs exit points farther out).
+- [ ] **Input actions + controller support (planned, asked 2026-11-29)**: menus / laptop must react to ACTIONS
+      (Up, Down, Left, Right, Accept, Back, PageNext, PagePrev, Menu), never to hard-coded keys; keyboard, mouse wheel
+      and controller are sources mapped onto them (one remappable table in c47menu.ini). Controller = XInput (part of
+      Windows: xinput1_4.dll / xinput9_1_0.dll, resolved at runtime, polled by the plugin worker): D-pad / left stick
+      -> Up/Down/Left/Right with key-style repeat, A = Accept, B = Back, Start = Menu, bumpers = page/tab. Stage 1:
+      refactor MenuKeys (nav_step / nav_click / slide) + LaptopKeys onto actions, add the XInput menu source.
+      Stage 2 (gameplay): left stick -> movement (run as a modifier, matching the sprint change), right stick ->
+      camera/aim via the mouse path first person uses, triggers -> aim/fire, D-pad -> quick items. Every new menu or
+      laptop feature (e.g. the laptop button presses) should go through the action layer.
 - [ ] Graphics menu: what is real? Several features show unchecked. (Accessibility: the menu must tell the truth.)
 - [ ] Graphics menu: every available resolution, widescreen included. Started: the slider text is built in HitmanDlc
       0xfd2b420 ("%d x %d" from entry [index] of a mode list = [this+0xf3]->vfunc 0x10, 16-byte entries {w, h, ..});

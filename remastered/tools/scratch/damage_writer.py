@@ -19,15 +19,18 @@ try:
     for _ in range(3): g.press("pagedown"); g.step(3)
     dlc = g.p.modules()["hitmandlc.dlc"]
     res = {}
-    def run(): res.update(watch.watch(g.pid, h + 0x3024, size=4, kind="w", secs=6.0, stack=24))
+    site = dlc + (0x0fddf800 - 0x0fcc0000)                            # call [edx+0x4e0] (damage for a distance)
+    calls = []
+    def run(): calls.extend(watch.trace_calls(g.pid, site, nargs=1, secs=6.0, regs=True))
     t = threading.Thread(target=run); t.start(); time.sleep(0.4)
     u = headless.u32; u.PostMessageW(g.hwnd, 0x0201, 1, (240 << 16) | 320); g.step(3); u.PostMessageW(g.hwnd, 0x0202, 0, (240 << 16) | 320)
     for _ in range(40): g.advance(0.1); time.sleep(0.1)
     t.join()
     print("health now", struct.unpack("<i", g.p.read(h + 0x3024, 4))[0])
     R = lambda v: "%08x" % (v - dlc + 0x0fcc0000)
-    for (eip, st), n in res.items():
-        print("writer %s x%d  stack: %s" % (R(eip) if dlc <= eip < dlc + 0x300000 else hex(eip), n,
-              " ".join(R(v) for v in st if dlc <= v < dlc + 0x300000)))
+    for c in calls[:4]:
+        r = c[-1]; ebx = r["ebx"]; vt = g.p.u32(ebx); fn = g.p.u32(vt + 0x4e0)
+        print("hit: weapon obj %08x vtable %s -> damage fn %s, name %r, distance arg %r" % (ebx, R(vt), R(fn),
+              g.p.cstr(g.p.u32(ebx + 0x34), 40), __import__("struct").unpack("<f", __import__("struct").pack("<I", c[1][0]))[0]))
 finally:
     g.close()

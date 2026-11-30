@@ -128,10 +128,14 @@ def patch_level(src, dst, tag, from_handmade):
                         o.set(field, small[0].id); moved += 1
         if moved: notes.append("item crosshair x%d" % moved)
     if on("one_hit_sniper"):
-        for o in weapons(lv, "RifleR93Tactical"): o.set("DamageMul", 2.0); notes.append("R93 x2")
+        # x3 (with c47menu's DamageMulAllRanges, which makes DamageMul count below NearRange): sniper ammo 12 x 3 = 36
+        # x chest factor 0.6-1.2 >= 20 = every guard's MaxHitpoints -> one chest shot kills
+        for r in ("RifleR93Tactical", "RifleWaltherWA2000"):
+            for o in weapons(lv, r): o.set("DamageMul", 3.0); notes.append(r.replace("Rifle", "") + " x3")
     if on("one_hit_knives"):
         for k in KNIVES:
-            for o in weapons(lv, k): o.set("DamageMul", 7.0); notes.append(k.replace("CloseCombat", "") + " x7")
+            # x4: knife ammo 3 x 4 = 12 x chest factor 0.6-1.2 vs 20 hitpoints -> 2-3 stabs from the front
+            for o in weapons(lv, k): o.set("DamageMul", 4.0); notes.append(k.replace("CloseCombat", "") + " x4")
     if tag == "C1_4" and on("tzun_deagle"):
         deagle = [o for o in lv.objects if o.classname == "ZITEMGROUPWEAPON" and o.name == "GunDeserteagle"]
         for o in lv.objects:
@@ -404,6 +408,8 @@ def main():
                         ";   its kind, the camera view V picked). OpenGL display driver only.\n"
                         "; QuickRestartKey: press it twice in a mission to restart the mission (Windows virtual key\n"
                         ";   code, 120 = F9; 0 = off). Needs LaptopKeys=1.\n"
+                        "; DamageMulAllRanges=1: weapon damage multipliers count at close range too (the game only\n"
+                        ";   applied them beyond a weapon's NearRange - why the sniper / knife buffs did nothing).\n"
                         "; MaxAnisotropy: texture sharpness at low angles when Options > Graphics > Anisotropic\n"
                         ";   filtering is ticked (the game itself only used 2; 16 = most cards' maximum; 0 = game's own).\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
@@ -412,7 +418,7 @@ def main():
                         "QuickItems=%d\nQuick1Key=51\nQuick1=CloseCombatPianoWire,CloseCombat*,PoisonInjection,Stun*\n"
                         "Quick2Key=52\nQuick2=GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\n"
                         "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\nWheelItems=1\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=120\nMaxAnisotropy=16\n"
+                        "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=120\nMaxAnisotropy=16\nDamageMulAllRanges=1\n"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items"),
                            84 if on("fast_forward") else 0, on("first_shot_accuracy")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(

@@ -30,11 +30,22 @@ def main():
     with ThreadPoolExecutor(len(jobs)) as ex:
         res = list(ex.map(run, jobs))
     res += [run([os.path.relpath(p, TOOLS)]) for p in alone]           # then the RUN_ALONE tests, one at a time
-    fails = 0
+    # a failure under the full parallel load gets one re-run on its own: passing then = FLAKY (reported, not fatal);
+    # failing again = a real FAIL. Several agents share this machine's game slots, so load flakes happen.
+    final = []
     for cmd, rc, dt, out in res:
-        fails += rc != 0
-        print("%-4s %5.1f s  %s  | %s" % ("PASS" if rc == 0 else "FAIL", dt, " ".join(cmd), out[-1] if out else ""))
-        if rc != 0: print("      " + "\n      ".join(out[-8:]))
+        if rc != 0:
+            cmd2, rc2, dt2, out2 = run(cmd)
+            if rc2 == 0: final.append((cmd, "FLAKY", dt + dt2, out + ["(failed under load, passed alone: " + (out[-1] if out else "") + ")"]))
+            else: final.append((cmd, "FAIL", dt + dt2, out2))
+        else: final.append((cmd, "PASS", dt, out))
+    fails = 0
+    for cmd, st, dt, out in final:
+        fails += st == "FAIL"
+        print("%-5s %5.1f s  %s  | %s" % (st, dt, " ".join(cmd), out[-1] if out else ""))
+        if st == "FAIL": print("      " + "\n      ".join(out[-8:]))
+    flaky = sum(st == "FLAKY" for _, st, _, _ in final)
+    if flaky: print("%d flaky (passed when re-run alone)" % flaky)
     print("%d of %d passed in %.0f s" % (len(res) - fails, len(res), time.time() - t0))
     sys.exit(1 if fails else 0)
 

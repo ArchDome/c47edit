@@ -63,7 +63,20 @@ RENDER_FILES = {"renderopengl.dll": "RenderOpenGL.dll", "renderd3d.dll": "Render
 # DLLs in the game folder that also move / clip the REAL cursor (DDrawCompat's ddraw.dll, loaded by RenderD3D): their
 # SetCursorPos / ClipCursor / SetCapture / ShowCursor / focus imports get the same stubs, else one game in gameplay
 # warps the shared system cursor and another game's menu or laptop misses its clicks
-CURSOR_FILES = {"ddraw.dll": "ddraw.dll"}
+CURSOR_FILES = {"ddraw.dll": "ddraw.dll", "system.dll": "system.dll"}
+# (not dsound.dll, the ASI loader: redirecting any of its imports crashes it - its SetForegroundWindow, which made
+# every real-loader test game the foreground window, is handled by _neuter_user32 instead)
+CURSOR_ONLY = {}
+# ... and nothing may move the window back on screen or activate it (the owner's mouse got grabbed by test games
+# that "popped up"): every module's SetWindowPos gets SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE added to its flags,
+# MoveWindow keeps the window at the off-screen position (size changes still apply)
+#   or dword [esp+0x1c], 0x16 ; push real ; ret
+SETWINDOWPOS_PRE = bytes.fromhex("814c241c16000000")
+#   mov dword [esp+8], X ; mov dword [esp+0xc], Y ; push real ; ret
+# CreateWindowExA: + WS_EX_NOACTIVATE (0x08000000) so the new game window never takes the foreground when it appears
+#   or dword [esp+4], 0x08000000 ; push real ; ret
+CREATEWINDOW_PRE = bytes.fromhex("814c240400000008")
+def movewindow_pre(x, y): return b"\xc7\x44\x24\x08" + struct.pack("<i", x) + b"\xc7\x44\x24\x0c" + struct.pack("<i", y)
 
 _PROFILE_RVA = None
 def profile_name_rva():
@@ -206,6 +219,51 @@ class LogListener:
                 u32.TranslateMessage(ctypes.byref(msg)); u32.DispatchMessageW(ctypes.byref(msg))
         self.thread = threading.Thread(target=run, daemon=True); self.thread.start(); ready.wait(5)
 
+class _Slots:
+    """Machine-wide limit on headless games, shared by every process and git worktree (several agents test at once):
+    a named semaphore with SLOTS places (env C47_SLOTS, default 4). A test whose main module says RUN_ALONE = True
+    (menus, laptop, wall-clock timing) takes ALL places, so it really runs alone. A named mutex in front makes
+    waiting exclusive runs go first instead of starving. Waits at most C47_SLOT_WAIT seconds (default 600), then
+    runs anyway with a warning. Places are given back in Game.close() and at interpreter exit."""
+    N = int(os.environ.get("C47_SLOTS", "4"))
+    _sem = _mtx = None
+    held = 0
+
+    @classmethod
+    def _handles(cls):
+        if cls._sem is None:
+            k32.CreateSemaphoreW.restype = wintypes.HANDLE; k32.CreateMutexW.restype = wintypes.HANDLE
+            cls._sem = k32.CreateSemaphoreW(None, cls.N, cls.N, "Local\\C47HeadlessSlots")
+            cls._mtx = k32.CreateMutexW(None, False, "Local\\C47HeadlessGate")
+            import atexit; atexit.register(cls.release_all)
+        return cls._sem, cls._mtx
+
+    @classmethod
+    def acquire(cls):
+        if os.environ.get("C47_NO_SLOTS"): return 0
+        main = sys.modules.get("__main__")
+        want = cls.N if getattr(main, "RUN_ALONE", False) else 1
+        if want == cls.N and cls.held >= cls.N: return 0                  # already alone (a second game in the same run)
+        sem, mtx = cls._handles()
+        deadline = time.time() + float(os.environ.get("C47_SLOT_WAIT", "600"))
+        ms = lambda: max(0, int((deadline - time.time()) * 1000))
+        t0 = time.time(); got = 0
+        gate = k32.WaitForSingleObject(mtx, ms()) in (0, 0x80)          # 0x80 = abandoned by a dead holder: ours now
+        while got < want and k32.WaitForSingleObject(sem, ms()) == 0: got += 1
+        if gate: k32.ReleaseMutex(mtx)
+        if got < want: print("headless: waited %.0f s for %d game slot(s), got %d - running anyway" % (time.time() - t0, want, got), file=sys.stderr)
+        elif time.time() - t0 > 5: print("headless: waited %.0f s for a game slot" % (time.time() - t0), file=sys.stderr)
+        cls.held += got
+        return got
+
+    @classmethod
+    def release(cls, n):
+        if n and cls._sem:
+            k32.ReleaseSemaphore(cls._sem, n, None); cls.held = max(0, cls.held - n)
+
+    @classmethod
+    def release_all(cls): cls.release(cls.held)
+
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
                  text=False, plugins=(), deterministic=None, lock=False, drop_ini=(), patches=(), crash=None, crash_hook=None, crash_bp=None, keep=False,
@@ -216,6 +274,15 @@ class Game:
         before the renderer and the level - like the ASI loader does for a normal install.
         deterministic=dt (e.g. 1/30): virtual clock from the first frame + random numbers seeded from game time
         (SEED_PATCH), so a run depends only on game time and input, not on frame rate or wall clock."""
+        self._slots = _Slots.acquire()            # machine-wide game slot(s) - see _Slots
+        try: self._init(level, cmds, visible, res, pos, extra_ini, timeout, sound, text, plugins, deterministic, lock,
+                        drop_ini, patches, crash, crash_hook, crash_bp, keep, own_profile, unique_class)
+        except BaseException:
+            _Slots.release(self._slots); self._slots = 0
+            raise
+
+    def _init(self, level, cmds, visible, res, pos, extra_ini, timeout, sound, text, plugins, deterministic, lock,
+              drop_ini, patches, crash, crash_hook, crash_bp, keep, own_profile, unique_class):
         self.want_text = text; self._text = None; self.plugins = list(plugins); self.plugin_handles = {}
         self.patches = [(m.lower(), rva, data) for m, rva, data in patches]   # applied when each module maps
         self.profile = None
@@ -480,6 +547,9 @@ class Game:
                 for dll in self.plugins: self.load_plugin(dll, mods)
             for pt in [pt for pt in self.patches if pt[0] in mods]:     # memory patches, before the module runs
                 self.patch_memory(mods[pt[0]] + pt[1], pt[2]); self.patches.remove(pt)
+            if "user32.dll" in mods and "user32!" not in self._iat_done and not self.visible:
+                try: self._neuter_user32(mods["user32.dll"]); self._iat_done.add("user32!")
+                except OSError: pass                       # mapped but not writable yet: next poll
             if not render:
                 for name in RENDER_FILES:
                     if name in mods: self._patch_render(name, mods[name]); render = True
@@ -553,8 +623,34 @@ class Game:
         """Point the module's focus / cursor imports at the do-nothing stubs (no ShowWindow wrapper)."""
         from pe_util import Bin
         b = Bin(path)
+        only = CURSOR_ONLY.get(os.path.basename(path).lower())
         for va, (dll, fn) in b.imports.items():
-            if fn in STUB_CODE: self._write_ptr(base + (va - b.base), self.stubs[fn])
+            if only is not None and fn not in only: continue
+            slot = base + (va - b.base)
+            if fn in STUB_CODE: self._write_ptr(slot, self.stubs[fn])
+            else: self._wrap_window_call(slot, fn)
+
+    USER32_NOOPS = {"SetForegroundWindow": "b801000000c20400",    # mov eax,1 ; ret 4
+                    "ClipCursor":          "b801000000c20400",
+                    "SetCursorPos":        "b801000000c20800"}
+    def _neuter_user32(self, base):
+        """The calls that reach OUTSIDE the game process - taking the foreground, clipping or moving the shared cursor
+        - are turned into no-ops at their entry in this game's own copy of user32 (copy-on-write: other programs
+        keep the real ones). Catches every caller (renderer, ASI loader, widescreen fix, plugins), unlike import
+        patching - the owner's mouse was being grabbed by test games."""
+        from pe_util import Bin
+        b = Bin(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "SysWOW64", "user32.dll"))
+        for fn, code in self.USER32_NOOPS.items():
+            va = b.exports.get(fn)
+            if va: self.patch_memory(base + (va - b.base), bytes.fromhex(code))
+
+    def _wrap_window_call(self, slot, fn):
+        """SetWindowPos / MoveWindow imports -> wrappers that never move the window on screen or activate it."""
+        if self.visible or fn not in ("SetWindowPos", "MoveWindow", "CreateWindowExA"): return
+        real = self.p.u32(slot)
+        pre = {"SetWindowPos": SETWINDOWPOS_PRE, "MoveWindow": movewindow_pre(*self.pos),
+               "CreateWindowExA": CREATEWINDOW_PRE}[fn]
+        self._write_ptr(slot, self.remote.alloc(pre + b"\x68" + struct.pack("<I", real) + b"\xC3"))
 
     def _patch_render(self, name, base):
         from pe_util import Bin
@@ -567,6 +663,8 @@ class Game:
                 real = self.p.u32(slot)
                 code = SHOWWINDOW_PRE + b"\x68" + struct.pack("<I", real) + b"\xC3"
                 self._write_ptr(slot, self.remote.alloc(code))
+            else:
+                self._wrap_window_call(slot, fn)
         self.render = name
 
     def patch_memory(self, addr, data):
@@ -876,6 +974,7 @@ class Game:
         if getattr(self, "profile", None):
             try: os.remove(os.path.join(GAME, self.profile))
             except OSError: pass
+        _Slots.release(getattr(self, "_slots", 0)); self._slots = 0
 
 if __name__ == "__main__":
     import argparse

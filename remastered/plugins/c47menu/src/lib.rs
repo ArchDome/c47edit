@@ -1130,6 +1130,27 @@ unsafe fn fp_set(view: usize) {
 // (searched every game DLL's data, ZSysInterface, ZSysCom), so the hook follows it: that key toggles, Esc closes.
 static CONSOLE: AtomicUsize = AtomicUsize::new(0);
 
+// ---------------------------------------------------------------- DamageMul at every range (balance fix)
+// A weapon's damage for a hit (HitmanDlc 0xfdaf9b0, ZItems.cpp; weapon vfunc 0x4e0(distance), called by the hit
+// handler 0xfddf800): distance <= NearRange (+0x144) -> the ammo's NearDamage (ammo vfunc 0x4ac) AS IS; between Near
+// and FarRange -> interpolated NearDamage..FarDamage x DamageMul (+0x14c); beyond -> 0.1. So DamageMul (the mod's
+// sniper / knife buffs) never counted at close range - and the R93's NearRange is 50 m, knives are always "near".
+// The near branch's `call [edx+0x4ac]` (0xfdafa0f) now goes through a stub that also multiplies by DamageMul
+// (edi = the weapon there). Weapons keep DamageMul 1.0 unless the mod sets it, so nothing else changes.
+const DM_SITE: usize = 0x0fda_fa0f;
+const DM_ORIG: [u8; 6] = [0xff, 0x92, 0xac, 0x04, 0x00, 0x00];
+
+unsafe fn dm_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
+    let site = (DM_SITE - PREF_BASE + dlc) as *mut u8;
+    if !same(site, &DM_ORIG) { return false; }
+    let stub: [u8; 13] = [0xff, 0x92, 0xac, 0x04, 0x00, 0x00,       // call [edx+0x4ac]  (ammo NearDamage)
+                          0xd8, 0x8f, 0x4c, 0x01, 0x00, 0x00,       // fmul dword [edi+0x14c]  (weapon DamageMul)
+                          0xc3];                                    // ret
+    for (i, b) in stub.iter().enumerate() { *mem.add(i) = *b; }
+    let rel = (mem as i32 - (site as usize + 5) as i32).to_le_bytes();
+    write(site, &[0xe8, rel[0], rel[1], rel[2], rel[3], 0x90], vprot, fic)
+}
+
 // ---------------------------------------------------------------- QuickRestart: F9 twice = restart the mission
 // The game's own route, nothing forced: 47 dies the way a fatal hit ends him (the bullet-hit handler, HitmanDlc
 // 0xfddf965: health 0, then this->vfunc 0x920(1)); the death screen pops the mission and pushes its briefing laptop
@@ -1767,6 +1788,10 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         let gap = if gpi != 0 { let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
             f(b"Menu\0".as_ptr(), b"FirstShotPauseMs\0".as_ptr(), 800, core::ptr::addr_of!(INI) as *const u8) as f32 / 1000.0 } else { 0.8 };
         if !mem.is_null() && fs_hook(mem, dlc, vprot, fic, gap) { state |= 512; }
+    }
+    if on(b"DamageMulAllRanges\0") {
+        let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+        if !mem.is_null() && dm_hook(mem, dlc, vprot, fic) { state |= 8192; }
     }
     let msgs = on(b"Messages\0");
     let af = if gpi != 0 { let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
