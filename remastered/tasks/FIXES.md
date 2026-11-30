@@ -77,6 +77,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       0x14 (GetSceneInt) (0x34/0x38 the float pair); the storage to enumerate for a save is still to be found.
       (`scratch/scene_vars_probe.py`: no pointer anywhere in private memory points at a scene variable's name string
       - the store keys by hash or embeds names in its nodes; next: watch writes of a known value set by a script.)
+      gsc.dll registers the scene/global natives in 0xfbf10c5 (GetSceneInt 0xfbf1dbc, GetSceneFloat 0xfbf1d8f, SetSceneInt
+      0xfbf1dad, SetSceneFloat 0xfbf1d80, ... - thunks `mov eax,[ecx] ; jmp [eax+X]`), but execution breakpoints on
+      them see no calls while C1_4's guards poll scene values: compiled scripts call the interface's vtable directly
+      (`scratch/scene_com_trace.py`). Next: break on the vtable target instead (needs the object: e.g. watch the
+      compiled code's call site).
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
