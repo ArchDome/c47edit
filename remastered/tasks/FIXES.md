@@ -299,6 +299,16 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [x] "New binds? number key to equip weapon" -> quick item keys 3/4/6 + mouse wheel (switch `quick_items`).
 - [x] "Flyer still has default crosshairs" -> item crosshair (small crosshair for held items).
 - [x] "typo his planes crash (a) few days ago" -> C4_1 briefing typo fixed. "give Tzun a deagle" -> done.
+- [?] "Make toilet key droppable" (C1_3): checked 2026-11-29 (`scratch/toilet_key_drop.py`) - in the current build the
+      key DOES drop (G removes it from 47's hand and from the item menu, like a pistol). Did you mean something else
+      (it should land on the floor / be picked up again)?
+- [ ] "Fix muted derringer audio" (C1_4): the Derringer's weapon properties match C3_1's (DropSound, ammo, ...) and it
+      has the same children; the firing sound isn't on those objects (item templates / sound packs) - needs a listen
+      test in the real game, which headless can't do.
+- [ ] "Skippable Agent Smith breakout / Lei Ling cutscenes" (C1_4): these are in-level CutSequence objects started by
+      scripts (`SendCommand_i(rCutSequence, "CutSequence_Start")`, wait for CutSequence_End); there is no skip property,
+      but the engine knows a "CutSequence_LastFrame" message - next: try sending it from the script to jump to the end,
+      then a way for Esc to trigger that.
 - [ ] Not started yet: first-shot accuracy script; lower C1_1 rooftop railings; Diana explaining rules (C1_1);
       C1_2 bulletproof vest / kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
       knife, shutter shadows; C1_4 derringer audio, Agent Smith run + skippable breakout, skippable Lei Ling
