@@ -55,7 +55,22 @@ def main():
         g.close()
     crouch_slots = all(held[o] == want[o] and want[o] for o in SLOTS)
     restored = all(after[o] == before[o] for o in SLOTS)
-    ok = crouch_slots and restored and d_crouch < 0.6 * d_walk and d_after > 0.85 * d_walk
+    # C4_1: the engine's own lookup (hero vfunc 0x690) can't find 47's clips there after set-up - the plugin walks his
+    # clip array instead; check Ctrl puts the crouch clip (by name: records hold it inline) in the sneak-forward slot
+    lv4 = os.path.join(headless.GAME, "C4_ColombianRainForest", "C4_1.zip")
+    def build4(path):
+        r = subprocess.run([sys.executable, os.path.join(TOOLS, "anm_crouch_port.py"), lv4, path], capture_output=True, text=True)
+        if r.returncode != 0 or not os.path.exists(path): raise RuntimeError("anm_crouch_port failed (C4_1)")
+    path4, rel4 = headless.cached_level("C4_ColombianRainForest", build4, key=("crouch", 1),
+        depends=[lv4, os.path.join(TOOLS, "anm_crouch_port.py")])
+    g = headless.Game(rel4.replace("\\", "/"), lock=True, cmds=["god 1", "invisible 1"], plugins=[] if stock else [ASI])
+    try:
+        g.advance(2); g.press("esc"); g.advance(1); h = g.hero()
+        g.key_down("ctrl"); g.step(3); c4 = g.p.cstr(g.p.u32(h + 0x2711), 30); g.key_up("ctrl"); g.step(3)
+    finally:
+        g.close()
+    print("C4_1: Ctrl puts %r in the sneak-forward slot" % c4)
+    ok = crouch_slots and restored and d_crouch < 0.6 * d_walk and d_after > 0.85 * d_walk and c4 == "RR_Crouch_Forward"
     print("walk %.0f cm; Ctrl held: %.0f cm, crouch clips in the sneak + turn slots %s; released: %.0f cm, original clips back %s; plugin %#x"
           % (d_walk, d_crouch, crouch_slots, d_after, restored, dbg))
     print("PASS" if ok else "FAIL")

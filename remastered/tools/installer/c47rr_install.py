@@ -136,9 +136,13 @@ def crouch_step(game, work):
             if not (len(f) == 8 and f.endswith(".zip")): continue           # mission levels (C1_2.zip), not laptops / cutscenes
             try:
                 if not any(m.upper().endswith(".ANM") for m in zipfile.ZipFile(p).namelist()): continue
-                out = os.path.join(out_dir, f); P.port(p, out, src, CONTRACTS_MEMBER, game)
+                out = os.path.join(out_dir, f)
+                import contextlib, io
+                log = io.StringIO()
+                with contextlib.redirect_stdout(log): P.port(p, out, src, CONTRACTS_MEMBER, game)   # its check table: quiet
                 shutil.copy2(out, p); n += 1
-            except Exception as e: failed.append("%s (%s)" % (f, str(e)[:80]))
+            except BaseException as e:                       # (the port signals failed checks with SystemExit)
+                failed.append("%s (%s)" % (f, (str(e) or log.getvalue().strip()[-120:])[:120]))
     print("Crouch walk: animations from your Hitman: Contracts added to %d mission levels%s." % (n, ("; failed: " + ", ".join(failed)) if failed else ""))
 
 def main():

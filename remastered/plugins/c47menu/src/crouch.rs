@@ -27,6 +27,29 @@ static mut CROUCH_H: [u32; 7] = [0; 7];  // looked-up crouch handles (per 47 obj
 static mut SAVED_H: [u32; 7] = [0; 7];   // the replaced handles while crouching
 static mut SNEAK_BEFORE: bool = false;
 
+/// A clip of 47's set by name, found from a known clip's handle: the set's clip records sit contiguously in memory,
+/// 0x8c bytes each (the 132-byte file record + 8), name inline at +0 - so walk both ways from the anchor. Needed because
+/// hero vfunc 0x690 (-> 0x47c: searches the anim sets at hero +0xd6 / +0xd2) can't find 47's clips in every level
+/// after set-up (C4_1: +0xd6 is 0 and +0xd2 is another set, even "Sneak_Ambient" -> 0; 2026-11-30).
+unsafe fn find_clip(anchor: usize, name: &[u8]) -> u32 {
+    if !ok(anchor, 0x8c) { return 0; }
+    for dir in [1isize, -1] {
+        let mut p = anchor as isize;
+        for _ in 0..1024 {
+            let a = p as usize;
+            if !ok(a, 0x8c) || !(*(a as *const u8)).is_ascii_alphabetic() { break; }   // left the array
+            let mut same = true;
+            for (i, &c) in name.iter().enumerate() {
+                if *((a + i) as *const u8) != c { same = false; break; }
+                if c == 0 { break; }
+            }
+            if same { return a as u32; }
+            p += dir * 0x8c;
+        }
+    }
+    0
+}
+
 #[no_mangle]
 pub extern "system" fn c47menu_crouch() -> usize { CROUCH_DBG.load(SeqCst) | (CROUCH_ON.load(SeqCst) << 24) }
 
@@ -49,8 +72,13 @@ pub(crate) unsafe fn crouch_set(on: bool) -> bool {
     if CROUCH_ON.load(SeqCst) == 1 || h == 0 || !ok(h, 0x3040) || ((h + 0x3024) as *const i32).read_unaligned() <= 0 { return false; }
     CROUCH_DBG.fetch_add(1, SeqCst);
     if h != HERO {                                                    // a new 47 (level start / restart): look up again
+        // walk 47's clip array from his own Sneak_Ambient (always in the slot); the engine lookup as a fallback
+        let anchor = u32at(h + 0x1001);
         let find: unsafe extern "thiscall" fn(usize, *const u8) -> u32 = core::mem::transmute(u32at(u32at(h) + 0x690));
-        for (i, (_, nm)) in SLOTS.iter().enumerate() { CROUCH_H[i] = find(h, nm.as_ptr()); }
+        for (i, (_, nm)) in SLOTS.iter().enumerate() {
+            let c = find_clip(anchor, nm);
+            CROUCH_H[i] = if c != 0 { c } else { find(h, nm.as_ptr()) };
+        }
         HERO = h;
     }
     if CROUCH_H.iter().any(|&x| x == 0) { CROUCH_DBG.fetch_or(1 << 16, SeqCst); return false; }
