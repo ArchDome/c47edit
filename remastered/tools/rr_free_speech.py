@@ -5,6 +5,11 @@ being.sdl's DialogRun, which enters dialog mode: camera cut, player frozen until
 state RRSpeech to each script that plays the guard's lines (DialogPrefix, or DialogPrefix # i # DialogPostfixA)
 with Dialog.ShowText only - no Dialog.Enter/ToggleCamera/Leave - so 47 keeps control, then removes the
 subtitle and continues with the script's own DialogEnd, like DialogRun does. 47's reply lines are skipped.
+Only the speaking NPC is set as dialog actor (actor B = 0): with two actors ShowText starts talk / listen animation
+loops on both (gsc.dll 0xfbf2f89 -> actor vfuncs 0x6f0 Listening0x / 0x6f4 UB_Talking0x, HitmanDlc 0xfda5140 /
+0xfda5180: play entry [+0x278 + i*4] / [+0x288 + i*4] of the character's animation table) and nothing but
+Dialog.Leave (after Enter) ends them - 47 kept a talk loop after in-world warnings (playtest 2026-11-29 evening,
+tests/test_door_guard.py).
 
 Size limit: the stock script compiler (gsc.dll) gives each script a fixed 30000-byte code segment and fails with
 "cannot allocate segment space" past it (~39.6 KB compiled image). Feature script_size_limit patches that to 128 KB;
@@ -31,7 +36,11 @@ STATE = """	// R&R: in-world speech - the guard's lines without the dialog camer
 	state RRSpeech()
 	{
 		int iRRLine = DialogInitIdx();
+		// only the speaking NPC is a dialog actor: Dialog.ShowText plays a talk / listen loop on BOTH actors when two
+		// are set (gsc.dll 0xfbf2f89: actor vfuncs 0x6f0 = Listening0x, 0x6f4 = UB_Talking0x) and only Dialog.Leave
+		// after Dialog.Enter stops them - with 47 as actor B he kept talking after in-world lines (playtest 2026-11-29)
 		Dialog.SetActorA(TrackLinkObj.Ref());
+		Dialog.SetActorB(0);
 		TrackLinkObj.LookAt(iRefHitman);
 		if (Dialog.ResourceExists(DialogPrefix)) {
 			sleep(Dialog.ShowText(DialogPrefix));
@@ -69,8 +78,11 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 		bool bRRMore = true;
 		float fRRTime;
 		float fRRUntil;
-		Dialog.SetActorA(DialogActorA);
-		Dialog.SetActorB(DialogActorB);
+		// only the speaking NPC is a dialog actor: Dialog.ShowText plays a talk / listen loop on BOTH actors when two
+		// are set (gsc.dll 0xfbf2f89: actor vfuncs 0x6f0 = Listening0x, 0x6f4 = UB_Talking0x) and only Dialog.Leave
+		// after Dialog.Enter stops them - with 47 as actor B he kept talking after in-world lines (playtest 2026-11-29)
+		Dialog.SetActorA(TrackLinkObj.Ref());
+		Dialog.SetActorB(0);
 		if (DialogActorA == iRefThis) {
 			TrackLinkObj.LookAt(DialogActorB);
 		}

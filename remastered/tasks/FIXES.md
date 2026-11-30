@@ -18,8 +18,26 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       `test-results/anisotropy_compare.png`). Keep "Anisotropic filtering" ticked in Options > Graphics.
 - [ ] Sprint as a modifier (modern Hitman): hold the run key + any direction = sprint that way, instead of run
       overriding walk forward.
-- [ ] C1_4 garden guard (path to the fountain): says "leave immediately" but does nothing when you walk in; 47 stays
-      in the talking animation after the conversation.
+- [x] C1_4 garden guard (path to the fountain): says "leave immediately" but does nothing when you walk in; 47 stays
+      in the talking animation after the conversation. FIXED 2026-11-29 (branch c1-4-scripts, `tests/test_door_guard.py`):
+      - The guard is a C1_4_DoorGuard (garden: AsianBodyguard_YoungGardenNearMeetingRoom, door DDoor12_03 to the
+        meeting room / VIP wing, and AsianBodyguard_YoungGardenNearBackroomDooor - same script, both fixed). Stock:
+        entering his warning box = gesture + NoEntrance line, then nothing; the only teeth were the OpenDoor2 event,
+        which no C1_4 door sends (plain ZGROUP_DoubleDoor + MsgForwardToActors). Reproduced headless
+        (`scratch/garden_guard_probe.py`): warned, opened the door, walked into the meeting room, nothing.
+        Now (switch `door_guard_teeth`, `tools/rr_door_guard.py`, needs guard_escort's HUD lines): after the warning he
+        watches; 47 at the door / past him towards it, or still in the doorway after 6 s = final warning ("Leave
+        immediately!" + HUD), still there 5 s later = "guards are hostile" + attack; out of the box and away for 2 s =
+        back to guarding; back in the box within 2 minutes of a final warning = attack at once.
+      - Talk loop: Dialog.ShowText with two actors starts loops on BOTH (gsc.dll 0xfbf2f89 -> actor vfuncs 0x6f0 =
+        Listening0x, 0x6f4 = UB_Talking0x, HitmanDlc 0xfda5140 / 0xfda5180 play entry [+0x278 / +0x288 + i*4] of the
+        character's animation table; which actor gets which follows a turn flag shared with ToggleCamera); only
+        Dialog.Leave after Dialog.Enter resets them (vfunc 0x6b0(0)). Our in-world speech set 47 as actor B and never
+        entered/left -> 47 kept UB_Talking. Now every R&R in-world line (rr_free_speech, rr_trespass, rr_small_talk,
+        door watch) sets only the speaking NPC (actor B = 0: ShowText then animates nobody; subtitle + voice as before;
+        the log gets a harmless "Unable to locate actor B"). Fixes it in every level with in-world warnings.
+        Detector (no anim-name field found): the buffer at [hero+0x8c] (per-vertex colours of 47's mesh) changes
+        ~37 % per 0.3 s while he talks, ~6 % idle; found by diffing 47's object at the same lockstep frame in two runs.
 - [x] Damage buffs not taking effect: sniper rifle should one-shot with chest hits; knife should kill from the front
       in 2-3 stabs. FIXED: engine bug - weapon damage (HitmanDlc 0xfdaf9b0, weapon vfunc 0x4e0(distance)) returns the
       ammo's NearDamage WITHOUT DamageMul below NearRange (R93 NearRange = 200 m in game units here, knives always
@@ -33,8 +51,22 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] Bug: the disguise animation can be skipped by moving - force the first half (the pat-down second half may
       stay skippable).
 - [ ] Bug: during a fibre-wire strangle, grabbing the enemy's weapon breaks out of the animation.
-- [ ] C1_4: make the agent-rescue cutscene skippable.
-- [ ] C1_4: Agent Smith still disappears a few steps outside the door (needs exit points farther out).
+- [x] C1_4: make the agent-rescue cutscene skippable. FIXED 2026-11-29 (switch `skip_smith_cutscene`,
+      `tools/rr_skip_cutscene.py`, `tests/test_skip_smith_cutscene.py`): the engine already skips cut sequences on Esc -
+      HitmanDlc CutSequence.cpp: a FullScreen sequence enables the action "DropCutSequence" (default key VK_ESCAPE,
+      table entry 0xfef3e40, action map "CutSequenceActionMap") and the per-frame update 0xfe13820 ends it when that
+      action is pressed unless the list's MustFinish flag is set (init 0xfe10fd0: FullScreen -> +0x5d, MustFinish ->
+      +0x5e). C1_4_FreeCIA.zip/CutSequenceList had MustFinish = 1 (most of the game's sequences have 0); now 0.
+      Esc ends it within 0.1 s at any point (tested 0.5 / 4 / 12 / 17.5 s of ~19 s, with the shipped plugins
+      loaded); the agent gets CutSequence_End as usual -> "received safe location", Leaving. Only difference: 47 keeps
+      his pose of that moment (0.1-1.2 m from where a full viewing leaves him), the last frame isn't played.
+      Lei Ling's sequences (FreeConcubine, C1_4_ConcubineExit) also have MustFinish = 1 - same one-flag change if wanted.
+- [x] C1_4: Agent Smith still disappears a few steps outside the door (needs exit points farther out). FIXED
+      2026-11-29 (`rr_smith_escape.py`, `tests/test_smith_escape.py`): after PosPreExitCia1/2 he runs on with
+      RunToAbsolute(3700, 0, 2550) - the level's pathfinder takes him up the cell-block stairs, along the basement
+      corridor past the "Stairs2" guard post and up the far stairwell (C1-4_BasementStairs02) to its door; measured
+      19.6 m from the cell, 12 s, three corners out of sight, then he vanishes (was 4.6 m / 1.5 s). No new level
+      objects needed (`scratch/smith_probe.py X Y Z` shows where any target takes him).
 - [ ] **Input actions + controller support (planned, asked 2026-11-29)**: menus / laptop must react to ACTIONS
       (Up, Down, Left, Right, Accept, Back, PageNext, PagePrev, Menu), never to hard-coded keys; keyboard, mouse wheel
       and controller are sources mapped onto them (one remappable table in c47menu.ini). Controller = XInput (part of
@@ -44,16 +76,51 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       Stage 2 (gameplay): left stick -> movement (run as a modifier, matching the sprint change), right stick ->
       camera/aim via the mouse path first person uses, triggers -> aim/fire, D-pad -> quick items. Every new menu or
       laptop feature (e.g. the laptop button presses) should go through the action layer.
-- [ ] Graphics menu: what is real? Several features show unchecked. (Accessibility: the menu must tell the truth.)
-- [ ] Graphics menu: every available resolution, widescreen included. Started: the slider text is built in HitmanDlc
-      0xfd2b420 ("%d x %d" from entry [index] of a mode list = [this+0xf3]->vfunc 0x10, 16-byte entries {w, h, ..});
-      next: where that list is filled (renderer enumeration or a fixed table) and whether the widescreen fix
-      (h1w, forces 1280x720 while the ini says 640x480) needs to know about a pick.
-      What the Graphics checkboxes mean with your playtest ini (Anisotropy 2, DisableDXT, DisablePAL, no AA / vertex
-      lighting keys): "Texture compression" and "Palette compression" UNticked = full-quality textures (good);
-      "Vertex lighting" unticked = light maps (better); "Anisotropic filtering" ticked = now 16x; the resolution
-      shown (640x480) is NOT what you see - the widescreen fix renders 1280x720.
-- [ ] Graphics: default to maximum settings and have the Options menu show them.
+- [x] Graphics menu: what is real? FIXED (2026-11-30, new plugin scripts\c47gfx.asi, switch `graphics_menu`,
+      `tests/test_graphics_menu.py`, `--stock` fails). The screen (HitmanDlc StateConfigDisplay, vtable 0xfeb5b88) keeps
+      its settings at this+0x11f: w, h, depth, fullscreen (+0x12b), shadows 0..2 (+0x12f), texture 0..3 (+0x133), bytes
+      +0x137 anisotropy, +0x138 antialias, +0x139 DisableDXT, +0x13a DisablePAL, +0x13b vertex lighting; vfuncs 0xe0
+      fill from ZSysInterface (0xfd29eb0), 0xdc show (0xfd2ac30), 0x90 slider (0xfd2b420), 0xd4 apply (0xfd29c30), 0xd8
+      Load default (0xfd2b830). ini -> ZSysInterface (system.dll parser 0xffaf1c4..): Antialias +0xa, DisableDXT +0xb,
+      DisablePAL +0xc, DisableLight +0x10 (= 0 -> vertex lighting), TrilinearFiltering +0x11, Window -> +0x12 = 0,
+      Resolution +0x19/+0x1d, ColorDepth +0x29, Anisotropy +0x45 (0..2, 1 -> 2), ShadowDetail +0x49 (0..2),
+      TextureResolution +0x51 (0..3 mip levels dropped). Renderer reads (scratch/gfx/si_reads.py): RenderOpenGL uses
+      +0xb/+0xc (DXT/PAL packs), +0x10 (light maps), +0x11 (GL_LINEAR_MIPMAP_LINEAR vs _NEAREST, 0xfb83214), +0x51;
+      ShadowDetail is HitmanDlc 0xfd89613 (0 none, 1 = only 47, 2 = everyone); Antialias (+0xa) is read by nobody with
+      OpenGL and its caps (vfunc 0x14 = 0xfb72410) never set bit 2, so that box was always greyed.
+      What was untrue: compression / vertex-lighting boxes ticked = LOWER quality; the dead antialias box; "Load
+      default" = 800x600 16-bit, no anisotropy, shadows "Hitman", texture High. Now: boxes shown inverted with new
+      labels "Uncompressed textures" / "Full-colour textures" / "Detailed light maps" (display push 1<->8 at
+      0xfd2ae5a.., click handlers 0xfd2b2c5 / 0xfd2b2f0 inc->neg, vertex-light click rewritten at 0xfd2b319 with xor
+      al,1), OpenGL: the antialias box = "Trilinear filtering" (fill/apply +0xa -> +0x11 at 0xfd29ed7 / 0xfd29ca6, caps
+      |= 2, EngineData writer key "AntiAlias" -> "TrilinearFiltering" at 0xff61bde, value +0x11 at 0xff61a94); Load
+      default = desktop size, 32-bit, everything on, all shadows, full textures. Labels are NEW locale keys (RRScreen,
+      RRTexturesFull, RRPaletteFull, RRLightMaps, RRTrilinear in Laptop/Options/Display, build_mod GFX_LOCALE): without
+      the plugin the original labels and meanings stay. "Resolution" caption -> "Screen" (room for "(restart)").
+- [x] Graphics menu: every available resolution, widescreen included. FIXED (`tests/test_graphics_resolution.py`).
+      The list was RenderOpenGL's FIXED table 0xfba6d28 (640x480, 800x600, 1024x768, 1280x1024, 1600x1200, all 32-bit;
+      returned by the render config vfunc 0x10 = 0xfb9be70 `mov eax, table`), and the screen matched the slider by WIDTH
+      only. c47gfx: the vfunc returns its own table (EnumDisplaySettings, every size >= 640x480 + the running one; 24 on
+      this machine), slider matched by width and height. The screen read +0x19/+0x1d: c47hud scales those to 853x480
+      for the HUD (-> no entry -> "640 x 480") and h1w overrides them; now it shows the real size (h1w loaded: h47.ini
+      Width/Height; else the renderer's +0x21/+0x25). Picking: without h1w the game switches live (from the main menu)
+      and a non-4:3 size is labelled "(stretched)" (the engine has no wide FOV - scratch/gfx/exp_aspect.py: 1280x720
+      without h1w = 4:3 picture widened); with h1w the pick goes to h47.ini (+ Hitman.ini) and is labelled "(restart)"
+      - h1w applies its size only at start (direct +0x21 / +0x38ed writes do nothing; scratch/gfx/exp_modeset.py).
+      Stock bug fixed on the way: EngineData's writer (0xff619a0, slot 0xff901d4) saved "Resolution" from +0x19/+0x1d
+      right after Apply, before the renderer switched - a picked size was NEVER saved (and with c47hud it would save
+      853x480). c47gfx wraps the writer: it saves the real / chosen size and the applied colour depth.
+      Harness notes: in a 1280x720 h1w run the menu cursor/screenshot coordinates are the stock ones + (320, 120);
+      injecting h1w before another plugin can deadlock the harness's next LoadLibrary (h1w starts a thread): load it
+      last, or use the real ASI loader (sound=True).
+      Not done: a wide field of view without h1w (the engine's own projection) - a separate task.
+- [x] Graphics: default to maximum settings and have the Options menu show them. FIXED: switch `max_graphics`: the
+      installer's first install rewrites the graphics keys of Hitman.ini (build_mod.max_graphics_ini: DrawDll
+      RenderOpenGL.dll, ColorDepth 32, TextureResolution 0, ShadowDetail 2, Anisotropy 2, TrilinearFiltering, DisableDXT,
+      DisablePAL, no DisableLight / Antialias; Resolution and the rest untouched; old file kept as
+      Hitman.ini.before_RemasteredRestored, put back by Uninstall; later installs leave Hitman.ini alone).
+      mod/setup + mod/test-setup Hitman.ini got TrilinearFiltering. test_graphics_menu checks the screen shows all of
+      it ticked / at maximum.
 - [x] (from the session) F9 twice = restart mission (c47menu QuickRestart, `tests/test_quick_restart.py`): 47 dies the
       way a fatal hit ends him (HitmanDlc hit handler 0xfddf965: health 0 + vfunc 0x920(1)); the death screen goes to the
       briefing laptop by itself (~20 s; Enter does not skip it), the plugin presses power (Esc via LaptopKeys) and
@@ -387,6 +454,8 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       then PosPreExitCia2 (top of the basement stairs), each until within 1.2 m (horizontal, GetPosition vs
       GetObjectPos - GetDistanceToObject only works for characters) or 10 s, then vanishes. Measured: 4.6 m / 1.5 s of
       running vs 3.9 m / 0.75 s stock - the level's exit points are close to the cell; farther needs new points.
+      2026-11-29 evening: no new points needed - RunToAbsolute to the top of the far basement stairwell, 19.6 m (see
+      the playtest list above).
 - [x] "New binds? number key to equip weapon" -> quick item keys 3/4/6 + mouse wheel (switch `quick_items`).
 - [x] "Flyer still has default crosshairs" -> item crosshair (small crosshair for held items).
 - [x] "typo his planes crash (a) few days ago" -> C4_1 briefing typo fixed. "give Tzun a deagle" -> done.
@@ -396,7 +465,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] "Fix muted derringer audio" (C1_4): the Derringer's weapon properties match C3_1's (DropSound, ammo, ...) and it
       has the same children; the firing sound isn't on those objects (item templates / sound packs) - needs a listen
       test in the real game, which headless can't do.
-- [ ] "Skippable Agent Smith breakout / Lei Ling cutscenes" (C1_4): these are in-level CutSequence objects started by
+- [~] "Skippable Agent Smith breakout / Lei Ling cutscenes" (C1_4): Agent Smith's DONE 2026-11-29 evening - the engine
+      has an Esc skip (action DropCutSequence) that the list's MustFinish flag blocks; see the playtest list above.
+      Lei Ling's (FreeConcubine, C1_4_ConcubineExit) have MustFinish = 1 too: same change, not done yet (asked).
+      Older notes: these are in-level CutSequence objects started by
       scripts (`SendCommand_i(rCutSequence, "CutSequence_Start")`, wait for CutSequence_End); there is no skip property,
       but the engine knows a "CutSequence_LastFrame" message - next: try sending it from the script to jump to the end,
       then a way for Esc to trigger that.

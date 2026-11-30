@@ -57,6 +57,39 @@ def load_features(path):
 LOG = []
 def log(msg): LOG.append(msg); print(msg)
 
+# ------------------------------------------------------------------ graphics
+# Labels for scripts\c47gfx.asi's Options > Graphics screen: new keys in the locale's Laptop/Options/Display folder
+# (the plugin points the screen at them), so without the plugin the original labels and meanings stay.
+GFX_LOCALE = [("RRScreen", "Screen"), ("RRTexturesFull", "Uncompressed textures"),
+              ("RRPaletteFull", "Full-colour textures"), ("RRLightMaps", "Detailed light maps"),
+              ("RRTrilinear", "Trilinear filtering")]
+# Maximum quality in Hitman.ini (system.dll keys; checked in tools/tests/test_graphics_menu.py): OpenGL (the mod's
+# 16x anisotropy, trilinear filtering and on-screen messages are OpenGL features), 32-bit colour, full texture
+# resolution (TextureResolution 0 = no mip levels dropped), shadows for every character (ShadowDetail 2), anisotropic
+# (Anisotropy 2 = the menu's "on"), trilinear mipmaps, no DXT / 256-colour palette compression, light maps (no
+# DisableLight line = no vertex lighting).
+MAX_GRAPHICS = ["DrawDll RenderOpenGL.dll", "ColorDepth 32", "TextureResolution 0", "ShadowDetail 2", "Anisotropy 2",
+                "TrilinearFiltering", "DisableDXT", "DisablePAL"]
+_GFX_KEYS = ("drawdll", "colordepth", "textureresolution", "shadowdetail", "anisotropy", "trilinearfiltering",
+             "disabledxt", "disablepal", "disablelight", "antialias")
+
+def max_graphics_ini(text):
+    """Hitman.ini text with the graphics keys set to MAX_GRAPHICS (other lines kept; other renderers stay as
+    commented-out DrawDll lines)."""
+    out, renderers = [], set()
+    for line in text.splitlines():
+        key = line.strip().split(None, 1)[0].lower() if line.strip() else ""
+        bare = key[2:] if key.startswith("//") else key
+        if bare == "drawdll":
+            dll = line.strip().split(None, 1)[1].strip() if len(line.strip().split(None, 1)) > 1 else ""
+            if dll and dll.lower() != "renderopengl.dll" and dll.lower() not in renderers:
+                renderers.add(dll.lower()); out.append("//DrawDll " + dll)
+            continue
+        if key in _GFX_KEYS: continue
+        out.append(line)
+    while out and not out[-1].strip(): out.pop()
+    return "\r\n".join(out + MAX_GRAPHICS) + "\r\n"
+
 # ------------------------------------------------------------------ helpers
 def replace_picture(lv, name, png):
     objs = [o for o in lv.objects if o.classname in ("ZPICOBJ", "ZWINOBJ") and o.name == name]
@@ -141,6 +174,9 @@ def patch_level(src, dst, tag, from_handmade):
         for o in lv.objects:
             if o.name == "Ground" and o.path[:1] == ["Characters"] and o.path[-1:] == ["ZunTheBodyguard"] and deagle:
                 o.set("Weapon", deagle[0].id); notes.append("Tzun Deagle")
+    if tag == "C1_4" and on("skip_smith_cutscene"):     # Esc skips the free-the-agent cut sequence (MustFinish 0)
+        import rr_skip_cutscene
+        if rr_skip_cutscene.apply(lv): notes.append("skippable agent cutscene")
     if lv.dirty: lv.save(dst)
     else: shutil.copy2(src, dst)
     # scripts: the game runs precompiled scripts (PSCR); a script missing from PSCR is compiled from the zip's .sdl
@@ -160,6 +196,9 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("smith_escape"):           # Agent Smith runs off before he disappears
         import rr_smith_escape
         swap.update(rr_smith_escape.patch(read)); notes.append("Smith escape")
+    if tag == "C1_4" and on("door_guard_teeth") and on("guard_escort"):   # door guards act on their warning (HUD lines: guard_escort)
+        import rr_door_guard
+        swap.update(rr_door_guard.patch(read)); notes.append("door guard teeth")
     if tag == "C1_4" and on("disguise_enforcers"):     # WoA-style enforcers: Lee Hong's guards see through disguises
         import rr_enforcers
         swap.update(rr_enforcers.patch(read)); notes.append("enforcers")
@@ -289,6 +328,10 @@ def patch_locale(src, dst):
         anchor = rr_enforcers_all.LOCALE_ANCHOR
         extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_enforcers_all.LOCALE)
         if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
+    if on("graphics_menu"):
+        anchor = b'<folder id="Display">'
+        extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in GFX_LOCALE)
+        if x.count(anchor) == 1: edits.append((anchor, anchor + extra))
     for old, new in edits:
         n = x.count(old); x = x.replace(old, new); log("  locale: %d x %s" % (n, new.decode()[:60].replace(chr(10), " ")))
     if not edits: shutil.copy2(src, dst); return
@@ -379,6 +422,14 @@ def main():
             log("scripts/c47turn.asi (steady turning on the spot)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
+    if on("graphics_menu"):                              # Rust plugin (plugins/c47gfx): an honest Options > Graphics
+        asi = os.path.join(ASSETS, "plugins", "c47gfx.asi")
+        if os.path.exists(asi):
+            os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
+            shutil.copy2(asi, os.path.join(RELEASE, "scripts", "c47gfx.asi"))
+            log("scripts/c47gfx.asi (graphics menu: all screen sizes, honest checkboxes, max-quality default)")
+        else:
+            log("  graphics_menu: mod/assets/plugins/c47gfx.asi missing (run tools/build_plugins.py)")
     if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
         asi = os.path.join(ASSETS, "plugins", "c47menu.asi")
         if os.path.exists(asi):

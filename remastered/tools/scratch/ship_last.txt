@@ -1,24 +1,24 @@
 == build: build_mod.py
-   scripts/c47turn.asi (steady turning on the spot)
+   scripts/c47gfx.asi (graphics menu: all screen sizes, honest checkboxes, max-quality default)
    scripts/c47menu.asi + c47menu.ini (in-game graphics, laptop keys, menu keys, first person, quick items, fast forward)
    test install ready: J:\GameDev\C47\build\Hitman Codename 47 TEST
-   -> OK in 80 s
+   -> OK in 74 s
 == test: tests\run_all.py --compile --smoke
-   PASS   12.6 s  tests\test_real_loader.py  | headless: waited 7 s for a game slot
-   PASS   12.3 s  tests\test_wheel_items.py  | PASS
-   37 of 37 passed in 355 s
-   -> OK in 355 s
+   PASS    8.2 s  tests\test_real_loader.py  | PASS
+   PASS   10.9 s  tests\test_wheel_items.py  | PASS
+   41 of 41 passed in 283 s
+   -> OK in 283 s
 == package: package_nexus.py
    Setup\locale.zip                              1 changed members, 1 same as original
    
    package: J:\GameDev\C47\build\nexus\C47 Remastered and Restored (522 MB unpacked, upload 231 MB, nested archives: 0)
-   -> OK in 23 s
+   -> OK in 22 s
 == install-check: installer\test_install_cli.py
-   installed = release (32 files), uninstall = fresh: PASS
-   -> OK in 83 s
+   installed = release (33 files), uninstall = fresh: PASS
+   -> OK in 80 s
 == local-backup: backup_local.py
-   snapshot mod_2026-11-29_2327.zip (226 MB, 2 s); 10 kept
-   mirrored mod_2026-11-29_2327.zip -> F:/C47-backups
-   mirrored 1 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (5 s)
+   snapshot mod_2026-11-30_0016.zip (226 MB, 2 s); 10 kept
+   mirrored mod_2026-11-30_0016.zip -> F:/C47-backups
+   mirrored 2 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (5 s)
    -> OK in 7 s
-== backup: backup_to_fork.py Damage buffs fixed (DamageMul at close range): sniper one-shot chest, knife 2-3 stabs; harness no longer grabs the mouse; game slots; flaky-test re-runs
+== backup: backup_to_fork.py Merged: C1_4 door guards act on warnings, no talk-loop, Smith runs through the basement, Esc skips the rescue cutscene; Graphics menu tells the truth (c47gfx: all resolutions incl. widescreen, max-quality defaults)

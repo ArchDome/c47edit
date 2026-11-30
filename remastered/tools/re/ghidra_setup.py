@@ -7,6 +7,7 @@ game's code and must never be uploaded.
 
 python re/ghidra_setup.py [dll ...]      default: the engine DLLs below, one after another (~minutes each)
 python re/ghidra_setup.py --export-only HitmanDlc.dlc     re-export after renaming things in the project
+python re/ghidra_setup.py --export-only --vtables HitmanDlc.dlc   + create functions Ghidra missed (vtable-only)
 """
 import os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
@@ -23,8 +24,9 @@ def run(dll, export_only=False):
     env = dict(os.environ, TEMP=r"J:\Tools\ghidra_home\temp", TMP=r"J:\Tools\ghidra_home\temp", JAVA_HOME=r"J:\Tools\jdk-25")
     env["PATH"] = r"J:\Tools\jdk-25\bin;" + env.get("PATH", "")      # the launcher looks for java before its override
     if export_only:
-        cmd = [head, PROJ_DIR, PROJ, "-process", dll, "-noanalysis", "-scriptPath", SCRIPTS,
-               "-postScript", "ExportDecomp.java", OUT]
+        cmd = [head, PROJ_DIR, PROJ, "-process", dll, "-noanalysis", "-scriptPath", SCRIPTS]
+        if "--vtables" in sys.argv: cmd += ["-postScript", "CreateVtableFunctions.java"]   # functions only reached via vtables
+        cmd += ["-postScript", "ExportDecomp.java", OUT]
     else:
         src = os.path.join(FRESH, dll)
         if not os.path.exists(src): print("missing", src); return False

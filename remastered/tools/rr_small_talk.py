@@ -102,6 +102,7 @@ STATE = """	// R&R: guard small talk - stop, look at 47, say the line in-world, 
 		StopPath();
 		TrackLinkObj.LookAt(iRefHitman);
 		Dialog.SetActorA(TrackLinkObj.Ref());
+		Dialog.SetActorB(0);       // no second actor: ShowText would start a talk loop on him (rr_free_speech.py)
 		System.print("RRSAY " # sRRBark);
 		float fRRT = Dialog.ShowText(sRRBark);
 		float fRRU = System.GetTime() + fRRT;

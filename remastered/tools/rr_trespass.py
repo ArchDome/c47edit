@@ -130,8 +130,9 @@ STATES = """	// R&R: walk up to 47 and warn him
 				upto 1.0: { sLine = "AllLevels/GuardsChinese/NoEntrance/3G"; }
 			}
 		}
+		// only the speaking guard is a dialog actor (47 as actor B kept a talk loop - see rr_free_speech.py)
 		Dialog.SetActorA(TrackLinkObj.Ref());
-		Dialog.SetActorB(iRefHitman);
+		Dialog.SetActorB(0);
 		// one voice at a time: wait for any other in-world line to finish, then reserve the time of ours
 		while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil")) {
 			sleep(0.25);

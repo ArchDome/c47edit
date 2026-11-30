@@ -11,8 +11,18 @@ NEW IN THIS BUILD - check these first (2026-11-29 evening)
      kind". Turn off with Messages=0 in scripts\c47menu.ini. Tell me if the size / position / wording is wrong.
   C. First person against walls: walk into a building corner in first person (V twice) - you should no longer
      see through the wall into the void.
-  D. Agent Smith (C1_4): after you free him he now runs to the basement stairs before disappearing.
+  D. Agent Smith (C1_4): after you free him he now runs out through the basement and up the far stairs (about
+     20 m) before disappearing. Esc now skips the cut scene where you free him.
+     Garden door guard (C1_4, the door by the meeting room): after "leave immediately" walk on to his door -
+     final warning, then he attacks; walk away and he leaves you alone. 47 should no longer keep a talking
+     animation after any guard's in-world warning.
   E. Quick keys (3/4/6) are near-instant now: no menu picture left on screen afterwards.
+  F. Options > Graphics tells the truth now (scripts\c47gfx.asi). Every box ticked = better quality:
+     Anisotropic filtering, Trilinear filtering (was the greyed antialiasing box), Uncompressed textures, Full-colour
+     textures, Detailed light maps. "Screen" lists every size your monitor offers and shows the size you really
+     play at (1280x720 with your widescreen fix). Pick another size + Ok: with the widescreen fix it is saved to
+     scripts\h47.ini and used from the next start ("(restart)" after the size); without the fix the game switches
+     at once (a widescreen size is "(stretched)" then). "Load default" = maximum quality.
   Your hand-edited ini files were kept as *.ini.yours next to the new ones (scripts\), if you had any.
 
 1. Trespassing (C1_4, Lee Hong's restaurant)

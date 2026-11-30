@@ -1,0 +1,121 @@
+"""Automated headless test: Options > Graphics resolution = every size, the real one, and it sticks (scripts\\c47gfx.asi).
+
+Three games:
+  A. no widescreen fix, 640x480: drag the Resolution slider to 1280x720, Ok -> the game switches to 1280x720 and
+     Hitman.ini says "Resolution 1280x720" (stock: no 1280x720 in the list; and a picked size was never saved)
+  B. the widescreen fix (h1w.asi + h47.ini 1280x720) with Hitman.ini at 640x480, like the owner's install: the slider
+     shows 1280x720 (what you see); pick 1920x1080, Ok -> h47.ini Width/Height 1920/1080 and Hitman.ini
+     "Resolution 1920x1080" (h1w applies it at the next start), the running game stays at 1280x720
+  C. the owner's full setup through the real ASI loader (h1w + c47hud + c47menu + c47turn), Graphics opened with arrows: the slider still shows
+     1280x720 (c47hud scales the engine's size fields to 853x480 for the HUD; the stock screen showed 640x480)
+`--stock`: without c47gfx (expected to FAIL).
+"""
+import os, sys
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
+import headless
+import gfx_common as G
+import test_menu_keys
+
+RUN_ALONE = True      # menu clicks / keys (see HEADLESS.md)
+
+def h47(path):
+    vals = {}
+    for l in open(path, encoding="latin-1").read().splitlines():
+        if "=" in l:
+            k, v = l.split("=", 1); vals[k.strip().lower()] = v.split("//")[0].strip()
+    return vals
+
+def resolution(ini):
+    return [l for l in G.ini_lines(ini) if l.lower().startswith("resolution")]
+
+def run_a(stock, out, checks):
+    g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, plugins=[] if stock else [G.GFX])
+    try:
+        G.boot(g); obj = G.open_graphics(g)
+        if not obj: checks["A screen opened"] = False; return
+        modes = G.mode_table(g)
+        picked = G.drag_resolution(g, obj, (1280, 720))
+        g.shot(os.path.join(out, ("stock_" if stock else "") + "A_picked.png"))
+        print("A: %d sizes, 1280x720 listed %s, slider on it %s" % (len(modes), (1280, 720) in modes, picked))
+        checks["A 1280x720 pickable"] = picked
+        if not picked: return
+        G.click_until(g, G.OK, lambda: not G.on_graphics(g), wait=3)
+        g.advance(2)
+        si = g.sysinterface(); run = (g.p.u32(si + 0x21), g.p.u32(si + 0x25))
+        print("A: after Ok the game renders %s, Hitman.ini %s" % (run, resolution(g.ini)))
+        checks["A switched"] = run == (1280, 720)
+        checks["A saved"] = resolution(g.ini) == ["Resolution 1280x720"]
+    finally:
+        g.close()
+
+def run_b(stock, out, checks):
+    plugins = test_menu_keys.wide_plugins(); hini = os.path.join(os.path.dirname(plugins[0]), "h47.ini")
+    # h1w starts a thread at load: inject it last (HEADLESS.md: a plugin thread inside the loader lock deadlocks
+    # the harness's next remote LoadLibrary)
+    g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, res="640x480",
+                      plugins=([] if stock else [G.GFX]) + plugins)
+    try:
+        G.boot(g); obj = G.open_graphics(g, wide=True)
+        if not obj: checks["B screen opened"] = False; return
+        modes = G.mode_table(g); st = G.screen_state(g, obj)
+        shown = modes[st["index"]] if 0 <= st["index"] < len(modes) else None
+        si = g.sysinterface(); run = (g.p.u32(si + 0x21), g.p.u32(si + 0x25))
+        print("B: Hitman.ini %s, h47.ini %sx%s, game renders %s, slider shows %s" % (
+            resolution(g.ini), h47(hini).get("width"), h47(hini).get("height"), run, shown))
+        checks["B shows the real size"] = shown == run == (1280, 720)
+        picked = G.drag_resolution(g, obj, (1920, 1080), wide=True)
+        g.shot(os.path.join(out, ("stock_" if stock else "") + "B_picked.png"))
+        checks["B 1920x1080 pickable"] = picked
+        if not picked: return
+        G.click_until(g, G.OK, lambda: not G.on_graphics(g, wide=True), wide=True, wait=3)
+        g.advance(2)
+        run = (g.p.u32(si + 0x21), g.p.u32(si + 0x25)); v = h47(hini)
+        print("B: after Ok h47.ini %sx%s, Hitman.ini %s, game renders %s" % (v.get("width"), v.get("height"),
+              resolution(g.ini), run))
+        checks["B h47.ini"] = (v.get("width"), v.get("height")) == ("1920", "1080")
+        checks["B Hitman.ini"] = resolution(g.ini) == ["Resolution 1920x1080"]
+        checks["B no live switch"] = run == (1280, 720)
+    finally:
+        g.close()
+
+def run_c(stock, out, checks):
+    # the real ASI loader (the widescreen fix's dsound.dll, pulled in by Sound.dll) loads every scripts\*.asi of the
+    # test install: h1w, c47hud, c47menu, c47turn, c47gfx - the owner's setup. --stock hides c47gfx.asi meanwhile.
+    asi = os.path.join(headless.GAME, "scripts", "c47gfx.asi"); hidden = asi + ".off"
+    if stock and os.path.exists(asi): os.replace(asi, hidden)
+    try:
+        g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, res="640x480", sound=True)
+    finally:
+        if os.path.exists(hidden): os.replace(hidden, asi)
+    try:
+        G.boot(g)
+        obj = None
+        for _ in range(4):
+            test_menu_keys.keys(g, "arrowright,arrowright,arrowright,enter,w1.5,arrowdown,arrowdown,enter,w1.5")
+            obj = G.find_screen(g)
+            if obj: break
+            test_menu_keys.keys(g, "esc,w2")           # a missed arrow lands on the profile screen: back to the menu
+        g.shot(os.path.join(out, ("stock_" if stock else "") + "C_graphics.png"))
+        if not obj: checks["C screen opened"] = False; return
+        modes = G.mode_table(g); st = G.screen_state(g, obj)
+        shown = modes[st["index"]] if 0 <= st["index"] < len(modes) else None
+        si = g.sysinterface()
+        print("C: engine size fields %dx%d (c47hud), renderer %dx%d, slider shows %s" % (g.p.u32(si + 0x19),
+              g.p.u32(si + 0x1d), g.p.u32(si + 0x21), g.p.u32(si + 0x25), shown))
+        checks["C shows the real size"] = shown == (1280, 720)
+    finally:
+        g.close()
+
+def main():
+    stock = "--stock" in sys.argv
+    out = os.path.join(TOOLS, "test-results", "graphics_resolution"); os.makedirs(out, exist_ok=True)
+    checks = {}
+    for run in (run_a, run_b, run_c): run(stock, out, checks)
+    for k, v in checks.items(): print("%-26s %s" % (k, "ok" if v else "FAIL"))
+    ok = bool(checks) and all(checks.values())
+    print("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__":
+    main()

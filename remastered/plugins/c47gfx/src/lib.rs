@@ -1,0 +1,609 @@
+//! c47gfx: an honest Options > Graphics screen for Hitman: Codename 47 (scripts\c47gfx.asi via the ASI loader).
+//!
+//! What the stock screen does (HitmanDlc StateConfigDisplay, vtable 0xfeb5b88; RE notes in tasks/FIXES.md):
+//!   the screen keeps its settings at this+0x11f (w, h, depth, fullscreen, shadows 0..2, texture 0..3, then bytes
+//!   0x137 anisotropy, 0x138 antialias, 0x139 DisableDXT, 0x13a DisablePAL, 0x13b DisableLight = vertex lighting);
+//!   vfunc 0xe0 fills them from ZSysInterface, 0xdc shows them, 0x90 handles a slider, 0xd4 applies, 0xd8 = "Load
+//!   default". EngineData's config writer (vtable slot 0xff901d4) then rewrites Hitman.ini.
+//! What was wrong, and what this plugin does about it:
+//!   Modes       the Resolution slider lists RenderOpenGL's fixed table 0xfba6d28 (640x480 .. 1600x1200, all 4:3)
+//!               and picks the entry by WIDTH only. -> RenderOpenGL's "mode list" vfunc (0xfb9be70, mov eax,table)
+//!               returns our table: every mode EnumDisplaySettings reports (widescreen too) plus the running one;
+//!               the slider position is matched by width AND height (after the screen's own refresh).
+//!   Real size   the screen reads ZSysInterface+0x19/0x1d, which c47hud scales down for the HUD (1280x720 showed
+//!               "853x480" -> no entry -> "640 x 480") and which the widescreen fix (h1w) overrides. -> the screen
+//!               shows the real size: h1w's h47.ini Width/Height when h1w.asi is loaded, else the renderer's
+//!               +0x21/+0x25. With h1w a new pick is written to h47.ini (h1w reads it at start: "(restart)").
+//!               Without h1w a non-4:3 pick is shown as "(stretched)": the engine has no wide field of view.
+//!   Saving      the writer saved +0x19/+0x1d right after Apply, before the renderer switched (a picked size was
+//!               never saved; with c47hud it would save 853x480). -> it saves the real / chosen size.
+//!   Checkboxes  "Texture compression" / "Palette compression" / "Use vertex lighting" were ticked = LOWER quality.
+//!               -> shown inverted with new labels ("Uncompressed textures", "Full-colour textures", "Detailed
+//!               light maps"): ticked = better, like every other box. Same ini keys underneath.
+//!   Antialias   the OpenGL renderer has no antialiasing (its caps never set bit 2: the box was always greyed).
+//!               -> with OpenGL that box is "Trilinear filtering" (ini TrilinearFiltering, ZSysInterface+0x11:
+//!               min filter GL_LINEAR_MIPMAP_LINEAR instead of ..._NEAREST, RenderOpenGL 0xfb83214).
+//!   Default     "Load default" set 800x600 16-bit, no anisotropy, shadows "Hitman" only, texture quality High.
+//!               -> maximum: desktop size, 32-bit, every quality option on, all shadows, full textures.
+//! The new labels are new locale keys (RR*, added by tools/build_mod.py): without this plugin the screen keeps its
+//! original labels and meaning. Every patch checks the original bytes first; another game version is left alone.
+#![no_std]
+#![no_main]
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+#[panic_handler]
+fn panic(_: &PanicInfo) -> ! { loop {} }
+
+#[no_mangle] pub unsafe extern "C" fn memcpy(d: *mut u8, s: *const u8, n: usize) -> *mut u8 { let mut i = 0; while i < n { *d.add(i) = *s.add(i); i += 1; } d }
+#[no_mangle] pub unsafe extern "C" fn memmove(d: *mut u8, s: *const u8, n: usize) -> *mut u8 {
+    if (d as usize) < (s as usize) { memcpy(d, s, n) } else { let mut i = n; while i > 0 { i -= 1; *d.add(i) = *s.add(i); } d } }
+#[no_mangle] pub unsafe extern "C" fn memset(d: *mut u8, c: i32, n: usize) -> *mut u8 { let mut i = 0; while i < n { *d.add(i) = c as u8; i += 1; } d }
+#[no_mangle] pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+    let mut i = 0; while i < n { let (x, y) = (*a.add(i), *b.add(i)); if x != y { return x as i32 - y as i32; } i += 1; } 0 }
+#[no_mangle] pub static _fltused: i32 = 0;
+#[no_mangle] pub extern "C" fn __register_frame_info(_a: *const u8, _b: *mut u8) {}
+#[no_mangle] pub extern "C" fn __deregister_frame_info(_a: *const u8) -> *mut u8 { core::ptr::null_mut() }
+
+// ---------------------------------------------------------------- Windows API without an import table
+unsafe fn peb() -> *const u8 { let p: usize; asm!("mov {}, fs:[0x30]", out(reg) p); p as *const u8 }
+unsafe fn rd32(p: *const u8) -> u32 { (p as *const u32).read_unaligned() }
+unsafe fn rd16(p: *const u8) -> u16 { (p as *const u16).read_unaligned() }
+
+unsafe fn module(name: &[u8]) -> usize {
+    let ldr = rd32(peb().add(0x0C)) as *const u8;
+    let head = ldr.add(0x0C);
+    let mut e = rd32(head) as *const u8;
+    while e != head {
+        let base = rd32(e.add(0x18)) as usize;
+        let len = rd16(e.add(0x2C)) as usize / 2;
+        let buf = rd32(e.add(0x30)) as *const u16;
+        if len == name.len() {
+            let mut ok = true;
+            for i in 0..len { if (*buf.add(i) as u8).to_ascii_lowercase() != name[i].to_ascii_lowercase() { ok = false; break; } }
+            if ok { return base; }
+        }
+        e = rd32(e) as *const u8;
+    }
+    0
+}
+
+unsafe fn export(base: usize, name: &[u8]) -> usize {
+    if base == 0 { return 0; }
+    let base = base as *const u8;
+    let pe = base.add(rd32(base.add(0x3C)) as usize);
+    let dir = base.add(rd32(pe.add(0x78)) as usize);
+    let n = rd32(dir.add(0x18)) as usize;
+    let funcs = base.add(rd32(dir.add(0x1C)) as usize);
+    let names = base.add(rd32(dir.add(0x20)) as usize);
+    let ords = base.add(rd32(dir.add(0x24)) as usize);
+    for i in 0..n {
+        let s = base.add(rd32(names.add(4 * i)) as usize);
+        let mut j = 0; let mut ok = true;
+        while j < name.len() { if *s.add(j) != name[j] { ok = false; break; } j += 1; }
+        if ok && *s.add(name.len()) == 0 {
+            let o = rd16(ords.add(2 * i)) as usize;
+            return base as usize + rd32(funcs.add(4 * o)) as usize;
+        }
+    }
+    0
+}
+
+type FnSleep = unsafe extern "system" fn(u32);
+type FnCreateThread = unsafe extern "system" fn(*mut u8, usize, unsafe extern "system" fn(*mut u8) -> u32, *mut u8, u32, *mut u32) -> *mut u8;
+type FnLoadLibraryA = unsafe extern "system" fn(*const u8) -> usize;
+type FnVirtualProtect = unsafe extern "system" fn(*mut u8, usize, u32, *mut u32) -> i32;
+type FnFlushIC = unsafe extern "system" fn(isize, *const u8, usize) -> i32;
+type FnGetModuleFileNameA = unsafe extern "system" fn(usize, *mut u8, u32) -> u32;
+type FnGetPrivateProfileIntA = unsafe extern "system" fn(*const u8, *const u8, i32, *const u8) -> u32;
+type FnWritePrivateProfileStringA = unsafe extern "system" fn(*const u8, *const u8, *const u8, *const u8) -> i32;
+type FnEnumDisplaySettingsA = unsafe extern "system" fn(*const u8, u32, *mut u8) -> i32;
+type FnIsBadReadPtr = unsafe extern "system" fn(*const u8, usize) -> i32;
+
+static mut SLEEP: Option<FnSleep> = None;
+static mut VPROT: Option<FnVirtualProtect> = None;
+static mut FLUSH: usize = 0;
+static mut GMFN: Option<FnGetModuleFileNameA> = None;
+static mut GPPI: Option<FnGetPrivateProfileIntA> = None;
+static mut WPPS: Option<FnWritePrivateProfileStringA> = None;
+static mut ENUM_DS: Option<FnEnumDisplaySettingsA> = None;
+static mut BADPTR: Option<FnIsBadReadPtr> = None;
+static mut H47: [u8; 300] = [0; 300];              // the widescreen fix's h47.ini (next to h1w.asi), if loaded
+
+unsafe fn api() -> bool {
+    let k = module(b"kernel32.dll");
+    let f = |n: &[u8]| export(k, n);
+    let (sl, vp, fi, gm, gp, wp, ll, bp) = (f(b"Sleep"), f(b"VirtualProtect"), f(b"FlushInstructionCache"),
+        f(b"GetModuleFileNameA"), f(b"GetPrivateProfileIntA"), f(b"WritePrivateProfileStringA"), f(b"LoadLibraryA"),
+        f(b"IsBadReadPtr"));
+    if sl == 0 || vp == 0 || gm == 0 || gp == 0 || wp == 0 || ll == 0 || bp == 0 { return false; }
+    let load: FnLoadLibraryA = core::mem::transmute(ll);
+    let user = load(b"user32.dll\0".as_ptr());
+    let ed = export(user, b"EnumDisplaySettingsA");
+    if ed == 0 { return false; }
+    SLEEP = Some(core::mem::transmute(sl)); VPROT = Some(core::mem::transmute(vp)); FLUSH = fi;
+    GMFN = Some(core::mem::transmute(gm)); GPPI = Some(core::mem::transmute(gp)); WPPS = Some(core::mem::transmute(wp));
+    ENUM_DS = Some(core::mem::transmute(ed)); BADPTR = Some(core::mem::transmute(bp));
+    true
+}
+
+unsafe fn ok(p: usize, n: usize) -> bool { p > 0x10000 && (BADPTR.unwrap())(p as *const u8, n) == 0 }
+unsafe fn u32at(p: usize) -> usize { (p as *const u32).read_unaligned() as usize }
+unsafe fn i32at(p: usize) -> i32 { (p as *const i32).read_unaligned() }
+unsafe fn put32(p: usize, v: i32) { (p as *mut i32).write_unaligned(v) }
+unsafe fn put8(p: usize, v: u8) { *(p as *mut u8) = v }
+
+/// Write `new` over `orig` at `site` (code or read-only data) if the bytes there are exactly `orig`.
+unsafe fn patch(site: usize, orig: &[u8], new: &[u8]) -> bool {
+    let p = site as *mut u8;
+    let mut same = true; let mut done = true;
+    for i in 0..orig.len() { if *p.add(i) != orig[i] { same = false; } if *p.add(i) != new[i] { done = false; } }
+    if done { return true; }
+    if !same { return false; }
+    let mut old = 0u32;
+    let vp = VPROT.unwrap();
+    if vp(p, new.len(), 0x40, &mut old) == 0 { return false; }
+    for i in 0..new.len() { *p.add(i) = new[i]; }
+    vp(p, new.len(), old, &mut old);
+    if FLUSH != 0 { let f: FnFlushIC = core::mem::transmute(FLUSH); f(-1, p, new.len()); }
+    true
+}
+
+/// Point a vtable slot at `new` if it holds `orig`; returns the original function (0 = not hooked).
+unsafe fn hook_slot(slot: usize, orig: usize, new: usize) -> usize {
+    let cur = u32at(slot);
+    if cur == new { return orig; }
+    if cur != orig { return 0; }
+    if patch(slot, &(orig as u32).to_le_bytes(), &(new as u32).to_le_bytes()) { orig } else { 0 }
+}
+
+// ---------------------------------------------------------------- addresses (preferred bases)
+const DLC_PREF: usize = 0x0fcc_0000;
+const RGL_PREF: usize = 0x0fb7_0000;
+const ED_PREF: usize = 0x0ff6_0000;
+const SYS_IAT: usize = 0x0feb_000c;                  // HitmanDlc import slot: Globals.dll g_pSysInterface
+const VT_CFG: usize = 0x0feb_5b88;                   // StateConfigDisplay vtable
+const STR_PREV: usize = 0x0fee_79ec;                 // "strPrevSettings"
+const STR_SLIDER_RES: usize = 0x0fee_7b64;           // "SliderResolution"
+const RGL_MODES_FN: usize = 0x0fb9_be70;             // mov eax, 0xfba6d28 ; ret   (render config vfunc 0x10)
+const RGL_MODES: usize = 0x0fba_6d28;                // the fixed 5-mode table
+const RGL_VT: usize = 0x0fb9_f340;                   // render config vtable (ZSysInterface+0x37e5)
+const RGL_CAPS: usize = 0x0fb7_2410;                 // its vfunc 0x14: caps (1 = anisotropy, 8 = texture compression)
+const ED_WRITER_SLOT: usize = 0x0ff9_01d4;           // EngineData config object vtable slot -> the Hitman.ini writer
+const ED_WRITER: usize = 0x0ff6_19a0;
+
+static DLC: AtomicUsize = AtomicUsize::new(0);
+static STATE: AtomicUsize = AtomicUsize::new(0);     // test export: bits of what is installed (see c47gfx_state)
+static GL: AtomicUsize = AtomicUsize::new(0);        // 1 = OpenGL renderer active (antialias box -> trilinear)
+static mut O_FILL: usize = 0;
+static mut O_REFRESH: usize = 0;
+static mut O_APPLY: usize = 0;
+static mut O_DEFAULT: usize = 0;
+static mut O_SLIDER: usize = 0;
+static mut O_WRITER: usize = 0;
+static mut O_CAPS: usize = 0;
+
+fn rl(va: usize, pref: usize, base: usize) -> usize { va - pref + base }
+unsafe fn sysi() -> usize {
+    let d = DLC.load(SeqCst);
+    if d == 0 { return 0; }
+    let p = u32at(rl(SYS_IAT, DLC_PREF, d));          // &g_pSysInterface
+    if p == 0 { return 0; }
+    let si = u32at(p);
+    if ok(si, 0x3910) { si } else { 0 }
+}
+
+// ---------------------------------------------------------------- display modes
+const MAXM: usize = 64;
+static mut MODES: [[i32; 4]; MAXM + 1] = [[0; 4]; MAXM + 1];      // {w, h, depth, 0}; ends with w = 0
+static mut NMODES: usize = 0;
+static mut DESKTOP: (i32, i32) = (0, 0);
+
+unsafe fn add_mode(w: i32, h: i32) {
+    if w < 640 || h < 480 || w > 16384 || h > 16384 { return; }
+    let n = NMODES;
+    let mut at = n;
+    for i in 0..n {
+        let (mw, mh) = (MODES[i][0], MODES[i][1]);
+        if mw == w && mh == h { return; }
+        if (w, h) < (mw, mh) { at = i; break; }
+    }
+    if n >= MAXM { return; }
+    let mut i = n;
+    while i > at { MODES[i] = MODES[i - 1]; i -= 1; }
+    MODES[at] = [w, h, 32, 0];
+    NMODES = n + 1;
+    MODES[NMODES] = [0; 4];
+}
+
+unsafe fn enum_modes() {
+    let f = ENUM_DS.unwrap();
+    let mut dm = [0u8; 220];
+    let mut i = 0u32;
+    loop {
+        memset(dm.as_mut_ptr(), 0, dm.len());
+        (dm.as_mut_ptr().add(36) as *mut u16).write_unaligned(156);           // DEVMODEA.dmSize
+        if f(core::ptr::null(), i, dm.as_mut_ptr()) == 0 || i > 2000 { break; }
+        let bpp = rd32(dm.as_ptr().add(104)); let w = rd32(dm.as_ptr().add(108)) as i32; let h = rd32(dm.as_ptr().add(112)) as i32;
+        if bpp >= 15 { add_mode(w, h); }
+        i += 1;
+    }
+    memset(dm.as_mut_ptr(), 0, dm.len());
+    (dm.as_mut_ptr().add(36) as *mut u16).write_unaligned(156);
+    if f(core::ptr::null(), 0xFFFF_FFFF, dm.as_mut_ptr()) != 0 {                  // ENUM_CURRENT_SETTINGS = desktop
+        DESKTOP = (rd32(dm.as_ptr().add(108)) as i32, rd32(dm.as_ptr().add(112)) as i32);
+        add_mode(DESKTOP.0, DESKTOP.1);
+    }
+    for &(w, h) in &[(640, 480), (800, 600), (1024, 768)] { add_mode(w, h); }    // the game's own sizes stay pickable
+}
+
+unsafe fn find_mode(w: i32, h: i32) -> Option<usize> {
+    for i in 0..NMODES { if MODES[i][0] == w && MODES[i][1] == h { return Some(i); } }
+    None
+}
+
+// ---------------------------------------------------------------- the real size (widescreen fix aware)
+unsafe fn h1w_loaded() -> bool { H47[0] != 0 && module(b"h1w.asi") != 0 }
+unsafe fn h47_size() -> (i32, i32) {
+    let g = GPPI.unwrap();
+    let ini = core::ptr::addr_of!(H47) as *const u8;
+    (g(b"MAIN\0".as_ptr(), b"Width\0".as_ptr(), 0, ini) as i32, g(b"MAIN\0".as_ptr(), b"Height\0".as_ptr(), 0, ini) as i32)
+}
+/// The size the game really runs at / will start with: h1w's h47.ini when the widescreen fix is loaded, else the
+/// renderer's own copy (+0x21/+0x25; +0x19/+0x1d may be c47hud's scaled HUD size).
+unsafe fn real_size(si: usize) -> (i32, i32) {
+    if h1w_loaded() { let (w, h) = h47_size(); if w >= 320 && h >= 200 { return (w, h); } }
+    let (w, h) = (i32at(si + 0x21), i32at(si + 0x25));
+    if w > 0 && h > 0 { (w, h) } else { (i32at(si + 0x19), i32at(si + 0x1d)) }
+}
+unsafe fn running_size(si: usize) -> (i32, i32) {
+    let (w, h) = (i32at(si + 0x21), i32at(si + 0x25));
+    if w > 0 && h > 0 { (w, h) } else { (i32at(si + 0x19), i32at(si + 0x1d)) }
+}
+
+fn fmt_int(out: &mut [u8], at: &mut usize, mut v: i32) {
+    if v < 0 { v = 0; }
+    let mut d = [0u8; 10]; let mut n = 0;
+    loop { d[n] = b'0' + (v % 10) as u8; n += 1; v /= 10; if v == 0 { break; } }
+    while n > 0 { n -= 1; out[*at] = d[n]; *at += 1; }
+}
+fn put_str(out: &mut [u8], at: &mut usize, s: &[u8]) { for &c in s { out[*at] = c; *at += 1; } }
+
+// ---------------------------------------------------------------- engine calls
+unsafe fn vf(obj: usize, off: usize) -> usize { u32at(u32at(obj) + off) }
+
+/// Does `p` (0x9d bytes of settings) differ from the copy saved when the screen opened? (what vfunc 0xe0 returns)
+unsafe fn differs_from_prev(p: usize) -> bool {
+    let d = DLC.load(SeqCst); let si = sysi();
+    if si == 0 { return true; }
+    let mgr = u32at(si + 0x59);
+    if !ok(mgr, 4) { return true; }
+    let get_store: extern "thiscall" fn(usize) -> usize = core::mem::transmute(vf(mgr, 0x2c));
+    let store = get_store(mgr);
+    if !ok(store, 4) { return true; }
+    let name = rl(STR_PREV, DLC_PREF, d);
+    let has: extern "thiscall" fn(usize, usize, i32) -> u32 = core::mem::transmute(vf(store, 0xc4));
+    if has(store, name, 0) & 0xff == 0 { return false; }
+    let mut buf = [0u8; 0xa0];
+    let get: extern "thiscall" fn(usize, usize, *mut u8) -> u32 = core::mem::transmute(vf(store, 0x8c));
+    get(store, name, buf.as_mut_ptr());
+    memcmp(buf.as_ptr(), p as *const u8, 0x9d) != 0
+}
+
+static mut LABEL: [u8; 64] = [0; 64];
+/// The Resolution value text: "1920x1080", "+ (restart)" when h1w will switch to it at the next start, "+
+/// (stretched)" for a non-4:3 size without the widescreen fix.
+unsafe fn set_label(this: usize) {
+    let si = sysi();
+    if si == 0 || !ok(this, 0x1d8) { return; }
+    let label = u32at(this + 0x103);
+    if !ok(label, 8) { return; }
+    let (w, h) = (i32at(this + 0x11f), i32at(this + 0x123));
+    if w <= 0 || h <= 0 { return; }
+    let out = &mut *core::ptr::addr_of_mut!(LABEL);
+    let mut n = 0;
+    fmt_int(out, &mut n, w); put_str(out, &mut n, b"x"); fmt_int(out, &mut n, h);
+    if h1w_loaded() {
+        if (w, h) != running_size(si) { put_str(out, &mut n, b" (restart)"); }
+    } else if w * 3 != h * 4 {
+        put_str(out, &mut n, b" (stretched)");
+    }
+    out[n] = 0;
+    let settext: extern "thiscall" fn(usize, *const u8, i32) -> u32 = core::mem::transmute(vf(label, 0x4e0));
+    settext(label, out.as_ptr(), 0);
+}
+
+/// Put the Resolution slider on the entry that matches width AND height (the stock code matched width only).
+unsafe fn fix_slider(this: usize) {
+    let d = DLC.load(SeqCst);
+    if !ok(this, 0x1d8) { return; }
+    let (w, h) = (i32at(this + 0x11f), i32at(this + 0x123));
+    let idx = match find_mode(w, h) { Some(i) => i, None => return };
+    if i32at(this + 0xe7) == idx as i32 { return; }
+    put32(this + 0xe7, idx as i32);
+    let ui = u32at(this + 8);
+    if !ok(ui, 4) { return; }
+    let find: extern "thiscall" fn(usize, usize, i32) -> usize = core::mem::transmute(vf(ui, 0x3fc));
+    let slider = find(ui, rl(STR_SLIDER_RES, DLC_PREF, d), 0);
+    if !ok(slider, 8) { return; }
+    let setpos: extern "thiscall" fn(usize, i32, i32) -> u32 = core::mem::transmute(vf(slider, 0x4f8));
+    setpos(slider, idx as i32, 1);
+    // the slider's change handler (vfunc 0x90) took w, h from our table entry: the same size
+}
+
+// ---------------------------------------------------------------- the screen's vfuncs
+unsafe extern "thiscall" fn fill_hook(this: usize, p: usize) -> u32 {
+    let f: extern "thiscall" fn(usize, usize) -> u32 = core::mem::transmute(O_FILL);
+    let mut r = f(this, p);
+    let si = sysi();
+    if si != 0 && ok(p, 0x9d) {
+        let (w, h) = real_size(si);
+        add_mode(w, h);                                                       // the running size is always listed
+        if w > 0 && (i32at(p) != w || i32at(p + 4) != h) {
+            put32(p, w); put32(p + 4, h);
+            r = (r & !0xff) | differs_from_prev(p) as u32;
+        }
+    }
+    r
+}
+
+unsafe extern "thiscall" fn refresh_hook(this: usize) {
+    let f: extern "thiscall" fn(usize) = core::mem::transmute(O_REFRESH);
+    f(this);
+    fix_slider(this);
+    set_label(this);
+}
+
+unsafe extern "thiscall" fn slider_hook(this: usize, a: usize, b: usize, c: usize) -> u32 {
+    let f: extern "thiscall" fn(usize, usize, usize, usize) -> u32 = core::mem::transmute(O_SLIDER);
+    let r = f(this, a, b, c);
+    set_label(this);
+    r
+}
+
+static APPLIED: AtomicUsize = AtomicUsize::new(0);   // test export: last size applied (w << 16 | h)
+static APPLIED_DEPTH: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "thiscall" fn apply_hook(this: usize, p: usize) {
+    let f: extern "thiscall" fn(usize, usize) = core::mem::transmute(O_APPLY);
+    let si = sysi();
+    if si == 0 || !ok(p, 0x9d) { return f(this, p); }
+    let (tw, th) = (i32at(p), i32at(p + 4));
+    let run = running_size(si);
+    let (s19, s1d) = (i32at(si + 0x19), i32at(si + 0x1d));
+    let wide = h1w_loaded();
+    if wide {
+        // the widescreen fix sets the size at start from h47.ini: save the pick there, keep the engine where it is
+        if (tw, th) != h47_size() && tw > 0 && th > 0 {
+            let mut a = [0u8; 12]; let mut n = 0; fmt_int(&mut a, &mut n, tw); a[n] = 0;
+            let mut b = [0u8; 12]; let mut m = 0; fmt_int(&mut b, &mut m, th); b[m] = 0;
+            let w = WPPS.unwrap(); let ini = core::ptr::addr_of!(H47) as *const u8;
+            w(b"MAIN\0".as_ptr(), b"Width\0".as_ptr(), a.as_ptr(), ini);
+            w(b"MAIN\0".as_ptr(), b"Height\0".as_ptr(), b.as_ptr(), ini);
+        }
+        put32(p, run.0); put32(p + 4, run.1);
+    }
+    // the renderer's set-mode compares with +0x19/+0x1d (c47hud's scaled size): compare with the real one
+    put32(si + 0x19, run.0); put32(si + 0x1d, run.1);
+    f(this, p);
+    put32(si + 0x19, s19); put32(si + 0x1d, s1d);
+    if wide { put32(p, tw); put32(p + 4, th); }
+    let dep = i32at(p + 8);
+    if dep == 16 || dep == 32 { APPLIED_DEPTH.store(dep as usize, SeqCst); }
+    APPLIED.store(((tw as usize & 0xffff) << 16) | (th as usize & 0xffff), SeqCst);
+}
+
+unsafe extern "thiscall" fn default_hook(this: usize) {
+    let f: extern "thiscall" fn(usize) = core::mem::transmute(O_DEFAULT);
+    f(this);
+    if !ok(this, 0x1d8) { return; }
+    // maximum quality instead of the stock 800x600 16-bit / no anisotropy / "Hitman" shadows / High textures
+    let (mut w, mut h) = DESKTOP;
+    if w <= 0 { let si = sysi(); if si != 0 { let r = real_size(si); w = r.0; h = r.1; } }
+    if w > 0 { add_mode(w, h); put32(this + 0x11f, w); put32(this + 0x123, h); }
+    put32(this + 0x127, 32);
+    put32(this + 0x12f, 2);                                  // shadows: all characters
+    put32(this + 0x133, 3);                                  // texture quality: full
+    put8(this + 0x137, 1);                                   // anisotropic filtering
+    put8(this + 0x138, (STATE.load(SeqCst) & 8 != 0) as u8);               // OpenGL: trilinear filtering (else antialias off)
+    put8(this + 0x139, 1);                                   // DisableDXT: uncompressed textures
+    put8(this + 0x13a, 1);                                   // DisablePAL: full-colour textures
+    put8(this + 0x13b, 0);                                   // light maps, not vertex lighting
+    let r: extern "thiscall" fn(usize) = core::mem::transmute(vf(this, 0xdc));
+    r(this);
+    let changed: extern "thiscall" fn(usize) = core::mem::transmute(vf(this, 0xc0));
+    changed(this);                                           // enables Apply like any other change
+}
+
+// ---------------------------------------------------------------- EngineData's Hitman.ini writer
+unsafe extern "thiscall" fn writer_hook(this: usize) -> u32 {
+    let f: extern "thiscall" fn(usize) -> u32 = core::mem::transmute(O_WRITER);
+    let si = sysi();
+    if si == 0 { return f(this); }
+    // it writes "Resolution %dx%d" from +0x19/+0x1d: give it the size the game really uses / will start with
+    // (and "ColorDepth %d" from +0x29, which also changes only after the switch: the depth just applied)
+    let (s19, s1d, s29) = (i32at(si + 0x19), i32at(si + 0x1d), i32at(si + 0x29));
+    let (w, h) = real_size(si);
+    if w > 0 && h > 0 { put32(si + 0x19, w); put32(si + 0x1d, h); }
+    let dep = APPLIED_DEPTH.load(SeqCst) as i32;
+    if dep != 0 { put32(si + 0x29, dep); }
+    let r = f(this);
+    put32(si + 0x19, s19); put32(si + 0x1d, s1d);
+    if dep != 0 && i32at(si + 0x29) == dep { put32(si + 0x29, s29); }
+    r
+}
+
+unsafe extern "thiscall" fn caps_hook(this: usize, out: *mut u32) {
+    let f: extern "thiscall" fn(usize, *mut u32) = core::mem::transmute(O_CAPS);
+    f(this, out);
+    if !out.is_null() { *out |= 2; }                         // "antialias" box (= trilinear filtering) usable
+}
+
+// ---------------------------------------------------------------- install
+static KEY_TEX: &[u8] = b"RRTexturesFull\0";
+static KEY_PAL: &[u8] = b"RRPaletteFull\0";
+static KEY_LIGHT: &[u8] = b"RRLightMaps\0";
+static KEY_TRI: &[u8] = b"RRTrilinear\0";
+static KEY_SCREEN: &[u8] = b"RRScreen\0";
+static KEY_TRI_INI: &[u8] = b"TrilinearFiltering\0";
+
+fn le(v: usize) -> [u8; 4] { (v as u32).to_le_bytes() }
+fn op_imm(op: &[u8], v: usize) -> ([u8; 8], usize) {
+    let mut b = [0u8; 8]; let n = op.len();
+    b[..n].copy_from_slice(op); b[n..n + 4].copy_from_slice(&le(v)); (b, n + 4)
+}
+/// Replace the 32-bit immediate of `op imm32` at `site` (orig = HitmanDlc string at its preferred address).
+unsafe fn repoint(site: usize, op: &[u8], orig: usize, new: usize) -> bool {
+    let (a, n) = op_imm(op, orig); let (b, _) = op_imm(op, new);
+    patch(site, &a[..n], &b[..n])
+}
+
+/// HitmanDlc: the screen's vtable, checkbox meanings and labels. Bits: 1 vtable hooks, 2 checkboxes, 4 labels,
+/// 8 antialias -> trilinear.
+unsafe fn install_dlc(d: usize, gl: bool) -> usize {
+    let r = |va: usize| rl(va, DLC_PREF, d);
+    let mut bits = 0;
+    let vt = r(VT_CFG);
+    if u32at(vt + 0xe0) == r(0x0fd2_9eb0) || u32at(vt + 0xe0) == fill_hook as usize {
+        O_FILL = hook_slot(vt + 0xe0, r(0x0fd2_9eb0), fill_hook as usize);
+        O_REFRESH = hook_slot(vt + 0xdc, r(0x0fd2_ac30), refresh_hook as usize);
+        O_APPLY = hook_slot(vt + 0xd4, r(0x0fd2_9c30), apply_hook as usize);
+        O_DEFAULT = hook_slot(vt + 0xd8, r(0x0fd2_b830), default_hook as usize);
+        O_SLIDER = hook_slot(vt + 0x90, r(0x0fd2_b420), slider_hook as usize);
+        if O_FILL != 0 && O_REFRESH != 0 && O_APPLY != 0 && O_DEFAULT != 0 && O_SLIDER != 0 { bits |= 1; }
+    }
+    // inverted checkboxes: shown ticked when the quality option is ON (the state bytes keep their meaning)
+    let mut cb = true;
+    cb &= patch(r(0x0fd2_ae5a), &[0x6a, 0x01], &[0x6a, 0x08]);                // texture compression: show
+    cb &= patch(r(0x0fd2_ae66), &[0x6a, 0x08], &[0x6a, 0x01]);
+    cb &= patch(r(0x0fd2_ae80), &[0x6a, 0x01], &[0x6a, 0x08]);                // palette compression: show
+    cb &= patch(r(0x0fd2_ae8c), &[0x6a, 0x08], &[0x6a, 0x01]);
+    cb &= patch(r(0x0fd2_aea6), &[0x6a, 0x08], &[0x6a, 0x01]);                // vertex lighting: show
+    cb &= patch(r(0x0fd2_aeb2), &[0x6a, 0x01], &[0x6a, 0x08]);
+    // clicks: texture / palette: neg al; sbb al,al; inc al (byte = !ticked) -> ...; neg al (byte = ticked)
+    cb &= patch(r(0x0fd2_b2c5), &[0xf6, 0xd8, 0x1a, 0xc0, 0xfe, 0xc0], &[0xf6, 0xd8, 0x1a, 0xc0, 0xf6, 0xd8]);
+    cb &= patch(r(0x0fd2_b2f0), &[0xf6, 0xd8, 0x1a, 0xc0, 0xfe, 0xc0], &[0xf6, 0xd8, 0x1a, 0xc0, 0xf6, 0xd8]);
+    // vertex lighting click (0xfd2b319): mov edx,[ebx]; mov ecx,ebx; mov [ebx+0x13b],al; call [edx+0xc0];
+    // pop edi; pop esi; pop ebp; pop ebx; ret 8  ->  xor al,1; mov [ebx+0x13b],al; mov ecx,ebx; mov edx,[ebx];
+    // call [edx+0xc0]; jmp 0xfd2b304 (the previous case's identical epilogue)
+    cb &= patch(r(0x0fd2_b319),
+        &[0x8b, 0x13, 0x8b, 0xcb, 0x88, 0x83, 0x3b, 0x01, 0x00, 0x00, 0xff, 0x92, 0xc0, 0x00, 0x00, 0x00,
+          0x5f, 0x5e, 0x5d, 0x5b, 0xc2, 0x08, 0x00],
+        &[0x34, 0x01, 0x88, 0x83, 0x3b, 0x01, 0x00, 0x00, 0x8b, 0xcb, 0x8b, 0x13, 0xff, 0x92, 0xc0, 0x00, 0x00, 0x00,
+          0xeb, 0xd7, 0x90, 0x90, 0x90]);
+    if cb { bits |= 2; }
+    // labels for the inverted boxes and the resolution caption (new locale keys, so the original text is untouched)
+    let mut lb = true;
+    for &(push_site, mov_site, orig, key) in &[(0x0fd2_a583usize, 0x0fd2_a597usize, 0x0fee_7aa0usize, KEY_TEX),
+                                                (0x0fd2_a659, 0x0fd2_a66d, 0x0fee_7a94, KEY_PAL),
+                                                (0x0fd2_a72f, 0x0fd2_a743, 0x0fee_7a88, KEY_LIGHT)] {
+        lb &= repoint(r(push_site), &[0x68], r(orig), key.as_ptr() as usize);
+        lb &= repoint(r(mov_site), &[0xc7, 0x44, 0x24, 0x28], r(orig), key.as_ptr() as usize);
+    }
+    lb &= repoint(r(0x0fd2_aa07), &[0x68], r(0x0fee_7a38), KEY_SCREEN.as_ptr() as usize);   // "DisplayMode"
+    lb &= repoint(r(0x0fd2_aa15), &[0xb8], r(0x0fee_7a38), KEY_SCREEN.as_ptr() as usize);
+    if lb { bits |= 4; }
+    if gl {
+        // antialias box -> trilinear filtering: fill reads +0x11 (was +0xa), apply writes +0x11; label RRTrilinear
+        let mut tr = patch(r(0x0fd2_9ed7), &[0x8a, 0x51, 0x0a], &[0x8a, 0x51, 0x11]);
+        tr &= patch(r(0x0fd2_9ca6), &[0x88, 0x42, 0x0a], &[0x88, 0x42, 0x11]);
+        tr &= repoint(r(0x0fd2_a4ad), &[0x68], r(0x0fee_7aac), KEY_TRI.as_ptr() as usize);
+        tr &= repoint(r(0x0fd2_a4c1), &[0xc7, 0x44, 0x24, 0x28], r(0x0fee_7aac), KEY_TRI.as_ptr() as usize);
+        if tr { bits |= 8; }
+    }
+    bits
+}
+
+/// RenderOpenGL: our mode list, and the caps bit that enables the (trilinear) box. Bits: 16 modes, 32 caps.
+unsafe fn install_rgl(g: usize) -> usize {
+    let r = |va: usize| rl(va, RGL_PREF, g);
+    let mut bits = 0;
+    let mut a = [0xb8u8, 0, 0, 0, 0, 0xc3]; a[1..5].copy_from_slice(&le(r(RGL_MODES)));
+    let mut b = a; b[1..5].copy_from_slice(&le(core::ptr::addr_of!(MODES) as usize));
+    if patch(r(RGL_MODES_FN), &a, &b) { bits |= 16; }
+    O_CAPS = hook_slot(r(RGL_VT) + 0x14, r(RGL_CAPS), caps_hook as usize);
+    if O_CAPS != 0 { bits |= 32; }
+    bits
+}
+
+/// EngineData: the Hitman.ini writer saves the real size; with OpenGL the "AntiAlias" line becomes
+/// "TrilinearFiltering" (from +0x11). Bits: 64 writer, 128 trilinear key.
+unsafe fn install_ed(e: usize, gl: bool) -> usize {
+    let r = |va: usize| rl(va, ED_PREF, e);
+    let mut bits = 0;
+    O_WRITER = hook_slot(r(ED_WRITER_SLOT), r(ED_WRITER), writer_hook as usize);
+    if O_WRITER != 0 { bits |= 64; }
+    if gl {
+        let mut t = patch(r(0x0ff6_1a94), &[0x8a, 0x50, 0x0a], &[0x8a, 0x50, 0x11]);
+        t &= repoint(r(0x0ff6_1bde), &[0xc7, 0x44, 0x24, 0x3a], r(0x0ff9_3674), KEY_TRI_INI.as_ptr() as usize);
+        if t { bits |= 128; }
+    }
+    bits
+}
+
+unsafe extern "system" fn worker(_: *mut u8) -> u32 {
+    // nothing that may take the loader lock until the game DLL is in (other plugins may still be loading now)
+    let k = module(b"kernel32.dll");
+    let sl = export(k, b"Sleep");
+    if sl == 0 { return 1; }
+    let sleep: FnSleep = core::mem::transmute(sl);
+    let mut t = 0u32;
+    while module(b"hitmandlc.dlc") == 0 { sleep(2); t += 2; if t > 300_000 { return 1; } }
+    if !api() { return 1; }
+    enum_modes();
+    // the widescreen fix's ini sits next to h1w.asi
+    let mut waited = 0u32;
+    let (mut dlc_done, mut rgl_done, mut ed_done) = (false, false, false);
+    while waited < 120_000 && !(dlc_done && ed_done) {
+        let h1 = module(b"h1w.asi");
+        if h1 != 0 && H47[0] == 0 {
+            let p = core::ptr::addr_of_mut!(H47) as *mut u8;
+            let n = (GMFN.unwrap())(h1, p, 260) as usize;
+            let mut i = n; while i > 0 && *p.add(i - 1) != b'\\' && *p.add(i - 1) != b'/' { i -= 1; }
+            if i > 0 { for (j, c) in b"h47.ini\0".iter().enumerate() { *p.add(i + j) = *c; } } else { *p = 0; }
+        }
+        let g = module(b"renderopengl.dll");
+        if g != 0 && !rgl_done { STATE.fetch_or(install_rgl(g), SeqCst); rgl_done = true; GL.store(1, SeqCst); }
+        let d = module(b"hitmandlc.dlc");
+        if d != 0 && !dlc_done {
+            DLC.store(d, SeqCst);
+            STATE.fetch_or(install_dlc(d, g != 0 && STATE.load(SeqCst) & 32 != 0), SeqCst);
+            dlc_done = true;
+        }
+        let e = module(b"enginedata.dll");
+        if e != 0 && !ed_done && dlc_done { STATE.fetch_or(install_ed(e, GL.load(SeqCst) != 0 && STATE.load(SeqCst) & 8 != 0), SeqCst); ed_done = true; }
+        sleep(2); waited += 2;
+    }
+    0
+}
+
+/// Test export: what is installed. 1 screen hooks, 2 checkboxes inverted, 4 labels, 8 antialias->trilinear (menu),
+/// 16 mode list, 32 trilinear box enabled (caps), 64 ini writer, 128 TrilinearFiltering ini key; bit 8 = h1w seen.
+#[no_mangle]
+pub extern "system" fn c47gfx_state() -> usize { unsafe { STATE.load(SeqCst) | if h1w_loaded() { 256 } else { 0 } } }
+/// Test export: number of listed modes.
+#[no_mangle]
+pub extern "system" fn c47gfx_modes() -> usize { unsafe { NMODES } }
+/// Test export: address of the mode table ({w, h, depth, 0} x n, then zeros).
+#[no_mangle]
+pub extern "system" fn c47gfx_table() -> usize { core::ptr::addr_of!(MODES) as usize }
+/// Test export: last size applied by the screen (w << 16 | h).
+#[no_mangle]
+pub extern "system" fn c47gfx_applied() -> usize { APPLIED.load(SeqCst) }
+
+#[no_mangle]
+pub extern "system" fn DllMainCRTStartup(h: usize, reason: u32, _r: *mut u8) -> i32 {
+    if reason == 1 {
+        unsafe {
+            let k = module(b"kernel32.dll");
+            let ct = export(k, b"CreateThread");
+            let _ = h;
+            if ct != 0 {                                     // no work under the loader lock: start a thread
+                let ct: FnCreateThread = core::mem::transmute(ct);
+                ct(core::ptr::null_mut(), 0, worker, core::ptr::null_mut(), 0, core::ptr::null_mut());
+            }
+        }
+    }
+    1
+}

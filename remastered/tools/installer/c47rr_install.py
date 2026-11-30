@@ -19,6 +19,18 @@ DATA = os.path.join(ROOT, "data")
 FEATURES = os.path.join(ROOT, "features.ini")
 BACKUP_NAME = "_RemasteredRestored_backup"
 ADDED_NAME = "_RemasteredRestored_added.txt"     # files the mod added (no original): uninstall deletes them
+INI_COPY = "Hitman.ini.before_RemasteredRestored"   # your Hitman.ini as it was before the first max-graphics install
+
+def max_graphics(game, B):
+    """First install with max_graphics on: Hitman.ini gets the maximum-quality graphics keys (a copy of the old
+    one is kept as INI_COPY). Later installs leave it alone, so settings changed in Options > Graphics stay.
+    Uninstall puts INI_COPY back."""
+    ini, copy = os.path.join(game, "Hitman.ini"), os.path.join(game, INI_COPY)
+    if not B.on("max_graphics") or os.path.exists(copy) or not os.path.exists(ini): return
+    shutil.copy2(ini, copy)
+    text = open(ini, encoding="latin-1").read()
+    open(ini, "w", encoding="latin-1", newline="").write(B.max_graphics_ini(text))
+    print("Hitman.ini: maximum graphics quality (your old one: %s)" % INI_COPY)
 
 def read_added(game):
     p = os.path.join(game, ADDED_NAME)
@@ -101,6 +113,8 @@ def install(game, uninstall=False):
         for rel in sorted(added):
             p = os.path.join(game, rel)
             if os.path.exists(p): os.remove(p)
+        if os.path.exists(os.path.join(game, INI_COPY)):        # max_graphics: your Hitman.ini from before the mod
+            os.replace(os.path.join(game, INI_COPY), os.path.join(game, "Hitman.ini"))
         for extra in (ADDED_NAME, "RemasteredRestored_install_log.txt"):
             if os.path.exists(os.path.join(game, extra)): os.remove(os.path.join(game, extra))
         print("Original files restored%s." % (", %d added files removed" % len(added) if added else "")); return
@@ -149,6 +163,7 @@ def install(game, uninstall=False):
             if os.path.exists(p): os.remove(p)
         open(os.path.join(game, ADDED_NAME), "w", encoding="utf-8").write("".join(r + chr(10) for r in sorted(now_added)))
         shutil.copy2(os.path.join(B.RELEASE, "BUILD_LOG.txt"), os.path.join(game, "RemasteredRestored_install_log.txt"))
+        max_graphics(game, B)
         print("\nInstalled %d files. Change the switches and install again to adjust; Uninstall restores the originals." % len(shipped))
     finally:
         shutil.rmtree(work, ignore_errors=True)
