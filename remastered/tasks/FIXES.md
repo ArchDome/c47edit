@@ -314,6 +314,9 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       scripts (`SendCommand_i(rCutSequence, "CutSequence_Start")`, wait for CutSequence_End); there is no skip property,
       but the engine knows a "CutSequence_LastFrame" message - next: try sending it from the script to jump to the end,
       then a way for Esc to trigger that.
+      Static look 2026-11-29: CutSequence.cpp registers "CutSequence_Begin" / "CutSequence_LastFrame" (0xfe11280..)
+      side by side as its own message ids - LastFrame looks like a notification it SENDS, not a skip command. A skip
+      would have to move the sequence's frame counter; needs one of those scenes reachable headless first. Parked.
 - [ ] "Remove invisible walls around guard tower" (C1_4): the two C1_4_TowerGuard guards stand 4 m up at about
       (-3122, 410, 9253) and (-3921, 410, 9152) (garden towers); no NoWalk objects there - nearest blockers are
       `pathfinder_pos` ZBoxPrimitives (C1-4_GardenBalcony) 0.6-2 m from them. Removing those needs a test with a
@@ -321,12 +324,17 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] "Make the sea wider than a puddle" (C1_4): the sea is one plane, `OceanWater` (C1-4_TriadLeaderHQOutside, at
       -1600, -687, 12800). Object matrices are stored as two compressed unit vectors + a position (no scale), so it
       can't be stretched with a transform - it needs its mesh vertices edited (or a bigger plane added).
+- [?] "Send message that holding control can be used for dual wielding" (C0_1): holding Ctrl with a Silverballer
+      drawn changes nothing visible headless (`scratch/ctrl_dual.py`), and 47's animation set has no two-gun slot
+      (see Dual-wield) - was this a planned feature, or does it work in your game?
+- [?] "Add more F1 camera angles": V now cycles over the shoulder / first person / classic (switch `first_person`) -
+      does that cover it, or did you mean the F1 key itself / other angles?
 - [ ] Not started yet: lower C1_1 rooftop railings; Diana explaining rules (C1_1);
       C1_2 bulletproof vest / kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
       knife, shutter shadows; C1_4 derringer audio, Agent Smith run + skippable breakout, skippable Lei Ling
       cutscenes, safe location, leave in the car, wider sea, guard tower walls; suit-only routes; C4_1 suit
       illegal / tribesmen vs officers / suit map marker / idol / chief textures / tree aliasing; C4_2 jaguar;
-      economy rework; Oyabun knife grip; more F1 camera angles; more disguises; cut pre-mission briefing;
+      economy rework; Oyabun knife grip; more disguises; cut pre-mission briefing;
       C0_1 agility intro, crates, "holding Ctrl for dual wielding" message.
 ### Customisation
 - [x] (done 2026-11-29: switches hires_weapons / hires_suit / restored_crosswalks / no_invisible_walls / level_edits,

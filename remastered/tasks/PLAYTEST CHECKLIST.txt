@@ -53,4 +53,7 @@ Still waiting for your call (details in tasks/FIXES.md):
   make guards hostile?), the bomb-remote crash (not reproduced in C1_2 - where did it happen?), "Restored death
   sounds" (which?), "holes in Find Uwa" (where?), "guards yelling in Pablo's drug den" (C4_3 - when?), and
   "47 stands up when the mouse is moved while crouched" (not reproduced with sneak - which key?).
+- From your Levels list: the C1_3 toilet key already drops in this build (did you mean something else?); "holding
+  Ctrl for dual wielding" shows nothing here (planned, or does it work for you?); do the V views cover "more F1
+  camera angles"?
 - Whether to start the "checkpoint lite" save system (plan and engine pieces found so far in FIXES.md).

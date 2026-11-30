@@ -13,7 +13,9 @@ pile of fixes - every part switchable in a small installer, and fully uninstalla
 [*][b]Modern camera views[/b] - V cycles over the shoulder, first person (your gun in hand, look up and down, shots
 follow) and the classic camera.
 [*][b]Quick item keys[/b] - 3 = fibre wire / knife / syringe, 4 = pistol (silenced first), 6 = SMG / rifle / shotgun;
-press again for the next one you carry.
+press again for the next one you carry. Or step through everything with the mouse wheel.
+[*][b]Fast forward[/b] - hold T and time runs 4x faster while you wait for a patrol (Phantom Pain's cigar).
+[*][b]First-shot accuracy[/b] - take a breath and your first shot goes exactly where you aim.
 [*][b]Distractions[/b] - a silenced shot into a wall or the floor near an idle guard who can't see you brings him over to
 check it out. Lure him away from his door.
 [*][b]Guards that talk and act in the world[/b] - trespass warnings and escorts instead of instant gunfire (Hong Kong),
@@ -25,7 +27,7 @@ every mission).
 [*][b]Restored content[/b] - Tzun's cut lines, Hong Kong crosswalks, the blowgun, a fence shortcut in the jungle camp,
 invisible walls removed.
 [*][b]Quality of life[/b] - Options > Graphics works mid-mission, keyboard navigation in every menu and on the laptop,
-Backspace/Esc on the laptop, HUD scaling for high resolutions, steadier turning on the spot.
+Backspace/Esc on the laptop, HUD scaling for high resolutions, steadier turning on the spot (no more head rocking).
 [/list]
 
 [size=4][b]Requirements[/b][/size]
@@ -48,6 +50,8 @@ backed up first.
 V                camera: over the shoulder -> first person -> classic
 Mouse up/down    first person: look up and down (shots follow)
 3 / 4 / 6        quick items: wire-knife-syringe / pistol / SMG-rifle-shotgun (press again for the next)
+Mouse wheel      step through all items (taken when you stop)
+T (hold)         fast forward
 Arrow keys       menus and laptop: move between buttons (Left/Right move a selected slider)
 Enter            click the chosen button
 Backspace / Esc  laptop: back a page / power button
