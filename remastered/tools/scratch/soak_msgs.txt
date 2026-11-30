@@ -1,0 +1,13 @@
+C0_Training/C0_1.zip             OK  82 actions, 121 s game, 43 s wall
+C1_HongKong/C1_1.zip             OK  88 actions, 124 s game, 48 s wall
+C1_HongKong/C1_2.zip             OK  85 actions, 120 s game, 51 s wall
+C1_HongKong/C1_3.zip             OK  99 actions, 121 s game, 51 s wall
+C1_HongKong/C1_4.zip             OK  93 actions, 121 s game, 44 s wall
+C2_RotterdamHarbor/C2_1.zip      OK  114 actions, 121 s game, 58 s wall
+C2_RotterdamHarbor/C2_2.zip      OK  91 actions, 120 s game, 46 s wall
+C3_BudapestHotel/C3_1.zip        OK  103 actions, 120 s game, 50 s wall
+C4_ColombianRainForest/C4_1.zip  OK  114 actions, 123 s game, 51 s wall
+C4_ColombianRainForest/C4_2.zip  OK  86 actions, 123 s game, 50 s wall
+C4_ColombianRainForest/C4_3.zip  OK  117 actions, 122 s game, 54 s wall
+C5_Sanitarium/C5_1.zip           OK  91 actions, 121 s game, 47 s wall
+C5_Sanitarium/C5_2.zip           OK  103 actions, 122 s game, 48 s wall

@@ -27,7 +27,8 @@
 //!                   the QuickItems section). WheelItems: the mouse wheel steps through the item menu and takes
 //!                   the highlighted item 0.7 s after the last notch.
 //!   Messages        short text drawn by the plugin itself (OpenGL renderer): "Fast forward xN" while the key is
-//!                   held, "Nothing of that kind" for a quick key with no such item (see the Messages section).
+//!                   held, "Nothing of that kind" for a quick key with no such item, the camera view V picked
+//!                   (see the Messages section).
 //! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
@@ -1148,7 +1149,7 @@ unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) ->
         if !menu {
             let cur = FP_ON.load(SeqCst);
             let next = match cur { 0 => if SHOULDER { 1 } else { 2 }, 1 => 2, _ => 0 };
-            fp_set(next); return 0;
+            fp_set(next); toast(TOAST_VIEW0 + next); return 0;
         }
     }
     if FF_ON.load(SeqCst) == 1 {                                     // fast forward key (held)
@@ -1300,6 +1301,7 @@ static TOAST: AtomicUsize = AtomicUsize::new(0);                   // message id
 static TOAST_UNTIL: AtomicUsize = AtomicUsize::new(0);             // GetTickCount when it goes away
 static mut FF_TEXT: [u8; 24] = *b"Fast forward x4\0\0\0\0\0\0\0\0\0";
 const TOAST_NOTHING: usize = 1;
+const TOAST_VIEW0: usize = 2;                                      // 2..4: the camera view V just picked
 const TOAST_MS: u32 = 1500;
 
 unsafe fn toast(id: usize) {
@@ -1318,7 +1320,8 @@ unsafe fn ov_text() -> Option<&'static [u8]> {
     if let Some(t) = TICKS {
         if t().wrapping_sub(TOAST_UNTIL.load(SeqCst) as u32) < 0x8000_0000 { TOAST.store(0, SeqCst); return None; }
     }
-    match id { TOAST_NOTHING => Some(b"Nothing of that kind\0"), _ => None }
+    match id { TOAST_NOTHING => Some(b"Nothing of that kind\0"), 2 => Some(b"Classic camera\0"),
+               3 => Some(b"Over the shoulder\0"), 4 => Some(b"First person\0"), _ => None }
 }
 
 unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {

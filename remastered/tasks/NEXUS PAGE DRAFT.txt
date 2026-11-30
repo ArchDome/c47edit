@@ -16,6 +16,7 @@ follow) and the classic camera.
 press again for the next one you carry. Or step through everything with the mouse wheel.
 [*][b]Fast forward[/b] - hold T and time runs 4x faster while you wait for a patrol (Phantom Pain's cigar).
 [*][b]First-shot accuracy[/b] - take a breath and your first shot goes exactly where you aim.
+[*][b]On-screen messages[/b] - short feedback for the new keys: fast forward, the camera view you picked, a quick key with nothing to pick.
 [*][b]Distractions[/b] - a silenced shot into a wall or the floor near an idle guard who can't see you brings him over to
 check it out. Lure him away from his door.
 [*][b]Guards that talk and act in the world[/b] - trespass warnings and escorts instead of instant gunfire (Hong Kong),

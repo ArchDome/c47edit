@@ -2,6 +2,19 @@ PLAYTEST CHECKLIST - what changed recently and how to try it
 =============================================================
 (Copied into the playtest folder by tools/make_playtest.py. Tell me what feels wrong, with the level and roughly where.)
 
+NEW IN THIS BUILD - check these first (2026-11-29 evening)
+  A. Menus by keyboard WITH your widescreen fix: arrow keys in the main menu now land on the buttons (before, the
+     pointer ended up off to the side at 1280x720 and Enter did nothing). Try: main menu Right x3 + Enter =
+     Options; Options > Graphics, Left/Right on a slider; level list Down + Enter, Enter.
+  B. On-screen messages (top of the screen, OpenGL driver): hold T -> "Fast forward x4"; V -> "Over the shoulder",
+     "First person", "Classic camera"; a quick key (3/4/6) when you carry nothing of that kind -> "Nothing of that
+     kind". Turn off with Messages=0 in scripts\c47menu.ini. Tell me if the size / position / wording is wrong.
+  C. First person against walls: walk into a building corner in first person (V twice) - you should no longer
+     see through the wall into the void.
+  D. Agent Smith (C1_4): after you free him he now runs to the basement stairs before disappearing.
+  E. Quick keys (3/4/6) are near-instant now: no menu picture left on screen afterwards.
+  Your hand-edited ini files were kept as *.ini.yours next to the new ones (scripts\), if you had any.
+
 1. Trespassing (C1_4, Lee Hong's restaurant)
    - Walk in from the street: a guard warns you and walks you out; leave and you're fine.
    - Come back within 10 s = same warning; stay away 2 minutes and it's forgiven.
@@ -27,7 +40,7 @@ PLAYTEST CHECKLIST - what changed recently and how to try it
    - Mouse wheel: steps through all your items; stop and the highlighted one is taken after ~0.7 s.
    - Hold T: time runs 4x faster (your "Phantom Pain cigar" idea); release for normal speed.
    - NEW: "Fast forward x4" shows at the top while T is held; a quick key with nothing of its kind
-     shows "Nothing of that kind" (OpenGL display driver only).
+     shows "Nothing of that kind"; V names the view it picked (OpenGL display driver only).
    - First-shot accuracy: pause a moment, then shoot - it hits exactly the crosshair; rapid shots still spread.
    - Known game rules: no switching while carrying C1_1's sniper suitcase or C4_3's starting M16.
 
@@ -58,4 +71,5 @@ Still waiting for your call (details in tasks/FIXES.md):
 - From your Levels list: the C1_3 toilet key already drops in this build (did you mean something else?); "holding
   Ctrl for dual wielding" shows nothing here (planned, or does it work for you?); do the V views cover "more F1
   camera angles"?
-- Whether to start the "checkpoint lite" save system (plan and engine pieces found so far in FIXES.md).
+- "Checkpoint lite" save system: STARTED (thanks for the go-ahead). Not playable yet - milestones and progress
+  in FIXES.md (planned keys: F5 save, F9 load = restart the mission and put things back).

@@ -401,7 +401,7 @@ def main():
                         ";   virtual key code, 84 = T; 0 = off; speed 2-8).\n"
                         "; FirstShotAccurate=1: 47's first shot after FirstShotPauseMs (ms) without firing has no spread.\n"
                         "; Messages=1: short text on screen (\"Fast forward x4\" while held, a quick key with nothing of\n"
-                        ";   its kind). OpenGL display driver only.\n"
+                        ";   its kind, the camera view V picked). OpenGL display driver only.\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
                         "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
                         "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\n"

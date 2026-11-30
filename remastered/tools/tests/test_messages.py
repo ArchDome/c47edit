@@ -4,6 +4,7 @@ C1_2 with c47menu. The plugin draws its own text in the SwapBuffers hook (Render
 upper middle of the screen changes far more than the rest of the picture when a message appears, and no more than the rest once it is gone:
   1. a quick key with nothing of its kind ("Nothing of that kind"; shown through c47menu_toast(1), wall-clock 1.5 s)
   2. holding T ("Fast forward x4") - gone again after the key-up
+  3. V (camera view names; counted as frames drawn, since the camera moves too)
 `--wide`: with the widescreen fix at 1280x720. `--stock`: without the plugin (expected to FAIL).
 """
 import os, sys, time
@@ -12,6 +13,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 import numpy as np
 
+RUN_ALONE = True      # screenshot diffs: under the full parallel suite captures come back stale / mixed
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 headless.Game.KEYS["t"] = (0x54, 0x14)
 
@@ -54,7 +56,15 @@ def main():
         shown = all(r[k][0] > 150 and dens(r[k])[0] > 10 * dens(r[k])[1] for k in ("fast forward", "T released", "toast"))
         gone = all(r[k][0] < 40 or dens(r[k])[0] < 3 * dens(r[k])[1] for k in ("after T up", "toast gone"))
         print("shown (band changes >10x the rest) %s, gone again (band changes like the rest) %s" % (shown, gone))
-        ok = shown and gone
+        # 3. V names the view it picked: the camera moves too, so count the overlay's drawn frames instead
+        n0 = g.plugin_call(ASI, "c47menu_toast", (0,)) if not stock else 0
+        g.step(5)
+        for _ in range(3): g.press("v"); g.step(4)
+        vshot = g.shot()
+        n1 = g.plugin_call(ASI, "c47menu_toast", (0,)) if not stock else 0
+        print("V x3: message frames drawn %d" % (n1 - n0))
+        ok = shown and gone and n1 - n0 >= 6
+        vshot.save(os.path.join(TOOLS, "test-results", "messages_view%s.png" % ("_wide" if wide else "")))
         os.makedirs(os.path.join(TOOLS, "test-results"), exist_ok=True)
         ff.save(os.path.join(TOOLS, "test-results", "messages_ff%s.png" % ("_wide" if wide else "")))
     finally:

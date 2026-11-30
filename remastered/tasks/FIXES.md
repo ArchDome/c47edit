@@ -101,6 +101,22 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       (giveall) - ownership lives in another object (a player controller / the HUD inventory list's source).
       The item menu's row flags are set by generic window show/hide code (0xfd53398 / 0xfd55172) - the ownership
       check is further up (`scratch/menu_row_writer.py`).
+      STARTED 2026-11-29 (your go-ahead: "Yes, start it"). Stage 1 milestones:
+        a. restart the current mission from the plugin (the load step) - IN PROGRESS
+        b. find 47's inventory (save: owned items + ammo; load: give them)
+        c. F5 = save to <level>.ckpt next to the profile: 47 position/facing/health/armour/suit, inventory, dead
+           NPCs (name + body position), scene ints/floats
+        d. F9 = restart the mission, then replay the file on the game thread (place 47, kill + place bodies, items,
+           scene values); headless test: save, change things, load, compare
+      Findings so far: the game's own restart lives in the mission-status code: HitmanDlc 0xfd04f40 reads the scene
+      value lHitmanMissionStatus and, when it is 2, the profile value "lNumberRestarts" into [obj+0x3d0/+0x3d4];
+      0xfd30a70 (laptop side) writes lNumberRestarts - i.e. the after-death laptop offers the restart. The death
+      sequence is a scene message "DeathSequence" ([sysi+0x37b1]->vfunc 0x14). Spikes (`scratch/death_flow.py`:
+      menu -> C1_2 laptop -> start, then kill 47): the Die native called on 47 ends the process (it is meant for
+      NPCs); writing health 0 does nothing (death is only checked when damage is applied). In a DefaultScene boot Esc
+      opens no menu (`scratch/esc_menu_buttons.py`). Next: let damage kill 47 (health 1 + a guard's shot or a
+      fall) on the real route and record the after-death laptop's buttons; the plugin can then press "restart"
+      the same way MenuKeys clicks buttons. Alternatively re-run the level list's Push Scene for the current level.
 - [x] **menu_smoke C1_1 was a false OK** (found 2026-11-29): C1_1's first laptop runs its arrival cutscene
       underneath; the power-button click did not close it, yet the check passed (a Pop Scene came from the
       cutscene and 47 exists under the laptop). FIXED: Esc first when a cutscene sits on the laptop (C1_1), Esc to
@@ -799,7 +815,7 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
   import -> hook that draws with the game's GL context (Arial bold, height = window/24, GDI font display lists via
   wglUseFontBitmapsA, centred 1/6 from the top, black shadow; every GL attribute / matrix pushed and popped) and
   then swaps. Shown: "Fast forward x4" while T is held, "Nothing of that kind" for a quick key with no item of
-  its kind. D3D / Glide renderers: no messages (nothing else changes). Older research, the engine's own route:
+  its kind, the view name when V cycles the camera. D3D / Glide renderers: no messages (nothing else changes). Older research, the engine's own route:
 - [ ] **HUD messages from the plugins** (research 2026-11-29, would allow quick-key feedback like "no pistol",
   an instinct-style target hint, objective reminders): scripts' `Ctrl.DisplayWarning` / `DisplayInfo` natives
   (0xfd93a50 / 0xfd93a70) tail-jump to Ctrl->vfunc 0x394 / 0x398 with the native's argument block (msg, type, x, y,
