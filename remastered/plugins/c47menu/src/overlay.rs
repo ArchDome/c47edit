@@ -1,0 +1,246 @@
+//! c47menu: Messages overlay (SwapBuffers) and anisotropic filtering (glTexParameteri) (split out of lib.rs - see lib.rs for the feature list).
+#![allow(unused_imports)]
+use crate::*;
+use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
+
+// ---------------------------------------------------------------- Messages: short text on screen (OpenGL renderer)
+// The game has no way for a plugin to show HUD text (see tasks/FIXES.md, "HUD messages"), so the plugin draws its own:
+// RenderOpenGL.dll's import of GDI32 SwapBuffers is pointed at ov_swap, which draws the current message with the
+// game's GL context (GDI font -> wglUseFontBitmaps display lists, all GL state pushed and popped) and then swaps.
+// Other renderers: no messages. Shown: "Fast forward xN" while T is held; a quick key with nothing of its kind.
+pub(crate) type FnGl0 = unsafe extern "system" fn();
+pub(crate) type FnGl1 = unsafe extern "system" fn(u32);
+pub(crate) type FnGl2i = unsafe extern "system" fn(u32, i32);
+pub(crate) type FnGl2f = unsafe extern "system" fn(f32, f32);
+pub(crate) type FnGl4f = unsafe extern "system" fn(f32, f32, f32, f32);
+pub(crate) type FnGl4i = unsafe extern "system" fn(i32, i32, i32, i32);
+pub(crate) type FnGlOrtho = unsafe extern "system" fn(f64, f64, f64, f64, f64, f64);
+pub(crate) type FnGlCallLists = unsafe extern "system" fn(i32, u32, *const u8);
+pub(crate) type FnGlGenLists = unsafe extern "system" fn(i32) -> u32;
+pub(crate) type FnGlDeleteLists = unsafe extern "system" fn(u32, i32);
+pub(crate) type FnUseFont = unsafe extern "system" fn(usize, u32, u32, u32) -> i32;
+pub(crate) type FnGetCtx = unsafe extern "system" fn() -> usize;
+pub(crate) type FnSwap = unsafe extern "system" fn(usize) -> i32;
+pub(crate) type FnCreateFontA = unsafe extern "system" fn(i32, i32, i32, i32, i32, u32, u32, u32, u32, u32, u32, u32, u32, *const u8) -> usize;
+pub(crate) type FnSelectObject = unsafe extern "system" fn(usize, usize) -> usize;
+pub(crate) type FnDeleteObject = unsafe extern "system" fn(usize) -> i32;
+pub(crate) type FnTextExtent = unsafe extern "system" fn(usize, *const u8, i32, *mut [i32; 2]) -> i32;
+pub(crate) type FnWindowFromDC = unsafe extern "system" fn(usize) -> usize;
+
+pub(crate) struct Gl {
+    pub(crate) push_attrib: FnGl1, pub(crate) pop_attrib: FnGl0, pub(crate) push_cattrib: FnGl1, pub(crate) pop_cattrib: FnGl0, pub(crate) matrix_mode: FnGl1,
+    pub(crate) push_matrix: FnGl0, pub(crate) pop_matrix: FnGl0, pub(crate) load_identity: FnGl0, pub(crate) ortho: FnGlOrtho, pub(crate) disable: FnGl1,
+    pub(crate) color: FnGl4f, pub(crate) raster: FnGl2f, pub(crate) list_base: FnGl1, pub(crate) call_lists: FnGlCallLists, pub(crate) gen_lists: FnGlGenLists,
+    pub(crate) delete_lists: FnGlDeleteLists, pub(crate) viewport: FnGl4i, pub(crate) pixel_store: FnGl2i, pub(crate) use_font: FnUseFont, pub(crate) get_ctx: FnGetCtx,
+    pub(crate) create_font: FnCreateFontA, pub(crate) select: FnSelectObject, pub(crate) delete_obj: FnDeleteObject, pub(crate) extent: FnTextExtent,
+    pub(crate) win_from_dc: FnWindowFromDC, pub(crate) client_rect: FnGetClientRect,
+}
+pub(crate) static mut GL: Option<Gl> = None;
+pub(crate) static mut OV_REAL: usize = 0;                                     // the real SwapBuffers
+pub(crate) static mut OV_CTX: usize = 0;                                      // context + font height the lists were made for
+pub(crate) static mut OV_FH: i32 = 0;
+pub(crate) static mut OV_FONT: usize = 0;
+pub(crate) static mut OV_LISTS: u32 = 0;
+pub(crate) static OV_FRAMES: AtomicUsize = AtomicUsize::new(0);              // frames a message was drawn on (tests)
+pub(crate) static TOAST: AtomicUsize = AtomicUsize::new(0);                   // message id (index into toast_text)
+pub(crate) static TOAST_UNTIL: AtomicUsize = AtomicUsize::new(0);             // GetTickCount when it goes away
+pub(crate) static mut FF_TEXT: [u8; 24] = *b"Fast forward x4\0\0\0\0\0\0\0\0\0";
+pub(crate) const TOAST_NOTHING: usize = 1;
+pub(crate) const TOAST_VIEW0: usize = 2;                                      // 2..4: the camera view V just picked
+pub(crate) const TOAST_MS: u32 = 1500;
+
+pub(crate) unsafe fn toast(id: usize) {
+    if let Some(t) = TICKS { TOAST_UNTIL.store(t().wrapping_add(TOAST_MS) as usize, SeqCst); TOAST.store(id, SeqCst); }
+}
+
+/// For tests: show message `id` (1 = the quick-key one); returns frames drawn with a message so far.
+#[no_mangle]
+pub extern "system" fn c47menu_toast(id: usize) -> usize { unsafe { if id != 0 { toast(id); } } OV_FRAMES.load(SeqCst) }
+
+/// The text to draw now (zero-terminated), if any.
+pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
+    if FF_ACTIVE.load(SeqCst) != 0 { return Some(&*core::ptr::addr_of!(FF_TEXT)); }
+    let id = TOAST.load(SeqCst);
+    if id == 0 { return None; }
+    if let Some(t) = TICKS {
+        if t().wrapping_sub(TOAST_UNTIL.load(SeqCst) as u32) < 0x8000_0000 { TOAST.store(0, SeqCst); return None; }
+    }
+    match id { TOAST_NOTHING => Some(b"Nothing of that kind\0"), 2 => Some(b"Classic camera\0"),
+               3 => Some(b"Over the shoulder\0"), 4 => Some(b"First person\0"),
+               TOAST_RS_ARM => Some(b"Press F9 again to restart the mission\0"), TOAST_RS_GO => Some(b"Restarting the mission\0"),
+               _ => None }
+}
+
+pub(crate) unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
+    let n = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    if n == 0 { return; }
+    let mut r = [0i32; 4];
+    let w = (g.win_from_dc)(hdc);
+    if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 64 || r[3] < 48 { return; }
+    let (cw, ch) = (r[2], r[3]);
+    let fh = if ch / 24 < 14 { 14 } else { ch / 24 };
+    let ctx = (g.get_ctx)();
+    if ctx == 0 { return; }
+    if ctx != OV_CTX || fh != OV_FH || OV_LISTS == 0 {             // new context or size: (re)make the font lists
+        if OV_LISTS != 0 && ctx == OV_CTX { (g.delete_lists)(OV_LISTS, 96); }
+        if OV_FONT != 0 { (g.delete_obj)(OV_FONT); }
+        OV_FONT = (g.create_font)(-fh, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 4, 0, b"Arial\0".as_ptr());
+        OV_LISTS = (g.gen_lists)(96);
+        OV_CTX = ctx; OV_FH = fh;
+        if OV_FONT == 0 || OV_LISTS == 0 { return; }
+        (g.push_cattrib)(1);                                        // GL_CLIENT_PIXEL_STORE_BIT
+        for (p, v) in [(0x0cf5u32, 4i32), (0x0cf2, 0), (0x0cf3, 0), (0x0cf4, 0), (0x0cf1, 0), (0x0cf0, 0)] { (g.pixel_store)(p, v); }
+        let old = (g.select)(hdc, OV_FONT);
+        let made = (g.use_font)(hdc, 32, 96, OV_LISTS);
+        (g.select)(hdc, old);
+        (g.pop_cattrib)();
+        if made == 0 { (g.delete_lists)(OV_LISTS, 96); OV_LISTS = 0; return; }
+    }
+    let mut ext = [0i32; 2];
+    let old = (g.select)(hdc, OV_FONT);
+    (g.extent)(hdc, text.as_ptr(), n as i32, &mut ext);
+    (g.select)(hdc, old);
+    let x = ((cw - ext[0]) / 2) as f32;
+    let y = (ch - ch / 6) as f32;                                   // baseline 1/6 down from the top
+    (g.push_attrib)(0x000f_ffff);                                   // GL_ALL_ATTRIB_BITS
+    (g.push_cattrib)(1);
+    (g.matrix_mode)(0x1701); (g.push_matrix)(); (g.load_identity)();
+    (g.ortho)(0.0, cw as f64, 0.0, ch as f64, -1.0, 1.0);
+    (g.matrix_mode)(0x1700); (g.push_matrix)(); (g.load_identity)();
+    (g.viewport)(0, 0, cw, ch);
+    for cap in [0x0de1u32, 0x0b71, 0x0b50, 0x0b60, 0x0bc0, 0x0be2, 0x0b44, 0x0b90, 0x0c11, 0x0de0] { (g.disable)(cap); }
+    (g.list_base)(OV_LISTS - 32);
+    let sh = (fh / 12 + 1) as f32;
+    (g.color)(0.0, 0.0, 0.0, 1.0); (g.raster)(x + sh, y - sh); (g.call_lists)(n as i32, 0x1401, text.as_ptr());
+    (g.color)(0.92, 0.92, 0.88, 1.0); (g.raster)(x, y); (g.call_lists)(n as i32, 0x1401, text.as_ptr());
+    (g.matrix_mode)(0x1700); (g.pop_matrix)();
+    (g.matrix_mode)(0x1701); (g.pop_matrix)();
+    (g.pop_cattrib)();
+    (g.pop_attrib)();
+    OV_FRAMES.fetch_add(1, SeqCst);
+}
+
+pub(crate) unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
+    if let Some(g) = &GL { if let Some(t) = ov_text() { ov_draw(g, hdc, t); } }
+    let real: FnSwap = core::mem::transmute(OV_REAL);
+    real(hdc)
+}
+
+/// The import slot `dll!func` of module `base` (0 = none).
+pub(crate) unsafe fn iat_slot(base: *const u8, dll: &[u8], func: &[u8]) -> usize {
+    let pe = base.add(rd32(base.add(0x3c)) as usize);
+    let rva = rd32(pe.add(0x80)) as usize;
+    if rva == 0 { return 0; }
+    let mut d = base.add(rva);
+    while rd32(d.add(12)) != 0 {
+        let nm = base.add(rd32(d.add(12)) as usize);
+        let mut same_dll = true;
+        for i in 0..dll.len() { if (*nm.add(i)).to_ascii_lowercase() != dll[i] { same_dll = false; break; } }
+        if same_dll && *nm.add(dll.len()) == 0 {
+            let oft = rd32(d) as usize; let ft = rd32(d.add(16)) as usize;
+            let names = base.add(if oft != 0 { oft } else { ft });
+            let mut i = 0;
+            loop {
+                let e = rd32(names.add(4 * i)) as usize;
+                if e == 0 { break; }
+                if e & 0x8000_0000 == 0 {
+                    let s = base.add(e + 2);
+                    let mut j = 0; let mut m = true;
+                    while j < func.len() { if *s.add(j) != func[j] { m = false; break; } j += 1; }
+                    if m && *s.add(func.len()) == 0 { return base as usize + ft + 4 * i; }
+                }
+                i += 1;
+            }
+        }
+        d = d.add(20);
+    }
+    0
+}
+
+// Anisotropic filtering: the Graphics menu's checkbox is the ini's Anisotropy (system.dll clamps it to 0..2) and
+// RenderOpenGL passes that number straight on as glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, n)
+// (0xfb724cf) - so "on" meant 2x. RenderOpenGL's glTexParameteri import goes through af_tex: any anisotropy above 1
+// becomes MaxAnisotropy (ini, default 16; the driver clamps it to what the card supports).
+pub(crate) type FnTexParami = unsafe extern "system" fn(u32, u32, i32);
+pub(crate) static mut AF_REAL: usize = 0;
+pub(crate) static AF_MAX: AtomicUsize = AtomicUsize::new(16);
+pub(crate) static AF_SEEN: AtomicUsize = AtomicUsize::new(0);                // for tests: last anisotropy asked for / set (lo/hi)
+pub(crate) static AF_SYSI: AtomicUsize = AtomicUsize::new(0);               // &g_pSysInterface (its +0x45 = the menu setting)
+pub(crate) unsafe extern "system" fn af_tex(target: u32, pname: u32, param: i32) {
+    let real: FnTexParami = core::mem::transmute(AF_REAL);
+    let m = AF_MAX.load(SeqCst) as i32;
+    if pname == 0x84fe && param > 1 {
+        let v = if m > param { m } else { param };
+        AF_SEEN.store((param as usize & 0xffff) | ((v as usize & 0xffff) << 16), SeqCst);
+        return real(target, pname, v);
+    }
+    real(target, pname, param);
+    // the setter above only runs when the setting is applied (on the texture bound then); every texture gets its
+    // filter set when it is created - add the anisotropy there, while the menu's setting is on
+    if pname == 0x2801 {
+        let sv = AF_SYSI.load(SeqCst);
+        let si = if sv != 0 { u32at(sv) } else { 0 };
+        if si != 0 && ok(si, 0x50) && ((si + 0x45) as *const i32).read_unaligned() > 0 {
+            real(target, 0x84fe, m);
+            AF_SEEN.store((AF_SEEN.load(SeqCst) & 0xffff) | ((m as usize & 0xffff) << 16) | (1 << 31), SeqCst);
+        }
+    }
+}
+#[no_mangle]
+pub extern "system" fn c47menu_af() -> usize { AF_SEEN.load(SeqCst) }
+
+pub(crate) unsafe fn af_install(vprot: FnVirtualProtect) -> bool {
+    let rgl = module(b"renderopengl.dll");
+    if rgl.is_null() { return false; }
+    let slot = iat_slot(rgl, b"opengl32.dll", b"glTexParameteri");
+    if slot == 0 { return false; }
+    let p = slot as *mut usize;
+    if p.read() == af_tex as usize { return true; }
+    AF_REAL = p.read();
+    let mut old = 0u32;
+    if vprot(p as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
+    p.write(af_tex as usize);
+    vprot(p as *mut u8, 4, old, &mut old);
+    true
+}
+
+/// Once RenderOpenGL.dll is loaded: resolve the GL / GDI functions and redirect its SwapBuffers import.
+pub(crate) unsafe fn ov_install(vprot: FnVirtualProtect) -> bool {
+    let rgl = module(b"renderopengl.dll");
+    let (gl, gdi, user) = (module(b"opengl32.dll"), module(b"gdi32.dll"), module(b"user32.dll"));
+    if rgl.is_null() || gl.is_null() || gdi.is_null() || user.is_null() { return false; }
+    let slot = iat_slot(rgl, b"gdi32.dll", b"SwapBuffers");
+    if slot == 0 { return false; }
+    let f = |m: *const u8, n: &[u8]| export(m, n);
+    let names: [(*const u8, &[u8]); 26] = [(gl, b"glPushAttrib"), (gl, b"glPopAttrib"), (gl, b"glPushClientAttrib"),
+        (gl, b"glPopClientAttrib"), (gl, b"glMatrixMode"), (gl, b"glPushMatrix"), (gl, b"glPopMatrix"),
+        (gl, b"glLoadIdentity"), (gl, b"glOrtho"), (gl, b"glDisable"), (gl, b"glColor4f"), (gl, b"glRasterPos2f"),
+        (gl, b"glListBase"), (gl, b"glCallLists"), (gl, b"glGenLists"), (gl, b"glDeleteLists"), (gl, b"glViewport"),
+        (gl, b"glPixelStorei"), (gl, b"wglUseFontBitmapsA"), (gl, b"wglGetCurrentContext"), (gdi, b"CreateFontA"),
+        (gdi, b"SelectObject"), (gdi, b"DeleteObject"), (gdi, b"GetTextExtentPoint32A"), (user, b"WindowFromDC"),
+        (user, b"GetClientRect")];
+    let mut a = [0usize; 26];
+    for i in 0..26 { a[i] = f(names[i].0, names[i].1); if a[i] == 0 { return false; } }
+    let t = |i: usize| a[i];
+    GL = Some(Gl { push_attrib: core::mem::transmute(t(0)), pop_attrib: core::mem::transmute(t(1)),
+        push_cattrib: core::mem::transmute(t(2)), pop_cattrib: core::mem::transmute(t(3)),
+        matrix_mode: core::mem::transmute(t(4)), push_matrix: core::mem::transmute(t(5)),
+        pop_matrix: core::mem::transmute(t(6)), load_identity: core::mem::transmute(t(7)),
+        ortho: core::mem::transmute(t(8)), disable: core::mem::transmute(t(9)), color: core::mem::transmute(t(10)),
+        raster: core::mem::transmute(t(11)), list_base: core::mem::transmute(t(12)),
+        call_lists: core::mem::transmute(t(13)), gen_lists: core::mem::transmute(t(14)),
+        delete_lists: core::mem::transmute(t(15)), viewport: core::mem::transmute(t(16)),
+        pixel_store: core::mem::transmute(t(17)), use_font: core::mem::transmute(t(18)),
+        get_ctx: core::mem::transmute(t(19)), create_font: core::mem::transmute(t(20)),
+        select: core::mem::transmute(t(21)), delete_obj: core::mem::transmute(t(22)),
+        extent: core::mem::transmute(t(23)), win_from_dc: core::mem::transmute(t(24)),
+        client_rect: core::mem::transmute(t(25)) });
+    let p = slot as *mut usize;
+    OV_REAL = p.read();
+    if OV_REAL == ov_swap as usize { return true; }
+    let mut old = 0u32;
+    if vprot(p as *mut u8, 4, 0x04, &mut old) == 0 { GL = None; return false; }
+    p.write(ov_swap as usize);
+    vprot(p as *mut u8, 4, old, &mut old);
+    true
+}

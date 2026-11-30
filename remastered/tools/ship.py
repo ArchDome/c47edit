@@ -22,7 +22,17 @@ def step(name, cmd):
     print("   -> %s in %.0f s" % ("OK" if r.returncode == 0 else "FAILED (exit %d)" % r.returncode, dt), flush=True)
     return r.returncode == 0, dt
 
+def unmerged():
+    """Files with an unresolved git merge (unmerged index entries) or leftover conflict markers - never ship those."""
+    c47 = os.path.dirname(HERE)
+    r = subprocess.run(["git", "-C", c47, "diff", "--name-only", "--diff-filter=U"], capture_output=True, text=True)
+    bad = [l for l in r.stdout.splitlines() if l.strip()]
+    r = subprocess.run(["git", "-C", c47, "grep", "-l", "-E", "^(<<<<<<< |>>>>>>> )"], capture_output=True, text=True)
+    return bad + [l for l in r.stdout.splitlines() if l.strip() and l not in bad]
+
 def main():
+    bad = unmerged()
+    if bad: sys.exit("ship: unresolved merge / conflict markers in: " + ", ".join(bad))
     msg = next((a for a in sys.argv[1:] if not a.startswith("--")), None)
     py = sys.executable
     plan = [("build", [py, "build_mod.py"]),
