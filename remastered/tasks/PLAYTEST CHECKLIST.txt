@@ -55,6 +55,9 @@ NEW IN THIS BUILD - check these first (2026-11-29 evening)
      X reload, Y holster, B drop, LB/RB step through items, D-pad left/up/right = wire / pistol / SMG-rifle,
      D-pad down = map, right-stick click = camera view, Start = Esc, View = laptop. Turn speed: LookSpeed in
      scripts\c47menu.ini [Controller]. Tell me which buttons feel wrong.
+  O. CROUCH WALK (the "PLAYTEST NEW" copy only - built from your own Hitman: Contracts): HOLD Ctrl = 47 crouches
+     and crouch-walks (Contracts' animations), release = back on his feet. Space is still the stock sneak walk.
+     Check: crouch idle / forward / back / strafe look right, no foot sliding or twisted neck, speed feels right.
   N. CHECKPOINTS (first version of the save system you asked for): F5 in a mission = "Checkpoint saved"; F8 =
      load it: the mission restarts (the death screen, then the briefing laptop - press power), and once it runs
      47 is put back where you saved, with that health and the same disguise, and everyone you had killed is dead

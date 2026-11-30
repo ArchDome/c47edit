@@ -21,7 +21,11 @@ def main():
     extra = ["--contracts", args[args.index("--contracts") + 1]] if "--contracts" in args else []
     import zipfile, anm_decode as A
     os.makedirs(OUT, exist_ok=True)
-    levels = sorted(p for p in glob.glob(os.path.join(game, "C*_*", "C*_*.zip")) if "laptop" not in os.path.basename(p).lower())
+    def has_anm(p):                                    # mission levels only: cutscene / extra zips (_Pre, _End, ...) hold no animations
+        try: return any(n.upper().endswith(".ANM") for n in zipfile.ZipFile(p).namelist())
+        except Exception: return False
+    levels = sorted(p for p in glob.glob(os.path.join(game, "C*_*", "C*_*.zip"))
+                    if "laptop" not in os.path.basename(p).lower() and has_anm(p))
     if not levels: sys.exit("no mission levels under %s" % game)
     done = 0
     for lv in levels:
@@ -29,6 +33,8 @@ def main():
         r = subprocess.run([sys.executable, os.path.join(HERE, "anm_crouch_port.py"), lv, tmp, "--game", game] + extra,
                            capture_output=True, text=True)
         if r.returncode != 0 or not os.path.exists(tmp):
+            if "already in set 0" in r.stdout + r.stderr:
+                print("%-14s already has the crouch clips" % os.path.basename(lv)); done += 1; continue
             print("%-14s FAILED: %s" % (os.path.basename(lv), (r.stdout + r.stderr).strip().splitlines()[-1:])); continue
         z = zipfile.ZipFile(tmp); anm = A.Anm(z.read("Pack.ANM")); z.close()
         names = [nm for nm, _ in anm.records(0)]
