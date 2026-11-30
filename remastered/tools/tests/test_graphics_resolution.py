@@ -4,8 +4,9 @@ Three games:
   A. no widescreen fix, 640x480: drag the Resolution slider to 1280x720, Ok -> the game switches to 1280x720 and
      Hitman.ini says "Resolution 1280x720" (stock: no 1280x720 in the list; and a picked size was never saved)
   B. the widescreen fix (h1w.asi + h47.ini 1280x720) with Hitman.ini at 640x480, like the owner's install: the slider
-     shows 1280x720 (what you see); pick 1920x1080, Ok -> h47.ini Width/Height 1920/1080 and Hitman.ini
-     "Resolution 1920x1080" (h1w applies it at the next start), the running game stays at 1280x720
+     shows 1280x720 (what you see); pick 1920x1080, Ok -> h47.ini Width/Height 1920/1080 (h1w applies it at the
+     next start) while Hitman.ini keeps "Resolution 640x480" (a 4:3 mode the game's fullscreen switch can use),
+     the running game stays at 1280x720
   C. the owner's full setup through the real ASI loader (h1w + c47hud + c47menu + c47turn), Graphics opened with arrows: the slider still shows
      1280x720 (c47hud scales the engine's size fields to 853x480 for the HUD; the stock screen showed 640x480)
 `--stock`: without c47gfx (expected to FAIL).
@@ -75,7 +76,10 @@ def run_b(stock, out, checks):
         print("B: after Ok h47.ini %sx%s, Hitman.ini %s, game renders %s" % (v.get("width"), v.get("height"),
               resolution(g.ini), run))
         checks["B h47.ini"] = (v.get("width"), v.get("height")) == ("1920", "1080")
-        checks["B Hitman.ini"] = resolution(g.ini) == ["Resolution 1920x1080"]
+        # the Resolution line keeps the stock mode it started with (640x480): the game's own fullscreen switch uses
+        # it and RenderOpenGL only knows 4:3 modes - "Resolution 1920x1080" made the next fullscreen start fail with
+        # "OpenGL: Unable to switch to fullscreen" (owner, 2026-11-30); the real size lives in h47.ini
+        checks["B Hitman.ini"] = resolution(g.ini) == ["Resolution 640x480"]
         checks["B no live switch"] = run == (1280, 720)
     finally:
         g.close()

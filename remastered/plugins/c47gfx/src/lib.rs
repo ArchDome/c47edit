@@ -111,6 +111,62 @@ static mut WPPS: Option<FnWritePrivateProfileStringA> = None;
 static mut ENUM_DS: Option<FnEnumDisplaySettingsA> = None;
 static mut BADPTR: Option<FnIsBadReadPtr> = None;
 static mut H47: [u8; 300] = [0; 300];              // the widescreen fix's h47.ini (next to h1w.asi), if loaded
+// The "Resolution WxH" line of the Hitman.ini this game started with (0 = unknown). With the widescreen fix that
+// line must stay a stock 4:3 mode: the game's own fullscreen switch uses it, RenderOpenGL only knows 640x480 ..
+// 1600x1200 4:3, and h1w sets the real size from h47.ini. Writing the h47 size there ("Resolution 1920x1080") made
+// the next start fail with "OpenGL: Unable to switch to fullscreen" (owner, 2026-11-30).
+static mut INI_RES: (i32, i32) = (0, 0);
+
+type FnGetCommandLineA = unsafe extern "system" fn() -> *const u8;
+type FnCreateFileA = unsafe extern "system" fn(*const u8, u32, u32, usize, u32, u32, usize) -> isize;
+type FnReadFile = unsafe extern "system" fn(isize, *mut u8, u32, *mut u32, usize) -> i32;
+type FnCloseHandle = unsafe extern "system" fn(isize) -> i32;
+
+/// The started-with Hitman.ini's Resolution: the file after "@" on the command line (as headless passes it), else
+/// Hitman.ini next to hitman.exe.
+unsafe fn read_ini_resolution() {
+    let k = module(b"kernel32.dll");
+    let (gcl, cf, rf, ch) = (export(k, b"GetCommandLineA"), export(k, b"CreateFileA"), export(k, b"ReadFile"), export(k, b"CloseHandle"));
+    if gcl == 0 || cf == 0 || rf == 0 || ch == 0 || GMFN.is_none() { return; }
+    let mut path = [0u8; 300];
+    let cl = (core::mem::transmute::<usize, FnGetCommandLineA>(gcl))();
+    let mut at = None;
+    if !cl.is_null() {
+        let mut i = 0usize; let mut q = false;
+        while i < 2000 { let c = *cl.add(i); if c == 0 { break; } if c == b'"' { q = !q; } if c == b'@' && !q { at = Some(i + 1); break; } i += 1; }
+    }
+    if let Some(s) = at {
+        let mut j = 0usize;
+        while j < 299 { let c = *cl.add(s + j); if c == 0 || c == b' ' || c == b'"' { break; } path[j] = c; j += 1; }
+    } else {
+        let n = (GMFN.unwrap())(0, path.as_mut_ptr(), 260) as usize;
+        let mut i = n; while i > 0 && path[i - 1] != b'\\' && path[i - 1] != b'/' { i -= 1; }
+        if i == 0 { return; }
+        for (j, c) in b"Hitman.ini\0".iter().enumerate() { path[i + j] = *c; }
+    }
+    let h = (core::mem::transmute::<usize, FnCreateFileA>(cf))(path.as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
+    if h == -1 { return; }
+    let mut buf = [0u8; 4096]; let mut got = 0u32;
+    let ok_ = (core::mem::transmute::<usize, FnReadFile>(rf))(h, buf.as_mut_ptr(), 4095, &mut got, 0) != 0;
+    (core::mem::transmute::<usize, FnCloseHandle>(ch))(h);
+    if !ok_ { return; }
+    let t = &buf[..got as usize];
+    let key = b"resolution";
+    let mut i = 0usize;
+    while i + key.len() < t.len() {
+        let line_start = i == 0 || t[i - 1] == b'\n';
+        if line_start && t[i..i + key.len()].iter().zip(key.iter()).all(|(a, b)| a.to_ascii_lowercase() == *b) {
+            let mut p = i + key.len();
+            while p < t.len() && (t[p] == b' ' || t[p] == b'\t') { p += 1; }
+            let mut w = 0i32; while p < t.len() && t[p].is_ascii_digit() { w = w * 10 + (t[p] - b'0') as i32; p += 1; }
+            if p < t.len() && (t[p] == b'x' || t[p] == b'X') { p += 1; }
+            let mut hh = 0i32; while p < t.len() && t[p].is_ascii_digit() { hh = hh * 10 + (t[p] - b'0') as i32; p += 1; }
+            if w >= 320 && hh >= 200 { INI_RES = (w, hh); }
+            return;
+        }
+        i += 1;
+    }
+}
 
 unsafe fn api() -> bool {
     let k = module(b"kernel32.dll");
@@ -126,6 +182,7 @@ unsafe fn api() -> bool {
     SLEEP = Some(core::mem::transmute(sl)); VPROT = Some(core::mem::transmute(vp)); FLUSH = fi;
     GMFN = Some(core::mem::transmute(gm)); GPPI = Some(core::mem::transmute(gp)); WPPS = Some(core::mem::transmute(wp));
     ENUM_DS = Some(core::mem::transmute(ed)); BADPTR = Some(core::mem::transmute(bp));
+    read_ini_resolution();                              // before the game can rewrite the file
     true
 }
 
@@ -424,7 +481,11 @@ unsafe extern "thiscall" fn writer_hook(this: usize) -> u32 {
     // it writes "Resolution %dx%d" from +0x19/+0x1d: give it the size the game really uses / will start with
     // (and "ColorDepth %d" from +0x29, which also changes only after the switch: the depth just applied)
     let (s19, s1d, s29) = (i32at(si + 0x19), i32at(si + 0x1d), i32at(si + 0x29));
-    let (w, h) = real_size(si);
+    let (w, h) = if h1w_loaded() {
+        // widescreen fix: the line keeps the stock 4:3 mode the game started with (the real size is in h47.ini);
+        // unknown -> 640x480, which every display and RenderOpenGL's table have
+        let r = INI_RES; if r.0 > 0 { r } else { (640, 480) }
+    } else { real_size(si) };
     if w > 0 && h > 0 { put32(si + 0x19, w); put32(si + 0x1d, h); }
     let dep = APPLIED_DEPTH.load(SeqCst) as i32;
     if dep != 0 { put32(si + 0x29, dep); }

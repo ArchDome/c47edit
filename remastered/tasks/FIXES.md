@@ -966,6 +966,16 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
   now that scripts can be changed, a guard-side check (e.g. in ValidateAttackForGuard) could do it.
 
 ## Future goals (big, later)
+- [ ] **C2_2 gate: show the "follow a guard through" trick (asked 2026-11-30; BACK BURNER - not started)**: in Rotterdam
+  Harbor (with Boris) the player has to tail a guard through the password gate, and nothing teaches it. Idea: a
+  low-level guard (orange overalls) runs up to an elite guard (gas mask) - "Hey, can I pass through with you? I
+  forgot the password." - "Yeah, sure." - and the player watches them pass the gate together. WHERE: at the FIRST
+  gate, right by 47's start - he begins in a small enclosed area, so the scene plays in view as the mission opens.
+  Look for CUT voice
+  lines that already explain the mechanic (all speech is global in Sounds/Speech/English.bin, so any level can play
+  any line; cf. guard_small_talk / rr_small_talk.py for restoring cut barks) and script the scene in the C2_2 guards'
+  .sdl (walk-to, ShowText / speech, then both walk through). Also restore 47's cut reactions to the dogs ("Easy
+  there") when a dog notices him.
 - [x] **Noise lure / distraction (done 2026-11-29, switch `noise_lure`, `tools/rr_lure.py`, test `tests/test_lure.py`)**:
       guards have no investigate-the-noise behaviour (Alert.HeardCreepySound only draws the weapon); sound types are
       1 shot, 2 gun empty, 3 pain, 4 footstep, 5 door, 6 bullet impact, 7 death, 8 strangled, 9 silent shot - no

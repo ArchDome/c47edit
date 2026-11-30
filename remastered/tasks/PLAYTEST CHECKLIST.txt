@@ -1,9 +1,15 @@
 PLAYTEST CHECKLIST - what changed recently and how to try it
 =============================================================
-(Copied into the playtest folder by tools/make_playtest.py. Tell me what feels wrong, with the level and roughly where.)
+(Copied into each playtest folder by tools/make_playtest.py; history of all playtests: playtests/README.md.
+Tell me what feels wrong, with the level and roughly where.)
 
-=== CHECK THIS BUILD FIRST (2026-11-30 midday) - launch "Play PLAYTEST NEW.lnk" ===
+=== CHECK THIS BUILD FIRST (2026-11-30 afternoon) - launch "Play latest playtest.lnk" ===
 About 15 minutes. C1_2 (Wang Fou restaurant) is a good level for 1-3; any level works.
+
+0. RESOLUTION FIX (the "Unable to switch to fullscreen" error you hit): Options > Graphics, pick 1920x1080, Ok, quit,
+   start again - the game should start fullscreen at 1920x1080. (With your widescreen fix the size now goes to
+   scripts\h47.ini only; Hitman.ini keeps its 4:3 "Resolution 800x600" line, which the game's fullscreen switch needs.)
+   Also try another size and back.
 
 1. CROUCH (new, hold Ctrl). The animations come from your own Hitman: Contracts.
    a) Stand still and hold Ctrl: 47 crouches; let go: he stands up. Space still toggles the old sneak walk.

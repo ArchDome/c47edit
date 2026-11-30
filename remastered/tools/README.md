@@ -32,9 +32,11 @@ unchanged; game data never goes to GitHub) -> backup to ArchDome/c47edit, stoppi
 all). `--no-package`, `--no-install-check`, `--no-backup` for quicker iterations.
 
 ## Playtest copy
-`python make_playtest.py [--check]`: fresh GOG copy + `../mod/setup` (widescreen fix, your ini/cfg) + the packaged
-installer -> `../Hitman Codename 47 PLAYTEST`, i.e. what a player gets. A refresh keeps that copy's `Hitman.sav` and
-`Hitman.cfg`; `../Play PLAYTEST.lnk` starts it (GOG's own shortcut there is repointed, it opened `C:\GOG Games`).
+`python make_playtest.py new "<title>" [--check]`: fresh GOG copy + `../mod/setup` (widescreen fix, your ini/cfg) +
+the packaged installer (+ crouch from your own Contracts) -> `../playtests/NNN YYYY-MM-DD <title>/`, i.e. what a player
+gets. Carries over the previous playtest's save, key bindings and checkpoint; writes `PLAYTEST NOTES.txt` (what's new +
+what to check + changes since the last playtest) and the index `../playtests/README.md`; `../Play latest playtest.lnk`
+starts the newest. Old playtests stay as history.
 `--check` boots every level from it headless. Nothing automated touches this folder otherwise.
 
 ## Fast testing
