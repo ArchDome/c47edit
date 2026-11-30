@@ -45,6 +45,12 @@ def main():
     final = []
     for cmd, rc, dt, out in res:
         if rc != 0:
+            # the whole output of the failed run, for diagnosis (the summary line keeps only its last line)
+            try:
+                os.makedirs(os.path.join(TOOLS, "test-results", "failed"), exist_ok=True)
+                with open(os.path.join(TOOLS, "test-results", "failed", os.path.basename(cmd[-1]).replace(".py", ".txt")),
+                          "w", encoding="utf-8") as f: f.write("\n".join(out) + "\n")
+            except OSError: pass
             cmd2, rc2, dt2, out2 = run(cmd)
             crashes = [l for l in out if l.startswith("CRASHLOG")][:1]
             if rc2 == 0: final.append((cmd, "FLAKY", dt + dt2, out + ["(failed under load, passed alone: " + (out[-1] if out else "")

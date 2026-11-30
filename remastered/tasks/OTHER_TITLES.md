@@ -44,5 +44,43 @@ the player's own Contracts install ("requires Hitman: Contracts"), like other cr
 Size: weeks; step 1 is a few sessions and tells how hard the rest is (C47 engine limits: object / texture counts,
 polygon budget of a 2000 engine).
 
+## Packers (Detect It Easy 4.0.0, J:\Tools\die_4.0.0, 2026-11-30)
+hitman2.exe and HitmanBloodMoney.exe: **PECompact 2.78a** (a commercial exe compressor, not copy protection);
+HitmanContracts.exe: plain MSVC 6 build (D3D8, OpenGL, EAX, Bink). None of the three references Steam (no
+steam_api, no SteamStub) - Steam only installs / launches them. Clean way to read H2SA / BM code if ever needed:
+let the game decompress itself and read its memory image (no unpacker tool).
+
+## Animations: C47 and Contracts share the ANM container (2026-11-30, `tools/scratch/anm_compare.py`)
+- C47: `Pack.ANM` / `PackRepeat.ANM` (+ global `Repeat.ANM`) = chunk tree (c47spk.read_chunk), root tag 'ANM'.
+  `.mor` files are TEXT facial morph tracks (Blink / Talk / expressions per animation) - the engine maps a .mor
+  request to .anm (ZSysFile::GetRelativePath). Full Pack.ANM exists in mod/handmade levels (c47edit saves them).
+- Contracts `*_MAIN.ANM` parses with the SAME reader: root 'ANM', numeric subchunk tags.
+
+| tag | C47 | Contracts |
+|---|---|---|
+| 10 | animation set per skeleton (path, e.g. Skeleton 01 = 47), kids tag 9 = one 132-byte record per animation: name inline, then numbers (0xf0 duration?, 0x1d = 29 bones, flags c001000d, offset into tag 5) | set per character (`_Anims\Hero\Hero` = 47), one kid = offset table (228 entries) |
+| 4 | bone names: Ground, Bip01, Pelvis, Spine, Spine1, Neck, Head, R/L Clavicle, UpperArm, LowerArm, Hand, Finger0-2, L/R Thigh, Calf, Foot, Toe, Ground_1 (30, 3ds Max biped) | 52 bones GROUND, PELVIS, SPINE, SPINE_1, NECK, HEAD, LEFT_/RIGHT_ CLAVICLE / UPPER_ARM / FOREARM / HAND / FINGER_0..4 (x3 joints) / THIGH / CALF / FOOT / TOE, then 500+ animation names |
+| 5 | keyframe data (~500 KB) | keyframe data (~500 KB) |
+| 6/7/8 | 7-entry multi tables | same 7-entry multi tables -> probably the same codec |
+| 11 | facial morphs | other |
+The skeletons are the same body: bones map one to one (C47's Bip01 root and Contracts' extra fingers aside).
+Contracts' 47 has a full CROUCH set: Crouch_Forward / Backwards / Strafe_Left / Strafe_Right / 4 diagonals /
+Turn90_Left / Right, Crouch_Ambient (idle), Crouch_Rise, Pick_Up_Crouch, kneeling shooting poses (+ his Sneak_*).
+CROUCH WALK PLAN: decode the keyframe codec from C47's own reader (HitmanDlc, ZStdLib Zanimfile.cpp - 13 refs to
+its source path in the decompile), read Contracts' crouch clips, retarget bone by bone onto Skeleton_01, write
+them as C47 animations (new records in 47's set, or replacing his Sneak_* slots - C47's player slots map: FIXES
+"Crouch-walk"), then sneak = crouch. Shippable only as an install-time conversion from the player's Contracts copy.
+
+## Saves (owner asked 2026-11-30)
+Contracts' design (its exe names ZSaveGame / ZLoadGame, e.g. `?SaveZShotActivateList@@YIXAAVZSaveGame@@@Z`):
+every object class writes its own state. Save slot N = files N.1 (57 B), N.2 (~10 KB), N.3 (~285 KB) + N.blap
+("Header"); each = 20-byte header [compressed size, uncompressed size, 6, uncompressed, compressed] + a raw-deflate
+stream at offset 21 (zlib wbits -15). N.3 unpacks to ~1.7 MB of serialised objects: actions (ZGEOM_Action, door
+"Open door" / keyhole state), inventories (ZGEOM_Inventory), animation states (ZGEOM_MatPosAnim / ParamAnim /
+ZSTDOBJ_VertAnim, characters' current animation e.g. Stand_Relaxed), rigid bodies (ZGEOM_QRigidBody), sounds.
+C47 has NO such machinery (its "savegame" strings = the profile Hitman.sav), so C47 keeps checkpoint-by-replay
+(checkpoint.rs). Contracts' list = what to add next, in order of payoff: living NPCs' positions + current state
+(alerted / routine), doors (open / locked), dropped / picked-up world items, alarms.
+
 Also worth a look: Contracts has a crouch (C47 has none; parked in FIXES "Crouch-walk") - its animations, if the
 skeletons match, could feed that feature (again built from the player's own copy, not shipped).
