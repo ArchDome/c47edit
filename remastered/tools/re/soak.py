@@ -68,8 +68,11 @@ def run(rel):
             "fastfwd": lambda: (g.key_down("t"), g.advance(rnd.uniform(0.5, 2.0)), g.key_up("t"), g.step(2)),
             # F5 = c47menu checkpoint save: reads 47's inventory + Items_Group templates (checkpoint.rs) in every level
             "ck_save": lambda: (g.press("f5"), pause(0.5)),
+            # hold Ctrl = c47menu crouch (no crouch clips in the level = Ctrl does nothing; both paths soak)
+            "crouch": lambda: (g.key_down("ctrl"), pause(0.2), g.hold(rnd.choice(["forward", "back", "left", "right"]), rnd.uniform(0.3, 1.2)),
+                               g.key_up("ctrl"), pause(0.2)),
         }
-        names = list(actions); weights = [6, 3, 2, 5, 2, 3, 3, 1, 1, 1, 1, 2, 1, 1 if F5 else 0]
+        names = list(actions); weights = [6, 3, 2, 5, 2, 3, 3, 1, 1, 1, 1, 2, 1, 1 if F5 else 0, 2]
         start = g.time()
         while g.time() - start < SECS:
             if not g.alive(): return rel, "CRASH after %s" % acts[-5:]

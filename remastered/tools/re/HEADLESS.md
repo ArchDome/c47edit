@@ -193,3 +193,9 @@ game input is message-based (keymaps, laptop pages); the polled path matters for
   FLAKY / FAIL lines. Tests that attach their own debugger (watch.trace_calls) set C47_CRASHLOG=0 (one debugger
   per process). `re/soak.py --f5` also presses F5 (checkpoint save); it shares <game>\c47_checkpoint.bin with
   tests/test_checkpoint.py - never run them together.
+
+- OPEN (2026-11-30): "read failed at 1d10a0" while the game is still ALIVE (test_shop_buy flakes; soak C2_1 on the
+  crouch-applied PLAYTEST NEW copy, after a crouch / wheel / turn / fire sequence). 0x1d10a0 is inside the harness's
+  own scratch area (inject.Remote VirtualAllocEx, ~0x1d0000: lockstep counters live there), so something in the game
+  process frees or re-protects it. mem.read now says what the region became (FREE / protection / error code) -
+  read that on the next occurrence. re/soak.py now also holds Ctrl (crouch) as a random action.
