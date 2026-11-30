@@ -42,8 +42,14 @@ installer -> `../Hitman Codename 47 PLAYTEST`, i.e. what a player gets. A refres
 up to 16x speed, with console, input, script-log capture and screenshots. See `re/HEADLESS.md`.
 `python re/smoke.py all --secs 60 --speed 8 --cmd "god 1"` (all levels in ~30 s),
 `python re/compile_check.py all --errors` (~16 s), `python tests/test_tzun_warnings.py --speed 16` (~2 s).
-`python tests/run_all.py --compile --smoke` runs every automated test in parallel (~40 s). `Game(level, lock=True)`
+`python tests/run_all.py --compile --smoke` runs every automated test (30 on 2026-11-29; the RUN_ALONE ones after the
+parallel batch, ~2.5 min). `Game(level, lock=True)`
 = lockstep: frame-exact, repeatable runs (`step()` / `advance()`); `g.hero_pos()` / `g.hero_yaw()` read 47 directly.
+Longer checks: `python re/soak.py 120 [--wide]` (every level, random play with all plugins, optionally with the
+widescreen fix), `python re/menu_smoke.py --shipped` (real menu -> laptop -> mission with the plugins),
+`tests/test_real_loader.py` (plugins through the real ASI loader). Pitfalls (no Msg_Sound without Sound.dll, a
+plugin_call between key presses loses the next press, load c47menu last): `re/HEADLESS.md`.
+Nexus media: `python nexus_shots.py [lure clip_lure clip_fps ...]` -> `../build/nexus/screenshots`.
 
 | Command | What it does |
 |---|---|
