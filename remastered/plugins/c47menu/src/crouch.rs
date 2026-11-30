@@ -14,14 +14,17 @@ pub(crate) static CROUCH_KEY: AtomicUsize = AtomicUsize::new(0);     // virtual 
 pub(crate) static CROUCH_ON: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static CROUCH_DBG: AtomicUsize = AtomicUsize::new(0);     // for tests: presses | engaged << 8 | no clips << 16
 const SNEAK_BIT: u32 = 0x40000;
-// sneak slot -> crouch clip (NUL-terminated names for vfunc 0x690)
-const SLOTS: [(usize, &[u8]); 5] = [
+// slot -> crouch clip (NUL-terminated names for vfunc 0x690): the 5 sneak slots + the 2 turn-in-place slots (turning
+// on the spot otherwise played the standing pose - c47turn SteadyHead copies Std_Pose there once per 47 - and 47
+// popped upright while crouched)
+const SLOTS: [(usize, &[u8]); 7] = [
     (0x1001, b"RR_Crouch_Ambient\0"), (0x2711, b"RR_Crouch_Forward\0"), (0x27b5, b"RR_Crouch_Backwards\0"),
     (0x2859, b"RR_Crouch_Strafe_Left\0"), (0x28fd, b"RR_Crouch_Strafe_Right\0"),
+    (0x20a9, b"RR_Crouch_Turn90_Left\0"), (0x214d, b"RR_Crouch_Turn90_Right\0"),
 ];
 static mut HERO: usize = 0;              // the 47 the handles below belong to
-static mut CROUCH_H: [u32; 5] = [0; 5];  // looked-up crouch handles (per 47 object)
-static mut SAVED_H: [u32; 5] = [0; 5];   // the sneak handles while crouching
+static mut CROUCH_H: [u32; 7] = [0; 7];  // looked-up crouch handles (per 47 object)
+static mut SAVED_H: [u32; 7] = [0; 7];   // the replaced handles while crouching
 static mut SNEAK_BEFORE: bool = false;
 
 #[no_mangle]
