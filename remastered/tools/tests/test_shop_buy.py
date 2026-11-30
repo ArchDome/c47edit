@@ -19,7 +19,11 @@ ROWS = {"knife": 130, "wire": 145, "loud_silverballer": 160, "desert_eagle": 175
 def ticked(g, name):
     p = os.path.join(OUT, "shop_buy_%s.png" % name); g.menu_point(320, 330); g.shot(p)    # cursor off the boxes
     a = np.asarray(Image.open(p).convert("L"), dtype=float)
-    return {k: a[y - 4:y + 5, CHECKBOX_X - 4:CHECKBOX_X + 5].mean() > 100 for k, y in ROWS.items()}
+    out = {}
+    for k, y in ROWS.items():
+        px, py = g.menu_px(CHECKBOX_X, y, (a.shape[1], a.shape[0]))       # 640x480 menu coords -> this screenshot
+        out[k] = a[py - 4:py + 5, px - 4:px + 5].mean() > 100
+    return out
 
 def main():
     sav = os.path.join(headless.GAME, "Hitman.sav"); bak = sav + ".rrtest"

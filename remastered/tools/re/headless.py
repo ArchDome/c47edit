@@ -841,6 +841,27 @@ class Game:
     MENU_WALL = float(os.environ.get("RR_MENU_WALL", "0"))   # optional real-time pause per move (experiments)
     MENU_SCALE = 0.32        # menu/laptop cursor pixels (screenshot coords) per posted pixel (measured, linear)
 
+    def _wide_layout(self):
+        """(lw, lh) of the logical screen when menus sit centred in a WIDER window (C47_WIDE), else None. The window's
+        own shape decides: the laptop runs as a plain 4:3 screen even with the widescreen fix (stock coordinates)."""
+        if os.environ.get("C47_WIDE") != "1": return None
+        r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r))
+        if r.bottom <= 0 or abs(r.right / r.bottom - 4 / 3) < 0.05: return None
+        try:
+            si = self.sysinterface(); lw, lh = struct.unpack("<2i", self.p.read(si + 0x19, 8))
+        except Exception: return None
+        return (lw, lh) if lw > 640 and lh >= 480 else None
+
+    def menu_px(self, x, y, size=None):
+        """A 640x480 menu coordinate -> this game's screenshot pixel (identity at stock; under C47_WIDE the 640x480
+        menus sit centred in the bigger logical screen). size = the screenshot's (w, h) if known."""
+        wl = self._wide_layout()
+        if wl is None: return int(x), int(y)
+        lw, lh = wl
+        if size is None:
+            r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); size = (r.right, r.bottom)
+        return int((x + (lw - 640) / 2) * size[0] / lw), int((y + (lh - 480) / 2) * size[1] / lh)
+
     def _menu_point_wide(self, x, y):
         """Logical screen bigger than 640x480 (widescreen fix): write the menu cursor directly - the ZWindows root
         (HitmanDlc vtable 0xfeb86e8) keeps it as doubles at +0xd6/+0xde in layout units, the 640x480 menus sit centred
@@ -848,11 +869,9 @@ class Game:
         True = done; False = stock 640x480 (use the posted-moves walk)."""
         # only under C47_WIDE: there the tests' coordinates are 640x480 ones; tests written for a wide window (e.g.
         # test_graphics_resolution part B) pass real screenshot pixels and keep the posted-moves walk
-        if os.environ.get("C47_WIDE") != "1": return False
-        try:
-            si = self.sysinterface(); lw, lh = struct.unpack("<2i", self.p.read(si + 0x19, 8))
-        except Exception: return False
-        if lw <= 640 or lh < 480: return False
+        wl = self._wide_layout()
+        if wl is None: return False
+        lw, lh = wl
         import numpy as np
         vt = self.p.modules()["hitmandlc.dlc"] + (0x0feb86e8 - 0x0fcc0000)
         raw = np.frombuffer(self.p.read(self.p.u32(self._sysmem() + 0xd), 0x40000 * 4), dtype="<u4")

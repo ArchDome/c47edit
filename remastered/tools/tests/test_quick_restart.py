@@ -18,7 +18,7 @@ headless.Game.KEYS["f9"] = (0x78, 0x43)
 def main():
     stock = "--stock" in sys.argv
     plugins, extra = ([] if stock else [ASI]), {}
-    if "--wide" in sys.argv:                        # + the widescreen fix at 1280x720 (the player's setup)
+    if "--wide" in sys.argv or os.environ.get("C47_WIDE") == "1":   # + the widescreen fix at 1280x720 (the player's setup)
         import test_menu_keys as T
         plugins = T.wide_plugins() + plugins; extra = {"res": "1280x720"}
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins, **extra)

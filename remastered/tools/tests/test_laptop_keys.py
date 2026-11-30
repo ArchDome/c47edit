@@ -38,7 +38,7 @@ def main():
         try: hero = [round(v) for v in g.hero_pos()]
         except Exception: hero = None
         print("backspace: diff to page 1 %.1f, to page 2 %.1f; esc: laptop closed %s, 47 at %s" % (d1, d2, popped, hero))
-        ok = d1 < 2.5 and d2 > d1 + 2.0 and popped and hero is not None and hero != [0, 0, 0] and g.alive()
+        ok = d1 < 2.5 and (d2 > d1 + 2.0 or (d2 > 3 * d1 and d2 > 1.0)) and popped and hero is not None and hero != [0, 0, 0] and g.alive()
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

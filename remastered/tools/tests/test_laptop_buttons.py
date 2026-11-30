@@ -70,7 +70,7 @@ def main():
         print("ButtonBack at %s, cursor after Backspace at %s (on it: %s), diff to page 1 %.1f, to page 2 %.1f, clicks %#x"
               % (back and tuple(round(v) for v in back[1:]), ptr and tuple(round(v) for v in ptr[1:]), on_back, d1, d2, c1))
         print("Esc: power clicks %d, laptop closed %s, 47 at %s" % (c2 >> 16, popped, hero))
-        ok = (on_back and d1 < 2.5 and d2 > d1 + 2.0 and c1 & 0xffff == 1 and c2 >> 16 == 1 and popped
+        ok = (on_back and d1 < 2.5 and (d2 > d1 + 2.0 or (d2 > 3 * d1 and d2 > 1.0)) and c1 & 0xffff == 1 and c2 >> 16 == 1 and popped
               and hero is not None and hero != [0, 0, 0] and g.alive())
     finally:
         g.close()

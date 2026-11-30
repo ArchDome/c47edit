@@ -4,10 +4,10 @@
    test install ready: J:\GameDev\C47\build\Hitman Codename 47 TEST
    -> OK in 72 s
 == test: tests\run_all.py --compile --smoke
-   PASS    5.6 s  tests\test_real_loader.py  | PASS
    PASS    8.4 s  tests\test_wheel_items.py  | PASS
-   51 of 51 passed in 377 s
-   -> OK in 377 s
+   1 flaky (passed when re-run alone)
+   51 of 51 passed in 384 s
+   -> OK in 384 s
 == package: package_nexus.py
    Setup\locale.zip                              1 changed members, 1 same as original
    
@@ -18,6 +18,6 @@
    -> OK in 86 s
 == local-backup: backup_local.py
    mod/ unchanged since the last snapshot
-   mirrored 0 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (6 s)
-   -> OK in 6 s
-== backup: backup_to_fork.py Test harness: C47_WIDE whole-suite runs at 1280x720; startup race fix
+   mirrored 1 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (5 s)
+   -> OK in 5 s
+== backup: backup_to_fork.py Test harness: wide-aware menu helpers (menu_px, laptop stays 4:3), relative laptop-test thresholds; save-system research notes

@@ -372,6 +372,20 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       STARTED 2026-11-29 (your go-ahead: "Yes, start it"). Stage 1 milestones:
         a. restart the current mission from the plugin (the load step) - IN PROGRESS
         b. find 47's inventory (save: owned items + ammo; load: give them)
+           2026-11-30: the laptop keeps the between-missions inventory in the config value "strHitmanInventory"
+           ("item
+count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item X, used by the
+           laptop shop / equipment pages 0xfd30a70 / 0xfd31840 together with the item table 0x0feb63b0). It is NOT
+           set in a DefaultScene boot (`scratch/inv_string.py`) and it is the laptop's view, not the live one. Idea
+           for LOAD: the F9 restart already goes through the briefing laptop - pre-set strHitmanInventory (and the
+           laptop's selection) from the save so the game equips 47 itself at mission start. SAVE still needs the
+           live list: c47menu's quick keys already read the shown rows of the item menu (items.rs qi_rows) = owned
+           items; ammo per item is next.
+           Ammo hunt 2026-11-30 (`scratch/ammo_probe.py`, `scratch/ammo_scan.py`): firing 2 pistol shots (C1_2,
+           giveall, no god mode) changes NO dword/word/float by 1 per shot in the first 0x300 bytes of any of the
+           5284 table objects nor anywhere in 47's object (0x3400 bytes); hero+0x4c is a generic 'Item' wrapper.
+           Next: follow the item-menu rows (InventoryList children) to their item objects and check whether shots
+           consume ammo at all in a DefaultScene boot (HUD ammo text before/after).
         c. F5 = save to <level>.ckpt next to the profile: 47 position/facing/health/armour/suit, inventory, dead
            NPCs (name + body position), scene ints/floats
         d. F9 = restart the mission, then replay the file on the game thread (place 47, kill + place bodies, items,

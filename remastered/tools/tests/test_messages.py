@@ -31,7 +31,7 @@ def diff(x, y):
 
 def main():
     stock = "--stock" in sys.argv
-    wide = "--wide" in sys.argv
+    wide = "--wide" in sys.argv or os.environ.get("C47_WIDE") == "1"
     plugins = [] if stock else [ASI]
     extra = {}
     if wide:
