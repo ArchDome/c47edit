@@ -330,6 +330,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] "Make the sea wider than a puddle" (C1_4): the sea is one plane, `OceanWater` (C1-4_TriadLeaderHQOutside, at
       -1600, -687, 12800). Object matrices are stored as two compressed unit vectors + a position (no scale), so it
       can't be stretched with a transform - it needs its mesh vertices edited (or a bigger plane added).
+      Tried 2026-11-29 (`scratch/sea_wider.py`: vertices scaled 4x in a test copy, screenshots from the pier): the plane
+      is already ~160 x 130 m (543 vertices, x -7300..8639, z -4772..8450) and the stock view shows water out to the
+      haze; scaling only stretches the wave texture (looks worse). The "puddle" look is more likely the camera's 40 m
+      far clip / fog - where do you see the edge (from the garden, the pier, the HQ)? Not shipped.
 - [?] "Send message that holding control can be used for dual wielding" (C0_1): holding Ctrl with a Silverballer
       drawn changes nothing visible headless (`scratch/ctrl_dual.py`), and 47's animation set has no two-gun slot
       (see Dual-wield) - was this a planned feature, or does it work in your game?
