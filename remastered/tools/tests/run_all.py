@@ -48,14 +48,21 @@ def main():
             if rc2 == 0: final.append((cmd, "FLAKY", dt + dt2, out + ["(failed under load, passed alone: " + (out[-1] if out else "") + ")"]))
             else: final.append((cmd, "FAIL", dt + dt2, out2))
         else: final.append((cmd, "PASS", dt, out))
-    fails = 0
+    fails = 0; lines = []
     for cmd, st, dt, out in final:
         fails += st == "FAIL"
-        print("%-5s %5.1f s  %s  | %s" % (st, dt, " ".join(cmd), out[-1] if out else ""))
-        if st == "FAIL": print("      " + "\n      ".join(out[-8:]))
+        lines.append("%-5s %5.1f s  %s  | %s" % (st, dt, " ".join(cmd), out[-1] if out else ""))
+        if st == "FAIL": lines.append("      " + "\n      ".join(out[-8:]))
     flaky = sum(st == "FLAKY" for _, st, _, _ in final)
-    if flaky: print("%d flaky (passed when re-run alone)" % flaky)
-    print("%d of %d passed in %.0f s" % (len(res) - fails, len(res), time.time() - t0))
+    if flaky: lines.append("%d flaky (passed when re-run alone)" % flaky)
+    lines.append("%d of %d passed in %.0f s" % (len(res) - fails, len(res), time.time() - t0))
+    print("\n".join(lines))
+    # also on disk: a piped / backgrounded run (| tail) otherwise loses the FAIL lines and the exit code
+    name = "last_run_wide.txt" if os.environ.get("C47_WIDE") == "1" else "last_run.txt"
+    try:
+        os.makedirs(os.path.join(TOOLS, "test-results"), exist_ok=True)
+        with open(os.path.join(TOOLS, "test-results", name), "w", encoding="utf-8") as f: f.write("\n".join(lines) + "\n")
+    except OSError: pass
     sys.exit(1 if fails else 0)
 
 if __name__ == "__main__":

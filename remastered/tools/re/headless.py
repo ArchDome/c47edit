@@ -852,13 +852,20 @@ class Game:
         except Exception: return None
         return (lw, lh) if lw > 640 and lh >= 480 else None
 
+    def _render_size(self):
+        """The renderer's resolution copy (sysinterface +0x21/+0x25); None if unreadable."""
+        try:
+            cw, ch = struct.unpack("<2i", self.p.read(self.sysinterface() + 0x21, 8))
+            return (cw, ch) if cw >= 320 and ch >= 200 else None
+        except Exception: return None
+
     def menu_px(self, x, y, size=None):
         """A 640x480 menu coordinate -> this game's screenshot pixel (identity at stock; under C47_WIDE the 640x480
         menus sit centred in the bigger logical screen). size = the screenshot's (w, h) if known."""
         wl = self._wide_layout()
         if wl is None: return int(x), int(y)
         lw, lh = wl
-        if size is None: size = (lw, lh)                    # shot() crops wide renders to the logical size
+        if size is None: size = self._render_size() or (lw, lh)     # shot() crops wide renders to the render size
         return int((x + (lw - 640) / 2) * size[0] / lw), int((y + (lh - 480) / 2) * size[1] / lh)
 
     def _menu_point_wide(self, x, y):
@@ -1014,12 +1021,12 @@ class Game:
         gdi.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bi), 0)
         gdi.DeleteObject(bmp); gdi.DeleteDC(mdc); u32.ReleaseDC(self.hwnd, hdc)
         img = Image.frombuffer("RGBA", (w, h), buf.raw, "raw", "BGRA", 0, 1).convert("RGB")
-        wl = self._wide_layout()
-        if wl and wl[0] <= w and wl[1] <= h:
-            # wide logical screen: the render fills (lw, lh) at 1:1 from the top-left. Crop to exactly that - a
+        rs = self._render_size() if self._wide_layout() else None
+        if rs and rs[0] <= w and rs[1] <= h:
+            # wide logical screen: the render fills its size at 1:1 from the top-left. Crop to exactly that - a
             # bbox crop would also cut black margins INSIDE the render (the laptop leaves its right third black),
-            # which breaks menu_px's scaling
-            img = img.crop((0, 0, wl[0], wl[1]))
+            # which breaks menu_px's scaling. (Render size, not logical: c47hud scale 1.5 = 853x480 logical)
+            img = img.crop((0, 0, rs[0], rs[1]))
         else:
             bbox = img.getbbox()                                         # drop the unused black border
             if bbox: img = img.crop((0, 0, bbox[2], bbox[3]))

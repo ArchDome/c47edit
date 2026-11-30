@@ -184,4 +184,4 @@ reading a private 256-byte table that key_down/key_up keep current (`RR_NO_KEYTA
 game input is message-based (keymaps, laptop pages); the polled path matters for e.g. the laptop main state.
 `g.menu_drag(x0, y0, x1, y1)` drags with the button held (sliders ignore clicks on the track).
 
-- C47_WIDE screenshots (2026-11-30): `shot()` crops a wide render to the logical size (lw, lh), not by bbox (the laptop leaves its right third black, which broke `menu_px`). Positions read from ZWindows objects are logical units: subtract ((lw-640)/2, (lh-480)/2) for menu coords. Tests that pass real screenshot pixels set `g.pixel_coords = True`.
+- C47_WIDE screenshots (2026-11-30): `shot()` crops a wide render to the render size (sysinterface +0x21/+0x25; differs from the logical size under c47hud scale), not by bbox (the laptop leaves its right third black, which broke `menu_px`). Positions read from ZWindows objects are logical units: subtract ((lw-640)/2, (lh-480)/2) for menu coords. Tests that pass real screenshot pixels set `g.pixel_coords = True`.
