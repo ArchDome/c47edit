@@ -418,8 +418,11 @@ def main():
                 f.write("; Remastered and Restored steady turning (needs the Ultimate ASI Loader)\n"
                         "; SteadyHead=1: when 47 turns on the spot he keeps his standing pose - no head and shoulder\n"
                         ";   rocking from the turn animation (0 = the original turn animation).\n"
-                        "[Turn]\nSteadyHead=1\n")
-            log("scripts/c47turn.asi (steady turning on the spot)")
+                        "; SprintModifier=1: the run key works like modern Hitman - hold it with forward, back, left or right\n"
+                        ";   to run that way; on its own it does nothing (0 = the original: run key alone runs forward).\n"
+                        ";   Dragging a body always stays at dragging speed, whatever the run key does.\n"
+                        "[Turn]\nSteadyHead=1\n[Move]\nSprintModifier=1\n")
+            log("scripts/c47turn.asi (steady turning on the spot, sprint modifier)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
     if on("graphics_menu"):                              # Rust plugin (plugins/c47gfx): an honest Options > Graphics
@@ -443,6 +446,7 @@ def main():
                         "; MenuKeys=1: arrow keys move between the buttons of any menu / laptop screen, Enter clicks.\n"
                         "; FirstPerson=1: V in a mission cycles the camera: over the shoulder -> first person -> stock.\n"
                         ";   ShoulderView=0 skips the shoulder view. Shoulder*: cm behind / to the right / below.\n"
+                        ";   In first person the mouse always turns 47 (the game's ToggleMouseControl key can't switch it off).\n"
                         ";   FirstPersonPitch=1: mouse up/down looks up/down in first person (shots follow);\n"
                         ";   PitchSpeed = degrees per 100 mouse counts, PitchMax = limit in degrees.\n"
                         ";   FirstPersonForward / FirstPersonDrop: camera cm ahead of / below the stock eye point\n"

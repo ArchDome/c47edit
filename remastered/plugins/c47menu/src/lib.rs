@@ -957,7 +957,44 @@ fn sqrt_f(x: f32) -> f32 {                                         // no_std: bi
     y
 }
 
+/// Tests read this exported block straight from memory (no remote call): the view the camera set call gets in the
+/// non-stock views, after our changes - [0..9] 3x3 matrix (row 0 forward, row 1 up, row 2 right), [9..12] position,
+/// [12] frame counter.
+#[no_mangle]
+pub static mut c47menu_fpview: [f32; 16] = [0.0; 16];
+
 unsafe extern "C" fn fp_clamp(ebp: usize) {
+    fp_clamp_ray(ebp);
+    let v = core::ptr::addr_of_mut!(c47menu_fpview) as *mut f32;
+    let m = (ebp - 0x104) as *const f32; let pos = (ebp - 0x68) as *const f32;
+    for i in 0..9 { *v.add(i) = *m.add(i); }
+    for i in 0..3 { *v.add(9 + i) = *pos.add(i); }
+    *v.add(12) += 1.0;
+    if FP_ON.load(SeqCst) == 2 { fp_mouse_on(); }
+}
+
+// First person: the mouse always looks. 47's input handler turns him by mouse only while byte hero+0x900 is set
+// (HitmanDlc 0xfdf102f); the ToggleMouseControl key flips it (0xfdf0f8e; F1 in the playtest Hitman.cfg) and the
+// level start restores it from the campaign value "lMouseCon" (0xfd069b2 -> player vfunc 0x940), so one stray press
+// keeps the mouse dead through later missions - with it off nothing turns in any view, which reads as "can't look
+// left / right" in first person. No script reaches it (only that level-start caller), so first person keeps it on
+// every frame. The hero pointer is cached (object table scan) and re-found at most every 64 frames when the cached
+// one no longer has the player vtable (new level). Leaving first person leaves it on.
+static mut FP_HERO: usize = 0;
+static mut FP_HERO_WAIT: u32 = 0;
+unsafe fn fp_mouse_on() {
+    let nv = match &NAV { Some(n) => n, None => return };
+    let vt = rl(nv, VT_PLAYER);
+    if FP_HERO == 0 || !ok(FP_HERO, 0x904) || u32at(FP_HERO) != vt {
+        if FP_HERO_WAIT > 0 { FP_HERO_WAIT -= 1; return; }
+        FP_HERO = hero(nv); FP_HERO_WAIT = 64;
+        if FP_HERO == 0 { return; }
+    }
+    let p = (FP_HERO + 0x900) as *mut u8;
+    if *p == 0 { *p = 1; }
+}
+
+unsafe fn fp_clamp_ray(ebp: usize) {
     if FP_SCENE_IAT == 0 { return; }
     let pos = (ebp - 0x68) as *mut f32;
     let p0 = FP_P0;

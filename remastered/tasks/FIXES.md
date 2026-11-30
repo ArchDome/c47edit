@@ -9,13 +9,41 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] Laptop buy menu: on some screens the weapon preview (the (i) button on the right) shows nothing.
 - [ ] Laptop: Backspace / Esc should really press the on-screen back / power buttons (with their click sounds).
 - [ ] Map screen: zoom with the mouse wheel.
-- [ ] First person: can't look left / right.
-- [ ] First person: walking isn't straight relative to where the camera looks.
+- [x] First person: can't look left / right. Not reproduced as such (2026-11-29, branch fp-sprint); the likely cause
+      (mouse control switched off, below) is now fixed - please confirm. If it still fails: does the mouse do
+      nothing, turn too slowly, or drift back, and does it turn 47 in the normal view?
+      Measured (`scratch/fp_probe*.py`, c47menu now exports the view matrix the camera gets, `c47menu_fpview`):
+      mouse X turns 47 directly in every view (input handler HitmanDlc ~0xfdf102f: turn = (last mouse x - sysi
+      +0xa95) x sysi+0x37dd x const into hero+0x2e59, bits 0x20/0x40 in the state word) at 0.032 deg per px with
+      Mouse Speed 4 (linear, no cap: 300 px/frame = 9.6 deg/frame), and the FP view follows exactly (-64.0 vs -64.0
+      deg for 2000 px) standing, walking, running, strafing, sneaking, backing up; also after 90 s in first person
+      (the follow distance easing to 0), in real time at 165 fps (view leads 47 by up to 5 deg while turning, equal
+      at rest) and with the widescreen fix through the real ASI loader (1280x720 window). One way to get exactly
+      "can't look": your Hitman.cfg binds ToggleMouseControl to F1 - it flips hero+0x900, and with it off the mouse
+      turns nothing in ANY view (no camera orbit either). The level start restores it from the campaign value
+      "lMouseCon" (0xfd069b2 -> player vfunc 0x940, the only caller of the setter 0xfddb160; no script reaches it),
+      so one stray F1 keeps the mouse dead through later missions. Your answer (mouse left/right does nothing at
+      all in first person) fits: the mouse reaches the game only through the renderer (RenderOpenGL 0xfb99ac0:
+      cursor minus window centre added to sysi+0xa95 / +0xa99 for both axes alike, then SetCursorPos back to the
+      centre; nothing view-specific), c47menu's window hook passes WM_MOUSEMOVE on untouched in first person, and
+      our first-person pitch reads +0xa99 directly whatever mouse control is set to - so with mouse control off,
+      up/down still looks in first person while left/right does nothing. FIX (likely cause): c47menu keeps hero+0x900 on
+      every frame in first person (`fp_mouse_on`; leaving first person leaves it on). `tests/test_first_person.py`
+      switches it off before the mouse step: on again 3 frames later, view and 47 turn -64.0 deg for 2000 px,
+      walking +1.1 deg off the view.
+      Second candidate: a game window the engine counts as "inactive" ignores the mouse while keys still work (the
+      FP test turned 0.0 deg under run_all load until it posted WM_ACTIVATEAPP + WM_ACTIVATE first) - e.g. after
+      Alt+Tab, if the game misses the activation. That would hit the normal view too.
+- [ ] First person: walking isn't straight relative to where the camera looks. NOT REPRODUCED: walking straight
+      in first person the view stays 0.5 deg off the walk direction every frame (`scratch/fp_probe9.py`, also with
+      h1w), the picture expands from the screen centre (focus of expansion x 0.50 / y 0.50, with h1w at 1280x720
+      x 0.53, `scratch/fp_foe.py`), and strafing goes 90 deg sideways. Same question as above.
 - [x] Anisotropic filtering (textures blurry at low angles). FIXED: the menu's checkbox = ini Anisotropy, clamped
       to 0..2 by system.dll and passed to GL as the max anisotropy (2x), and the renderer's setter only runs when the
       setting is applied. c47menu now hooks RenderOpenGL's glTexParameteri import: whenever a texture's min filter is
       set (every texture, at creation) and the setting is on, it also gets MaxAnisotropy (16x) (`tests/test_anisotropy.py`,
       `test-results/anisotropy_compare.png`). Keep "Anisotropic filtering" ticked in Options > Graphics.
+<<<<<<< HEAD
 - [ ] Sprint as a modifier (modern Hitman): hold the run key + any direction = sprint that way, instead of run
       overriding walk forward.
 - [x] C1_4 garden guard (path to the fountain): says "leave immediately" but does nothing when you walk in; 47 stays
@@ -38,6 +66,28 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
         the log gets a harmless "Unable to locate actor B"). Fixes it in every level with in-world warnings.
         Detector (no anim-name field found): the buffer at [hero+0x8c] (per-vertex colours of 47's mesh) changes
         ~37 % per 0.3 s while he talks, ~6 % idle; found by diffing 47's object at the same lockstep frame in two runs.
+=======
+- [x] Sprint as a modifier (modern Hitman): hold the run key + any direction = sprint that way, instead of run
+      overriding walk forward. DONE 2026-11-29 (c47turn Sprint section, c47turn.ini [Move] SprintModifier=1,
+      `tests/test_sprint_modifier.py`). How the game moves 47: the input handler (HitmanDlc ~0xfdf0c80, key actions
+      by name) clears the state word hero+0x3034 and ORs Run 0x10002 (walk forward 1 instead while byte +0x77a is
+      set), WalkForward 1, RunBackward 6, WalkBackward 5, WalkLeft 8, WalkRight 0x10, TurnLeft/Right 0x20/0x40;
+      0x200000 = dragging, 0x100 = standing. The picker 0xfdeae00 chooses the animation slot (+0x945) and the
+      direction: bit 1 (walk) is tested BEFORE bit 2 (run); run + left/right plays Run*Str*Left/Right (slots
+      +0x18f9 / +0x199d; the cached run set also has Run +0x1855 and Run*Backward* +0x1a41 - the walk-backward slot
+      +0x1d75 is the same animation) but still subtracts the forward row -> a 45 deg diagonal. Stock numbers
+      (C1_4, fresh game per combo): run alone = run forward 500-573 cm/s, W+run = walk 144-152, A/D+run = 525 at
+      +-45 deg, W+A+run = walk diagonal 140. Fix: hook at 0xfdf118b (after the handler's last write): run + W/S ->
+      walk bit cleared (Run / Run*Backward), run + A/D only -> flag for a second hook at 0xfdeb148 that skips the
+      "dir -= forward row" -> straight sideways; run alone -> cleared (stands). Now: W+run 500 cm/s at +0.6 deg,
+      A+run 525 at +90.7, D+run 506 at -90.3, W+A+run 500 at +43, run alone 0, S+run 173 at -178 (the game has no
+      faster backward run: Run*Backward* is the back-pedal walk-backward uses too). The run-strafes are real
+      sideways run animations (`test-results/sprint/sprint_strip.png`, `scratch/sprint_shots.py`); per frame the
+      motion is purely sideways (`scratch/sprint_vel.py`).
+      Open question for you: should S + run be faster than walking back (it would slide the back-pedal animation)?
+- [ ] C1_4 garden guard (path to the fountain): says "leave immediately" but does nothing when you walk in; 47 stays
+      in the talking animation after the conversation.
+>>>>>>> fp-sprint
 - [x] Damage buffs not taking effect: sniper rifle should one-shot with chest hits; knife should kill from the front
       in 2-3 stabs. FIXED: engine bug - weapon damage (HitmanDlc 0xfdaf9b0, weapon vfunc 0x4e0(distance)) returns the
       ammo's NearDamage WITHOUT DamageMul below NearRange (R93 NearRange = 200 m in game units here, knives always
@@ -47,9 +97,15 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       sniper 12, knife 3, pistol 3, SMG 4. Now R93 + WA2000 x3 (36 -> one chest shot), knives x4 (12 -> 2-3 stabs).
       Enemy weapons keep DamageMul 1. `tests/test_damage.py` (stock 12/3, mod 36/12).
 - [ ] Fibre wire: free camera (look any way) while strangling.
-- [ ] Bug: a body can be dragged while sprinting sideways.
+- [x] Bug: a body can be dragged while sprinting sideways. FIXED 2026-11-29 (same c47turn hook, also with
+      SprintModifier=0): while dragging (state bit 0x200000) the run bits are cleared, so 47 moves at drag speed and
+      keeps the body. Stock (`scratch/drag_probe.py`, real fibre-wire kill as in test_garrote_real): A+run while
+      dragging = 560 cm/s, the body sliding along at 253-267 cm/s and then dropped; run alone drops the body. Now A+run
+      = 113 cm in 30 frames like A alone (body 88 cm), still dragging (`tests/test_sprint_modifier.py`).
 - [ ] Bug: the disguise animation can be skipped by moving - force the first half (the pat-down second half may
-      stay skippable).
+      stay skippable). Lead (found 2026-11-29 on the sprint work): 47's input handler, right after setting the
+      movement bits, tests hero+0x3034 & 0x380007f at 0xfdf1320 and if any is set and "Change_Clothes" is playing
+      (vfunc 0x548) stops it (vfunc 0x4fc / 0x844 / 0x4f8) - the place to hold the first half.
 - [ ] Bug: during a fibre-wire strangle, grabbing the enemy's weapon breaks out of the animation.
 - [x] C1_4: make the agent-rescue cutscene skippable. FIXED 2026-11-29 (switch `skip_smith_cutscene`,
       `tools/rr_skip_cutscene.py`, `tests/test_skip_smith_cutscene.py`): the engine already skips cut sequences on Esc -

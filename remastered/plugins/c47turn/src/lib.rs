@@ -11,7 +11,10 @@
 //! spot the game reads the two turn slots (+0x20a9 left, +0x214d right; found with read watches, nothing else
 //! reads them). The hook copies the standing-pose slot (+0xae1, Std_Pose) over both once per player object: he
 //! turns in his standing pose, head upright. Measured: same turn rate, pistol / sneaking turns and walking off fine.
-//! The patch site is checked byte for byte first; any other game version is left alone.
+//! Sprint (c47turn.ini [Move] SprintModifier, default 1): the run key is a modifier like modern Hitman - run +
+//! forward / back / left / right runs that way, run alone does nothing; dragging a body never runs (the playtest
+//! bug "a body can be dragged by sideways sprint running" - fixed with SprintModifier=0 too). See the Sprint section.
+//! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
 
@@ -164,6 +167,123 @@ unsafe fn build(mem: *mut u8, dlc: usize) -> usize {
     code_at
 }
 
+// ---------------------------------------------------------------- Sprint: the run key as a modifier
+// 47's input handler (HitmanDlc ~0xfdf0c80, reads the key actions by name every input frame) clears his movement
+// state word [hero+0x3034] and ORs in: Run 0x10002 (2 = run; walk forward 1 instead while byte +0x77a is set),
+// WalkForward 1, RunBackward 6, WalkBackward 5 (1|4), WalkLeft 8, WalkRight 0x10, TurnLeft/Right 0x20/0x40.
+// The animation / direction picker (0xfdeae00) then tests bit 1 (walk forward/back) BEFORE bit 2 (run), and for run
+// + left/right it plays Run*Str*Left/Right (slots +0x18f9 / +0x199d) but still adds "forward" to the strafe
+// direction. Measured stock (scratch/fp_probe7.py, C1_4): run alone = run forward 573 cm/s; W+run = walk 152; S+run
+// = walk back; A+run = run diagonally (44 deg) 541; while dragging a body (bit 0x200000) A+run = 560 cm/s with the
+// body sliding along at 267 (the playtest bug; scratch/drag_probe.py), run alone drops the body.
+// Fix, just after the handler's last write (0xfdf118b, before "no movement bit -> standing 0x100"):
+//   dragging: run bits cleared - drag speed whatever the run key does, the body stays in hand;
+//   run + forward / back: walk bit cleared -> Run / Run*Backward (back keeps bit 4); diagonals keep bit 8 / 0x10;
+//   run + left / right only: RUN_SIDE set -> the picker hook (0xfdeb148, the run branch's "dir -= forward row")
+//     skips the forward part: a straight sideways run;
+//   run alone: nothing (SprintModifier=1, the modern way; 0 = stock input apart from the drag fix).
+const IN_SITE: usize = 0x0fdf_118b;                   // mov eax,[esi+0x3034]
+const IN_ORIG: [u8; 6] = [0x8b, 0x86, 0x34, 0x30, 0x00, 0x00];
+const RUNDIR_SITE: usize = 0x0fde_b148;               // mov ecx,[ebp+0x10] ; mov edx,[ebp+8]
+const RUNDIR_ORIG: [u8; 6] = [0x8b, 0x4d, 0x10, 0x8b, 0x55, 0x08];
+const RUNDIR_SKIP: usize = 0x0fde_b17c;               // after the "dir -= forward" block
+static mut SPRINT_MOD: bool = true;
+static mut RUN_SIDE: u32 = 0;
+/// Exported for tests: [0] state word before, [1] after the fix, [2] RUN_SIDE, [3] input frames seen.
+#[no_mangle]
+pub static mut c47turn_sprint: [u32; 4] = [0; 4];
+
+unsafe extern "C" fn sprint_fix(hero: usize) {
+    let p = (hero + 0x3034) as *mut u32;
+    let mut st = p.read_unaligned();
+    let dbg = core::ptr::addr_of_mut!(c47turn_sprint) as *mut u32;
+    *dbg = st; *dbg.add(3) = (*dbg.add(3)).wrapping_add(1);
+    RUN_SIDE = 0;
+    if st & 2 != 0 {
+        if st & 0x20_0000 != 0 {                                     // dragging a body: never run
+            st &= !0x1_0002;
+        } else if st & 0x1d == 0 {                                   // run key alone
+            if SPRINT_MOD { st &= !0x1_0002; }
+        } else if SPRINT_MOD {
+            if st & 0x5 == 0 { RUN_SIDE = 1; }                       // left / right only: straight sideways
+            st &= !1;                                                // run wins over walk (back keeps bit 4)
+        }
+        p.write_unaligned(st);
+    }
+    *dbg.add(1) = st; *dbg.add(2) = RUN_SIDE;
+}
+
+/// Input stub: mov eax,[esi] ; cmp eax,HERO ; jne orig ; pushad ; push esi ; call sprint_fix ; add esp,4 ; popad
+/// orig: mov eax,[esi+0x3034] ; jmp back
+unsafe fn build_input(mem: *mut u8, dlc: usize) -> usize {
+    let code_at = mem as usize;
+    let mut c = Code { b: [0; 256], n: 0 };
+    c.put(&[0x8b, 0x06, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
+    c.put(&[0x75, 0x00]); let j = c.n;
+    c.put(&[0x60, 0x56, 0xb8]); c.u32(sprint_fix as usize);
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
+    c.b[j - 1] = (c.n - j) as u8;
+    c.put(&IN_ORIG);
+    c.put(&[0xe9]); let jb = c.n; c.u32(0);
+    let v = (IN_SITE + 6 - PREF_BASE + dlc) as i32 - (code_at + jb + 4) as i32;
+    c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
+    for i in 0..c.n { *mem.add(i) = c.b[i]; }
+    code_at
+}
+
+/// Picker stub (eax is free here: the code after the block reloads it):
+///   cmp dword [RUN_SIDE],0 ; je orig ; mov eax,[esi] ; cmp eax,HERO ; jne orig ; test byte [esi+0x3034],0x18 ;
+///   je orig ; jmp SKIP
+/// orig: (6 original bytes) ; jmp site+6
+unsafe fn build_rundir(mem: *mut u8, dlc: usize) -> usize {
+    let code_at = mem as usize;
+    let mut c = Code { b: [0; 256], n: 0 };
+    c.put(&[0x83, 0x3d]); c.u32(core::ptr::addr_of!(RUN_SIDE) as usize); c.put(&[0x00]);
+    c.put(&[0x74, 0x00]); let j1 = c.n;
+    c.put(&[0x8b, 0x06, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
+    c.put(&[0x75, 0x00]); let j2 = c.n;
+    c.put(&[0xf6, 0x86, 0x34, 0x30, 0x00, 0x00, 0x18]);
+    c.put(&[0x74, 0x00]); let j3 = c.n;
+    c.put(&[0xe9]); let js = c.n; c.u32(0);
+    let orig = c.n;
+    for j in [j1, j2, j3] { c.b[j - 1] = (orig - j) as u8; }
+    c.put(&RUNDIR_ORIG);
+    c.put(&[0xe9]); let jb = c.n; c.u32(0);
+    let v = (RUNDIR_SKIP - PREF_BASE + dlc) as i32 - (code_at + js + 4) as i32;
+    c.b[js..js + 4].copy_from_slice(&v.to_le_bytes());
+    let v = (RUNDIR_SITE + 6 - PREF_BASE + dlc) as i32 - (code_at + jb + 4) as i32;
+    c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
+    for i in 0..c.n { *mem.add(i) = c.b[i]; }
+    code_at
+}
+
+/// jmp site -> stub, the rest of the overwritten bytes NOPs (rel32 + NOPs first, the opcode last).
+unsafe fn put_jmp(site: *mut u8, len: usize, stub: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
+    let mut old = 0u32;
+    if vprot(site, len, 0x40, &mut old) == 0 { return false; }
+    let rel = (stub as i32 - (site as usize + 5) as i32).to_le_bytes();
+    for i in 5..len { *site.add(i) = 0x90; }
+    for i in 0..4 { *site.add(1 + i) = rel[i]; }
+    *site = 0xe9;
+    vprot(site, len, old, &mut old);
+    if fic != 0 { let f: FnFlushIC = core::mem::transmute(fic); f(-1, site, len); }
+    true
+}
+
+/// Exported for tests: 1 = sprint hooks in, 0 = not (yet / switched off), -1 = unknown game version.
+static mut SPRINT_STATE: i32 = 0;
+#[no_mangle]
+pub extern "system" fn c47turn_sprint_state() -> i32 { unsafe { SPRINT_STATE } }
+
+unsafe fn sprint_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) {
+    let a = (IN_SITE - PREF_BASE + dlc) as *mut u8; let b = (RUNDIR_SITE - PREF_BASE + dlc) as *mut u8;
+    for i in 0..6 { if *a.add(i) != IN_ORIG[i] || *b.add(i) != RUNDIR_ORIG[i] { SPRINT_STATE = -1; return; } }
+    let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+    if mem.is_null() { return; }
+    let s1 = build_input(mem, dlc); let s2 = build_rundir(mem.add(0x200), dlc);
+    if put_jmp(b, 6, s2, vprot, fic) && put_jmp(a, 6, s1, vprot, fic) { SPRINT_STATE = 1; }
+}
+
 unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let k = module(b"kernel32.dll");
     let (sl, va, vp, fic) = (export(k, b"Sleep"), export(k, b"VirtualAlloc"), export(k, b"VirtualProtect"),
@@ -174,6 +294,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     if gpi != 0 {
         let f: unsafe extern "system" fn(*const u8, *const u8, i32, *const u8) -> u32 = core::mem::transmute(gpi);
         HEAD_ON = f(b"Turn\0".as_ptr(), b"SteadyHead\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        SPRINT_MOD = f(b"Move\0".as_ptr(), b"SprintModifier\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
     }
     let valloc: FnVirtualAlloc = core::mem::transmute(va);
     let vprot: FnVirtualProtect = core::mem::transmute(vp);
@@ -182,6 +303,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     for _ in 0..120_000 { dlc = module(b"hitmandlc.dlc"); if !dlc.is_null() { break; } sleep(1); }
     if dlc.is_null() { return 1; }
     let dlc = dlc as usize;
+    sprint_install(dlc, valloc, vprot, fic);
     let site = (SITE - PREF_BASE + dlc) as *mut u8;
     for i in 0..ORIG.len() { if *site.add(i) != ORIG[i] { STATE = -1; return 1; } }
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);

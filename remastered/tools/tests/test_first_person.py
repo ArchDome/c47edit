@@ -5,11 +5,13 @@ position at +8) normally sits ~1.5 m behind 47. V cycles: over the shoulder (cam
 his right; V typed into the in-game console does nothing) -> first person (camera within 40 cm of 47 horizontally, 120-170 cm up; 47 still walks) -> stock again.
 Screens: test-results/fps/view_<n>.png. `--stock`: without the plugin (expected to FAIL: V does nothing).
 """
-import os, struct, sys
+import math, os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 import numpy as np
+
+def wrap(a): return (a + 180) % 360 - 180
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 OUT = os.path.join(TOOLS, "test-results", "fps")
@@ -42,13 +44,44 @@ def main():
         console = where("0_console")
         g.press("v"); g.advance(2.0); shoulder = where("1_shoulder")
         g.press("v"); g.advance(2.0); first = where("2_first")
-        p0 = np.array(g.hero_pos()); g.hold("forward", 1.0); walked = float(np.linalg.norm(np.array(g.hero_pos()) - p0))
+        # first person look left / right (playtest 2026-11-29): mouse X must turn the view, as much as 47, and the
+        # view must point where he walks. The view is read from c47menu's exported c47menu_fpview block (the matrix
+        # the camera set call gets: row 0 = forward) straight from memory, no remote call between inputs.
+        yaw_ok = True; turned = (float("nan"),) * 2; walk_off = float("nan")
+        if not stock:
+            from pe_util import Bin
+            b = Bin(ASI); va = g.p.modules()["c47menu.asi"] + b.exports["c47menu_fpview"] - b.base
+            vyaw = lambda: (lambda v: math.degrees(math.atan2(v[2], v[0])))(struct.unpack("<16f", g.p.read(va, 64)))
+            r = headless.wintypes.RECT(); headless.u32.GetClientRect(g.hwnd, headless.ctypes.byref(r))
+            # a game window starting next to ours can leave it "inactive", and an inactive game ignores the mouse
+            # (seen in run_all: 0.0 deg) - WM_ACTIVATEAPP + WM_ACTIVATE first, as headless.menu_point does
+            headless.u32.PostMessageW(g.hwnd, 0x001C, 1, 0); headless.u32.PostMessageW(g.hwnd, 0x0006, 1, 0); g.step(2)
+            # mouse control off, as the ToggleMouseControl key (F1 in the playtest Hitman.cfg) leaves it: hero+0x900.
+            # Stock, nothing would turn in any view; first person keeps it on.
+            g.p.write(g.hero() + 0x900, b"\0"); g.step(3)
+            mouse_ctl = g.p.read(g.hero() + 0x900, 1)[0]
+            v0, h0 = vyaw(), g.hero_yaw()
+            for _ in range(10):                   # +200 px a frame for 10 frames (lockstep: one move per frame)
+                headless.u32.PostMessageW(g.hwnd, 0x0200, 0, ((r.bottom // 2) << 16) | (r.right // 2 + 200)); g.step(1)
+            g.step(5)
+            turned = (wrap(vyaw() - v0), wrap(g.hero_yaw() - h0))
+        p0 = np.array(g.hero_pos()); g.hold("forward", 1.0); p1 = np.array(g.hero_pos())
+        walked = float(np.linalg.norm(p1 - p0))
+        if not stock:
+            walk_off = wrap(math.degrees(math.atan2(p1[2] - p0[2], p1[0] - p0[0])) - vyaw())
+            yaw_ok = abs(turned[0]) > 30 and abs(turned[0] - turned[1]) < 3 and abs(walk_off) < 3
+            for _ in range(10):                   # turn back, so the stock view below is judged in his walking frame
+                headless.u32.PostMessageW(g.hwnd, 0x0200, 0, ((r.bottom // 2) << 16) | (r.right // 2 - 200)); g.step(1)
+            g.step(5)
         g.press("v"); g.advance(2.0); back = where("3_back")
         fmt = lambda v: "(behind %.0f, right %.0f, up %.0f)" % v
         print("stock %s, after V in the console %s, shoulder %s, first %s, back %s; walked %.0f cm in first person"
               % (fmt(stock_v), fmt(console), fmt(shoulder), fmt(first), fmt(back), walked))
+        print("first person: mouse control switched off -> %s 3 frames later; mouse +2000 px turned the view %+.1f deg, "
+              "47 %+.1f deg; walking %+.1f deg off the view" % ("on again" if not stock and mouse_ctl else "off",
+              turned[0], turned[1], walk_off))
         ok = (stock_v[0] > 100 and console[0] > 100 and 80 < shoulder[0] < 140 and 20 < shoulder[1] < 50 and 110 < shoulder[2] < 170
-              and abs(first[0]) < 40 and 120 < first[2] < 170 and back[0] > 100 and walked > 50)
+              and abs(first[0]) < 40 and 120 < first[2] < 170 and back[0] > 100 and walked > 50 and yaw_ok)
     finally:
         g.close()
     print("PASS" if ok else "FAIL")
