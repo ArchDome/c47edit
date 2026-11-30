@@ -19,6 +19,19 @@ PKG = os.path.join(C47, "build", "nexus", "C47 Remastered and Restored")
 EXE = os.path.join(PKG, "C47 Remastered and Restored.exe")
 KEEP = ("Hitman.sav", "Hitman.cfg")                 # player state that survives a refresh
 
+PREV_BUILD = os.path.join(C47, "build", "playtest_inis")       # the plugin inis the last refresh installed
+
+def built_ini(name):
+    """The plugin ini the previous refresh installed (so an untouched old copy isn't mistaken for a hand edit)."""
+    p = os.path.join(PREV_BUILD, name)
+    return open(p, "rb").read() if os.path.exists(p) else None
+
+def remember_inis():
+    os.makedirs(PREV_BUILD, exist_ok=True)
+    for name in ("c47menu.ini", "c47hud.ini", "c47turn.ini"):
+        p = os.path.join(DEST, "scripts", name)
+        if os.path.exists(p): shutil.copy2(p, os.path.join(PREV_BUILD, name))
+
 def main():
     if not os.path.exists(EXE): sys.exit("no packaged installer - run package_nexus.py first")
     t0 = time.time()
@@ -26,6 +39,12 @@ def main():
     for name in KEEP:
         p = os.path.join(DEST, name)
         if os.path.exists(p): kept[name] = open(p, "rb").read()
+    # the plugin ini files are regenerated (new options, new comments); keep the old ones to compare with if they
+    # were edited by hand (i.e. differ from what the build wrote for that copy)
+    old_inis = {}
+    for name in ("c47menu.ini", "c47hud.ini", "c47turn.ini"):
+        p = os.path.join(DEST, "scripts", name)
+        if os.path.exists(p): old_inis[name] = open(p, "rb").read()
     if os.path.exists(DEST): shutil.rmtree(DEST)
     shutil.copytree(FRESH, DEST)
     shutil.copytree(SETUP, DEST, dirs_exist_ok=True)
@@ -34,6 +53,11 @@ def main():
     out = (r.stdout + r.stderr).strip()
     if "Installed" not in out: sys.exit("install failed:\n" + out[-2000:])
     for name, data in kept.items(): open(os.path.join(DEST, name), "wb").write(data)
+    saved_inis = []
+    for name, data in old_inis.items():
+        new = os.path.join(DEST, "scripts", name)
+        if os.path.exists(new) and open(new, "rb").read() != data and data != built_ini(name):
+            open(new + ".yours", "wb").write(data); saved_inis.append(name + ".yours")
     # GOG's shortcut points at C:\GOG Games (an unmodded game): repoint it, plus one in the C47 folder
     exe = os.path.join(DEST, "hitman.exe")
     for lnk in (os.path.join(DEST, "Launch Hitman Codename 47.lnk"), os.path.join(C47, "Play PLAYTEST.lnk")):
@@ -44,10 +68,14 @@ def main():
     if os.path.exists(readme): shutil.copy2(readme, os.path.join(DEST, "README - Remastered and Restored.txt"))
     checklist = os.path.join(C47, "tasks", "PLAYTEST CHECKLIST.txt")         # what to try (kept current by hand)
     if os.path.exists(checklist): shutil.copy2(checklist, os.path.join(DEST, "PLAYTEST CHECKLIST.txt"))
+    remember_inis()
     asis = sorted(f for f in os.listdir(os.path.join(DEST, "scripts")) if f.lower().endswith(".asi"))
     print("playtest install ready in %.0f s: %s" % (time.time() - t0, DEST))
     print("  plugins: " + ", ".join(asis))
     print("  kept from the previous copy: " + (", ".join(kept) or "nothing (first install)"))
+    if saved_inis:
+        print("  your edited plugin settings were saved next to the new ones (copy over what you want): scripts\\"
+              + ", scripts\\".join(saved_inis))
     if "--check" in sys.argv:
         env = dict(os.environ, C47_GAME=DEST)
         r = subprocess.run([sys.executable, os.path.join("re", "smoke.py"), "all", "--secs", "20", "--lock", "--jobs", "4"],
