@@ -26,6 +26,8 @@ PLAYTEST CHECKLIST - what changed recently and how to try it
    - The item menu flashes up for a moment and takes the item. Keys and item lists: scripts\c47menu.ini.
    - Mouse wheel: steps through all your items; stop and the highlighted one is taken after ~0.7 s.
    - Hold T: time runs 4x faster (your "Phantom Pain cigar" idea); release for normal speed.
+   - NEW: "Fast forward x4" shows at the top while T is held; a quick key with nothing of its kind
+     shows "Nothing of that kind" (OpenGL display driver only).
    - First-shot accuracy: pause a moment, then shoot - it hits exactly the crosshair; rapid shots still spread.
    - Known game rules: no switching while carrying C1_1's sniper suitcase or C4_3's starting M16.
 

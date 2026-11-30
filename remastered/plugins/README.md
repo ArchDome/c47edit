@@ -24,7 +24,9 @@ Shipped (each feature checks its patch bytes first and leaves other game version
 - **c47menu** - c47menu.ini switches: InGameGraphics (byte patch), LaptopKeys (code cave + window subclass), MenuKeys
   (arrows/Enter in every menu, slider drags), FirstPerson (V: shoulder / first person / classic; camera hook with
   pitch and a wall ray), QuickItems (3/4/6 item categories; item-menu selection jump done by a vtable stub on the game
-  thread) and WheelItems (mouse wheel steps the item menu).
+  thread), WheelItems (mouse wheel steps the item menu), FastForward (hold T), FirstShotAccurate and Messages
+  (the plugin's own on-screen text: RenderOpenGL's SwapBuffers import redirected, GDI font display lists drawn
+  with all GL state pushed/popped; OpenGL renderer only).
 Every feature has a headless test in tools/tests (see tools/tests/run_all.py); `tools/re/soak.py` plays every level
 with random input and all plugins.
 

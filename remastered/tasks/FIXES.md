@@ -785,12 +785,21 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     garrote_drag stress 2026-11-29 (`scratch/repeat_test.py tests/test_garrote_drag.py 12 4`): 12/12 PASS, identical runs -
     the one earlier crash under the full parallel suite did not reproduce.
     Same at 1280x720 WITH the widescreen fix (h1w.asi, like the playtest copy; `re/soak.py 120 --wide`): no crash.
-- [ ] **Frame rate** (checked 2026-11-29, `scratch/fps_dependence.py`, `scratch/ragdoll_fps.py`): the game renders
+- [ ] **Frame rate** (note 2026-11-29: RenderOpenGL looks up wglSwapIntervalEXT but never calls it, so on a real
+  machine the driver's default vsync - usually on - caps the frame rate at the monitor's refresh; the uncapped
+  hundreds of fps are the headless harness turning vsync off. A frame cap only matters with vsync forced off.)
+  (checked 2026-11-29, `scratch/fps_dependence.py`, `scratch/ragdoll_fps.py`): the game renders
   through OpenGL with no frame cap (hundreds of fps; DDrawCompat's FpsLimiter only covers the D3D path). 47's
   walking / running distance per game second is identical at 30, 60, 144 and 300 fps (logic runs at a fixed
   30 Hz). Ragdolls: an uncontrolled Uzi kill moved the body ~3 m at 30-144 fps but 0.55 m at 300 fps - not a
   fair comparison (different hits per run; the aiming harness picks the wrong door guard up close). If bodies
   do behave differently at high fps, an optional frame cap in c47menu would fix it cheaply.
+- [x] **On-screen messages from the plugins** DONE 2026-11-29 another way (c47menu `Messages=1`,
+  `tests/test_messages.py`, also `--wide`): the plugin draws its own text. RenderOpenGL.dll's GDI32 SwapBuffers
+  import -> hook that draws with the game's GL context (Arial bold, height = window/24, GDI font display lists via
+  wglUseFontBitmapsA, centred 1/6 from the top, black shadow; every GL attribute / matrix pushed and popped) and
+  then swaps. Shown: "Fast forward x4" while T is held, "Nothing of that kind" for a quick key with no item of
+  its kind. D3D / Glide renderers: no messages (nothing else changes). Older research, the engine's own route:
 - [ ] **HUD messages from the plugins** (research 2026-11-29, would allow quick-key feedback like "no pistol",
   an instinct-style target hint, objective reminders): scripts' `Ctrl.DisplayWarning` / `DisplayInfo` natives
   (0xfd93a50 / 0xfd93a70) tail-jump to Ctrl->vfunc 0x394 / 0x398 with the native's argument block (msg, type, x, y,

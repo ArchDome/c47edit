@@ -26,6 +26,8 @@
 //!                   (PageDown, then the selection set directly - or the bar stepped - and a click; see
 //!                   the QuickItems section). WheelItems: the mouse wheel steps through the item menu and takes
 //!                   the highlighted item 0.7 s after the last notch.
+//!   Messages        short text drawn by the plugin itself (OpenGL renderer): "Fast forward xN" while the key is
+//!                   held, "Nothing of that kind" for a quick key with no such item (see the Messages section).
 //! Every patch site is checked byte for byte first; any other game version is left alone.
 #![no_std]
 #![no_main]
@@ -699,7 +701,9 @@ unsafe fn qi_tick(now: u32) {
             qi_rows(nv, list);
             if QI_NROWS == 0 { stop(false); return; }
             let held = qi_cur(list);
-            let target = qi_pick(slot - 1, held).unwrap_or(held);    // none owned: take what's in hand (closes)
+            let pick = qi_pick(slot - 1, held);
+            if pick.is_none() { toast(TOAST_NOTHING); }
+            let target = pick.unwrap_or(held);                        // none owned: take what's in hand (closes)
             QI_TARGET.store(QI_ROWS[target].0.to_bits() as usize, SeqCst);
             QI_LAST.store(QI_NROWS, SeqCst);
             // fast path: ask the stub to move the selection to the target on the game thread (what a PageDown step
@@ -1253,6 +1257,197 @@ unsafe fn hook_window(w: &Win, hooked: &mut usize) -> bool {
     true
 }
 
+// ---------------------------------------------------------------- Messages: short text on screen (OpenGL renderer)
+// The game has no way for a plugin to show HUD text (see tasks/FIXES.md, "HUD messages"), so the plugin draws its own:
+// RenderOpenGL.dll's import of GDI32 SwapBuffers is pointed at ov_swap, which draws the current message with the
+// game's GL context (GDI font -> wglUseFontBitmaps display lists, all GL state pushed and popped) and then swaps.
+// Other renderers: no messages. Shown: "Fast forward xN" while T is held; a quick key with nothing of its kind.
+type FnGl0 = unsafe extern "system" fn();
+type FnGl1 = unsafe extern "system" fn(u32);
+type FnGl2i = unsafe extern "system" fn(u32, i32);
+type FnGl2f = unsafe extern "system" fn(f32, f32);
+type FnGl4f = unsafe extern "system" fn(f32, f32, f32, f32);
+type FnGl4i = unsafe extern "system" fn(i32, i32, i32, i32);
+type FnGlOrtho = unsafe extern "system" fn(f64, f64, f64, f64, f64, f64);
+type FnGlCallLists = unsafe extern "system" fn(i32, u32, *const u8);
+type FnGlGenLists = unsafe extern "system" fn(i32) -> u32;
+type FnGlDeleteLists = unsafe extern "system" fn(u32, i32);
+type FnUseFont = unsafe extern "system" fn(usize, u32, u32, u32) -> i32;
+type FnGetCtx = unsafe extern "system" fn() -> usize;
+type FnSwap = unsafe extern "system" fn(usize) -> i32;
+type FnCreateFontA = unsafe extern "system" fn(i32, i32, i32, i32, i32, u32, u32, u32, u32, u32, u32, u32, u32, *const u8) -> usize;
+type FnSelectObject = unsafe extern "system" fn(usize, usize) -> usize;
+type FnDeleteObject = unsafe extern "system" fn(usize) -> i32;
+type FnTextExtent = unsafe extern "system" fn(usize, *const u8, i32, *mut [i32; 2]) -> i32;
+type FnWindowFromDC = unsafe extern "system" fn(usize) -> usize;
+
+struct Gl {
+    push_attrib: FnGl1, pop_attrib: FnGl0, push_cattrib: FnGl1, pop_cattrib: FnGl0, matrix_mode: FnGl1,
+    push_matrix: FnGl0, pop_matrix: FnGl0, load_identity: FnGl0, ortho: FnGlOrtho, disable: FnGl1,
+    color: FnGl4f, raster: FnGl2f, list_base: FnGl1, call_lists: FnGlCallLists, gen_lists: FnGlGenLists,
+    delete_lists: FnGlDeleteLists, viewport: FnGl4i, pixel_store: FnGl2i, use_font: FnUseFont, get_ctx: FnGetCtx,
+    create_font: FnCreateFontA, select: FnSelectObject, delete_obj: FnDeleteObject, extent: FnTextExtent,
+    win_from_dc: FnWindowFromDC, client_rect: FnGetClientRect,
+}
+static mut GL: Option<Gl> = None;
+static mut OV_REAL: usize = 0;                                     // the real SwapBuffers
+static mut OV_CTX: usize = 0;                                      // context + font height the lists were made for
+static mut OV_FH: i32 = 0;
+static mut OV_FONT: usize = 0;
+static mut OV_LISTS: u32 = 0;
+static OV_FRAMES: AtomicUsize = AtomicUsize::new(0);              // frames a message was drawn on (tests)
+static TOAST: AtomicUsize = AtomicUsize::new(0);                   // message id (index into toast_text)
+static TOAST_UNTIL: AtomicUsize = AtomicUsize::new(0);             // GetTickCount when it goes away
+static mut FF_TEXT: [u8; 24] = *b"Fast forward x4\0\0\0\0\0\0\0\0\0";
+const TOAST_NOTHING: usize = 1;
+const TOAST_MS: u32 = 1500;
+
+unsafe fn toast(id: usize) {
+    if let Some(t) = TICKS { TOAST_UNTIL.store(t().wrapping_add(TOAST_MS) as usize, SeqCst); TOAST.store(id, SeqCst); }
+}
+
+/// For tests: show message `id` (1 = the quick-key one); returns frames drawn with a message so far.
+#[no_mangle]
+pub extern "system" fn c47menu_toast(id: usize) -> usize { unsafe { if id != 0 { toast(id); } } OV_FRAMES.load(SeqCst) }
+
+/// The text to draw now (zero-terminated), if any.
+unsafe fn ov_text() -> Option<&'static [u8]> {
+    if FF_ACTIVE.load(SeqCst) != 0 { return Some(&*core::ptr::addr_of!(FF_TEXT)); }
+    let id = TOAST.load(SeqCst);
+    if id == 0 { return None; }
+    if let Some(t) = TICKS {
+        if t().wrapping_sub(TOAST_UNTIL.load(SeqCst) as u32) < 0x8000_0000 { TOAST.store(0, SeqCst); return None; }
+    }
+    match id { TOAST_NOTHING => Some(b"Nothing of that kind\0"), _ => None }
+}
+
+unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
+    let n = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    if n == 0 { return; }
+    let mut r = [0i32; 4];
+    let w = (g.win_from_dc)(hdc);
+    if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 64 || r[3] < 48 { return; }
+    let (cw, ch) = (r[2], r[3]);
+    let fh = if ch / 24 < 14 { 14 } else { ch / 24 };
+    let ctx = (g.get_ctx)();
+    if ctx == 0 { return; }
+    if ctx != OV_CTX || fh != OV_FH || OV_LISTS == 0 {             // new context or size: (re)make the font lists
+        if OV_LISTS != 0 && ctx == OV_CTX { (g.delete_lists)(OV_LISTS, 96); }
+        if OV_FONT != 0 { (g.delete_obj)(OV_FONT); }
+        OV_FONT = (g.create_font)(-fh, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 4, 0, b"Arial\0".as_ptr());
+        OV_LISTS = (g.gen_lists)(96);
+        OV_CTX = ctx; OV_FH = fh;
+        if OV_FONT == 0 || OV_LISTS == 0 { return; }
+        (g.push_cattrib)(1);                                        // GL_CLIENT_PIXEL_STORE_BIT
+        for (p, v) in [(0x0cf5u32, 4i32), (0x0cf2, 0), (0x0cf3, 0), (0x0cf4, 0), (0x0cf1, 0), (0x0cf0, 0)] { (g.pixel_store)(p, v); }
+        let old = (g.select)(hdc, OV_FONT);
+        let made = (g.use_font)(hdc, 32, 96, OV_LISTS);
+        (g.select)(hdc, old);
+        (g.pop_cattrib)();
+        if made == 0 { (g.delete_lists)(OV_LISTS, 96); OV_LISTS = 0; return; }
+    }
+    let mut ext = [0i32; 2];
+    let old = (g.select)(hdc, OV_FONT);
+    (g.extent)(hdc, text.as_ptr(), n as i32, &mut ext);
+    (g.select)(hdc, old);
+    let x = ((cw - ext[0]) / 2) as f32;
+    let y = (ch - ch / 6) as f32;                                   // baseline 1/6 down from the top
+    (g.push_attrib)(0x000f_ffff);                                   // GL_ALL_ATTRIB_BITS
+    (g.push_cattrib)(1);
+    (g.matrix_mode)(0x1701); (g.push_matrix)(); (g.load_identity)();
+    (g.ortho)(0.0, cw as f64, 0.0, ch as f64, -1.0, 1.0);
+    (g.matrix_mode)(0x1700); (g.push_matrix)(); (g.load_identity)();
+    (g.viewport)(0, 0, cw, ch);
+    for cap in [0x0de1u32, 0x0b71, 0x0b50, 0x0b60, 0x0bc0, 0x0be2, 0x0b44, 0x0b90, 0x0c11, 0x0de0] { (g.disable)(cap); }
+    (g.list_base)(OV_LISTS - 32);
+    let sh = (fh / 12 + 1) as f32;
+    (g.color)(0.0, 0.0, 0.0, 1.0); (g.raster)(x + sh, y - sh); (g.call_lists)(n as i32, 0x1401, text.as_ptr());
+    (g.color)(0.92, 0.92, 0.88, 1.0); (g.raster)(x, y); (g.call_lists)(n as i32, 0x1401, text.as_ptr());
+    (g.matrix_mode)(0x1700); (g.pop_matrix)();
+    (g.matrix_mode)(0x1701); (g.pop_matrix)();
+    (g.pop_cattrib)();
+    (g.pop_attrib)();
+    OV_FRAMES.fetch_add(1, SeqCst);
+}
+
+unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
+    if let Some(g) = &GL { if let Some(t) = ov_text() { ov_draw(g, hdc, t); } }
+    let real: FnSwap = core::mem::transmute(OV_REAL);
+    real(hdc)
+}
+
+/// The import slot `dll!func` of module `base` (0 = none).
+unsafe fn iat_slot(base: *const u8, dll: &[u8], func: &[u8]) -> usize {
+    let pe = base.add(rd32(base.add(0x3c)) as usize);
+    let rva = rd32(pe.add(0x80)) as usize;
+    if rva == 0 { return 0; }
+    let mut d = base.add(rva);
+    while rd32(d.add(12)) != 0 {
+        let nm = base.add(rd32(d.add(12)) as usize);
+        let mut same_dll = true;
+        for i in 0..dll.len() { if (*nm.add(i)).to_ascii_lowercase() != dll[i] { same_dll = false; break; } }
+        if same_dll && *nm.add(dll.len()) == 0 {
+            let oft = rd32(d) as usize; let ft = rd32(d.add(16)) as usize;
+            let names = base.add(if oft != 0 { oft } else { ft });
+            let mut i = 0;
+            loop {
+                let e = rd32(names.add(4 * i)) as usize;
+                if e == 0 { break; }
+                if e & 0x8000_0000 == 0 {
+                    let s = base.add(e + 2);
+                    let mut j = 0; let mut m = true;
+                    while j < func.len() { if *s.add(j) != func[j] { m = false; break; } j += 1; }
+                    if m && *s.add(func.len()) == 0 { return base as usize + ft + 4 * i; }
+                }
+                i += 1;
+            }
+        }
+        d = d.add(20);
+    }
+    0
+}
+
+/// Once RenderOpenGL.dll is loaded: resolve the GL / GDI functions and redirect its SwapBuffers import.
+unsafe fn ov_install(vprot: FnVirtualProtect) -> bool {
+    let rgl = module(b"renderopengl.dll");
+    let (gl, gdi, user) = (module(b"opengl32.dll"), module(b"gdi32.dll"), module(b"user32.dll"));
+    if rgl.is_null() || gl.is_null() || gdi.is_null() || user.is_null() { return false; }
+    let slot = iat_slot(rgl, b"gdi32.dll", b"SwapBuffers");
+    if slot == 0 { return false; }
+    let f = |m: *const u8, n: &[u8]| export(m, n);
+    let names: [(*const u8, &[u8]); 26] = [(gl, b"glPushAttrib"), (gl, b"glPopAttrib"), (gl, b"glPushClientAttrib"),
+        (gl, b"glPopClientAttrib"), (gl, b"glMatrixMode"), (gl, b"glPushMatrix"), (gl, b"glPopMatrix"),
+        (gl, b"glLoadIdentity"), (gl, b"glOrtho"), (gl, b"glDisable"), (gl, b"glColor4f"), (gl, b"glRasterPos2f"),
+        (gl, b"glListBase"), (gl, b"glCallLists"), (gl, b"glGenLists"), (gl, b"glDeleteLists"), (gl, b"glViewport"),
+        (gl, b"glPixelStorei"), (gl, b"wglUseFontBitmapsA"), (gl, b"wglGetCurrentContext"), (gdi, b"CreateFontA"),
+        (gdi, b"SelectObject"), (gdi, b"DeleteObject"), (gdi, b"GetTextExtentPoint32A"), (user, b"WindowFromDC"),
+        (user, b"GetClientRect")];
+    let mut a = [0usize; 26];
+    for i in 0..26 { a[i] = f(names[i].0, names[i].1); if a[i] == 0 { return false; } }
+    let t = |i: usize| a[i];
+    GL = Some(Gl { push_attrib: core::mem::transmute(t(0)), pop_attrib: core::mem::transmute(t(1)),
+        push_cattrib: core::mem::transmute(t(2)), pop_cattrib: core::mem::transmute(t(3)),
+        matrix_mode: core::mem::transmute(t(4)), push_matrix: core::mem::transmute(t(5)),
+        pop_matrix: core::mem::transmute(t(6)), load_identity: core::mem::transmute(t(7)),
+        ortho: core::mem::transmute(t(8)), disable: core::mem::transmute(t(9)), color: core::mem::transmute(t(10)),
+        raster: core::mem::transmute(t(11)), list_base: core::mem::transmute(t(12)),
+        call_lists: core::mem::transmute(t(13)), gen_lists: core::mem::transmute(t(14)),
+        delete_lists: core::mem::transmute(t(15)), viewport: core::mem::transmute(t(16)),
+        pixel_store: core::mem::transmute(t(17)), use_font: core::mem::transmute(t(18)),
+        get_ctx: core::mem::transmute(t(19)), create_font: core::mem::transmute(t(20)),
+        select: core::mem::transmute(t(21)), delete_obj: core::mem::transmute(t(22)),
+        extent: core::mem::transmute(t(23)), win_from_dc: core::mem::transmute(t(24)),
+        client_rect: core::mem::transmute(t(25)) });
+    let p = slot as *mut usize;
+    OV_REAL = p.read();
+    if OV_REAL == ov_swap as usize { return true; }
+    let mut old = 0u32;
+    if vprot(p as *mut u8, 4, 0x04, &mut old) == 0 { GL = None; return false; }
+    p.write(ov_swap as usize);
+    vprot(p as *mut u8, 4, old, &mut old);
+    true
+}
+
 unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let k = module(b"kernel32.dll");
     let (sl, va, vp, fic, gpi, gtc) = (export(k, b"Sleep"), export(k, b"VirtualAlloc"), export(k, b"VirtualProtect"),
@@ -1380,7 +1575,8 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             if gpi(b"Menu\0".as_ptr(), b"WheelItems\0".as_ptr(), 1, ini) != 0 { WHEEL_ON.store(1, SeqCst); state |= 128; }
             let ffk = gpi(b"Menu\0".as_ptr(), b"FastForwardKey\0".as_ptr(), 0x54, ini) as usize & 0xff;   // T
             let ffs = gpi(b"Menu\0".as_ptr(), b"FastForwardSpeed\0".as_ptr(), 4, ini);
-            if ffk != 0 && ffs > 1 { FF_KEY.store(ffk, SeqCst); FF_SPEED = (if ffs > 8 { 8 } else { ffs }) as f32; FF_ON.store(1, SeqCst); state |= 256; }
+            if ffk != 0 && ffs > 1 { FF_KEY.store(ffk, SeqCst); FF_SPEED = (if ffs > 8 { 8 } else { ffs }) as f32; FF_ON.store(1, SeqCst); state |= 256;
+                FF_TEXT[14] = b'0' + FF_SPEED as u8; }
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);      // fast path (else the bar is stepped)
             if !mem.is_null() && qi_hook(mem, dlc, vprot) { QI_HOOKED.store(1, SeqCst); state |= 64; }
         }
@@ -1391,6 +1587,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             f(b"Menu\0".as_ptr(), b"FirstShotPauseMs\0".as_ptr(), 800, core::ptr::addr_of!(INI) as *const u8) as f32 / 1000.0 } else { 0.8 };
         if !mem.is_null() && fs_hook(mem, dlc, vprot, fic, gap) { state |= 512; }
     }
+    let msgs = on(b"Messages\0");
     STATE = state;
     if state & (2 | 8 | 16 | 32) == 0 { return 0; }
     if TICKS.is_none() && gtc != 0 { TICKS = Some(core::mem::transmute(gtc)); }
@@ -1399,6 +1596,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let mut n = 0u32;
     loop {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
+        if msgs && n % 50 == 25 && STATE & 1024 == 0 && ov_install(vprot) { STATE |= 1024; }
         if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); }
         if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };

@@ -16,7 +16,8 @@ def step(name, cmd):
     r = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True)
     out = (r.stdout + r.stderr).strip().splitlines()
     dt = time.time() - t
-    tail = out[-14:] if r.returncode else out[-3:]
+    # on failure: the last lines, minus the test summary's PASS rows (so a FAIL row and its output always show)
+    tail = [l for l in out if not l.startswith("PASS ")][-24:] if r.returncode else out[-3:]
     for l in tail: print("   " + l)
     print("   -> %s in %.0f s" % ("OK" if r.returncode == 0 else "FAILED (exit %d)" % r.returncode, dt), flush=True)
     return r.returncode == 0, dt
