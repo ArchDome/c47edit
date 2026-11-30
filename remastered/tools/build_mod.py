@@ -484,7 +484,7 @@ def main():
                         "; Messages=1: short text on screen (\"Fast forward x4\" while held, a quick key with nothing of\n"
                         ";   its kind, the camera view V picked). OpenGL display driver only.\n"
                         "; CheckpointSaveKey / CheckpointLoadKey (116 = F5 / 119 = F8; 0 = off): save a checkpoint in a\n"
-                        ";   mission (47's spot, health, armour and who is dead where) and load it (the mission restarts,\n"
+                        ";   mission (47's spot, health, armour, disguise and who is dead where) and load it (the mission restarts,\n"
                         ";   start it from the laptop, then everything is put back). Items come from the laptop loadout;\n"
                         ";   living guards start their routines again. Saved in c47_checkpoint.bin (per mission). Needs LaptopKeys=1.\n"
                         "; QuickRestartKey: press it twice in a mission to restart the mission (Windows virtual key\n"

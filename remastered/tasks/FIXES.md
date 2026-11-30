@@ -397,7 +397,11 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
            scene values); headless test: save, change things, load, compare
            v1 SHIPPED 2026-11-30 (c47menu checkpoint.rs, F5 / F8, `tests/test_checkpoint.py`: real route, 47 4 cm from
            the saved spot with health 90, both killed NPCs dead again with bodies 0 cm off; NPCs keyed by their unique
-           group name = the parent of their track-link object). In memory only (one per game session).
+           group name = the parent of their track-link object). Saved to <game>\c47_checkpoint.bin with a level
+           fingerprint (FNV over the character group names) - survives quitting. Disguise too: 47 vfunc 0x508() = the
+           outfit ("Hero" = own suit, else e.g. "RedDragonMember"); restored like the level start does with
+           strHitmanDress (0xfd06840): vfunc 0x504(outfit, "AllLevels/HitmanDress.zip\HitmanDress") + the
+           "Hitman_ChangedClothes" message (scene vfunc 0xf8 -> 47 vfunc 0x268).
            PROTOTYPE WORKS 2026-11-30 (`scratch/save_proto.py`, Python + headless, C1_2): game 1 moves 47 3.3 m,
            kills 2 NPCs (Die native), health 90 -> save {47 pos + matrix, health/armour, dead NPCs + body pos/matrix};
            game 2 = fresh boot -> load (47 vfunc 0x5a0 + health; per dead NPC Die + vfunc 0x5a0) -> 47 within 4 cm,

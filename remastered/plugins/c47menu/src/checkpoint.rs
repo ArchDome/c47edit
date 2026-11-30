@@ -14,14 +14,18 @@ use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 const VT_TLO: usize = 0x0fec_a998;                     // characters' track-link objects (headless TLO_VTABLE)
 const DIE_NATIVE: usize = 0x0fe0_09c0;                 // thiscall, no args (scripts' Die)
 const MAX_DEAD: usize = 64;
+const DRESS_PATH: usize = 0x0fee_4f04;                 // "AllLevels/HitmanDress.zip\HitmanDress"
+const MSG_CHANGED_CLOTHES: usize = 0x0fee_4eec;        // "Hitman_ChangedClothes"
+const MSG_SRC_FILE: usize = 0x0fee_543c;               // the source-file string the level start passes with it
 pub(crate) const WM_CK: u32 = 0x8000 + 0x0c48;          // WM_APP + x: wParam 1 = replay 47 + kills, 2 = place bodies
 
 pub(crate) struct Dead { pub(crate) name: [u8; 48], pub(crate) pos: [f32; 3], pub(crate) mtx: [u8; 36] }
 pub(crate) struct Ck {
     pub(crate) valid: bool, pub(crate) pos: [f32; 3], pub(crate) mtx: [u8; 36], pub(crate) hp: i32, pub(crate) ar: i32,
+    pub(crate) dress: [u8; 48],                        // 47's outfit (vfunc 0x508: "Hero" = his own suit)
     pub(crate) n: usize, pub(crate) dead: [Dead; MAX_DEAD],
 }
-pub(crate) static mut CK: Ck = Ck { valid: false, pos: [0.0; 3], mtx: [0; 36], hp: 0, ar: 0, n: 0,
+pub(crate) static mut CK: Ck = Ck { valid: false, pos: [0.0; 3], mtx: [0; 36], hp: 0, ar: 0, dress: [0; 48], n: 0,
     dead: [const { Dead { name: [0; 48], pos: [0.0; 3], mtx: [0; 36] } }; MAX_DEAD] };
 pub(crate) static CK_SAVE_KEY: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static CK_LOAD_KEY: AtomicUsize = AtomicUsize::new(0);
@@ -118,6 +122,10 @@ pub(crate) unsafe fn ck_save() -> bool {
     for i in 0..3 { ck.pos[i] = f32at(h + 0x8e8 + 4 * i); }
     for i in 0..36 { ck.mtx[i] = *((h + 0x8c4 + i) as *const u8); }
     ck.hp = ((h + 0x3024) as *const i32).read_unaligned(); ck.ar = ((h + 0x3028) as *const i32).read_unaligned();
+    ck.dress = [0; 48];
+    let get: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(u32at(h) + 0x508));
+    let d = get(h);
+    if ok(d, 1) { for i in 0..47 { let c = *((d + i) as *const u8); ck.dress[i] = c; if c == 0 { break; } } }
     ck.n = 0;
     let vt = rl(nv, VT_TLO);
     for_objects(nv, &mut |t| {
@@ -215,6 +223,22 @@ pub(crate) unsafe fn ck_message(wp: usize) {
         if h != 0 && ok(h, 0x3030) {
             place(h, &ck.mtx, &ck.pos);
             ((h + 0x3024) as *mut i32).write_unaligned(ck.hp); ((h + 0x3028) as *mut i32).write_unaligned(ck.ar);
+            // a disguise: what the level start does with strHitmanDress (HitmanDlc 0xfd06840) - vfunc 0x504(dress,
+            // "AllLevels/HitmanDress.zip\HitmanDress"), then the "Hitman_ChangedClothes" message for the scripts
+            if ck.dress[0] != 0 && &ck.dress[..5] != b"Hero\0" {
+                let set: unsafe extern "thiscall" fn(usize, *const u8, usize) -> u32 = core::mem::transmute(u32at(u32at(h) + 0x504));
+                if set(h, ck.dress.as_ptr(), rl(nv, DRESS_PATH)) != 0 {
+                    let si = u32at(nv.sysi_var);
+                    let mgr = if ok(si, 0x60) { u32at(si + 0x59) } else { 0 };
+                    if ok(mgr, 4) {
+                        let msg: unsafe extern "thiscall" fn(usize, usize, usize, u32, u32, u32) -> usize =
+                            core::mem::transmute(u32at(u32at(mgr) + 0xf8));
+                        let id = msg(mgr, rl(nv, MSG_CHANGED_CLOTHES), rl(nv, MSG_SRC_FILE), 0x29f, 0, 0);
+                        let send: unsafe extern "thiscall" fn(usize, usize) = core::mem::transmute(u32at(u32at(h) + 0x268));
+                        send(h, id);
+                    }
+                }
+            }
         }
         let die: unsafe extern "thiscall" fn(usize) = core::mem::transmute(rl(nv, DIE_NATIVE));
         let mut killed = 0usize;

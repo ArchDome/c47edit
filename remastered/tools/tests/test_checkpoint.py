@@ -1,12 +1,12 @@
 """Automated headless test: checkpoint lite - F5 save, F8 load (c47menu checkpoint.rs; part of quick_items' plugin).
 
 Real route (menu -> level list -> C1_2 -> laptop -> power), twice:
-  game 1: 47 is moved 3 m, the 2 nearest NPCs are killed (Die native), health set to 90 -> F5. Then 47 is moved
+  game 1: 47 is moved 3 m, the 2 nearest NPCs are killed (Die native), health set to 90, 47 dressed as a Red Dragon (vfunc 0x504) -> F5. Then 47 is moved
           elsewhere -> F8: the plugin restarts the mission (death screen -> briefing laptop -> OK), the test starts it
           from the laptop (Esc = power) and the plugin replays the checkpoint.
   game 2: a NEW game process, no F5 at all -> F8: the checkpoint comes from <game>\\c47_checkpoint.bin (same level
           fingerprint) and is replayed the same way.
-Expected each time: 47 within 50 cm of the saved spot with health 90, both NPCs dead again, bodies within 50 cm.
+Expected each time: 47 within 50 cm of the saved spot with health 90, still in the Red Dragon outfit, both NPCs dead again, bodies within 50 cm.
 `--stock`: without the plugin (expected to FAIL).
 """
 import os, sys, time, struct
@@ -36,6 +36,10 @@ def move(g, obj, pos):
     bm = g.remote.alloc(g.p.read(obj + 0x8c4, 36) + bytes(16)); bp = g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))
     g.remote.call(g.p.u32(g.p.u32(obj) + 0x5a0), (bm, bp), this=obj)
 
+def dress(g):
+    h = g.hero(); r = g.remote.call(g.p.u32(g.p.u32(h) + 0x508), (), this=h)
+    return g.p.cstr(r, 80) if r else None
+
 def to_mission(g):
     g.capture_log()
     for s in g.MENU_TO_LEVEL_LIST.split(","):
@@ -58,10 +62,10 @@ def load_and_check(g, saved, save_pos, stock, tag):
     for nm, sp in saved.items():
         t = cs2.get(nm)
         res[nm] = (bool(t and g.p.read(t + 0x76e, 1)[0]), round(float(np.linalg.norm(np.array(g.char_pos(t)) - sp))) if t else None)
-    dist = float(np.linalg.norm(p - save_pos))
+    dist = float(np.linalg.norm(p - save_pos)); dr = dress(g)
     dbg = 0 if stock else g.plugin_call(ASI, "c47menu_checkpoint")
-    print("%s: 47 %.0f cm from the saved spot, health %d (saved 90); NPCs %s; plugin %#x" % (tag, dist, hp2, res, dbg))
-    return dist < 50 and hp2 == 90 and all(d and (x is not None and x < 50) for d, x in res.values())
+    print("%s: 47 %.0f cm from the saved spot, health %d (saved 90), wearing %r; NPCs %s; plugin %#x" % (tag, dist, hp2, dr, res, dbg))
+    return dist < 50 and hp2 == 90 and dr == "RedDragonMember" and all(d and (x is not None and x < 50) for d, x in res.values())
 
 def main():
     stock = "--stock" in sys.argv
@@ -80,6 +84,8 @@ def main():
         for nm, t in near: g.remote.call(die, (), this=t)
         g.advance(4)
         g.p.write(h + 0x3024, struct.pack("<i", 90))
+        path = g.p.modules()["hitmandlc.dlc"] + (0x0fee4f04 - 0x0fcc0000)        # the dress path the level start uses
+        g.remote.call(g.p.u32(g.p.u32(h) + 0x504), (g.remote.alloc(b"RedDragonMember\0"), path), this=h); g.advance(1)
         saved = {nm: np.array(g.char_pos(t)) for nm, t in near}
         save_pos = np.array(g.hero_pos())
         g.press("f5"); run(g, 0.5)

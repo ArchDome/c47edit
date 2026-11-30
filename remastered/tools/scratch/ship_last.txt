@@ -4,10 +4,10 @@
    test install ready: J:\GameDev\C47\build\Hitman Codename 47 TEST
    -> OK in 72 s
 == test: tests\run_all.py --compile --smoke
-   PASS    5.6 s  tests\test_real_loader.py  | PASS
    PASS    8.4 s  tests\test_wheel_items.py  | PASS
-   52 of 52 passed in 457 s
-   -> OK in 457 s
+   3 flaky (passed when re-run alone)
+   52 of 52 passed in 492 s
+   -> OK in 492 s
 == package: package_nexus.py
    Setup\locale.zip                              1 changed members, 1 same as original
    
@@ -17,7 +17,8 @@
    installed = release (39 files), uninstall = fresh: PASS
    -> OK in 87 s
 == local-backup: backup_local.py
-   mod/ unchanged since the last snapshot
-   mirrored 0 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (5 s)
-   -> OK in 5 s
-== backup: backup_to_fork.py Checkpoints survive quitting the game (c47_checkpoint.bin, per mission)
+   snapshot mod_2026-11-30_0530.zip (226 MB, 2 s); 10 kept
+   mirrored mod_2026-11-30_0530.zip -> F:/C47-backups
+   mirrored 2 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (5 s)
+   -> OK in 7 s
+== backup: backup_to_fork.py Checkpoints keep 47's disguise
