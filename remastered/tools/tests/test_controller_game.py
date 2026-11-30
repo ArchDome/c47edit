@@ -6,7 +6,7 @@ c47menu_fake_pad2 (right stick, triggers) through the plugin's own poll path. Ch
   1. left stick forward 1.2 s -> 47 walks > 100 cm, mostly straight ahead
   2. right stick right 1.0 s -> 47's heading turns > 20 deg
   3. D-pad up (quick key 4) -> a pistol in hand (read through the item menu at the end)
-  4. RT held 0.3 s -> the gun fires (c47menu's first-shot counter grows)
+  4. RT held 0.3 s -> the gun fires (c47menu's first-shot counter grows) and one short rumble starts
 `--stock`: without the plugin (expected to FAIL).
 """
 import os, sys, time, struct, math
@@ -40,12 +40,13 @@ def main():
         pad(buttons=0x1); run(0.15); pad(); run(2.0)                      # D-pad up = quick key 4 (pistols)
         pad(rt=255); run(0.3); pad(); run(0.8)                            # RT = fire
         shots = 0 if stock else g.plugin_call(ASI, "c47menu_firstshots")
+        rumbles = 0 if stock else g.plugin_call(ASI, "c47menu_rumbles")
         if not stock: g.plugin_call(ASI, "c47menu_fake_pad", (0xffffffff, 0, 0))   # back to the real pad (none)
         import test_quick_items as Q
         held = Q.held(g)[0]
-        print("left stick: walked %.0f cm; right stick: turned %.1f deg; D-pad up -> holding %s; RT -> shots %d -> %d"
-              % (walked, turned, held, shots0, shots))
-        ok = walked > 100 and turned > 60 and held and held.startswith("Gun") and shots > shots0
+        print("left stick: walked %.0f cm; right stick: turned %.1f deg; D-pad up -> holding %s; RT -> shots %d -> %d, rumbles %d"
+              % (walked, turned, held, shots0, shots, rumbles))
+        ok = walked > 100 and turned > 60 and held and held.startswith("Gun") and shots > shots0 and rumbles == 1
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

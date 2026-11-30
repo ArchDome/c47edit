@@ -17,6 +17,7 @@ use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 pub(crate) static PADG_ON: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static mut PADG_LOOK: f32 = 50.0;          // mouse units per 10 ms at full right-stick deflection (~160 deg/s)
 pub(crate) static mut PADG_RUN_AT: i32 = 29000;       // left stick beyond this = run
+pub(crate) static mut PADG_RUMBLE: bool = true;
 pub(crate) static mut PADG_HELD: u32 = 0;             // logical controls held at the last poll (bit = PG_*)
 // full pad state of the last poll (pad_read fills it)
 pub(crate) static mut PAD_RX: i32 = 0;
@@ -97,6 +98,14 @@ pub(crate) unsafe fn padg_init(k: *const u8, int: &dyn Fn(&[u8], i32) -> i32) {
     if int(b"Gameplay\0", 1) == 0 { return; }
     PADG_LOOK = int(b"LookSpeed\0", 50) as f32;
     PADG_RUN_AT = int(b"RunAt\0", 29000);
+    PADG_RUMBLE = int(b"Rumble\0", 1) != 0;
+    if PADG_RUMBLE {                                  // the same XInput DLL the reader came from
+        for dll in [&b"xinput1_4.dll\0"[..], &b"xinput9_1_0.dll\0"[..]] {
+            let m = module(&dll[..dll.len() - 1]);
+            let f = export(m, b"XInputSetState");
+            if f != 0 { XSET = Some(core::mem::transmute(f)); break; }
+        }
+    }
     read_cfg(k);
     PADG_ON.store(1, SeqCst);
 }
@@ -144,6 +153,7 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
     if c & PG_ESC != 0 && prev & PG_ESC == 0 { key(0x01, 0x1b, true); key(0x01, 0x1b, false); }
     if c & PG_FIRE != 0 && prev & PG_FIRE == 0 {
         post(h, 0x0201, 1, click_lparam(match &NAV { Some(nv) => nv, None => return }, h, 0.0, 0.0));
+        if PADG_RUMBLE { if let Some(t) = TICKS { rumble_start(t()); } }
     }
     if c & PG_FIRE == 0 && prev & PG_FIRE != 0 {
         post(h, 0x0202, 0, click_lparam(match &NAV { Some(nv) => nv, None => return }, h, 0.0, 0.0));
@@ -168,6 +178,29 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
         fx.write_unaligned(fx.read_unaligned() + s(rx));
         fy.write_unaligned(fy.read_unaligned() - s(ry));
     }
+}
+
+// rumble: a short buzz on every shot (RT), stopped by the worker ~RUMBLE_MS later ([Controller] Rumble=0 = off)
+pub(crate) type FnXInputSetState = unsafe extern "system" fn(u32, *const [u16; 2]) -> u32;
+pub(crate) static mut XSET: Option<FnXInputSetState> = None;
+pub(crate) static RUMBLE_UNTIL: AtomicUsize = AtomicUsize::new(0);    // GetTickCount when to stop (0 = off)
+pub(crate) static RUMBLES: AtomicUsize = AtomicUsize::new(0);         // for tests: buzzes started
+const RUMBLE_MS: u32 = 120;
+#[no_mangle]
+pub extern "system" fn c47menu_rumbles() -> usize { RUMBLES.load(SeqCst) }
+
+unsafe fn rumble(on: bool) {
+    if let Some(set) = XSET { let v: [u16; 2] = if on { [22000, 30000] } else { [0, 0] }; set(0, &v); }
+}
+unsafe fn rumble_start(now: u32) {
+    if XSET.is_none() && FAKE_ON.load(SeqCst) == 0 { return; }
+    rumble(true); RUMBLES.fetch_add(1, SeqCst);
+    RUMBLE_UNTIL.store(now.wrapping_add(RUMBLE_MS) as usize | 1, SeqCst);
+}
+/// Worker, every tick: stop a buzz that has run its time.
+pub(crate) unsafe fn rumble_tick(now: u32) {
+    let u = RUMBLE_UNTIL.load(SeqCst);
+    if u != 0 && now.wrapping_sub(u as u32) < 0x8000_0000 { rumble(false); RUMBLE_UNTIL.store(0, SeqCst); }
 }
 
 /// Menu / laptop came up (or the pad went away): let go of every held game key.
