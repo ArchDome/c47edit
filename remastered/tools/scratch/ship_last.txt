@@ -6,18 +6,18 @@
 == test: tests\run_all.py --compile --smoke
    PASS    5.6 s  tests\test_real_loader.py  | PASS
    PASS    8.4 s  tests\test_wheel_items.py  | PASS
-   51 of 51 passed in 380 s
-   -> OK in 380 s
+   51 of 51 passed in 377 s
+   -> OK in 377 s
 == package: package_nexus.py
    Setup\locale.zip                              1 changed members, 1 same as original
    
    package: J:\GameDev\C47\build\nexus\C47 Remastered and Restored (522 MB unpacked, upload 231 MB, nested archives: 0)
-   -> OK in 24 s
+   -> OK in 10 s
 == install-check: installer\test_install_cli.py
    installed = release (39 files), uninstall = fresh: PASS
-   -> OK in 89 s
+   -> OK in 86 s
 == local-backup: backup_local.py
    mod/ unchanged since the last snapshot
-   mirrored 0 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (5 s)
-   -> OK in 5 s
-== backup: backup_to_fork.py Controller plays missions too: walk/run, look, fire, sneak, action, reload, holster, items, quick keys, map, camera view
+   mirrored 0 changed files (0 MB) of ideas, source-art, archive, editors, tasks, re47-main.zip, README.md, backups\private_terms.txt -> F:/C47-backups\mirror (6 s)
+   -> OK in 6 s
+== backup: backup_to_fork.py Test harness: C47_WIDE whole-suite runs at 1280x720; startup race fix

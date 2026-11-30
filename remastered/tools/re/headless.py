@@ -274,6 +274,15 @@ class Game:
         before the renderer and the level - like the ASI loader does for a normal install.
         deterministic=dt (e.g. 1/30): virtual clock from the first frame + random numbers seeded from game time
         (SEED_PATCH), so a run depends only on game time and input, not on frame rate or wall clock."""
+        # C47_WIDE=1: every game like the owner's setup - the widescreen fix (private copy of mod/setup/scripts
+        # h1w.asi + h47.ini, loaded first) at 1280x720 - unless the test already loads h1w or the real ASI loader
+        if os.environ.get("C47_WIDE") == "1" and not sound and not any("h1w" in os.path.basename(p).lower() for p in plugins):
+            import shutil as _sh
+            d = os.path.join(RUNS, "wide_" + uuid.uuid4().hex[:6]); os.makedirs(d, exist_ok=True)
+            src = os.path.join(os.path.dirname(os.path.dirname(HERE)), "mod", "setup", "scripts")
+            for n in ("h1w.asi", "h47.ini"): _sh.copy2(os.path.join(src, n), d)
+            plugins = [os.path.join(d, "h1w.asi")] + list(plugins)
+            if res == "640x480": res = "1280x720"
         self._slots = _Slots.acquire()            # machine-wide game slot(s) - see _Slots
         try: self._init(level, cmds, visible, res, pos, extra_ini, timeout, sound, text, plugins, deterministic, lock,
                         drop_ini, patches, crash, crash_hook, crash_bp, keep, own_profile, unique_class)
@@ -386,7 +395,11 @@ class Game:
             if not hasattr(Game, "_sleep_rva"):
                 kb = Bin(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "SysWOW64", "kernel32.dll"))
                 Game._sleep_rva = kb.exports["Sleep"] - kb.base
-            sleep = self.p.modules()["kernel32.dll"] + Game._sleep_rva
+            for _ in range(200):                       # the module list can come back incomplete right at startup
+                mods = self.p.modules()
+                if "kernel32.dll" in mods: break
+                time.sleep(0.01)
+            sleep = mods["kernel32.dll"] + Game._sleep_rva
             self._budget = self.remote.alloc(struct.pack("<i", 0))
             self._sleep_ptr = self.remote.alloc(struct.pack("<I", sleep))
             self._gt_call = self.remote.alloc(bytes(8))                          # [fn, arg]: one stdcall on the game thread
@@ -828,10 +841,41 @@ class Game:
     MENU_WALL = float(os.environ.get("RR_MENU_WALL", "0"))   # optional real-time pause per move (experiments)
     MENU_SCALE = 0.32        # menu/laptop cursor pixels (screenshot coords) per posted pixel (measured, linear)
 
+    def _menu_point_wide(self, x, y):
+        """Logical screen bigger than 640x480 (widescreen fix): write the menu cursor directly - the ZWindows root
+        (HitmanDlc vtable 0xfeb86e8) keeps it as doubles at +0xd6/+0xde in layout units, the 640x480 menus sit centred
+        (c47menu MenuKeys does the same). The game moves its pointer and runs the hover test from it next frame.
+        True = done; False = stock 640x480 (use the posted-moves walk)."""
+        # only under C47_WIDE: there the tests' coordinates are 640x480 ones; tests written for a wide window (e.g.
+        # test_graphics_resolution part B) pass real screenshot pixels and keep the posted-moves walk
+        if os.environ.get("C47_WIDE") != "1": return False
+        try:
+            si = self.sysinterface(); lw, lh = struct.unpack("<2i", self.p.read(si + 0x19, 8))
+        except Exception: return False
+        if lw <= 640 or lh < 480: return False
+        import numpy as np
+        vt = self.p.modules()["hitmandlc.dlc"] + (0x0feb86e8 - 0x0fcc0000)
+        raw = np.frombuffer(self.p.read(self.p.u32(self._sysmem() + 0xd), 0x40000 * 4), dtype="<u4")
+        lx, ly = x + (lw - 640) / 2, y + (lh - 480) / 2
+        done = False
+        for p in raw[(raw != 0) & (raw != 0xffffffff)]:
+            p = int(p)
+            try:
+                if self.p.u32(p) != vt: continue
+                cx, cy = struct.unpack("<2d", self.p.read(p + 0xd6, 16))
+                if not (-1 <= cx <= lw + 1 and -1 <= cy <= lh + 1): continue       # the live root has a sane cursor
+                self.p.write(p + 0xd6, struct.pack("<2d", lx, ly)); done = True
+            except OSError: pass
+        if done:
+            if self.MENU_ACTIVATE: u32.PostMessageW(self.hwnd, 0x001C, 1, 0); u32.PostMessageW(self.hwnd, 0x0006, 1, 0)
+            self.step(4)
+        return done
+
     def menu_point(self, x, y):
         """Lockstep only: put the MENU / laptop cursor's tip on screenshot pixel (x, y). The cursor moves by posted
         deltas from the window centre (x 0.32, linear; one move per MENU_FRAMES frames), so slam it into the
         top-left corner, then walk it over in moves of at most 150 px."""
+        if self._menu_point_wide(x, y): return
         r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); cx, cy = r.right // 2, r.bottom // 2
         if self.MENU_ACTIVATE:                 # another game window starting up can leave ours "inactive" (no mouse)
             u32.PostMessageW(self.hwnd, 0x001C, 1, 0); u32.PostMessageW(self.hwnd, 0x0006, 1, 0); self.step(2)

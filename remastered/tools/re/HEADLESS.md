@@ -162,6 +162,12 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
   these commands (they are ini/command-line only). A new process costs ~4.5 s, so tests just start one each.
 - Truly no rendering (a null render DLL): not needed so far; a hidden 800x600 window costs little.
 - Dying in a DefaultScene boot ends in "Game Release only supports packed scenes": use `god 1`.
+- `C47_WIDE=1` (env): every Game runs like the owner's setup - the widescreen fix (private copy of
+  mod/setup/scripts h1w.asi + h47.ini, loaded first) at 1280x720. `menu_point` / `menu_click` then write the menu
+  cursor directly in layout units (ZWindows root +0xd6/+0xde; the 640x480 menus sit centred) instead of walking it
+  with posted moves. Full-suite wide run 2026-11-30: 40 of 49 pass, no game deaths; the rest are assertions tuned to
+  640x480 screenshots (diff thresholds, slider / row positions) - the tests that matter (controller, menu keys,
+  messages, quick restart, menu click) pass at 1280x720 when run alone.
 - Real ASI loader + sound (Game(..., sound=True) on the test install, menu keys): the game sometimes dies with an
   access violation (EIP mid-instruction in HitmanDlc 0fdb7e40, called from 0fdb72c2; registers zeroed) - also with
   NONE of our plugins, only h1w (`scratch/gfx_c_crash.py --bare`, 2026-11-30). Not the mod; tests on that path retry a
