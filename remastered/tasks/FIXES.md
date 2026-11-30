@@ -37,6 +37,11 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
       user's Hitman.cfg maps them to run / back / turn). Left/Right on a selected slider knob drag it (press on the
       knob, step 1/8 of the slider ~50 ms later, release after the key-up; spread over frames). Test:
       `tests/test_menu_keys.py`.
+      With the widescreen fix (fixed 2026-11-29, `tests/test_menu_keys.py --wide`, 1280x720 + h1w.asi): the layout is
+      the logical screen (ZSysInterface +0x19/+0x1d, not 640x480) and the 640x480 menus sit centred via a (320,120)
+      offset on the StateController. Buttons get that offset through their parents, but the MousePointer is drawn
+      at its own +8/+0xc without it - adding it made the pointer land ~(320,120) off every button. Clicks stay at
+      the window centre: the game moves its cursor by the change in mouse-message position.
 - [ ] **In-mission save / load (asked 2026-11-29; BACK BURNER)**: the engine has no mid-mission save. What
       exists: the profile (Hitman.sav: HitmanSave / LevelSave / CurrentSavegame = credits, level, clothes,
       weapons, ammo between missions; StateSavegame.cpp) and a pathfinder cache ("Saved tree:"). A real save
@@ -345,6 +350,10 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] "Lower rooftop railings for better sniping" (C1_1): possible now - a mesh's vertices can be scaled in place
       (REVP chunk, header p[6]/p[10]; tried on the C1_4 sea). C1_1 has many parapet pieces (Build01_Top*Reg /
       Top*Crnr / Reg*Top / Crnr*Top at y 1338-2600); which rooftop do you snipe from (or a screenshot)?
+- [ ] Tribe chief's crown / earrings (C4_1): he is one skinned mesh (Characters/Tribe_Chief/Ground, 1920 vertices,
+      + 6 cloth parts), so the crown and earrings are faces of that mesh: one-sided crown = needs back faces added,
+      square earrings = the texture's transparency not used. Mesh/texture surgery - best in your c47edit/Blender
+      pipeline; `scratch/chief_look.py` teleports 47 next to him for screenshots.
 - [ ] Not started yet: lower C1_1 rooftop railings; Diana explaining rules (C1_1);
       C1_2 kitchen side entrance / crane sniping; C1_3 toilet key droppable, disappearing
       knife, shutter shadows; C1_4 derringer audio, skippable Smith breakout, skippable Lei Ling

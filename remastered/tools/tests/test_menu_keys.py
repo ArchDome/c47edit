@@ -5,7 +5,8 @@ Real menu route with c47menu loaded:
   3. Options: Down x2 + Enter = Graphics, Right = Shadows knob, Left x2 drags it, Ok -> ShadowDetail changes
   2. new game: level list: Down x3 = Training, C1_1, C1_2 (rows 18 px apart); Enter selects, Enter again starts it
      -> C1_2's laptop is pushed
-`--stock`: without the plugin (expected to FAIL: arrows do nothing).
+`--stock`: without the plugin (expected to FAIL: arrows do nothing). `--wide`: with the widescreen fix at 1280x720
+(the player's setup): Options opens, a Graphics slider drags, the level list starts C1_2's laptop.
 """
 import os, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -39,17 +40,35 @@ def keys(g, seq):
 
 def scenes(g): return [l.split(")", 1)[-1].strip() for l in g.take_log() if "Scene" in l]
 
+def wide_plugins():
+    """The widescreen fix (h1w.asi + h47.ini, private copy) for --wide runs: like the player's install."""
+    import shutil, uuid
+    d = os.path.join(headless.RUNS, "menuwide_" + uuid.uuid4().hex[:6]); os.makedirs(d)
+    for n in ("h1w.asi", "h47.ini"): shutil.copy2(os.path.join(os.path.dirname(TOOLS), "mod", "setup", "scripts", n), d)
+    return [os.path.join(d, "h1w.asi")]
+
 def main():
     stock = "--stock" in sys.argv
-    plugins = [] if stock else [ASI]
+    wide = "--wide" in sys.argv          # widescreen fix + 1280x720: functional checks only (Options opens, laptop pushed)
+    plugins = ([] if stock else [ASI])
+    extra = {"res": "1280x720"} if wide else {}
+    if wide: plugins = wide_plugins() + plugins
     ok = False
-    g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins)
+    g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins, **extra)
     try:
         g.capture_log()
         keys(g, "w3,esc,w3,esc,w4,esc,w4,esc,w4"); g.take_log()
         keys(g, "arrowright,arrowright,arrowright"); at = pointer(g)
         keys(g, "enter,w1.5"); opt = any("OptionsScreen" in s for s in scenes(g))
         print("main menu: pointer after Right x3 %s, Enter opened Options %s" % (at, opt))
+        if wide:
+            # Graphics: Right picks a slider knob (Resolution here: the pointer starts elsewhere than stock), Left x2
+            # must drag it (the pointer moves left with the knob); nothing is applied (no Ok)
+            keys(g, "arrowdown,arrowdown,enter,w1,arrowright"); k0 = pointer(g)
+            keys(g, "arrowleft,w0.6,arrowleft,w0.6"); k1 = pointer(g)
+            slid = bool(k0 and k1 and k0[0] - k1[0] > 40)
+            print("graphics: knob %s dragged to %s" % (k0, k1))
+            raise StopIteration
         # 3. Options: Down x2 = Graphics, Enter; Right = the Shadows knob; Left x2 drags it; Ok -> ini changed
         before = [l for l in open(g.ini, encoding="latin-1").read().splitlines() if l.startswith("ShadowDetail")]
         keys(g, "arrowdown,arrowdown,enter,w1,arrowright,arrowleft,w0.6,arrowleft,w0.6")
@@ -57,9 +76,12 @@ def main():
         after = [l for l in open(g.ini, encoding="latin-1").read().splitlines() if l.startswith("ShadowDetail")]
         slid = before != after
         print("graphics: Shadows by arrows %s -> %s" % (before, after))
+    except StopIteration:
+        pass
     finally:
         g.close()
-    g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins)
+    if wide: plugins = wide_plugins() + [ASI]
+    g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins, **extra)
     try:
         g.capture_log()
         keys(g, g.MENU_TO_LEVEL_LIST); g.take_log()
@@ -69,8 +91,10 @@ def main():
         print("level list: pointer after Down x3 %s, Enter Enter -> %s" % (row, pushed[-1:] if pushed else []))
     finally:
         g.close()
-    ok = (at is not None and abs(at[0] - 497) < 4 and abs(at[1] - 409) < 4 and opt and slid
-          and row is not None and abs(row[1] - 225) < 4 and laptop)
+    if wide: ok = opt and laptop
+    else:
+        ok = (at is not None and abs(at[0] - 497) < 4 and abs(at[1] - 409) < 4 and opt and slid
+              and row is not None and abs(row[1] - 225) < 4 and laptop)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

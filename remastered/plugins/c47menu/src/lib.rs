@@ -261,7 +261,9 @@ unsafe fn for_objects(nv: &Nav, f: &mut dyn FnMut(usize)) {
     }
 }
 
-/// The shown menu pointer: (pointer object, its absolute position, ZWindows root).
+/// The shown menu pointer: (pointer object, its position, ZWindows root). The position is the pointer's own +8/+0xc,
+/// already in screen layout units: its parents' offsets don't apply (the widescreen fix centres the 640x480 menus
+/// with a (320,120) offset on the StateController, which the pointer is drawn without).
 /// The shown menu pointer. Cheap on the common paths: the last one found is re-checked directly (still a shown
 /// MousePointer?), and while none is shown (a mission: arrows may be movement keys, with key repeat) the full scan of
 /// the object table runs at most every 300 ms.
@@ -277,8 +279,8 @@ unsafe fn pointer(nv: &Nav) -> Option<(usize, f32, f32, usize)> {
     let c = PTR_CACHE.load(SeqCst);
     if c != 0 && is_ptr(c) {
         if u32at(c + 0x3c) & SHOWN != 0 {
-            let (ox, oy, root) = ancestry(nv, c);
-            if root != 0 { return Some((c, f32at(c + 8) + ox, f32at(c + 0xc) + oy, root)); }
+            let (_, _, root) = ancestry(nv, c);
+            if root != 0 { return Some((c, f32at(c + 8), f32at(c + 0xc), root)); }
         }
     }
     if let Some(t) = TICKS {
@@ -297,21 +299,18 @@ unsafe fn pointer_scan(nv: &Nav, vt: usize) -> Option<(usize, f32, f32, usize)> 
         if found.is_some() || u32at(p) != vt || u32at(p + 0x3c) & SHOWN == 0 { return; }
         let nm = u32at(p + 0x34);
         if !ok(nm, 12) || core::slice::from_raw_parts(nm as *const u8, 12) != b"MousePointer" { return; }
-        let (ox, oy, root) = ancestry(nv, p);
-        if root != 0 { found = Some((p, f32at(p + 8) + ox, f32at(p + 0xc) + oy, root)); }
+        let (_, _, root) = ancestry(nv, p);
+        if root != 0 { found = Some((p, f32at(p + 8), f32at(p + 0xc), root)); }
     });
     found
 }
 
-/// Write the cursor so the pointer lands on (tx, ty): window pixels = layout units * k (learned from the live
-/// pointer whenever it is away from the corner; window size / 640x480 until then).
+/// Write the cursor so the pointer lands on (tx, ty): cursor = layout units * k (learned from the live pointer
+/// whenever it is away from the corner; 1 until then - the layout spans the logical screen, ZSysInterface
+/// +0x19/+0x1d: 640x480 stock, the full window with the widescreen fix, where the 640x480 menus sit centred).
 unsafe fn put_cursor(nv: &mut Nav, root: usize, px: f32, py: f32, tx: f32, ty: f32) {
-    let si = u32at(nv.sysi_var);
     let (cx, cy) = ((root + 0xd6) as *mut f64, (root + 0xde) as *mut f64);
-    if ok(si, 0x30) && nv.k.0 == 0.0 {
-        let (w, h) = ((si + 0x19) as *const i32, (si + 0x1d) as *const i32);
-        nv.k = (w.read_unaligned() as f64 / 640.0, h.read_unaligned() as f64 / 480.0);
-    }
+    if nv.k.0 == 0.0 { nv.k = (1.0, 1.0); }
     if px > 8.0 && py > 8.0 { nv.k = (cx.read_unaligned() / px as f64, cy.read_unaligned() / py as f64); }
     if nv.k.0 <= 0.0 || nv.k.1 <= 0.0 { nv.k = (1.0, 1.0); }
     cx.write_unaligned(tx as f64 * nv.k.0); cy.write_unaligned(ty as f64 * nv.k.1);
@@ -352,8 +351,7 @@ unsafe fn slide(h: usize, dx: f32, repeat: bool, px: f32, py: f32, root: usize) 
     if SLIDE_ROOT.load(SeqCst) == 0 {                // new drag: cursor onto the knob now, button down ~50 ms later
         if repeat { return true; }
         put_cursor(nv, root, px, py, kx, ky);
-        let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
-        let c = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
+        let c = click_lparam(nv, h, kx, ky);
         if let Some(t) = TICKS { SLIDE_DOWN_AT.store(t().wrapping_add(50) as usize, SeqCst); }
         CLICK_AT.store(c as usize, SeqCst); SLIDE_HWND.store(h, SeqCst);
         SLIDE_PX.store((step as f64 * nv.k.0 * 1000.0) as usize, SeqCst);
@@ -396,14 +394,29 @@ unsafe fn slide_tick(now: u32) {
 }
 
 /// Arrow key: move to the nearest shown button in that direction. false = no menu up (key goes to the game).
+/// For tests: last arrow step - bit 0 pointer found, bits 8-15 shown buttons under the menu root, bits 16-23 of them
+/// inside the 640x480 layout, bit 31 a button was picked.
+static NAV_DBG: AtomicUsize = AtomicUsize::new(0);
+#[no_mangle]
+pub extern "system" fn c47menu_navdbg() -> usize { NAV_DBG.load(SeqCst) }
+
 unsafe fn nav_step(h: usize, dx: f32, dy: f32, repeat: bool) -> bool {
     let nv = match &mut NAV { Some(n) => n, None => return false };
+    NAV_DBG.store(0, SeqCst);
     let (_, px, py, root) = match pointer(nv) { Some(v) => v, None => return false };
+    NAV_DBG.store(1, SeqCst);
     if dx != 0.0 && slide(h, dx, repeat, px, py, root) { return true; }
     if SLIDE_ROOT.load(SeqCst) != 0 { return true; }                 // mid-drag: ignore Up/Down
     let nv = match &mut NAV { Some(n) => n, None => return false };
     let (sx, sy) = if nv.valid { (nv.tx, nv.ty) } else { (px, py) };
     let vt = rl(nv, VT_BUTTON);
+    // the layout's size = the logical screen (640x480 stock; e.g. 1280x720 with the widescreen fix)
+    let si = u32at(nv.sysi_var);
+    let (lw, lh) = if ok(si, 0x30) {
+        let w = ((si + 0x19) as *const i32).read_unaligned() as f32;
+        let hh = ((si + 0x1d) as *const i32).read_unaligned() as f32;
+        if w >= 320.0 && hh >= 240.0 { (w, hh) } else { (640.0, 480.0) }
+    } else { (640.0, 480.0) };
     let mut best: Option<(f32, f32, f32, usize)> = None;
     let mut nearest: Option<(f32, f32, f32, usize)> = None;
     for_objects(nv, &mut |b| {
@@ -412,8 +425,10 @@ unsafe fn nav_step(h: usize, dx: f32, dy: f32, repeat: bool) -> bool {
         if r != root { return; }
         let (hx, hy) = (f32at(b + 0x20), f32at(b + 0x24));
         if hx <= 0.0 || hy <= 0.0 { return; }
+        NAV_DBG.fetch_add(1 << 8, SeqCst);
         let (bx, by) = (f32at(b + 8) + ox + hx, f32at(b + 0xc) + oy + hy);
-        if !(bx >= 0.0 && bx <= 640.0 && by >= 0.0 && by <= 480.0) { return; }
+        if !(bx >= 0.0 && bx <= lw && by >= 0.0 && by <= lh) { return; }    // on screen (layout = logical screen)
+        NAV_DBG.fetch_add(1 << 16, SeqCst);
         let (rx, ry) = (bx - sx, by - sy);
         let d = rx * rx + ry * ry;
         if nearest.map_or(true, |n| d < n.0) { nearest = Some((d, bx, by, b)); }
@@ -430,6 +445,7 @@ unsafe fn nav_step(h: usize, dx: f32, dy: f32, repeat: bool) -> bool {
     // first press with the cursor away from every button: go to the nearest one
     let pick = if !nv.valid && nearest.map_or(false, |n| n.0 > 100.0) { nearest } else { best };
     if let Some((_, bx, by, b)) = pick {
+        NAV_DBG.fetch_or(1 << 31, SeqCst);
         put_cursor(nv, root, px, py, bx, by);
         let par = u32at(b + 0x44);
         SLIDER_SEL.store(if ok(par, 0x48) && u32at(par) == rl(nv, VT_SLIDER) { par } else { 0 }, SeqCst);
@@ -453,14 +469,19 @@ unsafe fn nav_settle() {
 
 /// Enter after the arrows picked a button and the pointer is still on it: click it (button messages at the window
 /// centre = no mouse movement). false = let Enter through.
+/// Mouse-button lParam: the window centre. The game moves its cursor by the change in mouse-message position, so a
+/// click anywhere else would knock the pointer off the button (by ~0.64 x the pixel difference at 1600x900).
+unsafe fn click_lparam(nv: &Nav, h: usize, _x: f32, _y: f32) -> isize {
+    let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
+    (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize
+}
+
 unsafe fn nav_click(h: usize) -> bool {
     let nv = match &mut NAV { Some(n) => n, None => return false };
     if !nv.valid { return false; }
     let (_, px, py, _) = match pointer(nv) { Some(v) => v, None => { nv.valid = false; return false } };
     if (px - nv.tx) * (px - nv.tx) + (py - nv.ty) * (py - nv.ty) > 16.0 { nv.valid = false; return false; }
-    let mut r = [0i32; 4];
-    (nv.rect.unwrap())(h, &mut r);
-    let c = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
+    let c = click_lparam(nv, h, nv.tx, nv.ty);
     (nv.post.unwrap())(h, 0x0201, 1, c);                         // button down now, up with Enter's key-up
     CLICK_AT.store(c as usize, SeqCst);
     nv.valid = false;
