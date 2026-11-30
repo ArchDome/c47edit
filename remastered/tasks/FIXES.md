@@ -418,6 +418,10 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
            Signatures checked by `ret n` (scratch/ret_sizes.py): message manager 0xf8(name, file, line) ret 0xc; hero
            0x268(id, param, param2) ret 0xc - the earlier ChangedClothes call passed 5 and 1 args (stack off by 4;
            fixed). Pistols share one reserve pool (setting the Hardballer's also sets the Beretta's).
+           Clip (rounds in the magazine) NOT found 2026-11-30: a scan of all private RW memory over 3 pistol shots
+           (`scratch/clip_scan.py`, int32/int16/float dropping 1 per shot) gave one HitmanDlc global (0x0ff05e9c) that
+           is NOT it (drifts without shots, ignores writes; `scratch/clip_global.py`). Checkpoint loads give a full
+           clip - left as is.
         c. F5 = save to <level>.ckpt next to the profile: 47 position/facing/health/armour/suit, inventory, dead
            NPCs (name + body position), scene ints/floats
         d. F9 = restart the mission, then replay the file on the game thread (place 47, kill + place bodies, items,

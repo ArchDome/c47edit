@@ -1,8 +1,10 @@
 """Set up the latest mod as a normal player would have it, for hand playtesting.
 
-python make_playtest.py [--check]
-  1. fresh GOG copy -> ../Hitman Codename 47 PLAYTEST (the previous copy's Hitman.sav and Hitman.cfg are kept, so
-     playtest progress and key bindings survive a refresh; first time: the save from ../mod/test-setup)
+python make_playtest.py --main [--check]     (the owner's main copy: only with their OK - they may be playing)
+python make_playtest.py --to "Hitman Codename 47 PLAYTEST NEW" [--check]
+  1. fresh GOG copy -> ../Hitman Codename 47 PLAYTEST (the previous copy's Hitman.sav, Hitman.cfg and
+     c47_checkpoint.bin are kept, its Hitman.ini as Hitman.ini.yours, so playtest progress, key bindings and the F5
+     checkpoint survive a refresh; first time: the save from ../mod/test-setup)
   2. ../mod/setup on top (your preferred setup: widescreen fix + ASI loader, Hitman.ini/.cfg)
   3. the PACKAGED Nexus installer's command-line install on it (features.ini as packaged) - exactly what a player
      who downloads the mod gets
@@ -20,7 +22,8 @@ SETUP = os.path.join(C47, "mod", "setup")
 TEST_SAV = os.path.join(C47, "mod", "test-setup", "Hitman.sav")
 PKG = os.path.join(C47, "build", "nexus", "C47 Remastered and Restored")
 EXE = os.path.join(PKG, "C47 Remastered and Restored.exe")
-KEEP = ("Hitman.sav", "Hitman.cfg")                 # player state that survives a refresh
+KEEP = ("Hitman.sav", "Hitman.cfg", "c47_checkpoint.bin")   # player state that survives a refresh
+KEEP_AS_YOURS = ("Hitman.ini",)                      # rewritten by the installer: the old one is kept as <name>.yours
 
 PREV_BUILD = os.path.join(C47, "build", "playtest_inis")       # the plugin inis the last refresh installed
 
@@ -37,6 +40,13 @@ def remember_inis():
 
 def main():
     global DEST
+    # 2026-11-30: `make_playtest.py --help` (an unknown flag) silently rebuilt the owner's MAIN copy. Now: unknown
+    # arguments are refused, and the main copy is only rebuilt with an explicit --main.
+    args = sys.argv[1:]; known = {"--to", "--main", "--check"}
+    extra = [a for i, a in enumerate(args) if a not in known and not (i > 0 and args[i - 1] == "--to")]
+    if extra or not ({"--to", "--main"} & set(args)):
+        sys.exit(__doc__.strip() + "\n\nusage: make_playtest.py --to \"Hitman Codename 47 PLAYTEST <name>\" | --main   [--check]"
+                 + ("\nunknown: %s" % " ".join(extra) if extra else ""))
     if not os.path.exists(EXE): sys.exit("no packaged installer - run package_nexus.py first")
     src_state = DEST                                     # where the player's save / keys / ini edits come from
     if "--to" in sys.argv:
@@ -50,6 +60,9 @@ def main():
     for name in KEEP:
         p = os.path.join(src_state, name)
         if os.path.exists(p): kept[name] = open(p, "rb").read()
+    for name in KEEP_AS_YOURS:
+        p = os.path.join(src_state, name)
+        if os.path.exists(p): kept[name + ".yours"] = open(p, "rb").read()
     # the plugin ini files are regenerated (new options, new comments); keep the old ones to compare with if they
     # were edited by hand (i.e. differ from what the build wrote for that copy)
     old_inis = {}
