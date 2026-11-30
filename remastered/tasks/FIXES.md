@@ -624,6 +624,12 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
     0x120133a0 vs 0x120063a0; "Crouch_Ambient" falls back to the stock one), yet the back view of 47 barely changes
     (pixel diff 0.2) - the slot may be an overlay on the sneak base pose. Next: side view (debug camera) / head
     bone height to see what that slot really drives.
+    Slot map + copy test 2026-11-29: 47's set-up caches 47 animation slots (0xa4 bytes each; Std_Pose +0xae1,
+    Shoot_Pose_Gun +0xb85, Stand_Rel* +0xe15, Drag_Ambient +0xf5d, Sneak_Ambient +0x1001, UB_Hold_* +0x1149.., Run*/
+    Walk*/Sneak_* moves, Turn*L*/R* +0x20a9/+0x214d, LeanOut*, Cut_Throat, Poison, Die_Stomac, ...) - no kneel or crouch
+    among them. Copying a slot over another DOES change what plays (that is how SteadyHead works); Drag_Ambient over
+    Sneak_Ambient makes sneaking-still a bent-over drag pose (head lower, arms reaching) - not a crouch. A real crouch
+    would need a crouch animation entry from an NPC slot (NPCs have Crouch_Ambient) or new animation data.
     Side view tried 2026-11-29 (`scratch/crouch_side.py`: turn 47 by writing his rotation at +0x8c4, screenshot a
     frame later): no visible turn - the renderer uses the interpolated copy (written by +a2a02), so that needs
     both copies or the debug free camera. Renamed slot still shows no pose change from behind. Parked.
