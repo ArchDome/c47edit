@@ -168,10 +168,12 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
   with posted moves. Full-suite wide run 2026-11-30: 40 of 49 pass, no game deaths; the rest are assertions tuned to
   640x480 screenshots (diff thresholds, slider / row positions) - the tests that matter (controller, menu keys,
   messages, quick restart, menu click) pass at 1280x720 when run alone.
-  `menu_px(x, y)` maps a 640x480 menu coordinate to the screenshot pixel. The LAPTOP runs as a plain 4:3 screen even
-  with the widescreen fix (stock coordinates; `_wide_layout` decides by the window's shape). Known wide gaps: the
-  shop's checkbox clicks (test_shop_buy: the cursor walk's mouse scale differs in the wide laptop), graphics-menu
-  slider/row positions, test_laptop_previews' pixel probes.
+  `menu_px(x, y)` maps a 640x480 menu coordinate to the screenshot pixel. Update 2026-11-30: full wide suite 50/50
+  (the laptop is centred in the wide logical screen like the menus; the old "4:3 laptop" note was a screenshot-crop
+  artefact, see the C47_WIDE screenshots note below).
+- Lockstep `shot()` runs frames with dt = 0. Don't take one in the middle of an animation you then keep playing with
+  capture_log on: test_garrote_drag crashed the engine's pool allocator (system.dll 0ffc767e) 4/4 that way and 0/4
+  with the shot moved after the walk. Not reachable in real play (frame time is never 0).
 - Real ASI loader + sound (Game(..., sound=True) on the test install, menu keys): the game sometimes dies with an
   access violation (EIP mid-instruction in HitmanDlc 0fdb7e40, called from 0fdb72c2; registers zeroed) - also with
   NONE of our plugins, only h1w (`scratch/gfx_c_crash.py --bare`, 2026-11-30). Not the mod; tests on that path retry a

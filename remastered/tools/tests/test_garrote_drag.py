@@ -81,10 +81,13 @@ def main():
                 g.advance(0.5)
                 lines += [l for l in g.take_log() if "RRDRAG" in l or "rror" in l]
                 if any("RRDRAGGING" in l for l in lines): break
-            g.shot(os.path.join(TOOLS, "test-results", "garrote_drag.png"))
             # 47 can still walk while dragging (position read straight from memory, headless.hero_pos)
             import numpy as np
             h0 = np.array(g.hero_pos()); g.hold("back", 2.0); g.advance(0.3); h1 = np.array(g.hero_pos())
+            # screenshot AFTER the walk: a lockstep shot runs frames with dt = 0, and those mid-drag-animation (with
+            # capture_log's debug-options flag on) crash the engine's pool allocator (system.dll 0ffc767e) on the
+            # next real frames - a harness artifact, 4/4 vs 0/4 (scratch/garrote_crash.py, 2026-11-30)
+            g.shot(os.path.join(TOOLS, "test-results", "garrote_drag.png"))
             moved = float(np.linalg.norm((h1 - h0)[[0, 2]]))
             print("47 moved %.0f cm backwards while dragging" % moved)
         finally:
