@@ -37,6 +37,7 @@ checks = [
     ("c47menu ck hero 0x268(id, p, p2)", dlc, dlc.u32(HERO_VT + 0x268), 3),
     ("c47menu ck Die native()", dlc, 0x0fe009c0, 0),
     ("c47menu crouch hero 0x690(name) anim lookup", dlc, dlc.u32(HERO_VT + 0x690), 1),
+    ("c47turn disguise hero 0x934(0) drag toggle", dlc, dlc.u32(HERO_VT + 0x934), 1),
     ("c47menu ck Items_Group 0x3fc(name, 0)", dlc, dlc.u32(0x0febfe48 + 0x3fc), 2),
     ("c47gfx fill hook (vt+0xe0)(x)", dlc, 0x0fd29eb0, 1),
     ("c47gfx refresh hook (vt+0xdc)()", dlc, 0x0fd2ac30, 0),

@@ -116,14 +116,133 @@ const SLOT_LEN: usize = 0xa4;
 static mut HEAD_ON: bool = true;
 static mut INI: [u8; 300] = [0; 300];
 
+// ---------------------------------------------------------------- 47's clips by name (R&R clips ported from Contracts)
+// An animation slot's first dword is the clip handle = the address of the clip's record in 47's set (0x8c bytes each:
+// the 132-byte file record + 8, name inline at +0; contiguous); writing only that dword switches what the slot plays
+// (proven for crouch, c47menu crouch.rs). The R&R clips (tools/anm_crouch_port.py, from the player's own Contracts)
+// are appended to the same set, so they are found by walking the record array from a known handle.
+static mut VQ: usize = 0;                                     // kernel32 VirtualQuery
+unsafe fn readable(a: usize, n: usize) -> bool {
+    if VQ == 0 || a < 0x10000 { return false; }
+    let f: unsafe extern "system" fn(usize, *mut u32, usize) -> usize = core::mem::transmute(VQ);
+    let mut m = [0u32; 7];
+    if f(a, m.as_mut_ptr(), 28) == 0 { return false; }
+    let (base, size, state, prot) = (m[0] as usize, m[3] as usize, m[4], m[5]);
+    state == 0x1000 && prot & 0x101 == 0 && prot & 0xee != 0 && a + n <= base + size
+}
+
+unsafe fn find_clip(anchor: usize, name: &[u8]) -> u32 {
+    if !readable(anchor, 0x8c) { return 0; }
+    for dir in [1isize, -1] {
+        let mut p = anchor as isize;
+        for _ in 0..1024 {
+            let a = p as usize;
+            if !readable(a, 0x8c) || !(*(a as *const u8)).is_ascii_alphabetic() { break; }
+            let mut same = true;
+            for (i, &c) in name.iter().enumerate() {
+                if *((a + i) as *const u8) != c { same = false; break; }
+                if c == 0 { break; }
+            }
+            if same { return a as u32; }
+            p += dir * 0x8c;
+        }
+    }
+    0
+}
+
+const SNEAK_BIT: u32 = 0x40000;
+const SLOT_SNEAK_AMB: usize = 0x1001;
+const SLOT_RUN_BACK: usize = 0x1a41;                  // Run*Backward* (C47's back-pedal)
+const SLOT_RUN_SIDE: [usize; 2] = [0x18f9, 0x199d];   // Run*Str*Left / Right (C47's 45 deg forward runs)
+/// Per 47 object: looked-up handles (0 = clip not in this level).
+struct Clips { hero: usize, key: u32, std: u32, sneak_amb: u32, sneak_turn: [u32; 2], run_back: u32, run_back45: [u32; 2],
+               run_strafe: [u32; 2], orig_back: u32, orig_side: [u32; 2] }
+static mut CLIPS: Clips = Clips { hero: 0, key: 0, std: 0, sneak_amb: 0, sneak_turn: [0; 2], run_back: 0, run_back45: [0; 2],
+                                  run_strafe: [0; 2], orig_back: 0, orig_side: [0; 2] };
+static mut STD_SWAP: bool = true;                     // [Turn] StayDown
+static mut STD_SAVE: [u8; SLOT_LEN] = [0; SLOT_LEN];  // 47's real Std_Pose slot (copied at the clip lookup)
+static mut RUN_SAVE: [u8; 3 * SLOT_LEN] = [0; 3 * SLOT_LEN];   // stock run-back / run-strafe L / R slots
+
+fn sqrt(x: f32) -> f32 {                              // Newton on f32 (no libm in no_std)
+    let mut y = if x > 1.0 { x * 0.5 } else { 1.0 };
+    for _ in 0..20 { y = 0.5 * (y + x / y); }
+    y
+}
+/// Exported for tests: [0] hero the clips belong to, [1] sneak turn clips found (bits), [2] run clips found (bits),
+/// [3] turn-slot writes while sneaking, [4] run-slot switches, [5] last +0x1a41 handle written, [6] Std_Pose slot swaps.
+#[no_mangle]
+pub static mut c47turn_clips: [u32; 8] = [0; 8];
+
+unsafe fn clips(hero: usize) -> &'static Clips {
+    let c = &mut *core::ptr::addr_of_mut!(CLIPS);
+    let s = rd32((hero + SLOT_SNEAK_AMB) as *const u8);
+    let std = rd32((hero + SLOT_STD) as *const u8);
+    // set-up identity: the walk-backward slot's handle (+0x1d75, nobody rewrites it; the Std_Pose slot is swapped while
+    // sneaking) - the same 47 address after a restart gets a new set-up and new handles
+    let key = rd32((hero + 0x1d75) as *const u8);
+    if c.hero == hero && c.key == key { return c; }
+    if s == 0 || std == 0 || key == 0 { return c; }               // not set up yet: try again next frame
+    c.hero = hero; c.key = key; c.std = std; c.sneak_amb = s;
+    let save = core::ptr::addr_of_mut!(STD_SAVE) as *mut u8;
+    for i in 0..SLOT_LEN { *save.add(i) = *((hero + SLOT_STD + i) as *const u8); }
+    let rs = core::ptr::addr_of_mut!(RUN_SAVE) as *mut u8;
+    for (k, off) in [SLOT_RUN_BACK, SLOT_RUN_SIDE[0], SLOT_RUN_SIDE[1]].iter().enumerate() {
+        for i in 0..SLOT_LEN { *rs.add(k * SLOT_LEN + i) = *((hero + off + i) as *const u8); }
+    }
+    c.sneak_turn = [find_clip(s as usize, b"RR_Sneak_Turn90_Left\0"), find_clip(s as usize, b"RR_Sneak_Turn90_Right\0")];
+    c.run_back = find_clip(s as usize, b"RR_Run_Backward\0");
+    c.run_back45 = [find_clip(s as usize, b"RR_Run_Back45_Left\0"), find_clip(s as usize, b"RR_Run_Back45_Right\0")];
+    c.run_strafe = [find_clip(s as usize, b"RR_Run_Strafe_Left\0"), find_clip(s as usize, b"RR_Run_Strafe_Right\0")];
+    c.orig_back = rd32((hero + SLOT_RUN_BACK) as *const u8);
+    c.orig_side = [rd32((hero + SLOT_RUN_SIDE[0]) as *const u8), rd32((hero + SLOT_RUN_SIDE[1]) as *const u8)];
+    let dbg = core::ptr::addr_of_mut!(c47turn_clips) as *mut u32;
+    *dbg = hero as u32;
+    *dbg.add(1) = (c.sneak_turn[0] != 0) as u32 | ((c.sneak_turn[1] != 0) as u32) << 1;
+    let run = [c.run_back, c.run_back45[0], c.run_back45[1], c.run_strafe[0], c.run_strafe[1]];
+    *dbg.add(2) = run.iter().enumerate().fold(0, |a, (i, &h)| a | ((h != 0) as u32) << i);
+    c
+}
+
 /// Game thread, every player position step: turn slots = standing-pose slot (copied only when they differ).
+/// While sneaking (state bit 0x40000) the turn slots play the sneak turn instead (RR_Sneak_Turn90_* from Contracts,
+/// else 47's own Sneak_Ambient pose) - turning on the spot used to pop him up into the standing pose (playtest 003).
+/// A handle that is neither ours nor the standing pose belongs to someone else (c47menu crouch.rs puts its crouch
+/// turns there while Ctrl is held) and is left alone - this copy used to overwrite crouch's turns at once.
 unsafe extern "C" fn head_fix(hero: usize) {
-    if !HEAD_ON { return; }
     let std = (hero + SLOT_STD) as *const u8;
     if rd32(std) == 0 { return; }                                 // not set up yet
-    for t in SLOT_TURN {
+    let c = clips(hero);
+    let sneaking = rd32((hero + 0x3034) as *const u8) & SNEAK_BIT != 0 && c.hero == hero;
+    // Turning with the MOUSE sets no turn bit (0x20/0x40): the picker (0xfdeae00) then plays the standing-pose slot
+    // +0xae1 - 47 popped up while sneaking / crouching (playtest 003; screenshots scratch/mv_turn_probe.py). While the
+    // sneak bit is set that slot plays the current sneak / crouch idle (+0x1001: Sneak_Ambient, or RR_Crouch_Ambient
+    // while c47menu's crouch key is held); the real Std_Pose handle goes back as soon as he stops sneaking.
+    // (the whole 0xa4-byte slot: writing only the handle there changed nothing on screen, 2026-11-30 screenshots)
+    if c.hero == hero && STD_SWAP {
+        let src = if sneaking { (hero + SLOT_SNEAK_AMB) as *const u8 } else { core::ptr::addr_of!(STD_SAVE) as *const u8 };
+        let d = (hero + SLOT_STD) as *mut u8;
+        let mut same = true;
+        for i in 0..12 { if *d.add(i) != *src.add(i) { same = false; break; } }
+        if !same && rd32(src) != 0 {
+            for i in 0..SLOT_LEN { *d.add(i) = *src.add(i); }
+            let dbg = core::ptr::addr_of_mut!(c47turn_clips) as *mut u32; *dbg.add(6) = (*dbg.add(6)).wrapping_add(1);
+        }
+    }
+    let std = if c.hero == hero && STD_SWAP { core::ptr::addr_of!(STD_SAVE) as *const u8 } else { std };   // the real one
+    if !HEAD_ON { return; }
+    for (k, t) in SLOT_TURN.into_iter().enumerate() {
         let d = (hero + t) as *mut u8;
-        if rd32(d) == 0 { return; }
+        let h = rd32(d);
+        if h == 0 { return; }
+        let st_h = if c.sneak_turn[k] != 0 { c.sneak_turn[k] } else { c.sneak_amb };
+        if sneaking {
+            if h == st_h { continue; }
+            if h != c.std && h != c.sneak_amb && h != c.sneak_turn[0] && h != c.sneak_turn[1] { continue; }   // crouch's
+            if h != c.std { for i in 0..SLOT_LEN { *d.add(i) = *std.add(i); } }   // a full standing slot first
+            (d as *mut u32).write_unaligned(st_h);
+            let dbg = core::ptr::addr_of_mut!(c47turn_clips) as *mut u32; *dbg.add(3) = (*dbg.add(3)).wrapping_add(1);
+            continue;
+        }
         let mut same = true;
         for i in 0..12 { if *d.add(i) != *std.add(i) { same = false; break; } }
         if !same { for i in 0..SLOT_LEN { *d.add(i) = *std.add(i); } }
@@ -216,7 +335,59 @@ unsafe extern "C" fn sprint_fix(hero: usize) {
         p.write_unaligned(st);
     }
     *dbg.add(1) = st; *dbg.add(2) = RUN_SIDE;
+    if SPRINT_MOD { run_clips(hero, st); }
     camera::orbit_input(hero);                                       // unlocked camera mode (camera.rs)
+}
+
+/// Omnidirectional sprint (playtest 003): with the Contracts run clips in the level (tools/anm_crouch_port.py), the
+/// picker's run slots play them - run + back = RR_Run_Backward (C47's own is the 141 cm/s back-pedal), run + back +
+/// left / right = RR_Run_Back45_* (the picker moves 47 back + sideways there), run + left / right alone (straight, the
+/// RUN_SIDE skip) = RR_Run_Strafe_* (C47's Run*Str* clips run 45 deg forward; they stay for forward diagonals).
+/// Anything else puts the stock handles back. Writes only when the handle changes.
+unsafe fn run_clips(hero: usize, st: u32) {
+    let c = clips(hero);
+    if c.hero != hero { return; }
+    // A slot caches its clip's data next to the handle (scratch/mv_slot_dump.py): +0x24 = last - first frame,
+    // +0x28/+0x2c/+0x30 = the record's root motion (rec +0x70), +0x34 / +0x3c doubles that scale with it. Swapping
+    // only the handle played the RR clip at the stock clip's speed and direction, so: the stock slot (saved at the
+    // lookup) with the RR clip's handle, frames and root motion, the two doubles scaled by the root-motion ratio.
+    let put = |k: usize, off: usize, h: u32| {
+        if h == 0 { return; }
+        let p = (hero + off) as *mut u8;
+        if rd32(p) == h { return; }
+        let save = (core::ptr::addr_of!(RUN_SAVE) as *const u8).add(k * SLOT_LEN);
+        for i in 0..SLOT_LEN { *p.add(i) = *save.add(i); }
+        if h != rd32(save) && readable(h as usize, 0x84) {
+            let r = h as usize;
+            let rm = |q: usize| [((q + 0) as *const f32).read_unaligned(), ((q + 4) as *const f32).read_unaligned(),
+                                 ((q + 8) as *const f32).read_unaligned()];
+            let len = |v: [f32; 3]| { let s = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; if s > 0.0 { sqrt(s) } else { 0.0 } };
+            let new = rm(r + 0x70); let old = rm(p as usize + 0x28);
+            (p as *mut u32).write_unaligned(h);
+            ((p as usize + 0x24) as *mut u32).write_unaligned(rd32((r + 0x64) as *const u8).wrapping_sub(rd32((r + 0x60) as *const u8)));
+            for i in 0..3 { ((p as usize + 0x28 + 4 * i) as *mut f32).write_unaligned(new[i]); }
+            let (ln, lo) = (len(new), len(old));
+            if lo > 1.0 {
+                for o in [0x34usize, 0x3c] {
+                    let d = (p as usize + o) as *mut f64; d.write_unaligned(d.read_unaligned() * (ln / lo) as f64);
+                }
+            }
+        }
+        let dbg = core::ptr::addr_of_mut!(c47turn_clips) as *mut u32;
+        *dbg.add(4) = (*dbg.add(4)).wrapping_add(1);
+        if off == SLOT_RUN_BACK { *dbg.add(5) = h; }
+    };
+    let run = st & 2 != 0 && st & 0x20_0000 == 0;
+    let back = if !run || st & 4 == 0 { c.orig_back }
+        else if st & 8 != 0 && c.run_back45[0] != 0 { c.run_back45[0] }
+        else if st & 0x10 != 0 && c.run_back45[1] != 0 { c.run_back45[1] }
+        else if st & 0x18 == 0 && c.run_back != 0 { c.run_back }
+        else { c.orig_back };
+    put(0, SLOT_RUN_BACK, back);
+    for k in 0..2 {
+        let side = if run && RUN_SIDE != 0 && c.run_strafe[k] != 0 { c.run_strafe[k] } else { c.orig_side[k] };
+        put(1 + k, SLOT_RUN_SIDE[k], side);
+    }
 }
 
 /// Input stub: mov eax,[esi] ; cmp eax,HERO ; jne orig ; pushad ; push esi ; call sprint_fix ; add esp,4 ; popad
@@ -305,7 +476,54 @@ const CL_CANCEL_ORIG: [u8; 6] = [0x84, 0xc0, 0x74, 0x23, 0x8b, 0x06];
 const CL_STRING: usize = 0x0fef_0230;                           // "Change_Clothes"
 static mut CL_SWAPPED: u8 = 1;
 static mut CL_ON: bool = true;
+static mut CL_FULL: u8 = 1;                                     // [Move] DisguiseFull: the pat-down half can't be skipped either
 static mut CL_STATE: i32 = 0;
+/// Exported for tests (read from memory): [0] changes started, [1] suit swaps (frame-60 thunk), [2] input frames whose
+/// movement was dropped while Change_Clothes played, [3] bodies let go of at the start of a change (was dragging),
+/// [4] ms since the change started (at the last movement check), [5] the clip length used (ms).
+#[no_mangle]
+pub static mut c47turn_disguise: [u32; 8] = [0; 8];
+static mut CL_T0: f64 = 0.0;                                   // game time the change started
+static mut CL_LEN: f64 = 9.52;                                  // Change_Clothes length (s): 238 frames at 25 fps
+
+unsafe fn game_time() -> f64 {
+    if GC_DLC == 0 { return 0.0; }
+    let si = rd32(rd32((SYS_IAT - PREF_BASE + GC_DLC) as *const u8) as *const u8) as usize;
+    if si < 0x10000 { 0.0 } else { ((si + 0x37c5) as *const f64).read_unaligned() }
+}
+
+/// Game thread, a clothes change starts (47 in `hero`). If he drags a body he lets go of it first: vfunc 0x934(0)
+/// (0xfddec70, ret 4) ends the drag (MSG_DRAGEND) - while dragging, the drag pose covered Change_Clothes and taking the
+/// clothes looked instant (playtest 003). Notes the start time and the clip's length (its record, found by name).
+unsafe extern "C" fn cl_start(hero: usize) {
+    let dbg = core::ptr::addr_of_mut!(c47turn_disguise) as *mut u32;
+    *dbg = (*dbg).wrapping_add(1);
+    CL_T0 = game_time();
+    let r = find_clip(rd32((hero + SLOT_SNEAK_AMB) as *const u8) as usize, b"Change_Clothes\0") as usize;
+    if r != 0 {
+        let (f0, f1, fps) = (rd32((r + 0x60) as *const u8), rd32((r + 0x64) as *const u8), rd32((r + 0x6c) as *const u8));
+        if fps > 0 && f1 > f0 && f1 - f0 < 10_000 { CL_LEN = (f1 - f0 + 1) as f64 / fps as f64; }
+    }
+    if CL_FULL != 0 && rd32((hero + 0x3034) as *const u8) & 0x60_0000 != 0 {
+        *dbg.add(3) = (*dbg.add(3)).wrapping_add(1);
+        let drag: unsafe extern "thiscall" fn(usize, usize) = core::mem::transmute(rd32((rd32(hero as *const u8) + 0x934) as *const u8));
+        drag(hero, 0);
+    }
+}
+
+/// Game thread, Change_Clothes playing and a movement key down: 1 = hold 47 still (drop the movement bits), 0 = let the
+/// game cancel the animation as stock. Until the suit swap: always held (DisguiseNoSkip). With DisguiseFull: held until
+/// the clip has played to its end - the engine reports it "playing" for ever after that (it only stops on a move).
+unsafe extern "C" fn cl_block(_hero: usize) -> u32 {
+    let dbg = core::ptr::addr_of_mut!(c47turn_disguise) as *mut u32;
+    let el = game_time() - CL_T0;
+    *dbg.add(4) = (el * 1000.0) as u32;
+    *dbg.add(5) = (CL_LEN * 1000.0) as u32;
+    let hold = CL_SWAPPED == 0 || (CL_FULL != 0 && el >= 0.0 && el < CL_LEN);
+    if hold { *dbg.add(2) = (*dbg.add(2)).wrapping_add(1); }
+    hold as u32
+}
+
 /// For tests: 1 = disguise hooks in, 0 = off / not yet, -1 = unknown game version; +2 = the swap flag is set.
 #[no_mangle]
 pub extern "system" fn c47turn_disguise_state() -> i32 { unsafe { CL_STATE + if CL_SWAPPED != 0 && CL_STATE == 1 { 2 } else { 0 } } }
@@ -319,31 +537,45 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
     if mem.is_null() { return; }
     let flag = core::ptr::addr_of_mut!(CL_SWAPPED) as usize;
+    let dbg = core::ptr::addr_of_mut!(c47turn_disguise) as usize;
     let rel = |from_end: usize, to: usize| (to as i32 - from_end as i32).to_le_bytes();
     let emit = |off: usize, c: &Code| { for i in 0..c.n { *mem.add(off + i) = c.b[i]; } mem as usize + off };
-    // start stub (called instead of `push "Change_Clothes"`): flag = 0, then leave the string pushed under the return
-    //   mov byte [flag],0 ; push dword [esp] ; mov dword [esp+4], str ; ret
-    let mut c = Code { b: [0; 256], n: 0 };
-    c.put(&[0xc6, 0x05]); c.u32(flag); c.put(&[0x00]);
-    c.put(&[0xff, 0x34, 0x24]);
-    c.put(&[0xc7, 0x44, 0x24, 0x04]); c.u32(CL_STRING - PREF_BASE + dlc);
-    c.put(&[0xc3]);
-    let s_start = emit(0, &c);
+    // start stubs (called instead of `push "Change_Clothes"`; 47 is in ebx at the first site, esi at the second):
+    // flag = 0, cl_start(47), then leave the string pushed under the return.
+    //   mov byte [flag],0 ; pushad ; push ebx|esi ; mov eax,cl_start ; call eax ; add esp,4 ; popad ;
+    //   push dword [esp] ; mov dword [esp+4],str ; ret
+    let mut s_start = [0usize; 2];
+    for (k, push_this) in [0x53u8, 0x56].iter().enumerate() {
+        let mut c = Code { b: [0; 256], n: 0 };
+        c.put(&[0xc6, 0x05]); c.u32(flag); c.put(&[0x00]);
+        c.put(&[0x60, *push_this, 0xb8]); c.u32(cl_start as usize);
+        c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
+        c.put(&[0xff, 0x34, 0x24]);
+        c.put(&[0xc7, 0x44, 0x24, 0x04]); c.u32(CL_STRING - PREF_BASE + dlc);
+        c.put(&[0xc3]);
+        s_start[k] = emit(0x200 + 0x40 * k, &c);
+    }
     // frame-60 thunk stubs: mov byte [flag],1 ; mov eax,[ecx] ; jmp [eax+X]
     let mut s_thunk = [0usize; 2];
     for (k, &(_, disp)) in CL_THUNK.iter().enumerate() {
         let mut c = Code { b: [0; 256], n: 0 };
         c.put(&[0xc6, 0x05]); c.u32(flag); c.put(&[0x01]);
+        c.put(&[0xff, 0x05]); c.u32(dbg + 4);
         c.put(&[0x8b, 0x01, 0xff, 0xa0]); c.u32(disp as usize);
         s_thunk[k] = emit(0x40 + 0x20 * k, &c);
     }
-    // cancel stub: test al,al ; jz skip ; cmp byte [flag],0 ; jne cancel ; and dword [esi+0x3034],~0x380007f ;
+    // cancel stub (Change_Clothes playing + a movement bit set): test al,al ; jz skip ;
+    //   pushad ; push esi ; mov eax,cl_block ; call eax ; add esp,4 ; mov [tmp],eax ; popad ;
+    //   cmp byte [tmp],0 ; je cancel ; and dword [esi+0x3034],~0x380007f ;
     // skip: jmp site_after_cancel ; cancel: mov eax,[esi] ; jmp cancel_path
     let base = mem as usize + 0x100;
+    let tmp = mem as usize + 0x3f0;
     let mut c = Code { b: [0; 256], n: 0 };
     c.put(&[0x84, 0xc0, 0x74, 0x00]); let j_skip = c.n;
-    c.put(&[0x80, 0x3d]); c.u32(flag); c.put(&[0x00]);
-    c.put(&[0x75, 0x00]); let j_cancel = c.n;
+    c.put(&[0x60, 0x56, 0xb8]); c.u32(cl_block as usize);
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0xa3]); c.u32(tmp);
+    c.put(&[0x61, 0x80, 0x3d]); c.u32(tmp); c.put(&[0x00]);
+    c.put(&[0x74, 0x00]); let j_cancel = c.n;
     c.put(&[0x81, 0xa6, 0x34, 0x30, 0x00, 0x00]); c.u32(!0x0380_007fu32 as usize);
     let skip = c.n; c.b[j_skip - 1] = (skip - j_skip) as u8;
     c.put(&[0xe9]); let r1 = c.n; c.u32(0);
@@ -358,10 +590,10 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
     let ok = put_jmp(at(CL_CANCEL), 6, s_cancel, vprot, fic)
         && CL_THUNK.iter().enumerate().all(|(k, &(s, _))| put_jmp(at(s), 8, s_thunk[k], vprot, fic));
     if !ok { return; }
-    for &s in CL_START.iter() {
+    for (k, &s) in CL_START.iter().enumerate() {
         let p = at(s); let mut old = 0u32;
         if vprot(p, 5, 0x40, &mut old) == 0 { return; }
-        let r = rel(p as usize + 5, s_start);
+        let r = rel(p as usize + 5, s_start[k]);
         for i in 0..4 { *p.add(1 + i) = r[i]; }
         *p = 0xe8;
         vprot(p, 5, old, &mut old);
@@ -532,12 +764,15 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     if gpi != 0 {
         let f: unsafe extern "system" fn(*const u8, *const u8, i32, *const u8) -> u32 = core::mem::transmute(gpi);
         HEAD_ON = f(b"Turn\0".as_ptr(), b"SteadyHead\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        STD_SWAP = f(b"Turn\0".as_ptr(), b"StayDown\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         SPRINT_MOD = f(b"Move\0".as_ptr(), b"SprintModifier\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         CL_ON = f(b"Move\0".as_ptr(), b"DisguiseNoSkip\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        CL_FULL = (f(b"Move\0".as_ptr(), b"DisguiseFull\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0) as u8;
         GC_ON = f(b"Garrote\0".as_ptr(), b"FreeCamera\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         GA_ON = f(b"Garrote\0".as_ptr(), b"NoActionBreak\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         camera::ORB_ON = f(b"Camera\0".as_ptr(), b"Unlocked\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
     }
+    VQ = export(k, b"VirtualQuery");
     let valloc: FnVirtualAlloc = core::mem::transmute(va);
     let vprot: FnVirtualProtect = core::mem::transmute(vp);
     // HitmanDlc loads after the ASI plugins: wait for it (up to ~2 minutes)
@@ -545,6 +780,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     for _ in 0..120_000 { dlc = module(b"hitmandlc.dlc"); if !dlc.is_null() { break; } sleep(1); }
     if dlc.is_null() { return 1; }
     let dlc = dlc as usize;
+    GC_DLC = dlc;
     sprint_install(dlc, valloc, vprot, fic);
     if CL_ON { disguise_install(dlc, valloc, vprot, fic); }
     garrote_install(dlc, valloc, vprot, fic);

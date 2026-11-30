@@ -1,16 +1,19 @@
-"""Automated headless test: the disguise change can't be skipped by moving - first half forced (c47turn
-DisguiseNoSkip, part of steady_turn's plugin).
+"""Automated headless test: the disguise change can't be skipped by moving - both halves (c47turn DisguiseNoSkip +
+DisguiseFull, playtest 003: "any movement still skips it").
 
 C1_2: the nearest NPC is killed (the scripts' Die native), 47 is placed 70 cm from the body facing it, the action key
 takes the clothes, and forward is held right away. Stock: the input handler stops "Change_Clothes" as soon as a
-movement bit is set - 47 walks off at once. Fixed: 47 stands still until the frame-60 suit swap (c47turn's swap flag
-gets set) and walks afterwards (the pat-down half stays skippable). Prints 47's travel in the first 1.0 s and after.
+movement bit is set - 47 walks off at once. Fixed: 47 stands still through the whole Change_Clothes clip (238 frames
+at 25 fps = 9.5 s: suit swap at frame 60, then the pat-down) and walks off after it. Prints 47's travel at 1 s, 8 s and
+13 s (before the fix of 2026-11-30 the pat-down was skippable: he walked off right after the swap, ~2.4 s).
 `--stock`: without the plugin (expected to FAIL).
 """
 import os, struct, sys, math, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
+RUN_ALONE = True      # timing-sensitive under the full suite's load (2026-11-30): runs after the parallel batch
+os.environ["C47_CRASHLOG"] = "0"   # with the crash-catching debugger attached c47turn's counters stay 0 (2026-11-30, cause open: HEADLESS.md)
 import numpy as np
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47turn.asi")
@@ -45,12 +48,14 @@ def main():
         start = np.array(g.hero_pos())
         g.press("action"); g.step(3)
         g.key_down("forward")
-        g.advance(1.0); early = float(np.linalg.norm((np.array(g.hero_pos()) - start)[[0, 2]]))
-        g.advance(3.0); late = float(np.linalg.norm((np.array(g.hero_pos()) - start)[[0, 2]]))
+        dist = lambda: float(np.linalg.norm((np.array(g.hero_pos()) - start)[[0, 2]]))
+        g.advance(1.0); early = dist()
+        g.advance(7.0); mid = dist()
+        g.advance(5.0); late = dist()
         g.key_up("forward"); g.step(2)
         st = 0 if stock else g.plugin_call(ASI, "c47turn_disguise_state")
-        print("forward held from the start: moved %.0f cm in the first 1.0 s, %.0f cm after 4 s; plugin state %d (3 = hooks in + suit swapped)" % (early, late, st))
-        ok = early < 20 and late > 100 and st == 3
+        print("forward held from the start: moved %.0f cm after 1 s, %.0f cm after 8 s, %.0f cm after 13 s; plugin state %d (3 = hooks in + suit swapped)" % (early, mid, late, st))
+        ok = early < 20 and mid < 20 and late > 100 and st == 3
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

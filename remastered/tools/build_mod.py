@@ -197,6 +197,9 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("guard_escort"):           # WoA-style trespass warnings + escort out
         import rr_trespass
         out, _ = rr_trespass.patch(read); swap.update(out); notes.append("guard escort")
+    if tag == "C1_4" and on("dinner_paths"):           # Tzun no longer walks through a pole to dinner (after tzun_warnings)
+        import rr_dinner_paths
+        swap.update(rr_dinner_paths.patch(read)); notes.append("dinner paths")
     if tag == "C1_4" and on("smith_escape"):           # Agent Smith runs off before he disappears
         import rr_smith_escape
         swap.update(rr_smith_escape.patch(read)); notes.append("Smith escape")
@@ -432,20 +435,25 @@ def main():
             with open(os.path.join(RELEASE, "scripts", "c47turn.ini"), "w", newline="\r\n") as f:
                 f.write("; Remastered and Restored steady turning (needs the Ultimate ASI Loader)\n"
                         "; SteadyHead=1: when 47 turns on the spot he keeps his standing pose - no head and shoulder\n"
-                        ";   rocking from the turn animation (0 = the original turn animation).\n"
+                        ";   rocking from the turn animation (0 = the original turn animation). While sneaking or crouching\n"
+                        ";   he turns in his sneak / crouch pose (Contracts' turn animations when ported, see CrouchKey).\n"
                         "; SprintModifier=1: the run key works like modern Hitman - hold it with forward, back, left or right\n"
-                        ";   to run that way; on its own it does nothing (0 = the original: run key alone runs forward).\n"
-                        ";   Dragging a body always stays at dragging speed, whatever the run key does.\n"
+                        ";   (or a diagonal) to run that way; on its own it does nothing (0 = the original: run key alone\n"
+                        ";   runs forward). With Contracts' run animations ported (as for crouch) 47 really runs backwards,\n"
+                        ";   back-diagonally and straight sideways. Dragging a body always stays at dragging speed.\n"
                         "; DisguiseNoSkip=1: taking clothes can't be cut short by walking until the suit is on (first half);\n"
-                        ";   the pat-down after that can still be skipped by moving (0 = the original: any move cancels).\n"
+                        "; DisguiseFull=1: ... and the pat-down after it can't be skipped either - the whole change plays out\n"
+                        ";   (0 = the pat-down can be skipped by moving; DisguiseNoSkip=0 = the original: any move cancels).\n"
                         "; FreeCamera=1: while 47 strangles someone with the fibre wire, the mouse turns the camera around\n"
                         ";   him so you can look any way; afterwards it swings back behind him (0 = the original locked view).\n"
                         "; NoActionBreak=1: the action key (take clothes, pick up the victim's gun) can't cut a fibre-wire\n"
                         ";   strangle short; do it once he has finished (0 = the original: the strangle breaks off).\n"
+                        "; StayDown=1: while sneaking or crouching 47 keeps that pose where the game would put him in his\n"
+                        ";   standing pose (turning with the mouse, reloading) - he stays down behind cover.\n"
                         "; [Camera] Unlocked=1: the UNLOCKED camera mode (toggled with CameraModeKey in c47menu.ini, U):\n"
                         ";   the mouse orbits the camera round 47 (look at his face); while he walks he turns to face\n"
                         ";   the camera's way, so W walks into the screen like Blood Money (0 = the mode does nothing).\n"
-                        "[Turn]\nSteadyHead=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\n"
+                        "[Turn]\nSteadyHead=1\nStayDown=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\nDisguiseFull=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\n"
                         "[Camera]\nUnlocked=1\n")
             log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped, fibre-wire camera + no break-out, unlocked camera orbit)")
         else:
@@ -459,7 +467,7 @@ def main():
                 " OpenGL recommended, restart question, DPI aware; no ini)")
         else:
             log("  graphics_menu: mod/assets/plugins/c47gfx.asi missing (run tools/build_plugins.py)")
-    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
+    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy") or on("debris_gravity"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
         asi = os.path.join(ASSETS, "plugins", "c47menu.asi")
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
@@ -510,6 +518,8 @@ def main():
                         ";   code, 120 = F9; 0 = off). Needs LaptopKeys=1.\n"
                         "; DamageMulAllRanges=1: weapon damage multipliers count at close range too (the game only\n"
                         ";   applied them beyond a weapon's NearRange - why the sniper / knife buffs did nothing).\n"
+                        "; DebrisGravity=1: broken glass / bottles / vases keep falling at high frame rates (the engine\n"
+                        ";   counted their settle time in frames: at 60+ fps pieces froze in mid-air).\n"
                         "; MaxAnisotropy: texture sharpness at low angles when Options > Graphics > Anisotropic\n"
                         ";   filtering is ticked (the game itself only used 2; 16 = most cards' maximum; 0 = game's own).\n"
                         "; [Controller] Enabled=1: an Xbox-style (XInput) controller drives the menus and the laptop\n"
@@ -532,12 +542,12 @@ def main():
                         "QuickItems=%d\nQuick1Key=51\nQuick1=CloseCombatPianoWire,CloseCombat*,PoisonInjection,Stun*\n"
                         "Quick2Key=52\nQuick2=GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\n"
                         "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\nWheelItems=1\nWheelTakeMs=0\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=120\nCheckpointSaveKey=116\nCheckpointLoadKey=119\nCrouchKey=17\nMaxAnisotropy=16\nDamageMulAllRanges=1\n"
+                        "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=120\nCheckpointSaveKey=116\nCheckpointLoadKey=119\nCrouchKey=17\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\n"
                         "[Controller]\nEnabled=1\nStick=1\nDeadZone=8000\nRepeatDelay=400\nRepeatRate=120\nGameplay=1\nLookSpeed=50\nRunAt=29000\nRumble=1\n"
                         "Up=DpadUp\nDown=DpadDown\nLeft=DpadLeft\nRight=DpadRight\nAccept=A\nBack=B\nMenu=Start\n"
                         "PageNext=RB\nPagePrev=LB\n"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items"),
-                           84 if on("fast_forward") else 0, on("first_shot_accuracy")))
+                           84 if on("fast_forward") else 0, on("first_shot_accuracy"), on("debris_gravity")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
                 n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys"), ("first person", "first_person"), ("quick items", "quick_items"), ("fast forward", "fast_forward")) if on(k)))
         else:

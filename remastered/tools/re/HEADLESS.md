@@ -215,3 +215,8 @@ game input is message-based (keymaps, laptop pages); the polled path matters for
   doesn't compose a desktop nobody sees, so PrintWindow returns black: shot() instead reads the frame INSIDE the
   game - RenderOpenGL's SwapBuffers import -> wrapper calling glReadPixels(back buffer, render size) on request
   (_install_glcap / _gl_shot). tests/test_no_focus.py checks no game ever owns the foreground.
+
+- OPEN (2026-11-30): with the crash catcher attached (C47_CRASHLOG=1, a debugger from process start) c47turn's
+  disguise / garrote counters stay 0 - test_disguise_drag and test_garrote_action fail with it and pass without
+  (A/B, same machine). c47turn uses no exceptions / debug registers. Both tests set C47_CRASHLOG=0 until the cause
+  is found (debugger event pauses vs a wall-clock window in c47turn? a game path that checks IsDebuggerPresent?).

@@ -18,22 +18,47 @@ MEMBER = "Scripts/C1_HongKong/C1_4_CIAAgent.sdl"
 
 # top of C1-4_BasementStairs02 (the stairwell up to the door at (3510, 125, 2505)), game units (cm), Y up
 FAR_POINT = (3700.0, 0.0, 2550.0)
+# 2026-11-30 (playtest 003: "continue his escape"): out of the restaurant and away down the street. (x, y, z, timeout s)
+# Probed with tools/scratch/smith_route_probe.py (RunToAbsolute legs, the level's own pathfinder) and screenshots
+# (tools/scratch/look_at.py): from the stairwell the pathfinder takes him through the hall room and the lobby out of
+# the front door (C1-4_Entrance, steps at (-750, 0, 300)); west along the street to the roadblock (a row of striped
+# sawhorses about 1 m long with gaps, RoadSign+Lamp03..08 at x -4575..-4792 / z -493..205, out of bounds for 47 -
+# pathobstacleRoadConstr2); he slips through the widest gap on the south side (between the sawhorses at z -493 and
+# -314: waypoints at z -400 either side). West of the roadblock the baked path grid has the road (z ~-150) and the
+# south side (z <= -350, where the side street starts) as separate areas joined only by the roadblock, so he stays on
+# the south side to the T junction at the west end of the street (RoadT_02, x -6850) and turns into the side street
+# there (CORNER, probed: no detour). Only then is he teleported to rExitPoint (PosExitCia, (-7100, 0, -1800): the
+# level's own exit point, just round that corner) and hidden as before. ~100 s from the cell.
+ROUTE = [FAR_POINT + (25.0,),
+         (-750.0, 0.0, 300.0, 30.0),           # front steps of the restaurant
+         (-4350.0, 0.0, -400.0, 30.0),         # in front of the roadblock, at its widest gap
+         (-4850.0, 0.0, -420.0, 15.0),         # through it
+         (-6900.0, 0.0, -500.0, 25.0),         # to the T junction at the end of the street
+         (-6950.0, 0.0, -900.0, 10.0),         # into the side street
+         ]
+CORNER = (-7050.0, 0.0, -1300.0, 10.0)         # round the corner, out of sight of the street
+ROUTE.append(CORNER)
 
+# GSC: a negative literal (or any expression) as an argument to a SCRIPT function is a parse error (native calls take
+# them), so each leg's target goes through the member variables fRRWX / fRRWZ
 OLD = """//		WaitForNifEvent(OBS_PATHFINISHED, TracklinkObj.RunToReflocation(rPreExitPoint1));
 		WaitForNifEvent(OBS_PATHREQUEST, TracklinkObj.RunToReflocation(rPreExitPoint2));
 """
-NEW = """		// R&R: run through the basement and up the far stairwell before disappearing (was: gone as soon as the path
-		// to the first point was requested)
+NEW = ("""		// R&R: run through the basement, out of the restaurant and away down the street before disappearing (was:
+		// gone as soon as the path to the first point was requested)
 		RRRunTo(rPreExitPoint1);
 		RRRunTo(rPreExitPoint2);
-		TracklinkObj.RunToAbsolute(%.1f, %.1f, %.1f);
-		RRWaitNear(%.1f, %.1f, 25.0);
-		System.print("RRSMITH gone");
-""" % (FAR_POINT[0], FAR_POINT[1], FAR_POINT[2], FAR_POINT[0], FAR_POINT[2])
+""" + "".join("\t\tTracklinkObj.RunToAbsolute(%.1f, %.1f, %.1f);\n\t\tfRRWX = %.1f;\n\t\tfRRWZ = %.1f;\n"
+              "\t\tRRWaitNear(fRRWX, fRRWZ, %.1f);\n" % (x, y, z, x, z, t) for (x, y, z, t) in ROUTE)
+       + """		System.print("RRSMITH gone");
+""")
 
 # (GetDistanceToObject only measures to characters; the exit points are plain position objects: horizontal distance
 # from GetPosition / GetObjectPos, in game units (cm))
-FUNC = """	// R&R: wait until he is within 1.2 m (horizontally) of (fX, fZ), or fMax seconds (a failed path can't keep him here)
+LEAVING = "\tstate Leaving() \n\t{\n"
+LEAVING_DECL = "\t\tfloat fRRWX;\n\t\tfloat fRRWZ;\n"
+FUNC = """	// R&R: wait until he is within 1.2 m (horizontally) of (fX, fZ), or fMax seconds (a failed path can't keep him here;
+	// a leg that times out just goes on to the next one)
 	function RRWaitNear(float fX, float fZ, float fMax)
 	{
 		Position pRRMe;
@@ -66,6 +91,9 @@ def patch_text(t):
     old = OLD.replace("\n", nl)
     assert t.count(old) == 1, "CIA agent Leaving state not as expected"
     t = t.replace(old, NEW.replace("\n", nl))
+    head = LEAVING.replace("\n", nl)
+    assert t.count(head) == 1, "Leaving state header"
+    t = t.replace(head, head + LEAVING_DECL.replace("\n", nl))      # GSC: declarations at the top of the block
     anchor = FUNC_ANCHOR.replace("\n", nl)
     assert t.count(anchor) == 1, "Leaving state header"
     return t.replace(anchor, FUNC.replace("\n", nl) + anchor)      # functions before use (one-pass compiler)

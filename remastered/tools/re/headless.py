@@ -295,15 +295,21 @@ class _Slots:
         if len(got) < want: print("headless: waited %.0f s for %d game slot(s), got %d - running anyway" % (time.time() - t0, want, len(got)), file=sys.stderr)
         elif time.time() - t0 > 5: print("headless: waited %.0f s for a game slot" % (time.time() - t0), file=sys.stderr)
         cls._owned += got; cls.held += len(got)
-        return len(got)
+        return list(got)                          # the Game gives back exactly these (on its own thread)
 
     @classmethod
-    def release(cls, n):
-        for _ in range(min(n, len(cls._owned))):
-            k32.ReleaseMutex(cls._owned.pop()); cls.held = max(0, cls.held - 1)
+    def release(cls, handles):
+        # only the handles this game took: a mutex can only be released by the thread that owns it - releasing "the
+        # last one taken" released ANOTHER thread's slot in multi-threaded runs (compile_check, smoke, soak), failed,
+        # and leaked this one (2026-11-30: suite tests starved for slots, 900 s timeouts)
+        for h in (handles or []):
+            if h in cls._owned:
+                k32.ReleaseMutex(h); cls._owned.remove(h); cls.held = max(0, cls.held - 1)
 
     @classmethod
-    def release_all(cls): cls.release(cls.held)
+    def release_all(cls):
+        for h in list(cls._owned):                # at exit (main thread); other threads' slots die with the process
+            if k32.ReleaseMutex(h): cls._owned.remove(h); cls.held = max(0, cls.held - 1)
 
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,

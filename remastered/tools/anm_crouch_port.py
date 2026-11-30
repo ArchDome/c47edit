@@ -48,6 +48,16 @@ CLIPS = [
     ("RR_Crouch_Fwd45_Right", "Crouch_Forward_45deg_Right", "Sneak_Forward"),
     ("RR_Crouch_Back45_Left", "Crouch_Backward_45deg_Left", "Sneak_Backward"),
     ("RR_Crouch_Back45_Right", "Crouch_Backward_45deg_Right", "Sneak_Backward"),
+    # sneak turn on the spot (c47turn SteadyHead puts them in the turn slots while sneaking: no pop-up to standing)
+    ("RR_Sneak_Turn90_Left", "Sneak_Turn90_Left", "Turn_90_Left"),
+    ("RR_Sneak_Turn90_Right", "Sneak_Turn90_Right", "Turn_90_Right"),
+    # omnidirectional sprint (c47turn Sprint): a real backward run, back diagonals and straight run strafes
+    # (C47's own Run_Backward is the 141 cm/s back-pedal, its Run_Strafe_* run 45 deg forward)
+    ("RR_Run_Backward", "Run_Backward", "Run_Backward"),
+    ("RR_Run_Back45_Left", "Run_Backward_45Deg_Left", "Run_Backward"),
+    ("RR_Run_Back45_Right", "Run_Backward_45Deg_Right", "Run_Backward"),
+    ("RR_Run_Strafe_Left", "Run_Strafe_Left", "Run_Strafe_Left"),
+    ("RR_Run_Strafe_Right", "Run_Strafe_Right", "Run_Strafe_Right"),
 ]
 REF = "Walk_Forward"  # exists in both games with identical root motion: used to measure the retarget
 

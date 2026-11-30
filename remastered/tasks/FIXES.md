@@ -67,14 +67,64 @@ Camera / view (plugins c47menu camera.rs + c47turn camera.rs; branch camera, 202
       where you look. Getting the rifle headless: MSG_ADDITEMTOINVENTORY with the level's Items_Group template
       (test helper `give()`), quick key 6, X, click.
 Movement / animation (c47turn / c47menu crouch.rs)
-- [ ] Crouching or sneaking stationary: moving the mouse makes 47 pop up (turn-in-place plays the standing turn) -
+- [x] Crouching or sneaking stationary: moving the mouse makes 47 pop up (turn-in-place plays the standing turn) -
       he must stay down. (Crouch: turn slots are swapped - check the mouse-turn path; sneak: needs sneak turn clips.)
-- [ ] Crouch while reloading (stay behind cover).
-- [ ] Sprint omnidirectional: backwards, strafe and diagonals (Hitman 2+ have it - reference their code).
-- [ ] Disable auto-drag after a melee kill from behind (the garrote_drag flow).
+      FIXED 2026-11-30 (branch movement, c47turn SteadyHead + [Turn] StayDown, `tests/test_crouch_turn.py`).
+      Cause: c47turn SteadyHead copied the Std_Pose slot (+0xae1) over the turn slots (+0x20a9 / +0x214d) whenever
+      they differed - it overwrote crouch.rs's RR_Crouch_Turn90_* at once (old build: the turn slots showed Std_Pose
+      while Ctrl was held). test_crouch never caught it: it loads c47menu only. Mouse turns set NO turn bit in
+      hero+0x3034 (keyboard does); 47's yaw changes directly and the picker (0xfdeae00, slot pointer +0x945) shows a
+      turn slot only on some frames (~1 in 3 sampled every frame). Now SteadyHead leaves a foreign handle in the turn
+      slots alone and, while the sneak bit 0x40000 is set (sneak or crouch), writes RR_Sneak_Turn90_* (new in
+      tools/anm_crouch_port.py, from Contracts; fallback 47's Sneak_Ambient). Stock: Turn_90_* (standing) plays; now
+      RR_Crouch_Turn90_* / RR_Sneak_Turn90_* on every sampled turn frame.
+- [x] Crouch while reloading (stay behind cover). FIXED 2026-11-30 (same test, "reload" case). Crouch engaged fine
+      during a reload either way round (scratch/mv_reload_probe.py A / B) but 47 stood up for it: the reload plays on
+      the upper body with the Std_Pose slot (+0xae1) underneath (screenshot at frame 12: head up as when standing,
+      back down after). [Turn] StayDown=1: while the sneak bit is set, c47turn copies the whole sneak / crouch idle
+      slot (+0x1001 - RR_Crouch_Ambient while Ctrl is held) over the Std_Pose slot and restores the saved real one
+      afterwards. Writing only the HANDLE into +0xae1 changed nothing on screen: a slot caches its clip's frames, root
+      motion and derived doubles (+0x24.. , scratch/mv_slot_dump.py), the full 0xa4-byte copy works (as for the turn
+      slots). Now +0x945 plays RR_Crouch_Ambient for all 60 frames after the reload key (stock: Std_Pose).
+- [x] Sprint omnidirectional: backwards, strafe and diagonals (Hitman 2+ have it - reference their code).
+      DONE 2026-11-30 (branch movement, c47turn Sprint `run_clips`, `tests/test_sprint_omni.py`; needs the player's
+      Contracts like crouch). Not code from the later games but their DATA: Contracts' 47 has Run_Backward,
+      Run_Backward_45Deg_Left/Right and true sideways Run_Strafe_Left/Right; tools/anm_crouch_port.py now ports them
+      as RR_Run_*. C47's own: Run_Backward = the 141 cm/s back-pedal (26 frames, root 146 cm), its Run_Strafe_* run 45
+      deg FORWARD (root 242/-242). Picker 0xfdeae00 run branch: bit 4 -> slot +0x1a41 + "back" row (+ side row for
+      8 / 0x10 set earlier) = back diagonals come for free; else +0x18f9 / +0x199d / +0x1855. Each input frame c47turn
+      puts RR_Run_Backward / RR_Run_Back45_* in +0x1a41 for run+back(+side), RR_Run_Strafe_* in +0x18f9 / +0x199d for
+      the straight strafe (RUN_SIDE), and the saved stock slots back otherwise (forward diagonals keep C47's clip).
+      A slot CACHES clip data next to the handle (scratch/mv_slot_dump.py: +0x24 last-first frame, +0x28..+0x30 the
+      record's root motion, doubles at +0x34 / +0x3c); handle-only swaps played the RR clip at the stock speed and
+      direction (back+run 176 cm/s). Now frames + root motion are written too (doubles scaled by the root ratio; the
+      engine fills slots in hero vfunc 0x498 = 0xfdb8550, the play call). Measured C1_4: back+run 215 cm/s at -179,
+      back+left 216 at +143, back+right 227 at -130, left / right 611 at +-90.7, forward+left 535 at +45 (unchanged),
+      walk back 190. Open: the speed rule isn't understood - backward runs are only ~20 % faster than the
+      back-pedal, the strafes faster than the forward run (~500). Owner to judge; tune per clip if needed.
+      Without Contracts nothing changes (the clips aren't found, the stock handles stay).
+- [x] Disable auto-drag after a melee kill from behind (the garrote_drag flow). DONE 2026-11-30 (branch movement):
+      `garrote_drag = no` in mod/features.ini (the feature stays, off; `tests/test_no_auto_drag.py` checks the switch
+      and that no built being.sdl sends "DragdeadBody"). The tests that use the drag as a set-up (test_garrote_real /
+      _camera / _action, test_sprint_modifier, test_disguise_drag) patch it into their private level copy themselves
+      (test_garrote_real.add_check). tools/nexus_shots.py still waits for RRDRAG - its garrote shot needs the switch on.
 Disguise / bodies
-- [ ] While dragging a body, taking its clothes is instant - make the clothes animation play out; and any movement
-      still skips the clothes animation (both halves must play).
+- [x] While dragging a body, taking its clothes is instant - make the clothes animation play out; and any movement
+      still skips the clothes animation (both halves must play). DONE 2026-11-30 (branch movement, c47turn Disguise
+      section, c47turn.ini [Move] DisguiseFull=1, `tests/test_disguise_drag.py`, `tests/test_disguise_noskip.py`).
+      Measured (`scratch/mv_drag_clothes.py`, real fibre-wire kill -> drag): with a body in hand the action key starts
+      Change_Clothes as usual (suit swap at clip frame 60, ~65-70 game frames later) but 47 keeps the drag state
+      (hero+0x3034 bit 0x200000) through it - the drag pose covers the clothes animation, so the suit just changes.
+      Now the start stubs (0xfdd9908 / 0xfdd9f0f; 47 in ebx / esi) call `cl_start`: if 47 drags (0x600000) he lets go
+      first with hero vfunc 0x934(0) (0xfddec70, ret 4 = the engine's drag toggle: clears the bits, MSG_DRAGEND to the
+      body; vfunc 0x938 is the second drag kind). Stock: still dragging, walks off 126 cm with the body; now drag off at
+      frame 10, swap at frame 73, 0 cm walked in 8 s.
+      Both halves: Change_Clothes is 238 frames at 25 fps (9.52 s, all levels; record found by name in 47's clip array).
+      The engine reports it "playing" (vfunc 0x548 = [[hero+0x1f6]+0x28] +0x88 flag) for EVER after the clip ends - only
+      a move stops it - so holding the movement bits while "playing" froze 47 for good (first try). `cl_block` holds
+      them until the suit swap (DisguiseNoSkip) and, with DisguiseFull, until the clip length has passed in game time
+      (sysinterface +0x37c5); after that a move cancels as stock. Forward held from the action key: 0 cm at 1 s and
+      8 s, 334 cm at 13 s (C1_2).
 Items / quick select
 - [x] NEW BUG: while scrolling through weapons 47 sometimes selects one without the confirm click (quick-select /
       wheel code). Fixed 2026-11-30 (branch menus-gfx, c47menu items.rs, `tests/test_wheel_items.py`): that was the
@@ -195,11 +245,46 @@ Laptop / menus / HUD (c47menu laptop, c47gfx, c47hud)
       - Recommendation: OpenGL. Direct3D is the fallback if a GPU driver has OpenGL trouble (and the way to real
         FSAA); Glide is for nostalgia.
 Levels / AI / physics
-- [ ] C1_4 Agent Smith: continue his escape - out of the restaurant, down the street, around a roadblock (out of
-      bounds), on until he turns the corner out of sight.
-- [ ] C1_4 restaurant: a guard by Lee Hong's table walks INSIDE a pillar - keep him out (screenshot to resend).
-- [ ] C1_4: glass shot out of the skylight above Lee Hong's table freezes in mid-air (physics objects frozen after a
-      time even when airborne) - let gravity finish (screenshot to resend).
+- [x] C1_4 Agent Smith: continue his escape - out of the restaurant, down the street, around a roadblock (out of
+      bounds), on until he turns the corner out of sight. DONE 2026-11-30 (branch levels; `smith_escape`,
+      `tools/rr_smith_escape.py` ROUTE, `tests/test_smith_escape.py`): after the basement stairwell he runs out of the
+      front door (C1-4_Entrance, steps (-750, 0, 300)), west along the street, through the widest gap of the roadblock
+      (striped sawhorses RoadSign+Lamp03..08, x -4575..-4792, out of bounds for 47; waypoints at z -400 either side,
+      >= 88 cm from every sawhorse), along the south side to the T junction at the street's west end (RoadT_02,
+      x -6850) and round the corner into the side street ((-7050, 0, -1300)) - then teleported to the level's own exit
+      point PosExitCia (-7100, 0, -1800, just round that corner) and hidden; ~94 m. Findings: the baked path grid has
+      the road (z ~-150) and the south side (z <= -350, where the side street starts) west of the roadblock as two
+      areas joined only beside the roadblock - a target across them makes the pathfinder run back east 27 m
+      (`scratch/smith_route_probe.py x y z ...` prints where RunToAbsolute legs take him; `scratch/look_at.py x y z tag`
+      = 4 screenshots from a spot). GSC: a negative literal or any expression as an argument to a SCRIPT function is a
+      parse error (native calls take them) - pass variables.
+- [x] C1_4 restaurant: a guard by Lee Hong's table walks INSIDE a pillar. DONE 2026-11-30 (branch levels; switch
+      `dinner_paths`, `tools/rr_dinner_paths.py`, `tests/test_dinner_paths.py`). It is Tzun walking to dinner: from his
+      garden spawn through the balcony door (-1750, 5500) the path to his chair hugged WoodPole_04 (-1325, 5625;
+      the six Restaurant1 poles are 50 x 50 cm) and cut its corner - 39 cm from its centre = ~14 cm inside for a
+      25 cm body (`scratch/pillar_probe.py [secs] [--dinner]` samples every character vs every pole; without dinner the
+      closest is a waiter at 32 cm from WoodPole_17 - not changed, report if a waiter is what you saw). The path grid
+      is baked in the editor (Pathfinder.PathInfo, 25 cm cells, a 1 MB undocumented blob; the PathObstacleRest boxes,
+      +-50 cm, only mattered at bake time) and straightening cuts corners, so the fix is in his script: three waypoints
+      (inside the door, 1.45 m south of the pole, past it) before the chair: now >= 116 cm from every pole, same seat,
+      ~1 s later. tests/test_dinner.py's turn-taking rule went 2.5 -> 2.0 s (speakers wait for RR_SpeechUntil, a
+      2.1 s reply can be followed after 2.1 s - Tzun's first warning now lands there).
+      Not checked: other NPCs elsewhere grazing poles (only Restaurant1 / Bar1 poles probed).
+- [x] C1_4: glass shot out of the skylight above Lee Hong's table freezes in mid-air. DONE 2026-11-30 (branch levels;
+      switch `debris_gravity` = c47menu.ini [Menu] DebrisGravity, `plugins/c47menu/src/debris.rs`,
+      `tests/test_glass_gravity.py`). Broken pieces are quasi-rigid bodies (routine vtable 0x0fece324, 0xf6 bytes:
+      +8 geom, +0xa0 step count, +0xa4 / +0xa8 energy filter / threshold, +0xe0 awake byte; geom+8 = position). Per
+      body per frame 0xfe69a60 steps min(dt, 0.05) s (0xfe69c30) and puts it to sleep (frozen where it is) when the
+      step count reaches 0 or a4 = a4*0.9 + E drops below a8 (x1.004 per frame) - all counted in FRAMES. The skylight's
+      pieces get 200 steps (0xfe67900 / 0xfe679b3; others 1000 / 400): 6.7 s at 30 fps, 1.2 s at 165 fps -> every piece
+      froze at the same moment, several in the air (measured: hardware write watch on +0xe0 -> 0xfe69c9d,
+      `scratch/glass_sleep_probe.py`). Fix: counts x32 and the frame's decision in a stub: n = dt * 30, count -=
+      round(32 n), a4 = a4 * 0.9^n + E n, a8 *= 1.004^n - exactly stock at 30 fps. Test (guard in Restaurant1 shoots the
+      skylight with 47 in the room - with nobody in the room the hit never registers; 18 pieces tracked from memory):
+      stock 165 fps 2-5 pieces asleep 250-600 cm up at 1.3 s; fixed 165 fps all 18 on the floor / table, asleep at
+      rest after 2.5-3.8 s; 30 fps stock = fixed. Cost: a falling piece is simulated as long as it is at 30 fps
+      (seconds, ~20 pieces) - no measurable frame-time change looked for. Applies to every shattering object (bottles,
+      vases, mirrors) in every level.
 
 ## Playtest feedback 2026-11-29 evening (your list, in your order)
 - [x] Laptop buy menu: on some screens the weapon preview (the (i) button on the right) shows nothing.

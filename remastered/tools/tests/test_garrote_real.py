@@ -12,7 +12,7 @@ import os, struct, sys, time
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re"))
-import headless, testcopy, c47spk as S, shutil, re, zipfile
+import headless, testcopy, c47spk as S, shutil, re, zipfile, rr_garrote_drag
 from test_garrote_drag import CHECK
 
 DONOR = "RedDragonMemberTriadHQStairsUp"
@@ -37,6 +37,8 @@ def add_check(path):
     z = zipfile.ZipFile(path)
     being = [n for n in z.namelist() if n.replace("\\", "/").lower().endswith("std/being.sdl")][0]
     b = z.read(being).decode("latin-1"); z.close()
+    # garrote_drag is off by default since playtest 003 (owner: no auto-drag); these tests use the drag as a set-up
+    if "iRRStrangled" not in b: b = rr_garrote_drag.patch_being(b)
     nl = "\r\n" if "\r\n" in b else "\n"
     m = re.search(r'GeomObj\.SendCommand_i\(iRefHitman, "DragdeadBody", tmp\);', b); assert m, "garrote_drag patch missing"
     b = b[:m.end()] + CHECK.replace("\n", nl) + b[m.end():]
@@ -51,7 +53,7 @@ def main():
     def build(p):
         shutil.copy2(src, p); place_behind(p, behind, flip); add_check(p)
     path, rel = headless.cached_level("C1_HongKong", build, key=("garrote_real", behind, flip, "--vanilla" in sys.argv, CHECK),
-        depends=[src, os.path.abspath(__file__), os.path.join(TOOLS, "re", "testcopy.py"), os.path.join(TOOLS, "c47spk.py")])
+        depends=[src, os.path.abspath(__file__), os.path.join(TOOLS, "re", "testcopy.py"), os.path.join(TOOLS, "c47spk.py"), os.path.join(TOOLS, "rr_garrote_drag.py")])
     lines = []; shots = []; ok = False
     try:
         g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1", "giveall"], timeout=120, lock=True)

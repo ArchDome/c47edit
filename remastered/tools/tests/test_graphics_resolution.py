@@ -70,7 +70,14 @@ def run_b(stock, out, checks):
         g.shot(os.path.join(out, ("stock_" if stock else "") + "B_picked.png"))
         checks["B 1920x1080 pickable"] = picked
         if not picked: return
-        G.click_until(g, G.OK, lambda: not G.on_graphics(g, wide=True), wide=True, wait=3)
+        # a size h1w applies at the next start now asks "Restart now?" (c47gfx, a modal box that halts the game until
+        # answered): answer No - the pick must still be saved (test_graphics_restart covers the Yes path)
+        import threading, test_graphics_restart as R
+        stop, seen = threading.Event(), []
+        t = threading.Thread(target=R.watcher, args=(g, 7, seen, stop), daemon=True); t.start()
+        try: G.click_until(g, G.OK, lambda: not G.on_graphics(g, wide=True), wide=True, wait=3)
+        finally: stop.set(); t.join(2)
+        print("B: restart prompt %s" % (seen or "not shown"))
         g.advance(2)
         run = (g.p.u32(si + 0x21), g.p.u32(si + 0x25)); v = h47(hini)
         print("B: after Ok h47.ini %sx%s, Hitman.ini %s, game renders %s" % (v.get("width"), v.get("height"),

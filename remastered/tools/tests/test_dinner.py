@@ -47,7 +47,10 @@ def main():
         gaps += [b[0] - a[0] + 1.5 for a, b in zip(lines, lines[1:]) if a[1].rsplit("/", 1)[0] == b[1].rsplit("/", 1)[0]]
         print("Tzun HUD:", [(first[k], k) for k in order])
         print("spoken lines:", said)
-        ok = order[:3] == ["ZunWarning1", "ZunWarning2", "ZunAttacks"] and all(gp >= 2.5 for gp in gaps)
+        # (2.0 s, was 2.5: every speaker waits for the scene float RR_SpeechUntil, so a line starts when the previous one
+        # ENDS - a short reply (RedDragonGuard/6/2H, 2.1 s) can be followed after 2.1 s; seen 2026-11-30 once Tzun's
+        # dinner walk (dinner_paths) put his first warning right after it)
+        ok = order[:3] == ["ZunWarning1", "ZunWarning2", "ZunAttacks"] and all(gp >= 2.0 for gp in gaps)
         print("PASS" if ok else "FAIL")
     finally:
         if os.path.exists(path): os.remove(path)

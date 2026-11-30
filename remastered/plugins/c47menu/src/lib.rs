@@ -58,6 +58,8 @@ mod first_person;
 pub(crate) use first_person::*;
 mod damage;
 pub(crate) use damage::*;
+mod debris;
+pub(crate) use debris::*;
 mod restart;
 pub(crate) use restart::*;
 mod window;
@@ -345,6 +347,10 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     if on(b"DamageMulAllRanges\0") {
         let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
         if !mem.is_null() && dm_hook(mem, dlc, vprot, fic) { state |= 8192; }
+    }
+    if on(b"DebrisGravity\0") {                                   // debris.rs (bit 0x100000)
+        let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+        if !mem.is_null() && dg_hook(mem, dlc, vprot, fic) { state |= 0x100000; }
     }
     // LaptopKeys clicks the laptop's own buttons: it needs the object lookups even when MenuKeys is off
     if state & 2 != 0 && NAV.is_none() {
