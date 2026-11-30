@@ -1,0 +1,347 @@
+"""Port Hitman: Contracts' crouch animations for 47 onto C47's 47 (Skeleton_01) and append them to a level's Pack.ANM.
+
+python tools/anm_crouch_port.py <C47 level zip> <out zip> [--contracts ZIP] [--member NAME] [--game DIR]
+
+The level may carry a full Pack.ANM or only PackRepeat.ANM (stock/build levels: expanded with tools/anm_expand.py
+against DIR/Repeat.ANM, default the TEST install). The output always has a full Pack.ANM and NO PackRepeat.ANM.
+
+Reads the owner's Contracts install in place (default Scenes/C02-1/C02-1_MAIN.ZIP, Hero set = 47) and writes
+NEW clips "RR_Crouch_*" into animation set 0 (Skeleton_01) of the C47 Pack.ANM. Every other zip member is copied
+unchanged, and so is every byte of the original Pack.ANM data (new data is only appended). Output must live under
+tools/_tmp_crouch/ (git-ignored): the result contains game data.
+
+Codec and both file layouts: tools/scratch/anm_decode.py (decoder used here) and tasks/OTHER_TITLES.md
+"Keyframe codec". Retarget (measured with tools/scratch/anm_walk_cmp.py on both games' Walk_Forward):
+  - Contracts has no Bip01: its PELVIS = C47 Bip01 * Pelvis. So Bip01 = PELVIS * inverse(Pelvis rest),
+    Bip01 position = PELVIS position, Pelvis = its rest rotation (C47 Walk_Forward frame 0).
+  - Ground = Contracts GROUND (root motion). Spine/Spine1/clavicles/arms/hands/legs/toes: copied as they are
+    (same rest frames, 0.1-2 deg mean difference on the walk).
+  - Neck/Head: a constant correction measured per bone from the two Walk_Forward clips (side - left or right
+    multiply - picked by the smaller spread).
+  - Bones without a Contracts track in a clip (fingers, often Neck) and all non-root bone positions (bone lengths):
+    constant, from C47 Walk_Forward frame 0.
+Encoding: one key per frame (2 keys for constant tracks), C47 6-byte rotation keys / 8-byte position keys,
+bit arrays with the smallest width. Record fields not understood (0x50 vec3, 0x5c, flags) come from a C47
+template clip of the same kind (idle / walk / turn).
+"""
+import argparse, math, os, struct, sys, zipfile
+HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
+sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(HERE, "scratch"))
+import c47spk as S
+import anm_decode as A
+import anm_expand as E
+
+CONTRACTS = os.path.join(C47, "other hitman titles", "Hitman Contracts", "Scenes", "C02-1", "C02-1_MAIN.ZIP")
+OUT_DIR = os.path.join(HERE, "_tmp_crouch")
+
+# new name, Contracts name, C47 template clip (record fields we don't understand are copied from it)
+CLIPS = [
+    ("RR_Crouch_Ambient", "Crouch_Ambient", "Stand_Relaxed"),
+    ("RR_Crouch_Forward", "Crouch_Forward", "Sneak_Forward"),
+    ("RR_Crouch_Backwards", "Crouch_Backwards", "Sneak_Backward"),
+    ("RR_Crouch_Strafe_Left", "Crouch_Strafe_Left", "Sneak_Left"),
+    ("RR_Crouch_Strafe_Right", "Crouch_Strafe_Right", "Sneak_Right"),
+    ("RR_Crouch_Turn90_Left", "Crouch_Turn90_Left", "Turn_90_Left"),
+    ("RR_Crouch_Turn90_Right", "Crouch_Turn90_Right", "Turn_90_Right"),
+    # diagonals; names kept <= 27 chars (the longest stock C47 animation name)
+    ("RR_Crouch_Fwd45_Left", "Crouch_Forward_45Deg_Left", "Sneak_Forward"),
+    ("RR_Crouch_Fwd45_Right", "Crouch_Forward_45deg_Right", "Sneak_Forward"),
+    ("RR_Crouch_Back45_Left", "Crouch_Backward_45deg_Left", "Sneak_Backward"),
+    ("RR_Crouch_Back45_Right", "Crouch_Backward_45deg_Right", "Sneak_Backward"),
+]
+REF = "Walk_Forward"  # exists in both games with identical root motion: used to measure the retarget
+
+COPY = {"Ground": "GROUND", "Spine": "SPINE", "Spine1": "SPINE_1",
+        "LClavicle": "LEFT_CLAVICLE", "LUpperArm": "LEFT_UPPER_ARM", "LLowerArm": "LEFT_FOREARM", "LHand": "LEFT_HAND",
+        "RClavicle": "RIGHT_CLAVICLE", "RUpperArm": "RIGHT_UPPER_ARM", "RLowerArm": "RIGHT_FOREARM", "RHand": "RIGHT_HAND",
+        "LFinger0": "LEFT_FINGER_0", "LFinger1": "LEFT_FINGER_1", "LFinger2": "LEFT_FINGER_2",
+        "RFinger0": "RIGHT_FINGER_0", "RFinger1": "RIGHT_FINGER_1", "RFinger2": "RIGHT_FINGER_2",
+        "LThigh": "LEFT_THIGH", "LCalf": "LEFT_CALF", "LFoot": "LEFT_FOOT", "LToe": "LEFT_TOE",
+        "RThigh": "RIGHT_THIGH", "RCalf": "RIGHT_CALF", "RFoot": "RIGHT_FOOT", "RToe": "RIGHT_TOE"}
+CORRECT = {"Neck": "NECK", "Head": "HEAD"}
+
+
+# ------------------------------------------------------------------ quaternions (x, y, z, w)
+def qmul(a, b):
+    ax, ay, az, aw = a; bx, by, bz, bw = b
+    return (aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
+
+
+def qinv(q):
+    return (-q[0], -q[1], -q[2], q[3])
+
+
+def qavg(qs):
+    ref = qs[0]; acc = [0.0] * 4
+    for q in qs:
+        s = 1 if sum(a * b for a, b in zip(q, ref)) >= 0 else -1
+        acc = [x + s * c for x, c in zip(acc, q)]
+    n = math.sqrt(sum(c * c for c in acc))
+    return tuple(c / n for c in acc)
+
+
+# ------------------------------------------------------------------ decode helpers
+def clip(anm, name, si=0):
+    """{bone name: (rots, poss, has_rot_track)}, record, bone headers"""
+    si, m = anm.find(name, si)
+    rec, bones, rots, poss, nk = A.decode(anm, si, m)
+    out = {anm.name_at(b[0]): (r, p, b[1] is not None) for b, r, p in zip(bones, rots, poss)}
+    return out, rec, bones, m
+
+
+def measure_correction(c_rots, h_rots):
+    """Constant q with C = H*q (side 'R') or C = q*H (side 'L'); returns (side, q, spread deg)."""
+    best = None
+    for side in "RL":
+        per = [qmul(qinv(h), c) if side == "R" else qmul(c, qinv(h)) for c, h in zip(c_rots, h_rots)]
+        q = qavg(per)
+        spread = max(A.qdist(p, q) for p in per)
+        if best is None or spread < best[2]:
+            best = (side, q, spread)
+    return best
+
+
+# ------------------------------------------------------------------ encoders (inverse of anm_decode)
+def enc_rot(q):
+    x, y, z, w = q
+    u0 = max(0, min(0x7fff, int(round(x * 16128 + 16383)))) | (0x8000 if z < 0 else 0)
+    u1 = max(0, min(0xffff, int(round(y * 32512 + 32767))))
+    u2 = max(0, min(0xffff, int(round(w * 32512 + 32767))))
+    return struct.pack("<3H", u0, u1, u2)
+
+
+def fbits(v):
+    return struct.unpack("<I", struct.pack("<f", v))[0]
+
+
+def enc_pos(p):
+    xb, yb, zb = (fbits(v) for v in p)
+    a = (xb & 0xfffff000) | ((zb >> 8) & 0xfff)
+    b = (yb & 0xfffff000) | ((zb >> 20) & 0xfff)
+    return struct.pack("<2I", a, b)
+
+
+def bitarray(vals):
+    w = max(1, max([v.bit_length() for v in vals] or [1]))
+    assert w <= 16
+    acc = 0
+    for v in vals:
+        acc = (acc << w) | v
+    nbits = w * len(vals)
+    pad = (-nbits) % 8
+    body = (acc << pad).to_bytes((nbits + pad) // 8, "big") if vals else b""
+    return bytes([w]) + body + b"\0\0"  # 2 spare bytes: the engine reads a 24-bit window
+
+
+def key_times(vals, same):
+    """Keys at every frame, or frame 0 + last frame for a constant track."""
+    n = len(vals)
+    if all(same(vals[0], v) for v in vals):
+        return [0, n - 1]
+    return list(range(n))
+
+
+def encode_track(vals, same, enc, last):
+    times = key_times(vals, same)
+    keys = b"".join(enc(vals[t]) for t in times)
+    # frame f (1..last) -> index of the key at or before f; key i (1..) -> its frame
+    frmkey = []; k = 0
+    for f in range(1, last + 1):
+        while k + 1 < len(times) and times[k + 1] <= f:
+            k += 1
+        frmkey.append(k)
+    return keys, bitarray(frmkey), bitarray(times[1:])
+
+
+# ------------------------------------------------------------------ main work
+def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
+    zin = zipfile.ZipFile(c47_zip)
+    full_m = E.member(zin, "Pack.ANM"); rep_m = E.member(zin, "PackRepeat.ANM")
+    if full_m:
+        src = zin.read(full_m)
+    elif rep_m:  # stock / build levels: expand the index into the global Repeat.ANM first
+        src = E.expand_anm(zin.read(rep_m), open(os.path.join(game, "Repeat.ANM"), "rb").read())
+        print("expanded %s with %s" % (rep_m, os.path.join(game, "Repeat.ANM")))
+    else:
+        raise SystemExit("%s has neither Pack.ANM nor PackRepeat.ANM" % c47_zip)
+    c = A.Anm(src)
+    if c.contracts:
+        raise SystemExit("input Pack.ANM is not in C47 format")
+    if "Skeleton_01" not in c.set_name(0):
+        raise SystemExit("set 0 is %s, not Skeleton_01" % c.set_name(0))
+    h = A.Anm(zipfile.ZipFile(contracts_zip).read(member))
+    print("C47 set 0:", c.set_name(0), "| Contracts set 0:", h.set_name(0))
+
+    # reference clips: rest values and corrections
+    cw, cw_rec, cw_bones, _ = clip(c, REF)
+    hw, _, _, _ = clip(h, REF)
+    pelvis_rest = cw["Pelvis"][0][0]
+    rest_rot = {b: v[0][0] for b, v in cw.items()}
+    rest_pos = {b: v[1][0] for b, v in cw.items()}
+    corr = {}
+    for cb, hb in CORRECT.items():
+        corr[cb] = measure_correction(cw[cb][0], hw[hb][0])
+        print("correction %-5s side %s spread %.2f deg" % (cb, corr[cb][0], corr[cb][2]))
+    order = [c.name_at(b[0]) for b in cw_bones]   # C47 bone order (29 links)
+    name_off = {c.name_at(b[0]): b[0] for b in cw_bones}
+
+    T = c.T
+    s5 = bytearray(T[5][0].maindata)
+    # header offsets index the concatenation of the 7 multidata entries: new data goes after the LAST entry
+    s6, s7, s8 = (bytearray(b"".join(T[t][0].multidata)) for t in (6, 7, 8))
+    old_len = {6: len(s6), 7: len(s7), 8: len(s8)}
+    templates = {nm: m for nm, m in c.records(0)}
+    existing = set(templates)
+    set0 = c.sets[0]
+    kid_proto = set0.subchunks[0]
+    report = []
+    for new, hname, tmpl in CLIPS:
+        if new in existing:
+            raise SystemExit("%s already in set 0 (input already ported?)" % new)
+        try:
+            hc, hrec, _, _ = clip(h, hname)
+        except SystemExit:
+            print("skip %s: not in this Contracts file" % hname); continue
+        nfr = hrec["last_frame"] - hrec["first_frame"] + 1; last = nfr - 1
+        tracks = {}
+        for b in order:
+            if b == "Bip01":
+                pr, pp, _ = hc["PELVIS"]
+                rots = [qmul(q, qinv(pelvis_rest)) for q in pr]; poss = list(pp)
+            elif b == "Pelvis":
+                rots = [pelvis_rest] * nfr; poss = [rest_pos[b]] * nfr
+            elif b in CORRECT:
+                side, q, _ = corr[b]
+                hr = hc[CORRECT[b]][0]
+                rots = [qmul(x, q) if side == "R" else qmul(q, x) for x in hr]; poss = [rest_pos[b]] * nfr
+            elif b in COPY and COPY[b] in hc and hc[COPY[b]][2]:
+                rots = list(hc[COPY[b]][0])
+                poss = list(hc[COPY[b]][1]) if b == "Ground" else [rest_pos[b]] * nfr
+            else:  # no Contracts track in this clip: C47 constant
+                rots = [rest_rot[b]] * nfr
+                poss = list(hc["GROUND"][1]) if b == "Ground" else [rest_pos[b]] * nfr
+            # keep neighbouring keys in one hemisphere (shortest slerp)
+            fixed = [rots[0]]
+            for q in rots[1:]:
+                fixed.append(q if sum(a * b for a, b in zip(q, fixed[-1])) >= 0 else tuple(-x for x in q))
+            tracks[b] = (fixed, poss)
+        # append keys + bit arrays + bone headers
+        headers = []
+        for b in order:
+            rots, poss = tracks[b]
+            rk, ra, rb = encode_track(rots, lambda a, b_: max(abs(x - y) for x, y in zip(a, b_)) < 1e-6, enc_rot, last)
+            pk, pa, pb = encode_track(poss, lambda a, b_: max(abs(x - y) for x, y in zip(a, b_)) < 1e-6, enc_pos, last)
+            rko = len(s7); s7 += rk
+            pko = len(s8); s8 += pk
+            rao = len(s6); s6 += ra
+            rbo = len(s6); s6 += rb
+            pao = len(s6); s6 += pa
+            pbo = len(s6); s6 += pb
+            headers.append(struct.pack("<8I", name_off[b], rko, rao, rbo, pko, pao, pbo, last))
+        hoffs = []
+        for hd in headers:
+            hoffs.append(len(s5)); s5 += hd
+        table = len(s5)
+        s5 += struct.pack("<I", len(order)) + struct.pack("<%dI" % len(order), *hoffs)
+        # record: template copy, patched
+        rec = bytearray(templates[tmpl][:132])
+        rec[0:0x50] = new.encode("latin-1").ljust(0x50, b"\0")
+        root = tracks["Ground"][1][-1]
+        struct.pack_into("<4I", rec, 0x60, 0, last, len(order), 25)
+        struct.pack_into("<3f", rec, 0x70, *root)
+        struct.pack_into("<I", rec, 0x80, table)
+        kid = S.Chunk(); kid.tag = kid_proto.tag; kid.has_sub = kid_proto.has_sub; kid.has_multi = kid_proto.has_multi
+        kid.subchunks = []; kid.multidata = []; kid.maindata = bytes(rec)
+        set0.subchunks.append(kid)
+        report.append((new, hname, nfr, root, hrec["root_motion"]))
+    T[5][0].maindata = bytes(s5)
+    for t, buf in ((6, s6), (7, s7), (8, s8)):
+        T[t][0].multidata[-1] = T[t][0].multidata[-1] + bytes(buf[old_len[t]:])
+    out = bytes(S.write_chunk(c.root, bytearray()))
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_zip)), exist_ok=True)
+    # output carries exactly one animation pack: the full Pack.ANM (written where the input had Pack.ANM, else where
+    # it had PackRepeat.ANM); PackRepeat.ANM is always dropped so the level can't be ambiguous
+    anchor = full_m or rep_m
+    with zipfile.ZipFile(out_zip, "w") as zo:
+        for info in zin.infolist():
+            if info.filename == anchor:
+                zi = zipfile.ZipInfo(full_m or "Pack.ANM", info.date_time); zi.external_attr = info.external_attr
+                zo.writestr(zi, out, compress_type=zipfile.ZIP_DEFLATED)
+            elif info.filename == rep_m:
+                print("dropped", rep_m)
+            else:
+                zo.writestr(info, zin.read(info.filename), compress_type=info.compress_type)
+    print("wrote", out_zip)
+    verify(src, out, h, report)
+
+
+def verify(src, out, h, report):
+    a = A.Anm(src); b = A.Anm(out)
+    ok = True
+    # 1. original data untouched: every tag's old bytes are a prefix of the new, other chunks identical
+    for t in a.T:
+        for ca, cb in zip(a.T[t], b.T[t]):
+            if ca.multidata:
+                same = all(nb.startswith(oa) for oa, nb in zip(ca.multidata, cb.multidata)) and len(ca.multidata) == len(cb.multidata)
+            else:
+                same = cb.maindata.startswith(ca.maindata)
+            if t not in (5, 6, 7, 8, 10):
+                same = same and ca.maindata == cb.maindata and ca.multidata == cb.multidata
+            ok &= same
+            if not same: print("CHANGED tag", t)
+    for si in range(len(a.sets)):
+        ra = [m for _, m in a.records(si)]; rb = [m for _, m in b.records(si)]
+        ok &= rb[:len(ra)] == ra and (si == 0 or len(rb) == len(ra))
+    print("original bytes preserved:", ok)
+    # 2. every original clip of every set decodes identically
+    n = 0
+    for si in range(len(a.sets)):
+        for (nm, ma), (_, mb) in zip(a.records(si), b.records(si)):
+            da = A.decode(a, si, ma); db = A.decode(b, si, mb)
+            if da[2] != db[2] or da[3] != db[3]:
+                ok = False; print("DIFFERENT decode:", si, nm)
+            n += 1
+    print("original clips decoding identically: %d" % n)
+    # 3. new clips: unit quats, loop, root motion, fidelity vs Contracts (Bip01*Pelvis vs PELVIS, legs)
+    print("%-24s %6s  %-26s %-26s %6s %6s %6s" % ("clip", "frames", "root motion (port)", "Contracts record", "|q|err",
+                                                  "loop", "fidel"))
+    for new, hname, nfr, root, hroot in report:
+        bc, brec, _, _ = clip(b, new)
+        hc, _, _, _ = clip(h, hname)
+        qerr = max(abs(math.sqrt(sum(x * x for x in q)) - 1) for r, _, _ in bc.values() for q in r)
+        loop = max(A.qdist(r[0], r[-1]) for nm, (r, _, _) in bc.items() if nm not in ("Ground",))
+        hloop = max(A.qdist(r[0], r[-1]) for nm, (r, _, _) in hc.items() if nm != "GROUND")
+        fid = max(A.qdist(qmul(x, y), z) for x, y, z in zip(bc["Bip01"][0], bc["Pelvis"][0], hc["PELVIS"][0]))
+        for cb, hb in COPY.items():
+            if hc[hb][2]:
+                fid = max(fid, max(A.qdist(x, z) for x, z in zip(bc[cb][0], hc[hb][0])))
+        rm = bc["Ground"][1][-1]
+        okc = qerr < 1e-3 and len(bc["Bip01"][0]) == nfr and max(abs(x - y) for x, y in zip(rm, hroot)) < 0.05 and fid < 1.0
+        ok &= okc
+        print("%-24s %6d  (%7.2f %6.2f %7.2f)  (%7.2f %6.2f %7.2f) %6.4f %5.1f/%-5.1f %5.2f %s" % (
+            new, nfr, *rm, *hroot, qerr, loop, hloop, fid, "" if okc else "FAIL"))
+    print("(loop = max bone first-vs-last angle, port / Contracts source; fidel = max angle vs Contracts, deg)")
+    print("ALL CHECKS:", "PASS" if ok else "FAIL")
+    return ok
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("c47_zip"); ap.add_argument("out_zip")
+    ap.add_argument("--contracts", default=CONTRACTS)
+    ap.add_argument("--member", default="SCENES/C02-1/C02-1_MAIN.ANM")
+    ap.add_argument("--game", default=E.TEST_GAME, help="folder with Repeat.ANM (for PackRepeat-only levels)")
+    a = ap.parse_args()
+    out = os.path.abspath(a.out_zip)
+    # local-only places (git-ignored, never backed up): our scratch folder, the headless test-level cache, the game
+    # installs under build/ (the owner's own playtest builds)
+    allowed = [OUT_DIR, os.path.join(HERE, "re", "headless_runs"), os.path.join(C47, "build")]
+    if not any(out.lower().startswith(os.path.abspath(d).lower() + os.sep) for d in allowed):
+        raise SystemExit("output must go under one of %s (local only; it contains game data)" % allowed)
+    port(a.c47_zip, out, a.contracts, a.member, a.game)
+
+
+if __name__ == "__main__":
+    main()

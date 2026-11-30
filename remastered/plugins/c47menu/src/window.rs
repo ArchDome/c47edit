@@ -19,6 +19,18 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             }
         }
     }
+    // hold-to-crouch (crouch.rs): key down in a mission engages, key up / focus loss releases
+    let ckey = CROUCH_KEY.load(SeqCst);
+    if ckey != 0 {
+        if msg == 0x0008 || (msg == 0x001C && wp == 0) { crouch_set(false); }      // WM_KILLFOCUS / deactivated
+        if (msg == 0x0100 || msg == 0x0101) && wp == ckey && CONSOLE.load(SeqCst) == 0 {
+            if msg == 0x0101 { crouch_set(false); }
+            else if lp & (1 << 30) == 0 {
+                let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+                if !menu && !laptop_up() { crouch_set(true); }
+            }
+        }
+    }
     if msg == 0x0100 && lp & (1 << 30) == 0 {
         if (lp >> 16) & 0xff == 0x29 { CONSOLE.fetch_xor(1, SeqCst); }
         else if wp == 0x1B && CONSOLE.load(SeqCst) == 1 {

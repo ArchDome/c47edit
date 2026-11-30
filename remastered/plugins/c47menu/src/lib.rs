@@ -70,6 +70,8 @@ mod pad_game;
 pub(crate) use pad_game::*;
 mod checkpoint;
 pub(crate) use checkpoint::*;
+mod crouch;
+pub(crate) use crouch::*;
 
 #[panic_handler]
 pub(crate) fn panic(_: &PanicInfo) -> ! { loop {} }
@@ -365,6 +367,9 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         let ks = f(b"Menu\0".as_ptr(), b"CheckpointSaveKey\0".as_ptr(), 0x74, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
         let kl = f(b"Menu\0".as_ptr(), b"CheckpointLoadKey\0".as_ptr(), 0x77, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
         if ks != 0 && kl != 0 { CK_SAVE_KEY.store(ks, SeqCst); CK_LOAD_KEY.store(kl, SeqCst); state |= 0x4000; }
+        // hold-to-crouch (crouch.rs): 17 = Ctrl, 0 = off
+        let kc = f(b"Menu\0".as_ptr(), b"CrouchKey\0".as_ptr(), 0x11, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
+        if kc != 0 { CROUCH_KEY.store(kc, SeqCst); state |= 0x8000; }
     }
     STATE = state;
     if state & (2 | 8 | 16 | 32) == 0 { return 0; }

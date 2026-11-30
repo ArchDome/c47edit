@@ -26,9 +26,11 @@ def main():
         if stock: return
         g.plugin_call(ASI, "c47menu_fake_pad2", (rx & 0xffffffff, ry & 0xffffffff, lt, rt))
         g.plugin_call(ASI, "c47menu_fake_pad", (buttons, lx & 0xffffffff, ly & 0xffffffff))
-    def run(secs):
-        end = time.time() + secs
-        while time.time() < end: g.step(1); time.sleep(0.02)
+    def run(secs, min_frames=0):
+        # wall-clock (the plugin's pad worker polls in real time) AND at least min_frames game frames (under load the
+        # wall-clock wait alone ran too few frames: the pistol was still coming out when RT fired, 2026-11-30)
+        end = time.time() + secs; n = 0
+        while time.time() < end or n < min_frames: g.step(1); n += 1; time.sleep(0.02)
     try:
         g.advance(2); g.press("esc"); g.advance(1)
         shots0 = 0 if stock else g.plugin_call(ASI, "c47menu_firstshots")
@@ -37,8 +39,8 @@ def main():
         p1 = np.array(g.hero_pos()); walked = float(np.linalg.norm((p1 - p0)[[0, 2]]))
         pad(rx=26000); run(1.0); pad(); run(0.3)
         turned = abs((g.hero_yaw() - y0 + 180) % 360 - 180)
-        pad(buttons=0x1); run(0.15); pad(); run(2.0)                      # D-pad up = quick key 4 (pistols)
-        pad(rt=255); run(0.3); pad(); run(0.8)                            # RT = fire
+        pad(buttons=0x1); run(0.15); pad(); run(2.0, 90)                  # D-pad up = quick key 4 (pistols)
+        pad(rt=255); run(0.3, 12); pad(); run(0.8, 30)                    # RT = fire
         shots = 0 if stock else g.plugin_call(ASI, "c47menu_firstshots")
         rumbles = 0 if stock else g.plugin_call(ASI, "c47menu_rumbles")
         if not stock: g.plugin_call(ASI, "c47menu_fake_pad", (0xffffffff, 0, 0))   # back to the real pad (none)

@@ -71,6 +71,36 @@ its source path in the decompile), read Contracts' crouch clips, retarget bone b
 them as C47 animations (new records in 47's set, or replacing his Sneak_* slots - C47's player slots map: FIXES
 "Crouch-walk"), then sneak = crouch. Shippable only as an install-time conversion from the player's Contracts copy.
 
+### Keyframe codec (decoded 2026-11-30, `tools/scratch/anm_decode.py`, `anm_walk_cmp.py`)
+Source: HitmanDlc sampler FUN_0fe88200 (+ key unpack FUN_0fe88730, quat-length check FUN_0fe7c720, record dump
+FUN_0fe87e40); constants from .rdata via `tools/scratch/pe_const.py`.
+- C47 tag-9 record (132 B): 0x00 name (rest of 0x50 is garbage), 0x50 float[3] unknown, 0x5c small int unknown,
+  0x60 first / 0x64 last source frame (NrFrames = last-first+1), 0x68 NrLinks (29 for 47), 0x6c fps (25),
+  0x70 float[3] total root motion (= Ground position at last frame), 0x7c flags (idle c001000d, walk c0010003,
+  run c0018003), 0x80 offset of the clip's bone table in tag 5.
+- Tag 5 bone table: n, n offsets (in tag 5) of 32-byte bone headers: name offset in tag 4, rot keys offset (tag 7),
+  rot frame->key bit array, rot key->frame bit array (tag 6), pos keys offset (tag 8), pos frame->key, pos
+  key->frame, last local frame. Tags 6/7/8 have 7 multidata entries, but the offsets index the CONCATENATION of
+  all entries (set 1's clips reuse bit arrays in entry 0): append new data at the end of the LAST entry.
+  All 631 C47 clips in C1_2 decode this way (no negative radicand).
+- Bit array: width byte w, entries MSB-first. Frame f: k = f ? frmkey[f-1] : 0; t0 = k ? keyfrm[k-1] : 0;
+  if t0 != last: blend key k -> k+1 by (f-t0)/(keyfrm[k]-t0) (slerp / lerp).
+- C47 rotation key 6 B: x = ((u0&0x7fff)-16383)/16128, y = (u1-32767)/32512, w = (u2-32767)/32512,
+  z = +-sqrt(1-x2-y2-w2), sign = u0 bit 15; quat (x,y,z,w). Position key 8 B (a,b): floats with 20-bit mantissa:
+  x = a&0xfffff000, y = b&0xfffff000, z = ((a&0xfff)|b<<12)<<8. Every bone has a position track (its local offset
+  = bone length; constant tracks have 2 keys). Checks: all quats unit (radicand never < 0), walk/run first = last
+  frame, joint steps < 25 deg/frame, symmetric bone lengths, Ground end = record root motion.
+- Contracts: SAME bit arrays, same tag 6/7/8 split, different record and key encodings. Set kid = dword offsets of
+  40-byte records in tag 5 (u16 index, u16 ?, u16 first, u16 last, u16 ?, u8 fps, u8 ?, u16 ?, u16 ?, flags,
+  bone table offset, float[3] root motion, name offset in tag 4). Bone header variable: name offset (names have a
+  1-byte bone-id prefix), dword ?, dword (lo16 last frame, hi16 type: bit 4 = no rot, bit 3 = no pos, low 2 bits
+  rot format 1 = 4 x s16/32512 full quat, 2 = 4 x s8 /127 renormalised), then rot (key, A, B), pos (key, A, B).
+  Position keys = 3 x float32. Only GROUND/PELVIS/SPINE carry positions (bone lengths live in the skeleton).
+- Skeleton match (both games' Walk_Forward share root motion -149.41): Contracts PELVIS = C47 Bip01 * Pelvis
+  (0.2 deg mean), Spine/Spine1/Clavicles/arms within ~1-2 deg mean, legs 2-8 deg mean (retouched clip), Neck/Head
+  ~7-11 deg constant offset. So Contracts clips port bone for bone; Bip01 = PELVIS * inverse(C47 Pelvis rest),
+  Pelvis = rest, positions of non-root bones copied from a C47 47 clip; fingers: C47's 3 from Contracts' 0/1/2.
+
 ## Saves (owner asked 2026-11-30)
 Contracts' design (its exe names ZSaveGame / ZLoadGame, e.g. `?SaveZShotActivateList@@YIXAAVZSaveGame@@@Z`):
 every object class writes its own state. Save slot N = files N.1 (57 B), N.2 (~10 KB), N.3 (~285 KB) + N.blap
@@ -84,3 +114,27 @@ C47 has NO such machinery (its "savegame" strings = the profile Hitman.sav), so 
 
 Also worth a look: Contracts has a crouch (C47 has none; parked in FIXES "Crouch-walk") - its animations, if the
 skeletons match, could feed that feature (again built from the player's own copy, not shipped).
+
+## Crouch (hold Ctrl) - owner's design 2026-11-30: Space = C47's stock sneak walk, HOLD Ctrl = crouch walk (two
+separate modes, like Contracts; Blood Money's own control map has `CrouchSneak=hold(kb,lctrl)`). Ctrl is unbound in
+the owner's Hitman.cfg (Sneak = Space / scan 78).
+Engine side PROVEN (headless, `test-results/handle_swap.png`): 47's animation slots are set up in HitmanDlc
+0xfdddc60 as `slot = hero vfunc 0x690(name pattern)` (Std_Pose +0xae1, Sneak_Ambient +0x1001, Sneak_Forward*
++0x2711, Sneak_Backward* +0x27b5, Sneak_Left* +0x2859, Sneak_Right* +0x28fd, ...); vfunc 0x690 works at any time
+(returns the same handle, 0 for an unknown name), and writing ONLY the handle dword switches what plays (Drag_Ambient
+handle in the sneak-idle slot = bent drag pose; writing the original back restores it).
+Plan: c47turn (or c47menu) at mission start: crouch handles = 0x690("RR_Crouch_*"); while Ctrl is held: force the
+sneak state (hero+0x3034 bit 0x40000) and write the crouch handles into the 5 sneak slots; on release restore the
+sneak handles and the player's own sneak toggle. Data side: tools/anm_crouch_port.py (Contracts Crouch_* clips ->
+RR_Crouch_* in 47's Pack.ANM set), built from the player's own Contracts install.
+
+## Code of all three games (2026-11-30)
+H2SA / Blood Money decompressed with `tools/re/pe_memdump.py` (the game unpacks itself on a hidden desktop; image
+copied from memory; dumps in other hitman titles/_dumps, local only). `tools/scratch/glacier_strings.py` surveys them.
+- H2SA (closest successor of C47) exports its save serializer by name: 103 `ZSaveGame` / `ZLoadGame` symbols
+  (operator<< / >> for ZGEOM, ZGROUP, ZSTDOBJ, REFTAB, LINKREFTAB, TIMETYPE, matrices ...) = the blueprint for real
+  saves in this engine family. ~96 MSG_ ids C47 lacks (CLIMBWALL / CLIMBWINDOW, ACTIVATEPIANOWIRE, SAVECURRENTINV ...).
+  Its ANM records are a third variant (anm_decode can't read them yet).
+- Contracts: ~101 MSG_ ids C47 lacks; console has r_fog / r_fog_far / r_show_frame_rate / ip_* switches.
+- Blood Money: 1344 RTTI class names (best naming map), a cheat menu (MSG_SHOWCHEATMENU), DebugAnimPack, lockpick /
+  keycard / door-lock messages, a text control map (HMControl={...}), crouch transitions (Stand_To_Crouch).

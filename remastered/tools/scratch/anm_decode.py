@@ -22,8 +22,8 @@ C47 layout (root chunk 'ANM'):
      +08 rot frame->key bit array (tag 6)   +0c rot key->frame bit array (tag 6)
      +10 position keys offset (tag 8 stream, 8 bytes/key)
      +14 pos frame->key bit array (tag 6)   +18 pos key->frame bit array (tag 6)   +1c last local frame
-  tags 6 / 7 / 8 = multidata, one entry per tag-10 set (same order): 6 = bit arrays, 7 = rotation keys,
-     8 = position keys.  Bit array: byte w = bit width, then entries packed MSB-first; entry i at bit i*w.
+  tags 6 / 7 / 8 = multidata (7 entries each, roughly per set) but header offsets index the CONCATENATION of
+     all entries (clips of set 1 reference arrays in entry 0): 6 = bit arrays, 7 = rotation keys, 8 = position keys.  Bit array: byte w = bit width, then entries packed MSB-first; entry i at bit i*w.
   Sampling local frame f: k = 0 if f == 0 else frmkey[f-1]; key frame t0 = 0 if k == 0 else keyfrm[k-1];
      if t0 != last frame: t1 = keyfrm[k], blend key k -> k+1 by (f-t0)/(t1-t0) (slerp rot, lerp pos).
   Rotation key (3 x u16): x = ((u0 & 0x7fff) - 16383) / 16128, y = (u1 - 32767) / 32512,
@@ -52,7 +52,7 @@ def bits(buf, off, i):
         return 0
     b = i * w
     p = off + 1 + (b >> 3)
-    win = (buf[p] << 16) | (buf[p + 1] << 8) | buf[p + 2]
+    win = int.from_bytes(buf[p:p + 3].ljust(3, b"\0"), "big")  # last array of a stream can end mid-window
     return (win >> (24 - (b & 7) - w)) & ((1 << w) - 1)
 
 
@@ -70,6 +70,22 @@ def rot_key(buf, off):
     if u0 & 0x8000:
         z = -z
     return (x, y, z, w)
+
+
+def _norm(q):
+    n = math.sqrt(sum(c * c for c in q))
+    RADICAND_MIN.append(n)  # raw length of Contracts keys, checked in main()
+    return tuple(c / n for c in q)
+
+
+def rot_key16(buf, off):
+    """Contracts track type 1: full quaternion, 4 x s16 / 32512 (x, y, z, w)."""
+    return _norm(tuple(v / 32512.0 for v in struct.unpack_from("<4h", buf, off)))
+
+
+def rot_key8(buf, off):
+    """Contracts track type 2: full quaternion, 4 x s8 (x, y, z, w), renormalised."""
+    return _norm(tuple(v / 127.0 for v in struct.unpack_from("<4b", buf, off)))
 
 
 def f32(u):
@@ -175,7 +191,8 @@ class Anm:
 
 def decode(anm, si, m):
     rec = anm.parse_record(m)
-    s6 = anm.T[6][0].multidata[si]; s7 = anm.T[7][0].multidata[si]; s8 = anm.T[8][0].multidata[si]
+    # offsets point into the CONCATENATION of the 7 multidata entries (set 1's clips reference bytes in entry 0)
+    s6, s7, s8 = (b"".join(anm.T[t][0].multidata) for t in (6, 7, 8))
     bones = anm.bone_headers(rec)
     nfr = rec["last_frame"] - rec["first_frame"] + 1
 
@@ -197,8 +214,16 @@ def decode(anm, si, m):
 
     rots, poss, nkeys = [], [], []
     for name, rref, pref, last, extra in bones:
-        r, nr = track(rref, last, lambda o, k: rot_key(s7, o + 6 * k), slerp, (0.0, 0.0, 0.0, 1.0))
-        p, np_ = track(pref, last, lambda o, k: pos_key(s8, o + 8 * k), lerp, (0.0, 0.0, 0.0))
+        if not anm.contracts:
+            rk = lambda o, k: rot_key(s7, o + 6 * k)
+            pk = lambda o, k: pos_key(s8, o + 8 * k)
+        else:
+            rk = {1: lambda o, k: rot_key16(s7, o + 8 * k), 2: lambda o, k: rot_key8(s7, o + 4 * k)}.get(extra[1] & 3)
+            if rref is not None and rk is None:
+                raise SystemExit("unknown Contracts rotation key type %d" % extra[1])
+            pk = lambda o, k: struct.unpack_from("<3f", s8, o + 12 * k)
+        r, nr = track(rref, last, rk, slerp, (0.0, 0.0, 0.0, 1.0))
+        p, np_ = track(pref, last, pk, lerp, (0.0, 0.0, 0.0))
         rots.append(r); poss.append(p); nkeys.append((nr, np_))
     return rec, bones, rots, poss, nkeys
 
@@ -238,6 +263,8 @@ def main():
     names4 = len([x for x in anm.names4.split(b"\0") if x])
     print("\nunit quaternions + per-bone last frame == NrFrames-1:", ok, "  smallest radicand 1-x2-y2-w2: %.5f"
           % RADICAND_MIN[0])
+    if len(RADICAND_MIN) > 1:
+        print("raw Contracts key lengths before renormalising: %.4f .. %.4f" % (min(RADICAND_MIN[1:]), max(RADICAND_MIN[1:])))
     print("bones in clip:", len(bones), " names in tag 4:", names4, " frames:", nfr,
           " root motion (Ground pos at last frame): (%.2f, %.2f, %.2f)" % poss[0][-1])
     for f in [int(x) for x in a.frames.split(",") if x]:

@@ -37,7 +37,7 @@ def collect():
             if wanted(src): out.append(rel)
             continue
         for d, ds, fs in os.walk(src):
-            ds[:] = [x for x in ds if x not in SKIP_DIRS]
+            ds[:] = [x for x in ds if x not in SKIP_DIRS and not x.startswith("_tmp")]   # _tmp*: scratch output (e.g. _tmp_crouch holds data built from the owner's Contracts)
             for f in fs:
                 p = os.path.join(d, f)
                 if wanted(p): out.append(os.path.relpath(p, C47).replace("\\", "/"))
