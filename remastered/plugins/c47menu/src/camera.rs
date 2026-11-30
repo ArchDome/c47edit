@@ -1,0 +1,244 @@
+//! c47menu: camera modes and distance, first-person turn speed, mouse control kept on, scope wheel zoom
+//! (playtest 003, 2026-11-30). See tasks/FIXES.md "Camera / view".
+#![allow(unused_imports)]
+use crate::*;
+use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
+
+// ---------------------------------------------------------------- modes + distance
+// CameraModeKey toggles CLASSIC (the stock camera, locked behind 47) / UNLOCKED (the mouse orbits the camera round
+// 47 - Blood Money style; the orbit itself is c47turn's camera.rs, which reads `c47menu_cam`). CameraDistanceKey
+// cycles the follow distance of the classic / unlocked view through CameraDistances (cm; the stock 150 first). The
+// follow camera eases to the distance written into the two immediates FP_SITES (first_person.rs) and does its own
+// wall check on it, so a far camera still stops in front of walls.
+pub(crate) static CAM_MODE_KEY: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static CAM_DIST_KEY: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static mut CAM_DISTS: [f32; 4] = [150.0, 250.0, 400.0, 0.0];
+pub(crate) static mut CAM_NDIST: usize = 3;
+pub(crate) static mut CAM_DIST_I: usize = 0;
+
+/// Read by c47turn and tests: [0] mode (0 classic, 1 unlocked), [1] view (FP_ON: 0 classic, 1 over the shoulder,
+/// 2 first person), [2] distance index, [3] distance (f32 cm), [4] first-person mouse moves scaled,
+/// [5] scope: binocular frames, [6] scope: sniper frames, [7] scope: wheel zooms applied, [8] the scope camera object.
+#[no_mangle]
+pub static mut c47menu_cam: [u32; 12] = [0; 12];
+
+pub(crate) unsafe fn cam_slot(i: usize) -> *mut u32 { (core::ptr::addr_of_mut!(c47menu_cam) as *mut u32).add(i) }
+
+/// Worker, at start (after the FirstPerson set-up). gpi / gps = GetPrivateProfileIntA / StringA.
+pub(crate) unsafe fn cam_init(gpi: usize, gps: usize) {
+    if gpi == 0 { return; }
+    let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+    let ini = core::ptr::addr_of!(INI) as *const u8;
+    let int = |k: &[u8], d: i32| f(b"Menu\0".as_ptr(), k.as_ptr(), d, ini) as i32;
+    CAM_MODE_KEY.store(int(b"CameraModeKey\0", 85) as usize & 0xff, SeqCst);          // 85 = U
+    CAM_DIST_KEY.store(int(b"CameraDistanceKey\0", 78) as usize & 0xff, SeqCst);      // 78 = N
+    *cam_slot(0) = (int(b"CameraMode\0", 0) == 1) as u32;
+    if gps != 0 {                                                     // "150,250,400"
+        let g: unsafe extern "system" fn(*const u8, *const u8, *const u8, *mut u8, u32, *const u8) -> u32 =
+            core::mem::transmute(gps);
+        let mut buf = [0u8; 64];
+        g(b"Menu\0".as_ptr(), b"CameraDistances\0".as_ptr(), b"150,250,400\0".as_ptr(), buf.as_mut_ptr(), 63, ini);
+        let (mut n, mut v, mut any) = (0usize, 0u32, false);
+        for &c in buf.iter() {
+            if c >= b'0' && c <= b'9' { v = v * 10 + (c - b'0') as u32; any = true; }
+            else if c == b',' || c == 0 {
+                if any && n < 4 && v >= 50 && v <= 1500 { CAM_DISTS[n] = v as f32; n += 1; }
+                v = 0; any = false;
+                if c == 0 { break; }
+            }
+        }
+        if n > 0 { CAM_NDIST = n; }
+    }
+    let i = int(b"CameraDistance\0", 0);
+    CAM_DIST_I = if i >= 0 && (i as usize) < CAM_NDIST { i as usize } else { 0 };
+    VIEWS[0].0 = CAM_DISTS[CAM_DIST_I];
+    *cam_slot(2) = CAM_DIST_I as u32; *cam_slot(3) = VIEWS[0].0.to_bits();
+    KEEP_MOUSE = int(b"KeepMouseControl\0", 1) != 0;
+    let ts = int(b"FirstPersonTurnSpeed\0", 8);
+    FP_TURN = if ts > 0 && ts <= 100 { ts as f32 / 100.0 } else { 0.0 };
+    fp_set(0);              // the classic view with its distance, and the camera hook on (KeepMouseControl)
+}
+
+/// Window hook, key down (first press) in a mission: the mode / distance keys. True = taken.
+pub(crate) unsafe fn cam_key(wp: usize) -> bool {
+    if FP_READY.load(SeqCst) != 1 { return false; }
+    let (mk, dk) = (CAM_MODE_KEY.load(SeqCst), CAM_DIST_KEY.load(SeqCst));
+    if mk != 0 && wp == mk {
+        let m = (*cam_slot(0) == 0) as u32;
+        *cam_slot(0) = m;
+        toast(if m == 1 { TOAST_CAM_FREE } else { TOAST_CAM_CLASSIC });
+        return true;
+    }
+    if dk != 0 && wp == dk {
+        CAM_DIST_I = (CAM_DIST_I + 1) % CAM_NDIST;
+        VIEWS[0].0 = CAM_DISTS[CAM_DIST_I];
+        *cam_slot(2) = CAM_DIST_I as u32; *cam_slot(3) = VIEWS[0].0.to_bits();
+        if FP_ON.load(SeqCst) == 0 { fp_set(0); }               // other views keep theirs; back to classic uses it
+        toast(TOAST_CAM_DIST0 + if CAM_DIST_I < 3 { CAM_DIST_I } else { 2 });
+        return true;
+    }
+    false
+}
+
+// ---------------------------------------------------------------- mouse control kept on (all views)
+// 47's mouse turn needs byte hero+0x900 (ToggleMouseControl flips it; the level start restores it from the campaign
+// value "lMouseCon", so one stray press keeps the mouse dead through later missions - FIXES "First person").
+// KeepMouseControl=1: the camera hook keeps it on in every view, not only in first person.
+pub(crate) static mut KEEP_MOUSE: bool = true;
+
+// ---------------------------------------------------------------- first person: turn speed
+// 47's mouse turn is (mouse delta) x mouse speed (sysinterface +0x37dd, 0.32 at the menu's speed 4) x 0.02 turn
+// units, 5 deg each = 0.032 deg per count; first-person pitch is PitchSpeed / 100 deg per count (0.08). Left/right
+// was 2.5x slower than up/down. FirstPersonTurnSpeed (deg per 100 counts, default 8 = PitchSpeed's default): in
+// first person each mouse move the renderer adds to the x accumulator (+0xa95) is scaled to that rate, so 47 (and
+// the view) turn as fast as the view tilts. 0 = the game's own rate.
+pub(crate) static mut FP_TURN: f32 = 0.08;
+
+/// Window hook, WM_MOUSEMOVE in first person: x accumulator before the game took the move.
+pub(crate) unsafe fn fp_mouse_before() -> f32 {
+    let nv = match &NAV { Some(n) => n, None => return f32::NAN };
+    let si = u32at(nv.sysi_var);
+    if FP_TURN <= 0.0 || !ok(si, 0x37e8) { return f32::NAN; }
+    f32at(si + 0xa95)
+}
+
+/// ... and after: add the extra part of the move.
+pub(crate) unsafe fn fp_mouse_after(before: f32) {
+    if before != before { return; }
+    let nv = match &NAV { Some(n) => n, None => return };
+    let si = u32at(nv.sysi_var);
+    let speed = ((si + 0x37dd) as *const f64).read_unaligned() as f32;
+    if !(speed > 0.001) { return; }
+    let k = FP_TURN / (speed * 0.1);                              // wanted deg/count over the game's deg/count
+    let p = (si + 0xa95) as *mut f32;
+    let d = p.read_unaligned() - before;
+    if d != 0.0 && k > 0.0 && k < 50.0 {
+        p.write_unaligned(before + d * k);
+        *cam_slot(4) = (*cam_slot(4)).wrapping_add(1);
+    }
+}
+
+// ---------------------------------------------------------------- scope: the wheel zooms, W / S don't
+// The binoculars and the sniper rifle's scope are one camera, ScopeCamera (HitmanDlc ScopeCamera.cpp; activation
+// 0xfcee5cd: 47's input off via player vfunc 0x6a8, his model hidden, zoom level table [cam+0xd8 + i*4]).
+// Binoculars (0xfcedbb0, every frame): zoom in while WalkForward / ZoomUp / LeftMouse is held, out on WalkBackward /
+// ZoomDown / RightMouse (continuous: [cam+8]+0x16e scaled each step). Sniper scope (0xfcee31b): one zoom level per
+// press of WalkForward / ZoomUp (in) or WalkBackward / ZoomDown (out); latch [cam+0xbd] re-arms when released.
+// So W / S zoomed instead of walking. Now W / S are dropped from those checks (the pushed action names
+// 0xfee29bc "WalkForward" / 0xfee29ac "WalkBackward" -> "ZoomUp" / "ZoomDown") and the ZoomUp / ZoomDown checks
+// also return true when the wheel asks: binoculars - a notch up starts zooming in until any further notch, a notch
+// down the same zooming out; sniper - one level per notch.
+const SC_NAMES: [(usize, usize); 4] = [(0x0fce_dbfb, 0x0fee_288c), (0x0fce_ddab, 0x0fee_2878),
+                                       (0x0fce_e337, 0x0fee_288c), (0x0fce_e373, 0x0fee_2878)];
+const SC_WALK: [usize; 4] = [0x0fee_29bc, 0x0fee_29ac, 0x0fee_29bc, 0x0fee_29ac];
+// (site of "call [reg+0x24] ; test al,al", reg byte (0x52 edx / 0x50 eax), kind: 0 bino in, 1 bino out, 2 sniper in,
+// 3 sniper out)
+const SC_CALLS: [(usize, u8, u32); 6] = [(0x0fce_dc1d, 0x52, 0), (0x0fce_dccb, 0x52, 0), (0x0fce_ddce, 0x50, 1),
+                                         (0x0fce_de7e, 0x50, 1), (0x0fce_e35c, 0x52, 2), (0x0fce_e394, 0x52, 3)];
+pub(crate) static SC_BINO_DIR: AtomicIsize = AtomicIsize::new(0);   // binoculars: 1 zooming in, -1 out, 0 still
+pub(crate) static SC_SNIPER_PEND: AtomicIsize = AtomicIsize::new(0);// sniper: levels still to step (+ in, - out)
+pub(crate) static SC_BINO_SEEN: AtomicUsize = AtomicUsize::new(0);  // game time (ms) of the last binocular frame
+pub(crate) static SC_SNIPER_SEEN: AtomicUsize = AtomicUsize::new(0);
+const SC_ACTIVE_MS: u32 = 300;
+
+/// Game time in ms (sysinterface +0x37c5; game time, not wall time: lockstep tests stretch the wall clock).
+unsafe fn game_ms() -> Option<u32> {
+    let nv = match &NAV { Some(n) => n, None => return None };
+    let si = u32at(nv.sysi_var);
+    if !ok(si, 0x37d0) { return None; }
+    Some((((si + 0x37c5) as *const f64).read_unaligned() * 1000.0) as u32)
+}
+
+/// A scope frame `last` (game ms) counts as recent: 0..SC_ACTIVE_MS ago (game time restarts with every level).
+fn recent(now: u32, last: u32) -> bool { let d = now.wrapping_sub(last) as i32; last != 0 && d >= 0 && d < SC_ACTIVE_MS as i32 }
+
+/// Game thread, from the stubs: `held` = the game's own answer for ZoomUp / ZoomDown; returns the answer to use.
+unsafe extern "C" fn scope_key(held: u32, kind: u32, cam: u32) -> u32 {
+    let held = held & 0xff;
+    *cam_slot(8) = cam;
+    let now = match game_ms() { Some(t) => t, None => return held };
+    if kind < 2 {
+        let last = SC_BINO_SEEN.swap(now.max(1) as usize, SeqCst) as u32;
+        if !recent(now, last) { SC_BINO_DIR.store(0, SeqCst); }    // binoculars just raised
+        *cam_slot(5) = (*cam_slot(5)).wrapping_add(1);
+        let d = SC_BINO_DIR.load(SeqCst);
+        if (kind == 0 && d > 0) || (kind == 1 && d < 0) { return 1; }
+        return held;
+    }
+    let last = SC_SNIPER_SEEN.swap(now.max(1) as usize, SeqCst) as u32;
+    if !recent(now, last) { SC_SNIPER_PEND.store(0, SeqCst); }
+    *cam_slot(6) = (*cam_slot(6)).wrapping_add(1);
+    let p = SC_SNIPER_PEND.load(SeqCst);
+    if kind == 2 && p > 0 { SC_SNIPER_PEND.fetch_sub(1, SeqCst); *cam_slot(7) = (*cam_slot(7)).wrapping_add(1); return 1; }
+    if kind == 3 && p < 0 { SC_SNIPER_PEND.fetch_add(1, SeqCst); *cam_slot(7) = (*cam_slot(7)).wrapping_add(1); return 1; }
+    held
+}
+
+/// Window hook, WM_MOUSEWHEEL: true = a scope is up and took the notch.
+pub(crate) unsafe fn scope_wheel(delta: i16) -> bool {
+    let now = match game_ms() { Some(t) => t, None => return false };
+    let up = |a: &AtomicUsize| recent(now, a.load(SeqCst) as u32);
+    if up(&SC_BINO_SEEN) {
+        let want: isize = if delta > 0 { 1 } else { -1 };
+        let d = SC_BINO_DIR.load(SeqCst);
+        SC_BINO_DIR.store(if d != 0 { 0 } else { want }, SeqCst);    // any notch stops; from still it starts
+        return true;
+    }
+    if up(&SC_SNIPER_SEEN) {
+        let p = SC_SNIPER_PEND.load(SeqCst) + if delta > 0 { 1 } else { -1 };
+        SC_SNIPER_PEND.store(if p > 4 { 4 } else if p < -4 { -4 } else { p }, SeqCst);
+        return true;
+    }
+    false
+}
+
+/// Worker, at start: the scope patches (ini ScopeWheel=1). Bit 1 of the result = names patched, bit 2 = stubs.
+pub(crate) unsafe fn scope_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) -> u32 {
+    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    for (i, (site, _)) in SC_NAMES.iter().enumerate() {
+        let p = at(*site);
+        if *p != 0x68 || rd32(p.add(1)) as usize != SC_WALK[i] - PREF_BASE + dlc { return 0; }
+    }
+    for (site, reg, _) in SC_CALLS.iter() {
+        if !same(at(*site), &[0xff, *reg, 0x24, 0x84, 0xc0]) { return 0; }
+    }
+    let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+    if mem.is_null() { return 0; }
+    let mut r = 0;
+    for (k, (site, reg, kind)) in SC_CALLS.iter().enumerate() {
+        // call [reg+0x24] ; movzx eax,al ; push esi (the camera) ; push kind ; push eax ; call scope_key ; add esp,12 ;
+        // test al,al ; jmp back
+        let base = mem as usize + k * 0x40;
+        let mut c = Code { b: [0; 512], n: 0 };
+        c.put(&[0xff, *reg, 0x24, 0x0f, 0xb6, 0xc0, 0x56, 0x68]); c.u32(*kind as usize);
+        c.put(&[0x50, 0xb8]); c.u32(scope_key as usize);
+        c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x0c, 0x84, 0xc0, 0xe9]);
+        let back = (*site + 5 - PREF_BASE + dlc) as i32 - (base + c.n + 4) as i32; c.u32(back as u32 as usize);
+        for i in 0..c.n { *(base as *mut u8).add(i) = c.b[i]; }
+        let mut j = [0xe9u8, 0, 0, 0, 0];
+        j[1..5].copy_from_slice(&((base as i32) - (at(*site) as i32 + 5)).to_le_bytes());
+        if !write(at(*site), &j, vprot, fic) { return r; }
+    }
+    r |= 2;
+    for (site, name) in SC_NAMES.iter() {
+        let mut b = [0x68u8, 0, 0, 0, 0];
+        b[1..5].copy_from_slice(&((*name - PREF_BASE + dlc) as u32).to_le_bytes());
+        if !write(at(*site), &b, vprot, fic) { return r; }
+    }
+    r | 1
+}
+
+// ScopeMove: the scope's activation turns 47's input off (player vfunc 0x6a8 at 0xfcee615, back on with 0x6ac at
+// 0xfcee932 when it closes - a counter, hero+0x8a6; while it is non-zero byte hero+0x8a1 is 0 and 47's input
+// handler 0xfdf0d36 does nothing). Both calls become NOPs (the pair stays balanced): 47 keeps walking / strafing
+// with WASD while zoomed, and the scope view follows him (the scope re-reads his head position every frame, player
+// vfunc 0x520 at 0xfcef061 - measured: the binocular distance readout drops as he walks towards a wall).
+const SC_INPUT: [(usize, [u8; 6]); 2] = [(0x0fce_e615, [0xff, 0x92, 0xa8, 0x06, 0x00, 0x00]),
+                                        (0x0fce_e932, [0xff, 0x92, 0xac, 0x06, 0x00, 0x00])];
+
+/// Worker, at start (ini ScopeMove=1): true = patched.
+pub(crate) unsafe fn scope_move_install(dlc: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
+    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    if !SC_INPUT.iter().all(|(va, orig)| same(at(*va), orig)) { return false; }
+    SC_INPUT.iter().all(|(va, _)| write(at(*va), &[0x90; 6], vprot, fic))
+}

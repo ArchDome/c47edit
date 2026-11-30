@@ -442,8 +442,12 @@ def main():
                         ";   him so you can look any way; afterwards it swings back behind him (0 = the original locked view).\n"
                         "; NoActionBreak=1: the action key (take clothes, pick up the victim's gun) can't cut a fibre-wire\n"
                         ";   strangle short; do it once he has finished (0 = the original: the strangle breaks off).\n"
-                        "[Turn]\nSteadyHead=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\n")
-            log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped, fibre-wire camera + no break-out)")
+                        "; [Camera] Unlocked=1: the UNLOCKED camera mode (toggled with CameraModeKey in c47menu.ini, U):\n"
+                        ";   the mouse orbits the camera round 47 (look at his face); while he walks he turns to face\n"
+                        ";   the camera's way, so W walks into the screen like Blood Money (0 = the mode does nothing).\n"
+                        "[Turn]\nSteadyHead=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\n"
+                        "[Camera]\nUnlocked=1\n")
+            log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped, fibre-wire camera + no break-out, unlocked camera orbit)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
     if on("graphics_menu"):                              # Rust plugin (plugins/c47gfx): an honest Options > Graphics
@@ -451,7 +455,8 @@ def main():
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
             shutil.copy2(asi, os.path.join(RELEASE, "scripts", "c47gfx.asi"))
-            log("scripts/c47gfx.asi (graphics menu: all screen sizes, honest checkboxes, max-quality default)")
+            log("scripts/c47gfx.asi (graphics menu: all screen sizes, honest checkboxes, max-quality default,"
+                " OpenGL recommended, restart question, DPI aware; no ini)")
         else:
             log("  graphics_menu: mod/assets/plugins/c47gfx.asi missing (run tools/build_plugins.py)")
     if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
@@ -468,7 +473,18 @@ def main():
                         "; MenuKeys=1: arrow keys move between the buttons of any menu / laptop screen, Enter clicks.\n"
                         "; FirstPerson=1: V in a mission cycles the camera: over the shoulder -> first person -> stock.\n"
                         ";   ShoulderView=0 skips the shoulder view. Shoulder*: cm behind / to the right / below.\n"
-                        ";   In first person the mouse always turns 47 (the game's ToggleMouseControl key can't switch it off).\n"
+                        ";   FirstPersonTurnSpeed: mouse left/right in first person, degrees per 100 mouse counts (8 = as\n"
+                        ";   fast as PitchSpeed's up/down; the game's own rate was 3.2 at mouse speed 4; 0 = the game's).\n"
+                        "; KeepMouseControl=1: the mouse always turns 47, in every view (the game's ToggleMouseControl key,\n"
+                        ";   F1 in some key set-ups, could switch it off for good - it is restored from the save).\n"
+                        "; CameraModeKey (85 = U; 0 = off): CLASSIC camera (locked behind 47) <-> UNLOCKED (the mouse orbits\n"
+                        ";   the camera round 47; he turns to the camera's way when he walks). CameraMode = 0 / 1 at start.\n"
+                        ";   Needs c47turn.asi ([Camera] Unlocked=1).\n"
+                        "; CameraDistanceKey (78 = N; 0 = off): cycles the camera distance through CameraDistances (cm,\n"
+                        ";   up to 4, 150 = the original; 400 shows 47 head to toe); CameraDistance = which one at start (0..).\n"
+                        "; ScopeWheel=1: binoculars - a wheel notch up zooms in until the next notch, a notch down zooms out;\n"
+                        ";   sniper scope - one zoom step per notch. W / S no longer zoom (ZoomUp / ZoomDown keys still do).\n"
+                        "; ScopeMove=1: WASD keeps moving 47 while looking through the binoculars or the scope.\n"
                         ";   FirstPersonPitch=1: mouse up/down looks up/down in first person (shots follow);\n"
                         ";   PitchSpeed = degrees per 100 mouse counts, PitchMax = limit in degrees.\n"
                         ";   FirstPersonForward / FirstPersonDrop: camera cm ahead of / below the stock eye point\n"
@@ -477,7 +493,8 @@ def main():
                         ";   QuickNKey = Windows virtual key code (51 = '3', 52 = '4', 54 = '6'; 0 = off), QuickN = item\n"
                         ";   object names in order ('*' at the end = any name starting so, '-' = never). Pressing the\n"
                         ";   key again takes the next one you carry. WheelItems=1: the mouse wheel steps through the\n"
-                        ";   items in a mission and takes the one you stop on 0.7 s after the last notch.\n"
+                        ";   items in a mission; click the left mouse button to take the highlighted one (pad: LB/RB,\n"
+                        ";   then Fire). WheelTakeMs = take it by itself that many ms after the last notch (0 = off).\n"
                         "; FastForwardKey: hold it in a mission and time runs FastForwardSpeed times faster (Windows\n"
                         ";   virtual key code, 84 = T; 0 = off; speed 2-8).\n"
                         "; FirstShotAccurate=1: 47's first shot after FirstShotPauseMs (ms) without firing has no spread.\n"
@@ -509,10 +526,12 @@ def main():
                         ";   RunAt (29000) = how far the stick must go to run. Rumble=1: a short buzz on every shot.\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
                         "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
-                        "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\n"
+                        "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\nFirstPersonTurnSpeed=8\nKeepMouseControl=1\n"
+                        "CameraModeKey=85\nCameraMode=0\nCameraDistanceKey=78\nCameraDistances=150,250,400\nCameraDistance=0\n"
+                        "ScopeWheel=1\nScopeMove=1\n"
                         "QuickItems=%d\nQuick1Key=51\nQuick1=CloseCombatPianoWire,CloseCombat*,PoisonInjection,Stun*\n"
                         "Quick2Key=52\nQuick2=GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\n"
-                        "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\nWheelItems=1\n"
+                        "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\nWheelItems=1\nWheelTakeMs=0\n"
                         "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=120\nCheckpointSaveKey=116\nCheckpointLoadKey=119\nCrouchKey=17\nMaxAnisotropy=16\nDamageMulAllRanges=1\n"
                         "[Controller]\nEnabled=1\nStick=1\nDeadZone=8000\nRepeatDelay=400\nRepeatRate=120\nGameplay=1\nLookSpeed=50\nRunAt=29000\nRumble=1\n"
                         "Up=DpadUp\nDown=DpadDown\nLeft=DpadLeft\nRight=DpadRight\nAccept=A\nBack=B\nMenu=Start\n"

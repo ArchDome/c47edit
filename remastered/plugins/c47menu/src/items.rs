@@ -286,7 +286,9 @@ pub(crate) unsafe fn qi_tick(now: u32) {
 // ---------------------------------------------------------------- WheelItems: the mouse wheel cycles items
 // The game ignores WM_MOUSEWHEEL. In a mission the wheel now steps through the item menu like modern Hitman: the first
 // notch opens it (PageDown - the bar starts on the item in hand) and every notch steps one row (down = PageDown =
-// next, up = PageUp); 0.7 s after the last notch a left click takes the highlighted item. The game's own keys do
+// next, up = PageUp). The player confirms with the left mouse button (the game's own click takes the highlighted
+// row; pad: Fire). Playtest 003 (2026-11-30): the old automatic take 0.7 s after the last notch picked items the
+// player was only scrolling past - it is now opt-in (ini WheelTakeMs, 0 = off = default). The game's own keys do
 // all the work (posted to the window by the worker, one press per ~50 ms). Not while a quick key runs.
 pub(crate) static WHEEL_ON: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static W_PEND: AtomicIsize = AtomicIsize::new(0);                 // notches not stepped yet (+ = down / next)
@@ -297,7 +299,7 @@ pub(crate) static W_UNTIL: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static W_DIR: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static W_HWND: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static W_OPEN_AT: AtomicUsize = AtomicUsize::new(0);              // when the menu was first seen open (0 = not yet)
-pub(crate) const WHEEL_TAKE_MS: u32 = 700;
+pub(crate) static WHEEL_TAKE_MS: AtomicUsize = AtomicUsize::new(0);  // ini WheelTakeMs: auto-take after quiet ms (0 = wait for the click)
 
 pub(crate) unsafe fn wheel_reset() { W_STATE.store(0, SeqCst); W_PEND.store(0, SeqCst); W_OPEN_AT.store(0, SeqCst); }
 
@@ -334,7 +336,8 @@ pub(crate) unsafe fn wheel_tick(now: u32) {
                 qi_key(h, vk, false); W_DIR.store(vk, SeqCst);
                 W_STATE.store(3, SeqCst); W_AT.store(now.wrapping_add(25) as usize, SeqCst); return;
             }
-            if now.wrapping_sub(W_LAST.load(SeqCst) as u32) >= WHEEL_TAKE_MS {   // quiet: take the highlighted item
+            let take = WHEEL_TAKE_MS.load(SeqCst) as u32;
+            if take != 0 && now.wrapping_sub(W_LAST.load(SeqCst) as u32) >= take {   // opt-in: quiet = take the highlighted item
                 let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
                 let c = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
                 (nv.post.unwrap())(h, 0x0201, 1, c); CLICK_AT.store(c as usize, SeqCst);

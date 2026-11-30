@@ -188,6 +188,10 @@ game input is message-based (keymaps, laptop pages); the polled path matters for
 
 - C47_WIDE screenshots (2026-11-30): `shot()` crops a wide render to the render size (sysinterface +0x21/+0x25; differs from the logical size under c47hud scale), not by bbox (the laptop leaves its right third black, which broke `menu_px`). Positions read from ZWindows objects are logical units: subtract ((lw-640)/2, (lh-480)/2) for menu coords. Tests that pass real screenshot pixels set `g.pixel_coords = True`.
 
+- C47GFX_NO_DPI=1 (headless.py sets it for every game, 2026-11-30): c47gfx makes the game per-monitor DPI aware;
+  on this machine's 125 % desktop an aware game's menus missed every posted-mouse click. Test games stay unaware;
+  tests/test_dpi_aware.py removes the variable.
+
 - C47_CRASHLOG=1 (run_all sets it for every test, 2026-11-30): each game gets the crash catcher (debugger) and
   close() prints `CRASHLOG: game died - exception ... at module+offset` when the game is gone; run_all shows it in
   FLAKY / FAIL lines. Tests that attach their own debugger (watch.trace_calls) set C47_CRASHLOG=0 (one debugger

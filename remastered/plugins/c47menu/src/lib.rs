@@ -72,6 +72,8 @@ mod checkpoint;
 pub(crate) use checkpoint::*;
 mod crouch;
 pub(crate) use crouch::*;
+mod camera;
+pub(crate) use camera::*;
 
 #[panic_handler]
 pub(crate) fn panic(_: &PanicInfo) -> ! { loop {} }
@@ -288,6 +290,9 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
             if !mem.is_null() { fp_hook(mem, dlc, vprot, fic); }
         }
+        cam_init(gpi, export(k, b"GetPrivateProfileStringA"));   // camera modes / distance (camera.rs)
+        if ini_int(b"ScopeWheel\0", 1) != 0.0 && scope_install(dlc, valloc, vprot, fic) & 3 == 3 { state |= 0x1_0000; }
+        if ini_int(b"ScopeMove\0", 1) != 0.0 && scope_move_install(dlc, vprot, fic) { state |= 0x2_0000; }
         FP_READY.store(1, SeqCst); state |= 16;
     }
     let gps = export(k, b"GetPrivateProfileStringA");
@@ -322,6 +327,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if NAV.is_some() {
             QI_READY.store(1, SeqCst); state |= 32;
             if gpi(b"Menu\0".as_ptr(), b"WheelItems\0".as_ptr(), 1, ini) != 0 { WHEEL_ON.store(1, SeqCst); state |= 128; }
+            let wt = gpi(b"Menu\0".as_ptr(), b"WheelTakeMs\0".as_ptr(), 0, ini); WHEEL_TAKE_MS.store(if wt > 0 { wt as usize } else { 0 }, SeqCst);
             let ffk = gpi(b"Menu\0".as_ptr(), b"FastForwardKey\0".as_ptr(), 0x54, ini) as usize & 0xff;   // T
             let ffs = gpi(b"Menu\0".as_ptr(), b"FastForwardSpeed\0".as_ptr(), 4, ini);
             if ffk != 0 && ffs > 1 { FF_KEY.store(ffk, SeqCst); FF_SPEED = (if ffs > 8 { 8 } else { ffs }) as f32; FF_ON.store(1, SeqCst); state |= 256;

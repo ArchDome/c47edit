@@ -52,6 +52,9 @@ pub(crate) const TOAST_CK_SAVED: usize = 7;
 pub(crate) const TOAST_CK_LOADING: usize = 8;
 pub(crate) const TOAST_CK_LOADED: usize = 9;
 pub(crate) const TOAST_CK_NONE: usize = 10;
+pub(crate) const TOAST_CAM_CLASSIC: usize = 20;                               // camera.rs: mode / distance keys
+pub(crate) const TOAST_CAM_FREE: usize = 21;
+pub(crate) const TOAST_CAM_DIST0: usize = 22;                                 // 22..24: near / medium / far
 
 pub(crate) unsafe fn toast(id: usize) {
     if let Some(t) = TICKS { TOAST_UNTIL.store(t().wrapping_add(TOAST_MS) as usize, SeqCst); TOAST.store(id, SeqCst); }
@@ -74,6 +77,10 @@ pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
                TOAST_RS_ARM => Some(b"Press F9 again to restart the mission\0"), TOAST_RS_GO => Some(b"Restarting the mission\0"),
                TOAST_CK_SAVED => Some(b"Checkpoint saved\0"), TOAST_CK_LOADING => Some(b"Loading the checkpoint\0"),
                TOAST_CK_LOADED => Some(b"Checkpoint loaded\0"), TOAST_CK_NONE => Some(b"No checkpoint saved yet (F5)\0"),
+               TOAST_CAM_CLASSIC => Some(b"Camera: classic (locked behind 47)\0"),
+               TOAST_CAM_FREE => Some(b"Camera: unlocked (the mouse orbits 47)\0"),
+               22 => Some(b"Camera distance: near\0"), 23 => Some(b"Camera distance: medium\0"),
+               24 => Some(b"Camera distance: far\0"),
                _ => None }
 }
 

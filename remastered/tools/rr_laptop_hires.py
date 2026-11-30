@@ -82,6 +82,12 @@ def add_hires(target_zip, out_zip, game_dir, log=print):
         D = S.Level(z); r = hires_root(D)
         if r is None: continue
         donors.append((z, D, r, {rel_path(o, r).lower(): o for o in D.objects if rel_path(o, r)}))
+    # donors: the laptop holding the most of the missing models first (fewest donors). Playtest 003: C1_4 / C2_2 /
+    # C3_1 took the Hardballer from C1_1 (first by name) and its (i) preview showed the slide texture on the grip,
+    # although mesh, UVs, faces, textures and transform were byte-identical to C1_1's own (which renders fine).
+    # Taken from C2_1 together with the other pistols it renders like stock (tasks/FIXES.md).
+    paths = {table[i].lower() for i in want}
+    donors.sort(key=lambda d: (-len(paths & set(d[3])), d[0]))
     plan, fixed = {}, []                              # donor zip -> mesh suffixes to transplant
     done = set()
     for item in want:

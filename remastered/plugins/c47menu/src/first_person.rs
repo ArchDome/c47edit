@@ -61,7 +61,7 @@ pub(crate) unsafe extern "C" fn fp_clamp(ebp: usize) {
     for i in 0..9 { *v.add(i) = *m.add(i); }
     for i in 0..3 { *v.add(9 + i) = *pos.add(i); }
     *v.add(12) += 1.0;
-    if FP_ON.load(SeqCst) == 2 { fp_mouse_on(); }
+    if FP_ON.load(SeqCst) == 2 || KEEP_MOUSE { fp_mouse_on(); }
 }
 
 // First person: the mouse always looks. 47's input handler turns him by mouse only while byte hero+0x900 is set
@@ -238,19 +238,21 @@ pub(crate) unsafe fn fp_set(view: usize) {
     let (dist, fwd, side, drop) = VIEWS[view];
     if !FP_DATA.is_null() {
         *FP_DATA.add(1) = drop.to_bits(); *FP_DATA.add(2) = fwd.to_bits(); *FP_DATA.add(3) = side.to_bits();
-        *FP_DATA = (view != 0) as u32;
+        *FP_DATA = (view != 0 || KEEP_MOUSE) as u32;     // classic view too: keeps mouse control on (camera.rs)
     }
     let vp = match FP_VPROT { Some(f) => f, None => return };
     for (k, (va, orig)) in FP_SITES.iter().enumerate() {
         let p = (va - PREF_BASE + FP_DLC) as *mut u8;
         let mut old = 0u32;
         if vp(p, 4, 0x40, &mut old) == 0 { return; }
-        // stock: the original 150 / 100; other views: their distance (the 100 slot scaled the same way)
-        let bytes = if view == 0 { *orig } else { (if k == 0 { dist } else { dist * 100.0 / 150.0 }).to_le_bytes() };
+        // each view its distance (classic: CameraDistance, 150 = the original bytes); the 100 slot scaled alike
+        let _ = orig;
+        let bytes = (if k == 0 { dist } else { dist * 100.0 / 150.0 }).to_le_bytes();
         for i in 0..4 { *p.add(i) = bytes[i]; }
         vp(p, 4, old, &mut old);
     }
     FP_ON.store(view, SeqCst);
+    *cam_slot(1) = view as u32;
 }
 
 // The in-game console (the key below Esc, scan code 0x29 on every layout): while it is open every key is typing -

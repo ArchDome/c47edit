@@ -1,10 +1,12 @@
 """Automated headless test: the mouse wheel cycles items (c47menu WheelItems, part of feature quick_items).
 
-C1_4, "giveall", c47menu loaded. Two wheel notches down from the holster: the item menu opens on the item in hand,
-steps two rows (Loud Silverballer, Silverballer) and takes the silenced Silverballer 0.7 s after the last notch.
-Then one notch up: the loud Silverballer (GunHardBaller). The item in hand is read from memory only (hero +0x4c ->
-held Item -> +0x70 mesh name; no plugin_call between inputs - it loses posted input in lockstep). After each pick the
-menu must be closed and no menu picture left on screen. `--stock`: without the plugin (expected to FAIL).
+C1_4, "giveall", c47menu loaded. Two wheel notches down from the holster: the item menu opens on the item in hand and
+steps two rows (Loud Silverballer, Silverballer). Playtest 003: the wheel must NOT take an item by itself - after 2 s
+without a click the menu is still open and 47's hands are unchanged; a left click then takes the silenced
+Silverballer. One notch up + click: the loud Silverballer (GunHardBaller). The item in hand is read from memory only
+(hero +0x4c -> held Item -> +0x70 mesh name; no plugin_call between inputs - it loses posted input in lockstep).
+After each click the menu must be closed and no menu picture left on screen.
+`--stock`: without the plugin (expected to FAIL: the game ignores the wheel).
 """
 import os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -23,22 +25,33 @@ def main():
         g.advance(1.5)
         hero = g.hero(); lst, _ = menu(g)
         u32 = headless.u32
+        def held():
+            it = g.p.u32(hero + 0x4c)
+            return g.p.cstr(g.p.u32(g.p.u32(it + 0x70) + 0x34), 40) if it else "-"
+        def is_open(): return bool(g.p.u32(lst + 0x3c) & 0x100000)
         def wheel(notches):
+            before = held()
             for _ in range(abs(notches)):
                 d = -120 if notches > 0 else 120
                 u32.PostMessageW(g.hwnd, 0x020A, (d & 0xffff) << 16, (240 << 16) | 320)
                 g.step(2); time.sleep(0.03)
-            end = time.time() + 2.0                          # wall clock: steps + the 0.7 s quiet time
+            end = time.time() + 2.0                          # wall clock: well past the old 0.7 s auto-take
             while time.time() < end: g.step(1); time.sleep(0.01)
+            g.advance(1.0)
+            waited = (held(), is_open())                     # must be: same item, menu still open
+            u32.PostMessageW(g.hwnd, 0x0201, 1, (240 << 16) | 320); g.step(2)
+            u32.PostMessageW(g.hwnd, 0x0202, 0, (240 << 16) | 320)
             g.advance(2.5)                                   # 47 swaps items
-            it = g.p.u32(hero + 0x4c)
-            name = g.p.cstr(g.p.u32(g.p.u32(it + 0x70) + 0x34), 40) if it else "-"
-            closed = not g.p.u32(lst + 0x3c) & 0x100000
-            return name, closed and not pictures_up(g)
+            no_auto = waited[0] == before and waited[1]
+            return held(), no_auto, (not is_open()) and not pictures_up(g), waited
         out.append(("2 notches down",) + wheel(2))
         out.append(("1 notch up",) + wheel(-1))
-        for t, n, c in out: print("%-15s -> %s (%s)" % (t, n, "menu closed" if c else "MENU OPEN or picture left"))
-        ok = out[0][1] == "Beretta92Silenced" and out[1][1].startswith("Hardballer") and all(o[2] for o in out)
+        for t, n, na, c, w in out:
+            print("%-15s -> after 2 s: %s, menu %s (%s) | after click: %s (%s)" % (
+                t, w[0], "open" if w[1] else "closed", "no auto-take" if na else "TOOK BY ITSELF / NOT OPEN",
+                n, "menu closed" if c else "MENU OPEN or picture left"))
+        ok = (out[0][1] == "Beretta92Silenced" and out[1][1].startswith("Hardballer")
+              and all(o[2] and o[3] for o in out))
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

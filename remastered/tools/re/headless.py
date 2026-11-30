@@ -31,6 +31,10 @@ import inject
 
 GAME = os.environ.get("C47_GAME", os.path.join(C47, "build", "Hitman Codename 47 TEST"))
 RUNS = os.path.join(HERE, "headless_runs")
+# test games stay DPI-unaware (c47gfx skips its SetProcessDpiAwarenessContext): the menu cursor walk below is
+# calibrated on an unaware game, and on a scaled desktop an aware one missed every menu click. Games inherit this
+# process's environment; tests/test_dpi_aware.py removes it.
+os.environ.setdefault("C47GFX_NO_DPI", "1")
 k32 = ctypes.windll.kernel32; u32 = ctypes.windll.user32
 k32.VirtualProtectEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
 try: u32.SetProcessDPIAware()

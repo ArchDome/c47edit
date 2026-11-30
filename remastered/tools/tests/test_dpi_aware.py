@@ -1,0 +1,54 @@
+"""Automated headless test: the game is DPI aware (scripts\\c47gfx.asi, feature graphics_menu).
+
+Playtest 003: at 1440p with Windows display scaling the game window was stretched by the scale factor (everything
+too big, the window spilled onto the second monitor) - hitman.exe has no DPI manifest, so Windows scales it as a
+DPI-unaware program. c47gfx declares the process per-monitor DPI aware while it loads.
+Started through the real ASI loader (the widescreen fix's dsound.dll, pulled in by Sound.dll - the owner's setup:
+every scripts\\*.asi of the test install), then read from outside:
+  - the process's DPI awareness (user32 GetDpiAwarenessContextForProcess) and
+  - the GAME WINDOW's own awareness (GetWindowDpiAwarenessContext) - what decides whether Windows scales it.
+Pass = both per-monitor aware (2). `--stock`: c47gfx.asi hidden (expected to FAIL: 0 = unaware).
+"""
+import ctypes, os, sys
+from ctypes import wintypes
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
+import headless
+
+RUN_ALONE = False
+u32 = ctypes.windll.user32
+u32.GetDpiAwarenessContextForProcess.restype = ctypes.c_void_p
+u32.GetDpiAwarenessContextForProcess.argtypes = [wintypes.HANDLE]
+u32.GetWindowDpiAwarenessContext.restype = ctypes.c_void_p
+u32.GetWindowDpiAwarenessContext.argtypes = [wintypes.HWND]
+u32.GetAwarenessFromDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+NAMES = {-1: "invalid", 0: "unaware", 1: "system aware", 2: "per-monitor aware"}
+
+def main():
+    stock = "--stock" in sys.argv
+    os.environ.pop("C47GFX_NO_DPI", None)          # headless keeps test games unaware (menu clicks); not here
+    asi = os.path.join(headless.GAME, "scripts", "c47gfx.asi"); hidden = asi + ".off"
+    if stock and os.path.exists(asi): os.replace(asi, hidden)
+    try:
+        g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, sound=True)
+    finally:
+        if os.path.exists(hidden): os.replace(hidden, asi)
+    ok = False
+    try:
+        g.advance(2)
+        k32 = ctypes.windll.kernel32; k32.OpenProcess.restype = wintypes.HANDLE
+        h = k32.OpenProcess(0x1000, False, g.pid)                    # PROCESS_QUERY_LIMITED_INFORMATION
+        proc = u32.GetAwarenessFromDpiAwarenessContext(u32.GetDpiAwarenessContextForProcess(h))
+        k32.CloseHandle(h)
+        win = u32.GetAwarenessFromDpiAwarenessContext(u32.GetWindowDpiAwarenessContext(g.hwnd))
+        loaded = "c47gfx.asi" in g.p.modules()
+        print("c47gfx loaded: %s; process: %s (%d); game window: %s (%d)" % (loaded, NAMES.get(proc, proc), proc,
+              NAMES.get(win, win), win))
+        ok = proc == 2 and win == 2 and g.alive()
+    finally:
+        g.close()
+    print("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__":
+    main()

@@ -42,7 +42,9 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
         return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);
     }
     if msg == 0x0200 && FP_ON.load(SeqCst) == 2 {          // mouse move in first person: let the game take it,
+        let before = fp_mouse_before();                    // (turn speed: camera.rs)
         let r = (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);   // then update the pitch at once
+        fp_mouse_after(before);
         pitch_tick();                                      // (game thread: always current for the next frame)
         return r;
     }
@@ -65,6 +67,8 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             return 0;
         }
     }
+    if msg == 0x0100 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0
+        && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } && !laptop_up() && cam_key(wp) { return 0; }   // camera.rs
     if msg == 0x0100 && wp == 0x56 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 {   // V: next view
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
         if !menu {
@@ -83,6 +87,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             return 0;
         }
     }
+    if msg == 0x020A && CONSOLE.load(SeqCst) == 0 && scope_wheel(((wp >> 16) & 0xffff) as u16 as i16) { return 0; }   // scope zoom (camera.rs)
     if msg == 0x020A && CONSOLE.load(SeqCst) == 0 && map_up() {     // mouse wheel on the laptop map: zoom
         let delta = ((wp >> 16) & 0xffff) as u16 as i16;
         if delta != 0 { map_zoom_step(if delta > 0 { -1 } else { 1 }); }

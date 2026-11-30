@@ -8,14 +8,64 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 ## Playtest 003 feedback 2026-11-30 afternoon (your list, grouped)
 Praise: crouch "looks seamless"; Agent Smith skip + longer run works; map mouse zoom works.
 
-Camera / view (plugins c47menu camera + c47turn)
-- [ ] First person still broken: mouse can't look left/right (only up/down), walking direction is off. Use Hitman 2 /
-      Contracts / Blood Money first-person code as reference (H2SA + BM decompressed dumps, Contracts exe).
-- [ ] Camera modes to switch between: CLASSIC (camera locked behind 47's back, as now) and UNLOCKED free-orbit like
-      Blood Money (look at 47's face). Plus camera DISTANCE settings incl. a far one showing 47's full body.
-- [ ] After recovering from a fall animation the mouse can't turn 47 left/right.
-- [ ] Sniper rifle + binoculars: keep WASD movement while zoomed; scroll wheel controls zoom. Binoculars: wheel flick
-      up = start zooming in until any flick stops it; flick down = same, zooming out.
+Camera / view (plugins c47menu camera.rs + c47turn camera.rs; branch camera, 2026-11-30)
+- [?] First person still broken: mouse can't look left/right (only up/down), walking direction is off. NOT REPRODUCED
+      AGAIN; two changes that cover the likely causes, question back to you in the checklist.
+      Measured (`scratch/cam_fp_probe.py`, `cam_rt_probe.py`): with the shipped plugin set through the real ASI loader
+      (h1w, c47hud/gfx/turn/menu, your Hitman.cfg = the test install's), small moves (4 px/frame) lockstep: view and
+      47 turn alike (-7.2 / +9.6 deg per 240 px), walking 0.1 deg off the view, strafe -89.8; real time at 165 fps,
+      3 px moves every 4 ms: 0.027-0.040 deg/px in both the classic view and first person; 40 px moves: 298 deg for
+      9320 px (my first reading "+61.8, wrong way" was just the 360 wrap). How 47's mouse turn works: input handler
+      0xfdf102f needs hero+0x900 (ToggleMouseControl) AND hero+0x8a1 (input on; a counter at hero+0x8a6, vfunc 0x6a8 /
+      0x6ac - the whole handler stops at 0xfdf0d36 without it, keys too); turn = (last x - sysi+0xa95) x sysi+0x37dd
+      x 0.02 into hero+0x2e59 (1.0 = 5 deg, the turn keys write exactly 1.0) + bits 0x20/0x40; the picker 0xfdeae00
+      applies it, except while the Falling bit 0x2000 is set (0xfdeae34). The follow camera rotates its own offset
+      by the mouse (0xfce6300) but keeps only its height: its heading always comes from 47's matrix.
+      What changed: (1) FirstPersonTurnSpeed (default 8 deg / 100 counts, = PitchSpeed): in first person each mouse
+      move the renderer adds to +0xa95 is scaled, so left/right turns exactly as fast as up/down (it was 2.5x slower:
+      0.032 vs 0.08 deg per count - easy to read as "only up/down works"); `tests/test_mouse_look.py` (0.064 deg/px
+      both ways headless, 2x the game's own). (2) KeepMouseControl=1: hero+0x900 is kept on in EVERY view (it was
+      first person only) - your F1 is bound to ToggleMouseControl as well as ShowLaptop, and the level start restores
+      the switched-off state from the save. The camera hook (0xfce7ea1) now runs in the classic view too (identity
+      there). Walking direction: 0.1-0.5 deg off the view in every run; with h1w the picture centre is at x 0.53
+      (`scratch/fp_foe.py`, earlier) - an h1w projection matter if that is what you see.
+- [x] Camera modes CLASSIC / UNLOCKED + DISTANCE settings. DONE (`tests/test_camera_modes.py`). c47menu: U
+      (CameraModeKey) toggles the mode, N (CameraDistanceKey) cycles CameraDistances 150,250,400 (written into the
+      follow distance immediates FP_SITES 0xfce7152/0xfce715b, the 100 slot scaled alike; the camera's own wall check
+      still applies - 408 cm measured in the C1_2 start street, 47 head to toe). The mode is published in the export
+      `c47menu_cam` ([0] mode, [1] view, [2..3] distance); c47turn reads it (GetProcAddress-style export lookup).
+      c47turn camera.rs, on the fibre-wire camera hook 0xfce7259 (47's matrix copy rotated about world Y): it keeps
+      the camera's world heading CH; mouse X turns CH (same scale/sign as 47's own turn), ORB = 47's heading - CH
+      each frame, so the camera stays put when 47 turns. In 47's input hook (0xfdf118b, after sprint_fix) mouse
+      turns are dropped (turn bits with hero+0x2e59 != 1.0) and while a movement bit (state & 0x1f) is set 47 is
+      turned towards CH through the turn bits (half the gap a frame, at most 3 units = 15 deg). First person (view 2)
+      or classic: ORB eases back to 0 (x0.85). Measured: unlocked +1200 px -> camera -37.8 deg round 47, 47 +0.0;
+      W 2 s -> 368 cm, +0.3 deg off the camera's view; classic again: mouse turns 47 -19.2, camera +0.5.
+      c47turn.ini [Camera] Unlocked=1. No controller binding yet (RS click is still the view key).
+- [?] After recovering from a fall the mouse can't turn 47. NOT REPRODUCED (`scratch/cam_fall_probe.py`): 47 lifted
+      2.5 / 5 / 12 m with his own placement call (vfunc 0x5a0(matrix, pos) - writing +0x8e8 doesn't stick), Falling
+      bit 0x2000 seen, landing (0xfdea5c5: vertical speed < -45 -> landing anim slot +0x2e31, < -49 -> +0x2e2d via
+      vfunc 0x534; > 500 cm drop -> DisableFallDie check / death), also with the mouse moving and W held during the
+      fall: afterwards mouse 240 px -> -7.2 deg every time, hero+0x8a1 = 1, 0x8a6 = 0, 0x900 = 1. Only known way to
+      get "keys work, mouse turns nothing": hero+0x900 off (F1) - now kept on in every view (KeepMouseControl).
+      Asked you for the situation in the checklist.
+- [x] Sniper rifle + binoculars: WASD while zoomed, wheel zoom. DONE (`tests/test_scope_zoom.py`). Both are ScopeCamera
+      (ScopeCamera.cpp). Activation 0xfcee5cd turns 47's input off (player vfunc 0x6a8 at 0xfcee615; on again 0x6ac
+      at 0xfcee932) - ScopeMove NOPs both (balanced): 47 walks / strafes while looking; the scope re-reads his head
+      every frame (vfunc 0x520 at 0xfcef061), so the view moves with him (binocular DIST readout 13.0 -> 11.6 walking
+      at a wall). Zoom code: binoculars 0xfcedbb0 (continuous, [[cam+8]+0x16e] scaled each step) zoom in on
+      WalkForward / ZoomUp / LeftMouse, out on WalkBackward / ZoomDown / RightMouse; sniper 0xfcee31b steps a level
+      ([cam+0xd4], table [cam+0xd8+i*4]; latch [cam+0xbd]) on WalkForward / ZoomUp, back on WalkBackward / ZoomDown.
+      ScopeWheel: the WalkForward / WalkBackward names pushed there (0xfcedbfb, 0xfceddab, 0xfcee337, 0xfcee373) ->
+      ZoomUp / ZoomDown, and the six ZoomUp/ZoomDown checks (0xfcedc1d, 0xfcedccb, 0xfceddce, 0xfcede7e, 0xfcee35c,
+      0xfcee394: call [reg+0x24]; test al,al) go through scope_key, which ORs in the wheel: binoculars a notch starts
+      zooming that way until the next notch; sniper one level per notch. Scope activity is judged in GAME time
+      (sysi+0x37c5; wall time broke lockstep tests, and game time restarts per level -> only 0..300 ms ago counts).
+      Measured: binoculars W 1 s -> 155 cm, zoom 0.521 unchanged; notch up -> 0.208, notch -> holds, notch down ->
+      0.452; R93 scope (X then fire) level 0 -> 1 -> 0, W 1 s -> 155 cm. The roll after a shot is the stock recoil
+      kick (same with ScopeMove=0). Mouse X also turns 47 while scoped now (his input is on) - he faces roughly
+      where you look. Getting the rifle headless: MSG_ADDITEMTOINVENTORY with the level's Items_Group template
+      (test helper `give()`), quick key 6, X, click.
 Movement / animation (c47turn / c47menu crouch.rs)
 - [ ] Crouching or sneaking stationary: moving the mouse makes 47 pop up (turn-in-place plays the standing turn) -
       he must stay down. (Crouch: turn slots are swapped - check the mouse-turn path; sneak: needs sneak turn clips.)
@@ -26,18 +76,124 @@ Disguise / bodies
 - [ ] While dragging a body, taking its clothes is instant - make the clothes animation play out; and any movement
       still skips the clothes animation (both halves must play).
 Items / quick select
-- [ ] NEW BUG: while scrolling through weapons 47 sometimes selects one without the confirm click (quick-select /
-      wheel code).
+- [x] NEW BUG: while scrolling through weapons 47 sometimes selects one without the confirm click (quick-select /
+      wheel code). Fixed 2026-11-30 (branch menus-gfx, c47menu items.rs, `tests/test_wheel_items.py`): that was the
+      WheelItems design - it clicked the highlighted row by itself 0.7 s after the last notch, so a pause while
+      scrolling took the item. Now the wheel only opens the menu and steps rows; the player's left click (the
+      game's own) takes the item (pad: LB/RB, then Fire). The old behaviour is opt-in: c47menu.ini `WheelTakeMs`
+      (ms, 0 = off = default). Test: 2 s after the notches the menu is still open and 47's hands unchanged, then a
+      click takes the Silverballer / Loud Silverballer.
 Laptop / menus / HUD (c47menu laptop, c47gfx, c47hud)
-- [ ] Map zoom with widescreen: zoom heads into a corner instead of the mouse / map centre.
-- [ ] Loud Silverballer texture broken in the buy-menu preview.
-- [ ] BACK BURNER: zoom + pan the gun preview in the buy screen.
-- [ ] Higher-resolution HUD elements, especially the laptop briefing and its text.
-- [ ] Graphics: when an applied setting needs a restart, ask "Restart now?".
-- [ ] 1440p: everything too big and the window bleeds onto the second monitor (likely Windows display scaling: the
-      game isn't DPI-aware).
-- [ ] Renderers: explain OpenGL / Direct3D / 3dfx (Glide) and their unique features; mark the best "(recommended)"
-      in the Graphics menu.
+- [x] Map zoom with widescreen: zoom heads into a corner instead of the mouse / map centre. Fixed 2026-11-30
+      (branch menus-gfx, c47menu laptop.rs map_anchor, `tests/test_map_zoom_anchor.py`, wide by default, `--43`).
+      The zoom 0xfd37d40 keeps the map point under (double [StateLocation+0xaf], double [+0xb7]) still:
+      x = (ax - ((W-640)/2 + 140)) / 458 - 0.5, y = -((ay - (H - ((H-480)/2 + 135))) / 277) - 0.5 (W, H =
+      ZSysInterface +0x19/+0x1d; viewport 458x277 at (140,135) of the centred page, constants 0x0feb6d38..50; ay
+      counts from the bottom). Only the engine's own drag-zoom (mode 2 in 0xfd38180) fills that point from the cursor;
+      on our wheel path it held leftover memory (1.4e-312 / 3.9e233 on C1_2 in both 4:3 and wide,
+      `scratch/probe_map_anchor.py`), so the view was pushed until the pan clamp stopped it = a corner. The map hook
+      stub now saves the StateLocation (data block +40) and every wheel notch first writes the mouse pointer's
+      position (layout units, clamped to the viewport; no pointer = the viewport centre). Export c47menu_map_anchor.
+- [x] Loud Silverballer texture broken in the buy-menu preview. Fixed 2026-11-30 (branch menus-gfx,
+      `rr_laptop_hires.py` donor order; `tests/test_laptop_previews.py` checks every preview shows a model but can't
+      tell a scrambled texture from a right one - checked by eye with the scratch probes). Only the laptops that got their models from
+      the build (C1_4, C2_2, C3_1): the grip showed the slide's striped texture. Those took the Hardballer from C1_1's
+      laptop (first donor by name). Mesh, UVs, face lists, texture bytes, position and matrix of the copy were all
+      byte-identical to C1_1's and C2_1's own models (both render fine in their own laptops), yet the copy rendered
+      wrong; the same model copied from C2_1 (together with the other pistols) rendered exactly like stock
+      (`scratch/hires_donor_variant.py` + `scratch/probe_hardballer_preview.py`: preview contrast 14.0068 = stock
+      C1_1's). Root cause in the engine NOT found - the copy differs only in where it lands (texture ids, buffer
+      offsets, order of the transplants). Now donors are tried most-useful first (the laptop holding the most missing
+      models), so models come from as few donors as possible; C1_4, C2_2 and C3_1 all render the Loud Silverballer
+      like stock (contrast 14.0068). Ruled out on the way: the shared 16x16 grip texture "DesertEagle_05" held twice
+      (deduplicating it did not fix the preview, and C2_2 holds two Beretta textures twice and renders fine); reusing
+      an identical target texture under its id instead of copying (tried as c47_transplant reuse_identical) made
+      C2_2's laptop kill the game at start - dropped. If another (i) preview looks wrong, try that model from
+      another donor first.
+- [ ] BACK BURNER: zoom + pan the gun preview in the buy screen. Not started (StateWeapon 0xfd408a0, its message
+      handler 0xfd40480 dispatches by message type to a 0x46-byte helper object, vtable 0x0feb7fa0 - the model's
+      rotation / camera live there; to read next).
+- [ ] Higher-resolution HUD elements, especially the laptop briefing and its text. RESEARCHED 2026-11-30 (branch
+      menus-gfx), not implemented yet:
+      - The laptop / briefing text is NOT a bitmap font: AllLevels/LapTopMain.zip holds TrueType files
+        (Bitmaps/Fonts/BNKGOTHL.TTF = Bank Gothic Light, timesi.ttf), rasterised by a statically linked FreeType in
+        HitmanDlc. Class ZTTFont ("File FontFile, long FontSize, ..."; source Z:\Hitman\Laptop\Source\ZTTFont.cpp):
+        0xfd4cd90 loads the file and calls FT_Set_Char_Size(size << 6, 72, 72) (0xfe8e110, size = this+0x26c) - so
+        glyphs are rendered at exactly the 640x480 layout's pixel size and then magnified (c47hud / widescreen scale
+        the whole 640x480 laptop up): that is why the text looks soft / blocky at 1080p+.
+        0xfd4d2xx (after "error: no outline") renders one glyph into a texture page (rect allocator at
+        this+0x277, new page 0xfd4d130), glyph metrics from the FreeType slot (+0x18 width, +0x1c/+0x24 bearings,
+        26.6 fixed point >> 6) drive both the page rect and the layout.
+      - Plan (needs more RE, not safe to rush): raise the dpi passed to FT_Set_Char_Size to 72 * k (k = the laptop's
+        screen scale, e.g. 2 at 1080p) and divide the glyph's on-screen quad size and advance by k where the 0x60-byte
+        glyph record (malloc 0x60 at the top of that function) is filled, so layout stays identical while the texture
+        has k x the pixels. To find: the record's fields and the draw path that turns them into quads; check the
+        page size limit (bigger glyphs = more pages).
+      - Other laptop / HUD art (buttons, frames, the map) are ordinary level textures (Pack.PAL/.DXT, mostly 64-256 px):
+        hi-res replacements are possible per texture with the existing texture tools (same id, bigger image) but are
+        art work, not code.
+- [x] Graphics: when an applied setting needs a restart, ask "Restart now?". Done 2026-11-30 (branch menus-gfx,
+      c47gfx, `tests/test_graphics_restart.py`). Apply (StateConfigDisplay vfunc 0xd4, 0xfd29c30) gets the driver
+      DLL name at settings +0x1d (the screen's +0x13c; it passes it on to the render config vfunc +4, and EngineData's
+      ini writer saves it as DrawDll). A restart is needed when that DLL is not the loaded renderer, or (widescreen fix)
+      when the picked size differs from the running one (h1w reads h47.ini at start). After the writer has saved
+      Hitman.ini, c47gfx shows a Windows Yes/No box on the game thread ("The new display driver is used after a
+      restart. Restart the game now?"). Yes: hitman.exe refuses a second copy (CreateMutexA "Hitboy" at the top of
+      WinMain, hitman.exe 0x401000 area, BEFORE System.dll and so before any plugin loads), so the plugin starts
+      32-bit rundll32 with its own export `c47gfx_relaunch "<pid> <command line>"`, which waits for this process to
+      exit (max 30 s) and starts the same command line in the same folder; then the game ends itself
+      (TerminateProcess - the ini is already written; Windows restores the display mode). Env
+      C47GFX_RELAUNCH_DRY=1 records the answer instead (tests).
+      FOUND ON THE WAY: the stock screen never saved a new driver - EngineData's writer writes "DrawDll" from the
+      RUNNING renderer (ZSysInterface +0x38f9 -> +4), so Hitman.ini kept RenderOpenGL.dll after picking Direct3D and
+      a restart came back on the old one. c47gfx now rewrites that line (first uncommented "DrawDll ..." line of the
+      Hitman.ini the game started with; other lines untouched) before asking.
+      Not covered by the test: the widescreen-fix size case (same code path, other reason) and a real relaunch of
+      the game (the helper itself is tested with a stand-in process and command).
+      Test harness: the box is modal on the game thread, so a lockstep frame holding it never ends - the test
+      lets frames run freely from the Ok click on, one game per answer (re-entering lockstep after a free-running
+      stretch hung step()). Driver radio boxes: this+0x117 Direct3D (id 2000),
+      +0x113 OpenGL (2001), +0x11b 3DFX/Glide (2002); labels are literal strings, not locale keys.
+- [x] 1440p: everything too big and the window bleeds onto the second monitor (likely Windows display scaling: the
+      game isn't DPI-aware). Fixed 2026-11-30 (branch menus-gfx, c47gfx, `tests/test_dpi_aware.py`): hitman.exe has
+      no DPI manifest, so with OpenGL (and Glide) Windows treats it as DPI-unaware and stretches its window by the
+      scale factor (125-150 % at 1440p). The Direct3D path never had it: DDrawCompat sets per-monitor awareness
+      itself (its log: "Initial DPI awareness: unaware ... changed to permonitor"). c47gfx now calls
+      SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2) (fallbacks V1, SetProcessDPIAware) while it loads; the
+      real ASI loader (dsound.dll, pulled in by Sound.dll) loads it before System.dll creates the game window.
+      Measured from outside (GetDpiAwarenessContextForProcess + GetWindowDpiAwarenessContext of the game window):
+      per-monitor aware with the plugin, unaware without. Export c47gfx_dpi() = what was set. Please check on the
+      1440p screen (the window size itself isn't measured here).
+      HARNESS: this machine's desktop is at 125 % (120 dpi). With the game DPI aware, headless menu clicks all missed
+      (test_graphics_menu "screen opened" FAIL; PASS with the previous c47gfx; making the Python side aware did not
+      help) - the posted-mouse-move cursor walk is calibrated on an unaware game. So tools/re/headless.py sets env
+      C47GFX_NO_DPI=1 (games inherit it; c47gfx then skips the call) and only test_dpi_aware removes it. Real input is
+      not affected as far as known: the Direct3D path has always run per-monitor aware through DDrawCompat.
+- [x] Renderers: explain OpenGL / Direct3D / 3dfx (Glide) and their unique features; mark the best "(recommended)"
+      in the Graphics menu. Done 2026-11-30 (branch menus-gfx): the OpenGL radio box reads "OpenGL (recommended)"
+      (c47gfx repoints the label push at HitmanDlc 0xfd2a2db; checked in `tests/test_graphics_restart.py`).
+      What each one offers (from each renderer's caps function = the render config vtable slot +0x14, which greys
+      the Graphics screen's boxes; strings in the DLLs; the install's DDrawCompat / nGlide files):
+      - OpenGL (RenderOpenGL.dll; caps 0xfb72410): anisotropic filtering if the driver has
+        GL_EXT_texture_filter_anisotropic, texture compression if GL_ARB_texture_compression; no antialiasing.
+        Everything the mod adds to rendering is OpenGL-only: every display mode incl. widescreen in the Resolution
+        slider and the "Trilinear filtering" box (c47gfx), 16x anisotropy (c47menu MaxAnisotropy), on-screen messages
+        (c47menu Messages), DPI awareness without DDrawCompat, and the whole test suite runs on it. The widescreen fix
+        works with it (the owner's setup). No frame cap; vsync = the graphics driver's default.
+      - Direct3D (RenderD3D.dll = Direct3D 7, run through DDrawCompat v0.6.0's ddraw.dll; GOG's default DrawDll):
+        caps 0xfb82860 log "Supports antialias / anisotropy / dxt / trilinear filtering" from the D3D device caps, so
+        the stock "Full-scene antialiasing" box really works here (and only here). DDrawCompat adds: a 60 fps limit
+        (GOG's DDrawCompat.ini FpsLimiter=flipstart), borderless fullscreen, per-monitor DPI awareness, and its own
+        in-game settings overlay (Shift+F11: forced antialiasing, texture filtering, resolution scale = supersampling,
+        vsync, display filter). Resolution list: the renderer's fixed 4:3 table only (640x480 .. 1600x1200).
+        None of the mod's OpenGL hooks apply (no messages, no extra modes, no forced 16x anisotropy).
+      - 3DFX/Glide (Render3DFX.dll + nGlide's glide/glide2x/glide3x.dll): its caps function writes nothing, so
+        anisotropy / antialias / compression boxes are all greyed. nGlide draws through Direct3D 9 or Vulkan,
+        always in 32-bit colour internally, can upscale and keep 4:3 ("Preserve original" in nglide_config.exe);
+        antialiasing / anisotropy only by forcing them in the GPU driver panel. Unique: the original Voodoo-era
+        look (Glide's gamma / texture handling). Fixed 4:3 mode table; not covered by the test harness.
+      - Recommendation: OpenGL. Direct3D is the fallback if a GPU driver has OpenGL trouble (and the way to real
+        FSAA); Glide is for nostalgia.
 Levels / AI / physics
 - [ ] C1_4 Agent Smith: continue his escape - out of the restaurant, down the street, around a roadblock (out of
       bounds), on until he turns the corner out of sight.

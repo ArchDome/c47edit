@@ -61,8 +61,9 @@ def main():
             g.p.write(g.hero() + 0x900, b"\0"); g.step(3)
             mouse_ctl = g.p.read(g.hero() + 0x900, 1)[0]
             v0, h0 = vyaw(), g.hero_yaw()
-            for _ in range(10):                   # +200 px a frame for 10 frames (lockstep: one move per frame)
-                headless.u32.PostMessageW(g.hwnd, 0x0200, 0, ((r.bottom // 2) << 16) | (r.right // 2 + 200)); g.step(1)
+            for _ in range(10):                   # +100 px a frame for 10 frames (lockstep: one move per frame; 64 deg at FirstPersonTurnSpeed 8 -
+                                                  # at 128 deg the C1_2 street turns his walk 3 deg off the view by collision)
+                headless.u32.PostMessageW(g.hwnd, 0x0200, 0, ((r.bottom // 2) << 16) | (r.right // 2 + 100)); g.step(1)
             g.step(5)
             turned = (wrap(vyaw() - v0), wrap(g.hero_yaw() - h0))
         p0 = np.array(g.hero_pos()); g.hold("forward", 1.0); p1 = np.array(g.hero_pos())
@@ -71,13 +72,13 @@ def main():
             walk_off = wrap(math.degrees(math.atan2(p1[2] - p0[2], p1[0] - p0[0])) - vyaw())
             yaw_ok = abs(turned[0]) > 30 and abs(turned[0] - turned[1]) < 3 and abs(walk_off) < 3
             for _ in range(10):                   # turn back, so the stock view below is judged in his walking frame
-                headless.u32.PostMessageW(g.hwnd, 0x0200, 0, ((r.bottom // 2) << 16) | (r.right // 2 - 200)); g.step(1)
+                headless.u32.PostMessageW(g.hwnd, 0x0200, 0, ((r.bottom // 2) << 16) | (r.right // 2 - 100)); g.step(1)
             g.step(5)
         g.press("v"); g.advance(2.0); back = where("3_back")
         fmt = lambda v: "(behind %.0f, right %.0f, up %.0f)" % v
         print("stock %s, after V in the console %s, shoulder %s, first %s, back %s; walked %.0f cm in first person"
               % (fmt(stock_v), fmt(console), fmt(shoulder), fmt(first), fmt(back), walked))
-        print("first person: mouse control switched off -> %s 3 frames later; mouse +2000 px turned the view %+.1f deg, "
+        print("first person: mouse control switched off -> %s 3 frames later; mouse +1000 px turned the view %+.1f deg, "
               "47 %+.1f deg; walking %+.1f deg off the view" % ("on again" if not stock and mouse_ctl else "off",
               turned[0], turned[1], walk_off))
         ok = (stock_v[0] > 100 and console[0] > 100 and 80 < shoulder[0] < 140 and 20 < shoulder[1] < 50 and 110 < shoulder[2] < 170

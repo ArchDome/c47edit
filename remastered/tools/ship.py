@@ -35,7 +35,10 @@ def main():
     if bad: sys.exit("ship: unresolved merge / conflict markers in: " + ", ".join(bad))
     msg = next((a for a in sys.argv[1:] if not a.startswith("--")), None)
     py = sys.executable
-    plan = [("build", [py, "build_mod.py"]),
+    # compile the plugins first: build_mod packs whatever .asi files are there (git doesn't hold them), and after a
+    # merge of session branches the old DLLs were shipped and tested (2026-11-30: 10 "failures" from stale builds)
+    plan = [("plugins", [py, "build_plugins.py"]),
+            ("build", [py, "build_mod.py"]),
             ("test", [py, os.path.join("tests", "run_all.py"), "--compile", "--smoke"])]
     if "--no-package" not in sys.argv:
         plan.append(("package", [py, "package_nexus.py"]))

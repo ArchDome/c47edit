@@ -158,7 +158,7 @@ pub(crate) const LOC_UPDATE: usize = 0x0fd3_7320;
 pub(crate) const LOC_ZOOM: usize = 0x0fd3_7d40;
 pub(crate) const MAP_STEP: f64 = 600.0;
 // [0] last map frame (GetTickCount), [1] queued notches (i32, + = out), [2] &GetTickCount, [3] LOC_ZOOM,
-// [4..8] pan (0.0, 0.0), [8..10] MAP_STEP
+// [4..8] pan (0.0, 0.0), [8..10] MAP_STEP, [10] the StateLocation (last map frame)
 pub(crate) static mut MAP_DATA: *mut u32 = core::ptr::null_mut();
 /// For tests: the map hook's data block (0 = not hooked).
 #[no_mangle]
@@ -178,6 +178,7 @@ pub(crate) unsafe fn build_map_zoom(mem: *mut u8, dlc: usize, vprot: FnVirtualPr
     let code_at = m + 48;
     let mut c = Code { b: [0; 512], n: 0 };
     c.put(&[0x56, 0x8b, 0xf1]);                                         // push esi ; mov esi, ecx
+    c.put(&[0x89, 0x35]); c.u32(m + 40);                                // mov [m+40], esi (the StateLocation)
     c.put(&[0xff, 0x15]); c.u32(m + 8);                                 // call [GetTickCount]
     c.put(&[0xa3]); c.u32(m);                                           // mov [m], eax
     c.put(&[0x31, 0xc0, 0x87, 0x05]); c.u32(m + 4);                     // xor eax, eax ; xchg eax, [m+4]
@@ -205,9 +206,39 @@ pub(crate) unsafe fn map_up() -> bool {
     last != 0 && t.wrapping_sub(last) < ACTIVE_MS
 }
 
+// Where the zoom heads (playtest 003: "into a corner" with the widescreen fix). 0x0fd37d40 keeps the map point under
+// (double [this+0xaf], double [this+0xb7]) still while the distance changes: x = (ax - ((W - 640) / 2 + 140)) / 458
+// - 0.5, y = -((ay - (H - ((H - 480) / 2 + 135))) / 277) - 0.5 (W, H = ZSysInterface +0x19 / +0x1d; the map viewport
+// is 458 x 277 at (140, 135) of the centred 640x480 page; constants 0x0feb6d38/40/48/50; ay counts from the BOTTOM).
+// Only the engine's own drag-zoom (mode 2 of the map's input, 0xfd38180) fills that point from the cursor; on the
+// wheel path it held leftovers (read 1.4e-312 / 3.9e233 on C1_2, tools/scratch/probe_map_anchor.py), so the view was
+// pushed until the pan clamp stopped it = a corner. Now each wheel notch first writes the mouse pointer's position
+// (layout units = the same W x H space), kept inside the map viewport; no pointer -> the viewport centre.
+pub(crate) unsafe fn map_anchor() {
+    let this = *MAP_DATA.add(10) as usize;
+    let nv = match &NAV { Some(n) => n, None => return };
+    let si = u32at(nv.sysi_var);
+    if !ok(this, 0xc0) || !ok(si, 0x30) { return; }
+    let (w, h) = (u32at(si + 0x19) as i32 as f64, u32at(si + 0x1d) as i32 as f64);
+    if w < 320.0 || h < 200.0 { return; }
+    let (x0, y0) = ((w - 640.0) / 2.0 + 140.0, (h - 480.0) / 2.0 + 135.0);
+    let (mut px, mut py) = (x0 + 229.0, y0 + 138.5);
+    if let Some((_, x, y, _)) = pointer(nv) { px = x as f64; py = y as f64; }
+    let cl = |v: f64, a: f64, b: f64| if v < a { a } else if v > b { b } else { v };
+    px = cl(px, x0, x0 + 458.0); py = cl(py, y0, y0 + 277.0);
+    ((this + 0xaf) as *mut f64).write_unaligned(px);
+    ((this + 0xb7) as *mut f64).write_unaligned(h - py);
+    MAP_ANCHOR.store(((px as usize & 0xffff) << 16) | (py as usize & 0xffff), SeqCst);
+}
+/// For tests: the last zoom anchor written (x << 16 | y, layout units, y from the top).
+pub(crate) static MAP_ANCHOR: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+#[no_mangle]
+pub extern "system" fn c47menu_map_anchor() -> usize { MAP_ANCHOR.load(SeqCst) }
+
 /// Queue map zoom steps (+ = out, - = in; applied on the map's next frame). false = the map is not up.
 pub(crate) unsafe fn map_zoom_step(steps: i32) -> bool {
     if !map_up() { return false; }
+    map_anchor();
     // the stub takes the count with xchg (game thread); callers may be the window hook or the worker
     let q = &*(MAP_DATA.add(1) as *const core::sync::atomic::AtomicI32);
     let _ = q.fetch_update(SeqCst, SeqCst, |v| Some((v + steps).clamp(-4, 4)));   // at most x0.4 / x1.6 a frame

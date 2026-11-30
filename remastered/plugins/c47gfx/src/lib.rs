@@ -144,6 +144,7 @@ unsafe fn read_ini_resolution() {
         if i == 0 { return; }
         for (j, c) in b"Hitman.ini\0".iter().enumerate() { path[i + j] = *c; }
     }
+    (*core::ptr::addr_of_mut!(INI_PATH)).copy_from_slice(&path);      // for save_drawdll
     let h = (core::mem::transmute::<usize, FnCreateFileA>(cf))(path.as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
     if h == -1 { return; }
     let mut buf = [0u8; 4096]; let mut got = 0u32;
@@ -449,7 +450,188 @@ unsafe extern "thiscall" fn apply_hook(this: usize, p: usize) {
     let dep = i32at(p + 8);
     if dep == 16 || dep == 32 { APPLIED_DEPTH.store(dep as usize, SeqCst); }
     APPLIED.store(((tw as usize & 0xffff) << 16) | (th as usize & 0xffff), SeqCst);
+    // what only a restart applies: another display driver (+0x1d = its DLL name; the running one is loaded), or
+    // with the widescreen fix a new size (h1w reads h47.ini at start). Cancel also re-applies the old settings,
+    // which clears this again. Asked about after the ini is written (writer_hook).
+    let mut why = 0;
+    if ok(p + 0x1d, 32) && *((p + 0x1d) as *const u8) != 0 {
+        let mut n = 0; while n < 31 && *((p + 0x1d + n) as *const u8) != 0 { n += 1; }
+        let name = core::slice::from_raw_parts((p + 0x1d) as *const u8, n);
+        if module(name) == 0 {
+            why |= 1;
+            let d = &mut *core::ptr::addr_of_mut!(PICKED);
+            d[..n].copy_from_slice(name); d[n] = 0;
+        }
+    }
+    if wide && (tw, th) != run && tw > 0 && th > 0 { why |= 2; }
+    RESTART_WHY.store(why, SeqCst);
 }
+
+// ---------------------------------------------------------------- "Restart now?"
+// Playtest 003: a new display driver (or, with the widescreen fix, a new size) silently waited for the next start.
+// After Ok has saved Hitman.ini the plugin asks (Windows Yes/No box, on the game thread so the game waits). Yes =
+// start the game again the same way and end this one. hitman.exe refuses a second copy (CreateMutexA "Hitboy" at
+// the top of WinMain, long before any plugin loads), so the new copy is started by a helper that waits for this
+// process to exit first: 32-bit rundll32 running this plugin's export c47gfx_relaunch "<pid> <command line>".
+// Env C47GFX_RELAUNCH_DRY=1 (tests): answer recorded, nothing started, the game keeps running.
+static SELF: AtomicUsize = AtomicUsize::new(0);        // this plugin's module handle
+static RESTART_WHY: AtomicUsize = AtomicUsize::new(0);   // 1 driver, 2 size (h1w)
+static RESTART_ASKED: AtomicUsize = AtomicUsize::new(0); // test export, answers so far: 1 No, 2 Yes (dry run), 4 Yes (relaunch failed)
+type FnMessageBoxA = unsafe extern "system" fn(usize, *const u8, *const u8, u32) -> i32;
+type FnGetEnvA = unsafe extern "system" fn(*const u8, *mut u8, u32) -> u32;
+type FnCreateProcessA = unsafe extern "system" fn(*const u8, *mut u8, usize, usize, i32, u32, usize, *const u8, *mut u8, *mut u8) -> i32;
+type FnGetDirA = unsafe extern "system" fn(*mut u8, u32) -> u32;
+type FnU32 = unsafe extern "system" fn() -> u32;
+type FnOpenProcess = unsafe extern "system" fn(u32, i32, u32) -> isize;
+type FnWait = unsafe extern "system" fn(isize, u32) -> u32;
+type FnTerminate = unsafe extern "system" fn(isize, u32) -> i32;
+type FnCurProc = unsafe extern "system" fn() -> isize;
+
+static mut CMD: [u8; 2400] = [0; 2400];
+unsafe fn push(out: &mut [u8], n: &mut usize, s: &[u8]) { for &c in s { if c == 0 { break; } if *n + 1 < out.len() { out[*n] = c; *n += 1; } } }
+unsafe fn cstr(p: *const u8, max: usize) -> &'static [u8] {
+    if p.is_null() { return &[]; }
+    let mut n = 0; while n < max && *p.add(n) != 0 { n += 1; } core::slice::from_raw_parts(p, n)
+}
+
+// The driver pick never reached Hitman.ini: EngineData's writer saves "DrawDll" from the RUNNING renderer
+// (ZSysInterface +0x38f9 -> +4), so after a restart the game came back on the old driver (test_graphics_restart:
+// "DrawDll RenderOpenGL.dll" after picking Direct3D). Hitman.ini is "Key value" lines, not an INI section: replace
+// the first live "DrawDll ..." line (commented "//DrawDll" ones stay) or add one. Runs right after the writer.
+static mut PICKED: [u8; 32] = [0; 32];                  // driver DLL picked on the screen (when not the running one)
+static mut INI_PATH: [u8; 300] = [0; 300];              // the Hitman.ini this game started with
+type FnWriteFile = unsafe extern "system" fn(isize, *const u8, u32, *mut u32, usize) -> i32;
+static mut INI_BUF: [u8; 16384] = [0; 16384];
+static mut INI_OUT: [u8; 16500] = [0; 16500];
+unsafe fn save_drawdll() {
+    let name = cstr(core::ptr::addr_of!(PICKED) as *const u8, 31);
+    let path = core::ptr::addr_of!(INI_PATH) as *const u8;
+    if name.is_empty() || *path == 0 { return; }
+    let k = module(b"kernel32.dll");
+    let (cf, rf, wf, ch) = (export(k, b"CreateFileA"), export(k, b"ReadFile"), export(k, b"WriteFile"), export(k, b"CloseHandle"));
+    if cf == 0 || rf == 0 || wf == 0 || ch == 0 { return; }
+    let (cf, rf, wf, ch) = (core::mem::transmute::<usize, FnCreateFileA>(cf), core::mem::transmute::<usize, FnReadFile>(rf),
+                            core::mem::transmute::<usize, FnWriteFile>(wf), core::mem::transmute::<usize, FnCloseHandle>(ch));
+    let h = cf(path, 0x8000_0000, 1, 0, 3, 0x80, 0);
+    if h == -1 { return; }
+    let buf = &mut *core::ptr::addr_of_mut!(INI_BUF);
+    let mut got = 0u32;
+    let okr = rf(h, buf.as_mut_ptr(), buf.len() as u32 - 1, &mut got, 0) != 0;
+    ch(h);
+    if !okr || got as usize >= buf.len() - 1 { return; }               // unreadable or too big: leave it alone
+    let t = &buf[..got as usize];
+    let out = &mut *core::ptr::addr_of_mut!(INI_OUT);
+    let mut n = 0; let mut done = false; let mut i = 0;
+    while i < t.len() {
+        let mut e = i; while e < t.len() && t[e] != b'\n' { e += 1; }
+        let line = &t[i..e];
+        let key = b"drawdll";
+        let live = !done && line.len() > key.len() && line[..key.len()].iter().zip(key.iter()).all(|(a, b)| a.to_ascii_lowercase() == *b)
+            && (line[key.len()] == b' ' || line[key.len()] == b'\t');
+        if live {
+            push(out, &mut n, b"DrawDll "); push(out, &mut n, name);
+            if line.last() == Some(&b'\r') { push(out, &mut n, b"\r"); }
+            done = true;
+        } else { push(out, &mut n, line); }
+        if e < t.len() { push(out, &mut n, b"\n"); }
+        i = e + 1;
+    }
+    if !done {
+        if n > 0 && out[n - 1] != b'\n' { push(out, &mut n, b"\r\n"); }
+        push(out, &mut n, b"DrawDll "); push(out, &mut n, name); push(out, &mut n, b"\r\n");
+    }
+    let h = cf(path, 0x4000_0000, 0, 0, 2, 0x80, 0);                  // GENERIC_WRITE, CREATE_ALWAYS
+    if h == -1 { return; }
+    let mut put = 0u32;
+    wf(h, out.as_ptr(), n as u32, &mut put, 0);
+    ch(h);
+}
+
+unsafe fn ask_restart() {
+    let why = RESTART_WHY.swap(0, SeqCst);
+    if why == 0 { return; }
+    if why & 1 != 0 { save_drawdll(); }
+    let k = module(b"kernel32.dll");
+    let ll = export(k, b"LoadLibraryA");
+    if ll == 0 { return; }
+    let u = (core::mem::transmute::<usize, FnLoadLibraryA>(ll))(b"user32.dll\0".as_ptr());
+    let mb = export(u, b"MessageBoxA");
+    if mb == 0 { return; }
+    let text: &[u8] = if why & 1 != 0 {
+        b"The new display driver is used after a restart.\n\nRestart the game now?\0"
+    } else {
+        b"The new screen size is used after a restart.\n\nRestart the game now?\0"
+    };
+    // MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST | MB_TASKMODAL
+    let r = (core::mem::transmute::<usize, FnMessageBoxA>(mb))(0, text.as_ptr(), b"Hitman: Codename 47\0".as_ptr(),
+        0x4 | 0x20 | 0x10000 | 0x40000 | 0x2000);
+    if r != 6 { RESTART_ASKED.fetch_or(1, SeqCst); return; }        // IDYES = 6
+    let ge = export(k, b"GetEnvironmentVariableA");
+    let mut b = [0u8; 8];
+    if ge != 0 && (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_RELAUNCH_DRY\0".as_ptr(), b.as_mut_ptr(), 8) > 0 {
+        RESTART_ASKED.fetch_or(2, SeqCst); return;
+    }
+    RESTART_ASKED.fetch_or(4, SeqCst);
+    // "<SysWOW64>\rundll32.exe" "<this plugin>",c47gfx_relaunch <pid> <our command line>
+    let (wow, sysd, gcl, cp, pid) = (export(k, b"GetSystemWow64DirectoryA"), export(k, b"GetSystemDirectoryA"),
+        export(k, b"GetCommandLineA"), export(k, b"CreateProcessA"), export(k, b"GetCurrentProcessId"));
+    if gcl == 0 || cp == 0 || pid == 0 || GMFN.is_none() { return; }
+    let mut dir = [0u8; 300];
+    let mut dn = if wow != 0 { (core::mem::transmute::<usize, FnGetDirA>(wow))(dir.as_mut_ptr(), 260) } else { 0 };
+    if dn == 0 && sysd != 0 { dn = (core::mem::transmute::<usize, FnGetDirA>(sysd))(dir.as_mut_ptr(), 260); }
+    if dn == 0 || dn >= 260 { return; }
+    let mut me = [0u8; 300];
+    let mn = (GMFN.unwrap())(SELF.load(SeqCst), me.as_mut_ptr(), 260);
+    if mn == 0 || mn >= 260 { return; }
+    let out = &mut *core::ptr::addr_of_mut!(CMD);
+    let mut n = 0;
+    push(out, &mut n, b"\""); push(out, &mut n, &dir[..dn as usize]); push(out, &mut n, b"\\rundll32.exe\" \"");
+    push(out, &mut n, &me[..mn as usize]); push(out, &mut n, b"\",c47gfx_relaunch ");
+    let mut pb = [0u8; 12]; let mut pn = 0;
+    fmt_int(&mut pb, &mut pn, (core::mem::transmute::<usize, FnU32>(pid))() as i32);
+    push(out, &mut n, &pb[..pn]); push(out, &mut n, b" ");
+    push(out, &mut n, cstr((core::mem::transmute::<usize, FnGetCommandLineA>(gcl))(), 2000));
+    out[n] = 0;
+    let mut si = [0u8; 68]; si[0] = 68;
+    let mut pi = [0u8; 16];
+    // CREATE_NO_WINDOW; current directory inherited (the game folder)
+    if (core::mem::transmute::<usize, FnCreateProcessA>(cp))(core::ptr::null(), out.as_mut_ptr(), 0, 0, 0, 0x0800_0000, 0,
+        core::ptr::null(), si.as_mut_ptr(), pi.as_mut_ptr()) == 0 { return; }
+    // Hitman.ini is saved: end here (no DLL teardown mid-frame); Windows restores the display mode
+    let (tp, gcp) = (export(k, b"TerminateProcess"), export(k, b"GetCurrentProcess"));
+    if tp != 0 && gcp != 0 {
+        (core::mem::transmute::<usize, FnTerminate>(tp))((core::mem::transmute::<usize, FnCurProc>(gcp))(), 0);
+    }
+}
+
+/// rundll32 entry (see ask_restart): "<pid> <command line>" - wait (up to 30 s) for that game to exit, then start
+/// the command line again (same folder).
+#[no_mangle]
+pub unsafe extern "system" fn c47gfx_relaunch(_hwnd: usize, _inst: usize, args: *const u8, _show: i32) {
+    let k = module(b"kernel32.dll");
+    let (op, wt, cp, ch) = (export(k, b"OpenProcess"), export(k, b"WaitForSingleObject"), export(k, b"CreateProcessA"),
+        export(k, b"CloseHandle"));
+    if op == 0 || wt == 0 || cp == 0 || args.is_null() { return; }
+    let a = cstr(args, 2300);
+    let mut i = 0; while i < a.len() && a[i] == b' ' { i += 1; }
+    let mut pid = 0u32; while i < a.len() && a[i].is_ascii_digit() { pid = pid * 10 + (a[i] - b'0') as u32; i += 1; }
+    while i < a.len() && a[i] == b' ' { i += 1; }
+    if pid == 0 || i >= a.len() { return; }
+    let h = (core::mem::transmute::<usize, FnOpenProcess>(op))(0x0010_0000, 0, pid);   // SYNCHRONIZE
+    if h != 0 {
+        (core::mem::transmute::<usize, FnWait>(wt))(h, 30_000);
+        if ch != 0 { (core::mem::transmute::<usize, FnCloseHandle>(ch))(h); }
+    }
+    let out = &mut *core::ptr::addr_of_mut!(CMD);
+    let mut n = 0; push(out, &mut n, &a[i..]); out[n] = 0;
+    let mut si = [0u8; 68]; si[0] = 68;
+    let mut pi = [0u8; 16];
+    (core::mem::transmute::<usize, FnCreateProcessA>(cp))(core::ptr::null(), out.as_mut_ptr(), 0, 0, 0, 0, 0,
+        core::ptr::null(), si.as_mut_ptr(), pi.as_mut_ptr());
+}
+/// Test export: the restart question's answers so far (bits: 1 No, 2 Yes in a dry run, 4 Yes) | pending reason << 8.
+#[no_mangle]
+pub extern "system" fn c47gfx_restart() -> usize { RESTART_ASKED.load(SeqCst) | (RESTART_WHY.load(SeqCst) << 8) }
 
 unsafe extern "thiscall" fn default_hook(this: usize) {
     let f: extern "thiscall" fn(usize) = core::mem::transmute(O_DEFAULT);
@@ -492,6 +674,7 @@ unsafe extern "thiscall" fn writer_hook(this: usize) -> u32 {
     let r = f(this);
     put32(si + 0x19, s19); put32(si + 0x1d, s1d);
     if dep != 0 && i32at(si + 0x29) == dep { put32(si + 0x29, s29); }
+    ask_restart();                                           // Hitman.ini is written: "Restart now?" if needed
     r
 }
 
@@ -508,6 +691,7 @@ static KEY_LIGHT: &[u8] = b"RRLightMaps\0";
 static KEY_TRI: &[u8] = b"RRTrilinear\0";
 static KEY_SCREEN: &[u8] = b"RRScreen\0";
 static KEY_TRI_INI: &[u8] = b"TrilinearFiltering\0";
+static TXT_OPENGL: &[u8] = b"OpenGL (recommended)\0";
 
 fn le(v: usize) -> [u8; 4] { (v as u32).to_le_bytes() }
 fn op_imm(op: &[u8], v: usize) -> ([u8; 8], usize) {
@@ -565,6 +749,10 @@ unsafe fn install_dlc(d: usize, gl: bool) -> usize {
     lb &= repoint(r(0x0fd2_aa07), &[0x68], r(0x0fee_7a38), KEY_SCREEN.as_ptr() as usize);   // "DisplayMode"
     lb &= repoint(r(0x0fd2_aa15), &[0xb8], r(0x0fee_7a38), KEY_SCREEN.as_ptr() as usize);
     if lb { bits |= 4; }
+    // display driver radio boxes: the OpenGL one is built from the literal "OpenGL" (push 0xfee7ad0 at 0xfd2a2db, in
+    // the screen's setup 0xfd2a060) -> "OpenGL (recommended)" (the mod's anisotropy, trilinear, messages, DPI and
+    // widescreen work is OpenGL; see tasks/FIXES.md "Renderers")
+    if repoint(r(0x0fd2_a2db), &[0x68], r(0x0fee_7ad0), TXT_OPENGL.as_ptr() as usize) { bits |= 512; }
     if gl {
         // antialias box -> trilinear filtering: fill reads +0x11 (was +0xa), apply writes +0x11; label RRTrilinear
         let mut tr = patch(r(0x0fd2_9ed7), &[0x8a, 0x51, 0x0a], &[0x8a, 0x51, 0x11]);
@@ -640,7 +828,8 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
 }
 
 /// Test export: what is installed. 1 screen hooks, 2 checkboxes inverted, 4 labels, 8 antialias->trilinear (menu),
-/// 16 mode list, 32 trilinear box enabled (caps), 64 ini writer, 128 TrilinearFiltering ini key; bit 8 = h1w seen.
+/// 16 mode list, 32 trilinear box enabled (caps), 64 ini writer, 128 TrilinearFiltering ini key, 256 = h1w seen,
+/// 512 OpenGL driver label "(recommended)".
 #[no_mangle]
 pub extern "system" fn c47gfx_state() -> usize { unsafe { STATE.load(SeqCst) | if h1w_loaded() { 256 } else { 0 } } }
 /// Test export: number of listed modes.
@@ -653,13 +842,51 @@ pub extern "system" fn c47gfx_table() -> usize { core::ptr::addr_of!(MODES) as u
 #[no_mangle]
 pub extern "system" fn c47gfx_applied() -> usize { APPLIED.load(SeqCst) }
 
+// ---------------------------------------------------------------- DPI awareness
+// Playtest 003 (1440p, Windows display scaling 125-150 %): hitman.exe has no DPI manifest, so Windows treats the game
+// as DPI-unaware and stretches its window by the scale factor - "everything too big" and a fullscreen-size window
+// spilling onto the second monitor. Declaring the process per-monitor DPI aware before the game makes its window
+// (plugins load long before System.dll creates it) gives it real pixels. Same call a manifest entry would make.
+// Fallbacks: per-monitor (V1, -3), then Vista's SetProcessDPIAware (system aware). c47gfx_dpi() reports the result.
+type FnSetCtx = unsafe extern "system" fn(isize) -> i32;
+type FnSetAware = unsafe extern "system" fn() -> i32;
+static DPI: AtomicUsize = AtomicUsize::new(0);        // 0 not tried / failed, 4 per-monitor v2, 3 per-monitor, 1 system
+// Env C47GFX_NO_DPI (set by the test harness tools/re/headless.py): leave it unaware. The harness steers the menu
+// cursor with posted mouse moves calibrated on a DPI-unaware game; on this 125 % desktop an aware game's menus missed
+// every click (test_graphics_menu "screen opened" FAIL with this plugin, PASS with the previous build). Real input is
+// unaffected: the Direct3D path has always run per-monitor aware (DDrawCompat sets it), mouse included.
+unsafe fn dpi_aware() {
+    let k = module(b"kernel32.dll");
+    let ge = export(k, b"GetEnvironmentVariableA");
+    let mut b = [0u8; 8];
+    if ge != 0 && (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_NO_DPI\0".as_ptr(), b.as_mut_ptr(), 8) > 0 { return; }
+    let mut u = module(b"user32.dll");
+    if u == 0 {
+        let ll = export(module(b"kernel32.dll"), b"LoadLibraryA");
+        if ll == 0 { return; }
+        u = (core::mem::transmute::<usize, FnLoadLibraryA>(ll))(b"user32.dll\0".as_ptr());
+    }
+    let ctx = export(u, b"SetProcessDpiAwarenessContext");
+    if ctx != 0 {
+        let f: FnSetCtx = core::mem::transmute(ctx);
+        if f(-4) != 0 { DPI.store(4, SeqCst); return; }
+        if f(-3) != 0 { DPI.store(3, SeqCst); return; }
+    }
+    let old = export(u, b"SetProcessDPIAware");
+    if old != 0 && (core::mem::transmute::<usize, FnSetAware>(old))() != 0 { DPI.store(1, SeqCst); }
+}
+/// Test export: DPI awareness this plugin set (4 per-monitor v2, 3 per-monitor, 1 system, 0 none / already set).
+#[no_mangle]
+pub extern "system" fn c47gfx_dpi() -> usize { DPI.load(SeqCst) }
+
 #[no_mangle]
 pub extern "system" fn DllMainCRTStartup(h: usize, reason: u32, _r: *mut u8) -> i32 {
     if reason == 1 {
         unsafe {
+            dpi_aware();
             let k = module(b"kernel32.dll");
             let ct = export(k, b"CreateThread");
-            let _ = h;
+            SELF.store(h, SeqCst);
             if ct != 0 {                                     // no work under the loader lock: start a thread
                 let ct: FnCreateThread = core::mem::transmute(ct);
                 ct(core::ptr::null_mut(), 0, worker, core::ptr::null_mut(), 0, core::ptr::null_mut());
