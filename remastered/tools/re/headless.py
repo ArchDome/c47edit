@@ -250,18 +250,24 @@ class _Slots:
     (menus, laptop, wall-clock timing) takes ALL places, so it really runs alone. A named mutex in front makes
     waiting exclusive runs go first instead of starving. Waits at most C47_SLOT_WAIT seconds (default 600), then
     runs anyway with a warning. Places are given back in Game.close() and at interpreter exit."""
+    # 2026-11-30: was ONE counting semaphore - a test process killed by run_all's timeout never gave its places back,
+    # so the places leaked until every process holding the semaphore exited and all later tests (other sessions'
+    # too) waited 600 s each. Now one named MUTEX per place: Windows hands a dead holder's mutex to the next waiter
+    # ("abandoned"), so a killed test can't leak. (Mutexes belong to a thread: a Game is created and closed on the same
+    # thread - true for the tests and soak's worker threads.)
     N = int(os.environ.get("C47_SLOTS", "4"))
-    _sem = _mtx = None
+    _slots = None; _gate = None
     held = 0
+    _owned = []                                   # mutex handles this process holds (one per place)
 
     @classmethod
     def _handles(cls):
-        if cls._sem is None:
-            k32.CreateSemaphoreW.restype = wintypes.HANDLE; k32.CreateMutexW.restype = wintypes.HANDLE
-            cls._sem = k32.CreateSemaphoreW(None, cls.N, cls.N, "Local\\C47HeadlessSlots")
-            cls._mtx = k32.CreateMutexW(None, False, "Local\\C47HeadlessGate")
+        if cls._slots is None:
+            k32.CreateMutexW.restype = wintypes.HANDLE
+            cls._slots = [k32.CreateMutexW(None, False, "Local\\C47HeadlessPlace%d" % i) for i in range(cls.N)]
+            cls._gate = k32.CreateMutexW(None, False, "Local\\C47HeadlessGate2")
             import atexit; atexit.register(cls.release_all)
-        return cls._sem, cls._mtx
+        return cls._slots, cls._gate
 
     @classmethod
     def acquire(cls):
@@ -269,22 +275,28 @@ class _Slots:
         main = sys.modules.get("__main__")
         want = cls.N if getattr(main, "RUN_ALONE", False) else 1
         if want == cls.N and cls.held >= cls.N: return 0                  # already alone (a second game in the same run)
-        sem, mtx = cls._handles()
+        slots, gate = cls._handles()
         deadline = time.time() + float(os.environ.get("C47_SLOT_WAIT", "600"))
-        ms = lambda: max(0, int((deadline - time.time()) * 1000))
-        t0 = time.time(); got = 0
-        gate = k32.WaitForSingleObject(mtx, ms()) in (0, 0x80)          # 0x80 = abandoned by a dead holder: ours now
-        while got < want and k32.WaitForSingleObject(sem, ms()) == 0: got += 1
-        if gate: k32.ReleaseMutex(mtx)
-        if got < want: print("headless: waited %.0f s for %d game slot(s), got %d - running anyway" % (time.time() - t0, want, got), file=sys.stderr)
+        t0 = time.time(); got = []
+        # the gate makes a waiting exclusive (RUN_ALONE) run go first instead of starving; 0x80 = abandoned = ours
+        gated = k32.WaitForSingleObject(gate, max(0, int((deadline - time.time()) * 1000))) in (0, 0x80)
+        while len(got) < want and time.time() < deadline:
+            for h in slots:
+                if h in got or h in cls._owned: continue
+                if k32.WaitForSingleObject(h, 0) in (0, 0x80):          # free, or its holder died
+                    got.append(h)
+                    if len(got) >= want: break
+            if len(got) < want: time.sleep(0.2)
+        if gated: k32.ReleaseMutex(gate)
+        if len(got) < want: print("headless: waited %.0f s for %d game slot(s), got %d - running anyway" % (time.time() - t0, want, len(got)), file=sys.stderr)
         elif time.time() - t0 > 5: print("headless: waited %.0f s for a game slot" % (time.time() - t0), file=sys.stderr)
-        cls.held += got
-        return got
+        cls._owned += got; cls.held += len(got)
+        return len(got)
 
     @classmethod
     def release(cls, n):
-        if n and cls._sem:
-            k32.ReleaseSemaphore(cls._sem, n, None); cls.held = max(0, cls.held - n)
+        for _ in range(min(n, len(cls._owned))):
+            k32.ReleaseMutex(cls._owned.pop()); cls.held = max(0, cls.held - 1)
 
     @classmethod
     def release_all(cls): cls.release(cls.held)
@@ -725,7 +737,25 @@ class Game:
                 + b"\xC7\x05" + P(req) + P(0))                                            # mov dword [req], 0
         code = (b"\x60" + b"\xA1" + P(req) + b"\x85\xC0" + b"\x74" + bytes([len(body)])   # pushad; if [req]:
                 + body + b"\x61" + b"\x68" + P(real) + b"\xC3")                           # popad; jmp real SwapBuffers
-        self._write_ptr(slot, self.remote.alloc(code)); self._glcap = (req, cw, ch, cbuf)
+        wrapper = self.remote.alloc(code)
+        self._write_ptr(slot, wrapper); self._glcap = (req, cw, ch, cbuf); self._glslot = (slot, wrapper)
+
+    def _reinstall_glcap(self):
+        """RenderOpenGL reloaded (resolution / driver switch)? Wrap its SwapBuffers import again; copy the pending
+        request over. True if a new wrapper went in."""
+        from pe_util import Bin
+        base = self.p.modules().get("renderopengl.dll")
+        if not base: return False
+        b = Bin(os.path.join(GAME, RENDER_FILES["renderopengl.dll"]))
+        for va, (dll, fn) in b.imports.items():
+            if fn != "SwapBuffers": continue
+            slot = base + (va - b.base)
+            if getattr(self, "_glslot", None) and self.p.u32(slot) == self._glslot[1]: return False   # still ours
+            old = self._glcap; pend = [self.p.u32(a) for a in old]
+            self._install_glcap(slot)
+            for a, v in zip(self._glcap, pend): self.p.write(a, struct.pack("<I", v))
+            return True
+        return False
 
     def _patch_window_imports(self, path, base):
         """ShowWindow -> show without activating; CreateWindowExA / SetWindowPos / MoveWindow -> the no-activate,
@@ -1102,8 +1132,13 @@ class Game:
             self._glbuf = k32.VirtualAllocEx(self.p.h, None, need, 0x3000, 0x04); self._glbuf_size = need
         self.p.write(cw, struct.pack("<i", w)); self.p.write(ch, struct.pack("<i", h))
         self.p.write(cbuf, struct.pack("<I", self._glbuf)); self.p.write(req, struct.pack("<I", 1))
-        t0 = time.time()
+        t0 = time.time(); healed = False
         while self.p.u32(req) != 0:
+            if not healed and time.time() - t0 > 2:
+                # a display-driver / resolution switch can reload RenderOpenGL.dll: its new SwapBuffers import isn't
+                # wrapped yet - wrap it again (same request cells) and keep waiting
+                healed = True
+                if self._reinstall_glcap(): req, cw, ch, cbuf = self._glcap
             if time.time() - t0 > 10 or not self.alive(): raise TimeoutError("in-game screenshot: no frame drawn")
             time.sleep(0.002)
         data = self.p.read(self._glbuf, need)

@@ -1006,6 +1006,19 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
   now that scripts can be changed, a guard-side check (e.g. in ValidateAttackForGuard) could do it.
 
 ## Future goals (big, later)
+- [ ] **Mission statistics, ratings and the economy (asked 2026-11-30; design - not started)**:
+  - End-of-mission STATS screen like the later games: bodies found, witnesses, times spotted / cover blown, shots
+    fired, kills (targets / guards / civilians), time taken, alarms raised, disguises used.
+  - RATINGS from those stats, from Silent Assassin (the mark of a true professional) down to Mass Murderer when you
+    kill everyone and get spotted. Study how Hitman 2 / Contracts / Blood Money score and name the ratings (their
+    code + data are readable: `tasks/OTHER_TITLES.md`; BM's 1344 class names should name the stats classes).
+  - ECONOMY rebalance: pay per mission; CLEANER FEE deducted per civilian killed (and maybe per body found / witness).
+  - RESPAWNS: drop them for the normal game (too gamey); keep them only on an EASY difficulty when difficulty settings
+    are tuned. Instead AUTO-SAVE regularly (extend the checkpoint system: c47menu checkpoint.rs) so getting spotted
+    and losing = load a recent save.
+  - FINAL STRETCH: before the second-to-last mission (SWAT hunting you) and the last one (the Agent 48 clones), let the
+    player SPEND everything saved so far - you can't bring weapons in, so the purchase is RESPAWNS: the more money
+    saved over the campaign, the more respawns for the final push.
 - [ ] **C2_2 gate: show the "follow a guard through" trick (asked 2026-11-30; BACK BURNER - not started)**: in Rotterdam
   Harbor (with Boris) the player has to tail a guard through the password gate, and nothing teaches it. Idea: a
   low-level guard (orange overalls) runs up to an elite guard (gas mask) - "Hey, can I pass through with you? I

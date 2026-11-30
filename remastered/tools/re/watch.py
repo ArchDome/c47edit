@@ -186,10 +186,20 @@ def trace_calls(pid, func, nargs=4, secs=2.0, max_hits=2000, deref=None, regs=Fa
             k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status)
     finally:
         for t in inject.threads(pid): _set_dr(t, None, 1, "x")
-        quiet = time.time()
-        while time.time() - quiet < 0.3:
+        # drain pending events until 0.3 s pass without one - but at most 3 s in all: a game that raises debug events
+        # non-stop (e.g. every frame) kept this loop alive forever and hung the test (2026-11-30, 900 s timeouts)
+        quiet = time.time(); hard_end = quiet + 3.0; kinds = {}
+        while time.time() - quiet < 0.3 and time.time() < hard_end:
             if k32.WaitForDebugEvent(ctypes.byref(ev), 50):
-                k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, 0x00010002); quiet = time.time()
+                kinds[ev.dwDebugEventCode] = kinds.get(ev.dwDebugEventCode, 0) + 1
+                st = 0x00010002                                   # DBG_CONTINUE: breakpoints / single steps (ours)
+                if ev.dwDebugEventCode == 1:
+                    code = EXCEPTION_RECORD.from_buffer_copy(bytes(ev.u)[:ctypes.sizeof(EXCEPTION_RECORD)]).ExceptionCode
+                    # any OTHER exception goes back to the game's own handlers - "continue" re-ran the faulting
+                    # instruction forever (109k events in 3 s, then the game died; 2026-11-30)
+                    if code not in (0x80000003, 0x80000004, 0x4000001E, 0x4000001F): st = 0x80010001
+                k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, st); quiet = time.time()
+        if time.time() >= hard_end: print("watch: debug events kept coming while detaching: %s" % kinds, flush=True)
         k32.DebugActiveProcessStop(pid)
         k32.CloseHandle(hp)
     return calls
@@ -237,10 +247,20 @@ def watch(pid, addr, size=4, kind="rw", secs=2.0, max_hits=200000, stack=0):
         # clear the breakpoints while still attached, then drain hits that were already in flight: a single-step
         # exception that arrives after detaching kills the game
         for t in inject.threads(pid): _set_dr(t, None, size, kind)
-        quiet = time.time()
-        while time.time() - quiet < 0.3:
+        # drain pending events until 0.3 s pass without one - but at most 3 s in all: a game that raises debug events
+        # non-stop (e.g. every frame) kept this loop alive forever and hung the test (2026-11-30, 900 s timeouts)
+        quiet = time.time(); hard_end = quiet + 3.0; kinds = {}
+        while time.time() - quiet < 0.3 and time.time() < hard_end:
             if k32.WaitForDebugEvent(ctypes.byref(ev), 50):
-                k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, 0x00010002); quiet = time.time()
+                kinds[ev.dwDebugEventCode] = kinds.get(ev.dwDebugEventCode, 0) + 1
+                st = 0x00010002                                   # DBG_CONTINUE: breakpoints / single steps (ours)
+                if ev.dwDebugEventCode == 1:
+                    code = EXCEPTION_RECORD.from_buffer_copy(bytes(ev.u)[:ctypes.sizeof(EXCEPTION_RECORD)]).ExceptionCode
+                    # any OTHER exception goes back to the game's own handlers - "continue" re-ran the faulting
+                    # instruction forever (109k events in 3 s, then the game died; 2026-11-30)
+                    if code not in (0x80000003, 0x80000004, 0x4000001E, 0x4000001F): st = 0x80010001
+                k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, st); quiet = time.time()
+        if time.time() >= hard_end: print("watch: debug events kept coming while detaching: %s" % kinds, flush=True)
         k32.DebugActiveProcessStop(pid)
         if hp: k32.CloseHandle(hp)
     return hits
