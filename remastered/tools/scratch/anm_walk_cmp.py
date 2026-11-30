@@ -3,7 +3,7 @@ per mapped bone, the angle between the two games' local rotations per frame. Sma
 Contracts clips can be copied bone-for-bone; large = needs retargeting."""
 import math, os, sys, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, HERE)
+sys.path.insert(0, HERE); sys.path.insert(0, os.path.dirname(HERE))   # tools/ (anm_decode lives there)
 import anm_decode as A
 
 MAP = {"Ground": "GROUND", "Pelvis": "PELVIS", "Spine": "SPINE", "Spine1": "SPINE_1", "Neck": "NECK", "Head": "HEAD",

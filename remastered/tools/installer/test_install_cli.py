@@ -30,7 +30,9 @@ def tree(root):
     return {os.path.relpath(os.path.join(d, f), root): os.path.join(d, f) for d, ds, fs in os.walk(root) for f in fs}
 
 def run(args):
-    r = subprocess.run([EXE] + args, cwd=PKG, input="\n", capture_output=True, text=True, timeout=900)
+    # C47RR_CONTRACTS=none: the crouch step must not pick up a Contracts on this machine (installed must = release)
+    r = subprocess.run([EXE] + args, cwd=PKG, input="\n", capture_output=True, text=True, timeout=900,
+                       env=dict(os.environ, C47RR_CONTRACTS="none"))
     return r.returncode, (r.stdout + r.stderr)
 
 def main():

@@ -1065,6 +1065,9 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
       slots differ). Measured (`scratch/steady_head_check.py`): head x on screen spread 13.7 -> 7.0 px (range 47 ->
       20 px) over a 170-degree turn; same turn rate; pistol and sneaking turns and walking off fine; turn-in-place
       drift 0.59 cm (was 0.01 with only the position fix; stock 8 cm) - test threshold now 1 cm.
+  - [x] DONE 2026-11-30 (owner's design: HOLD Ctrl = crouch, Space = stock sneak): c47menu crouch.rs + Contracts'
+    crouch clips ported from the player's own copy (tools/anm_crouch_port.py, anm_expand.py, apply_crouch.py;
+    tests/test_crouch.py). Details: tasks/OTHER_TITLES.md "Crouch". Old notes below.
   - Crouch-walk behind cover: C47 has only "sneak" (slow walk), no kneeling. Needs a crouch pose + crouched walk cycle
     Animations already in the data (2026-11-29 search of all levels + HitmanDlc): NPC `Crouch_Down` / `Crouch_Ambient`
     / `Crouch_Listen` / `Crouch_Up` (hide-crouch, Neutral.sdl), `Shoot_Kneeling` / `Shoot_Pose_Kneeling`, 47's

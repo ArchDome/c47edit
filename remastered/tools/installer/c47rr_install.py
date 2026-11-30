@@ -9,7 +9,7 @@ Put this folder anywhere, then run "C47 Remastered and Restored.exe".
   - Run again after changing features.ini to apply new choices. "--uninstall" restores the originals.
 No game files are shipped as .zip inside the download: level data is stored loose and zipped here.
 """
-import os, shutil, sys, tempfile, zipfile, traceback
+import os, re, shutil, sys, tempfile, zipfile, traceback
 
 def here():
     return os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
@@ -83,6 +83,63 @@ def rebuild_zip(original_zip, member_dir, out_zip):
         if os.path.exists(dl):
             for name in (l.strip() for l in open(dl)):
                 if name and name not in names: zo.writestr(zipfile.ZipInfo(name), b"")
+
+CONTRACTS_MEMBER = "SCENES/C02-1/C02-1_MAIN.ANM"
+
+def crouch_enabled():
+    """features.ini crouch_walk (missing = yes)."""
+    import configparser
+    cp = configparser.ConfigParser(inline_comment_prefixes=(";",)); cp.read(FEATURES)
+    for s in cp.sections():
+        if cp.has_option(s, "crouch_walk"): return cp.getboolean(s, "crouch_walk")
+    return True
+
+def find_contracts(game):
+    """The player's own Hitman: Contracts (its C02-1 level holds 47's crouch animations): --contracts <folder>, env
+    C47RR_CONTRACTS, every Steam library, the usual GOG folders, or a folder next to the game. None if not found."""
+    if os.environ.get("C47RR_CONTRACTS", "").lower() == "none": return None     # tests: never pick up a local copy
+    cands = []
+    if "--contracts" in sys.argv and sys.argv.index("--contracts") + 1 < len(sys.argv):
+        cands.append(sys.argv[sys.argv.index("--contracts") + 1])
+    if os.environ.get("C47RR_CONTRACTS"): cands.append(os.environ["C47RR_CONTRACTS"])
+    for steam in (os.path.join(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)"), "Steam"),
+                  os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "Steam")):
+        libs = [steam]
+        try:
+            vdf = open(os.path.join(steam, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace").read()
+            libs += [p.replace("\\\\", "\\") for p in re.findall(r'"path"\s+"([^"]+)"', vdf)]
+        except OSError: pass
+        cands += [os.path.join(l, "steamapps", "common", "Hitman Contracts") for l in libs]
+    parent = os.path.dirname(os.path.abspath(game))
+    cands += ["C:\\GOG Games\\Hitman Contracts", "C:\\Program Files (x86)\\GOG Galaxy\\Games\\Hitman Contracts",
+              os.path.join(parent, "Hitman Contracts"), os.path.join(parent, "other hitman titles", "Hitman Contracts")]
+    for c in cands:
+        z = os.path.join(c, "Scenes", "C02-1", "C02-1_MAIN.ZIP")
+        if os.path.isfile(z): return z
+    return None
+
+def crouch_step(game, work):
+    """Hold-Ctrl crouch (c47menu): port 47's crouch animations from the player's OWN Contracts into every mission
+    level (never shipped with the mod). The levels' originals are in the backup, so uninstall restores them."""
+    if not crouch_enabled(): print("Crouch walk: switched off in features.ini."); return
+    src = find_contracts(game)
+    if not src:
+        print("Crouch walk: Hitman: Contracts not found - hold-Ctrl crouch needs its animations from your own copy.\n"
+              "  Install it (Steam / GOG), or run the installer with --contracts \"<its folder>\". Ctrl does nothing until then.")
+        return
+    import zipfile, anm_crouch_port as P
+    out_dir = os.path.join(work, "crouch"); os.makedirs(out_dir, exist_ok=True); n = 0; failed = []
+    for d in sorted(os.listdir(game)):
+        if not (os.path.isdir(os.path.join(game, d)) and d[:1] == "C" and d[1:2].isdigit()): continue
+        for f in sorted(os.listdir(os.path.join(game, d))):
+            p = os.path.join(game, d, f)
+            if not (len(f) == 8 and f.endswith(".zip")): continue           # mission levels (C1_2.zip), not laptops / cutscenes
+            try:
+                if not any(m.upper().endswith(".ANM") for m in zipfile.ZipFile(p).namelist()): continue
+                out = os.path.join(out_dir, f); P.port(p, out, src, CONTRACTS_MEMBER, game)
+                shutil.copy2(out, p); n += 1
+            except Exception as e: failed.append("%s (%s)" % (f, str(e)[:80]))
+    print("Crouch walk: animations from your Hitman: Contracts added to %d mission levels%s." % (n, ("; failed: " + ", ".join(failed)) if failed else ""))
 
 def main():
     print("Hitman: Codename 47 - Remastered and Restored\n")
@@ -166,6 +223,7 @@ def install(game, uninstall=False):
         open(os.path.join(game, ADDED_NAME), "w", encoding="utf-8").write("".join(r + chr(10) for r in sorted(now_added)))
         shutil.copy2(os.path.join(B.RELEASE, "BUILD_LOG.txt"), os.path.join(game, "RemasteredRestored_install_log.txt"))
         max_graphics(game, B)
+        crouch_step(game, work)
         print("\nInstalled %d files. Change the switches and install again to adjust; Uninstall restores the originals." % len(shipped))
     finally:
         shutil.rmtree(work, ignore_errors=True)

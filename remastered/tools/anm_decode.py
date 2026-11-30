@@ -40,7 +40,7 @@ Contracts layout (inferred from data, same codec): tag 10 set's single kid = dwo
   bit 4 = no rotation track), then rot (key, A, B) unless bit 4, then pos (key, A, B) unless bit 3.
 """
 import argparse, math, os, struct, sys, zipfile
-HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = HERE      # lives in tools/ (moved from scratch/ 2026-11-30)
 sys.path.insert(0, TOOLS)
 import c47spk as S
 
