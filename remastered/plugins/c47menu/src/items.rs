@@ -295,11 +295,55 @@ pub(crate) static W_PEND: AtomicIsize = AtomicIsize::new(0);                 // 
 pub(crate) static W_LAST: AtomicUsize = AtomicUsize::new(0);                 // last notch (GetTickCount)
 pub(crate) static W_STATE: AtomicUsize = AtomicUsize::new(0);                // 0 idle, 1 opening, 2 open, 3 key down, 4 click down
 pub(crate) static W_AT: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static W_FAT: AtomicUsize = AtomicUsize::new(0);                  // the same wait in mission frames
+// Playtest 004: "the wheel feels delayed". The waits below were fixed milliseconds (first step ~130 ms after the
+// notch, then 50 ms a step); the game only needs a frame or two between them. Each wait now ends after `f` frames
+// (CUI updates) OR the old ms, whichever comes first - never slower than before, ~6 ms a step at 165 fps.
+unsafe fn w_wait(now: u32, ms: u32, f: usize) {
+    W_AT.store(now.wrapping_add(ms) as usize, SeqCst);
+    W_FAT.store(CUI_FRAMES.load(SeqCst).wrapping_add(f), SeqCst);
+}
 pub(crate) static W_UNTIL: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static W_DIR: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static W_HWND: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static W_OPEN_AT: AtomicUsize = AtomicUsize::new(0);              // when the menu was first seen open (0 = not yet)
 pub(crate) static WHEEL_TAKE_MS: AtomicUsize = AtomicUsize::new(0);  // ini WheelTakeMs: auto-take after quiet ms (0 = wait for the click)
+
+// The context menu (playtest 004: "the wheel is broken in the context menu"). The in-mission UI object CUI (vtable
+// 0xfeb1fb4; slot +0x1c = per-frame update 0xfcf26f0, thiscall, ret 4) holds the context menu CrossHairSelection at
+// +0xc; its byte +4 = menu open. The stock wheel (SelectPrev1/SelectNext1, read in 0xfcf2eb0) steps the open menu -
+// but the WheelItems branch of the window hook took EVERY notch in a mission, so the open context menu never got one.
+// A stub on the update slot records the CUI; while its context menu is open the wheel goes to the game.
+pub(crate) const VT_CUI: usize = 0x0feb_1fb4;
+pub(crate) const CUI_UPDATE: usize = 0x0fcf_26f0;
+pub(crate) static CUI_PTR: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static CUI_FRAMES: AtomicUsize = AtomicUsize::new(0);              // CUI updates = mission frames drawn
+/// Stub for CUI slot +0x1c: mov [CUI_PTR], ecx ; jmp original (the original pops its own stack argument).
+pub(crate) unsafe fn cui_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) -> bool {
+    let slot = (VT_CUI + 0x1c - PREF_BASE + dlc) as *mut u32;
+    let orig = CUI_UPDATE - PREF_BASE + dlc;
+    if slot.read_unaligned() as usize != orig { return false; }
+    let mut c = Code { b: [0; 512], n: 0 };
+    c.put(&[0x89, 0x0d]); c.u32(CUI_PTR.as_ptr() as usize);          // mov [CUI_PTR],ecx
+    c.put(&[0xff, 0x05]); c.u32(CUI_FRAMES.as_ptr() as usize);       // inc dword [CUI_FRAMES] (mission frames)
+    c.put(&[0xe9]); let at = mem as usize + c.n; c.u32(0);           // jmp original
+    let rel = (orig as i32).wrapping_sub((at + 4) as i32);
+    c.b[c.n - 4..c.n].copy_from_slice(&rel.to_le_bytes());
+    for i in 0..c.n { *mem.add(i) = c.b[i]; }
+    write(slot as *mut u8, &(mem as u32).to_le_bytes(), vprot, 0)
+}
+/// The in-mission context menu is open (CUI seen and its CrossHairSelection's open byte set).
+pub(crate) unsafe fn ctx_menu_open() -> bool {
+    let cui = CUI_PTR.load(SeqCst);
+    let Some(nv) = &NAV else { return false };
+    let Some(bad) = nv.bad else { return false };
+    if cui < 0x10000 || bad(cui as *const u8, 0x20) != 0 { return false; }
+    let cs = u32at(cui + 0xc);
+    cs > 0x10000 && bad(cs as *const u8, 0x10) == 0 && *((cs + 4) as *const u8) == 1
+}
+/// Test export: (context menu open << 31) | the CUI object.
+#[no_mangle]
+pub extern "system" fn c47menu_ctx() -> usize { unsafe { ((ctx_menu_open() as usize) << 31) | (CUI_PTR.load(SeqCst) & 0x7fff_ffff) } }
 
 pub(crate) unsafe fn wheel_reset() { W_STATE.store(0, SeqCst); W_PEND.store(0, SeqCst); W_OPEN_AT.store(0, SeqCst); }
 
@@ -307,7 +351,8 @@ pub(crate) unsafe fn wheel_tick(now: u32) {
     let st = W_STATE.load(SeqCst);
     if st == 0 && W_PEND.load(SeqCst) == 0 { return; }
     let due = |at: usize| now.wrapping_sub(at as u32) < 0x8000_0000;
-    if !due(W_AT.load(SeqCst)) { return; }
+    let fdue = CUI_PTR.load(SeqCst) != 0 && (CUI_FRAMES.load(SeqCst).wrapping_sub(W_FAT.load(SeqCst)) as isize) >= 0;
+    if !due(W_AT.load(SeqCst)) && !fdue { return; }
     let nv = match &NAV { Some(n) => n, None => { wheel_reset(); return } };
     let h = W_HWND.load(SeqCst);
     let list = qi_list(nv);
@@ -317,34 +362,34 @@ pub(crate) unsafe fn wheel_tick(now: u32) {
             W_UNTIL.store(now.wrapping_add(3000) as usize, SeqCst);
             if open { W_STATE.store(2, SeqCst); W_OPEN_AT.store(now as usize | 1, SeqCst); return; }   // already open: no wait
             W_OPEN_AT.store(0, SeqCst);
-            qi_key(h, 0x22, false); W_STATE.store(1, SeqCst); W_AT.store(now.wrapping_add(40) as usize, SeqCst);
+            qi_key(h, 0x22, false); W_STATE.store(1, SeqCst); w_wait(now, 40, 1);
         }
-        1 => { qi_key(h, 0x22, true); W_STATE.store(2, SeqCst); W_AT.store(now.wrapping_add(30) as usize, SeqCst); }
+        1 => { qi_key(h, 0x22, true); W_STATE.store(2, SeqCst); w_wait(now, 30, 1); }
         2 => {
             if !open {                                           // not open (yet), or closed by the player
                 if due(W_UNTIL.load(SeqCst)) || W_PEND.load(SeqCst) == 0 { wheel_reset(); }
-                W_AT.store(now.wrapping_add(10) as usize, SeqCst); return;
+                w_wait(now, 10, 1); return;
             }
             W_UNTIL.store(now.wrapping_add(3000) as usize, SeqCst);
             // a step right after the menu appears is lost: let it run ~60 ms first
             let oa = W_OPEN_AT.load(SeqCst);
-            if oa == 0 { W_OPEN_AT.store(now as usize | 1, SeqCst); W_AT.store(now.wrapping_add(60) as usize, SeqCst); return; }
+            if oa == 0 { W_OPEN_AT.store(now as usize | 1, SeqCst); w_wait(now, 60, 2); return; }
             let p = W_PEND.load(SeqCst);
             if p != 0 {
                 let vk = if p > 0 { 0x22 } else { 0x21 };
                 W_PEND.fetch_sub(if p > 0 { 1 } else { -1 }, SeqCst);
                 qi_key(h, vk, false); W_DIR.store(vk, SeqCst);
-                W_STATE.store(3, SeqCst); W_AT.store(now.wrapping_add(25) as usize, SeqCst); return;
+                W_STATE.store(3, SeqCst); w_wait(now, 25, 1); return;
             }
             let take = WHEEL_TAKE_MS.load(SeqCst) as u32;
             if take != 0 && now.wrapping_sub(W_LAST.load(SeqCst) as u32) >= take {   // opt-in: quiet = take the highlighted item
                 let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
                 let c = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
                 (nv.post.unwrap())(h, 0x0201, 1, c); CLICK_AT.store(c as usize, SeqCst);
-                W_STATE.store(4, SeqCst); W_AT.store(now.wrapping_add(50) as usize, SeqCst);
-            } else { W_AT.store(now.wrapping_add(20) as usize, SeqCst); }
+                W_STATE.store(4, SeqCst); w_wait(now, 50, 2);
+            } else { w_wait(now, 20, 1); }
         }
-        3 => { qi_key(h, W_DIR.load(SeqCst), true); W_STATE.store(2, SeqCst); W_AT.store(now.wrapping_add(25) as usize, SeqCst); }
+        3 => { qi_key(h, W_DIR.load(SeqCst), true); W_STATE.store(2, SeqCst); w_wait(now, 25, 1); }
         _ => {
             (nv.post.unwrap())(h, 0x0202, 0, CLICK_AT.load(SeqCst) as isize);
             wheel_reset();

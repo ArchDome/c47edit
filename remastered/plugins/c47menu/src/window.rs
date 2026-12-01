@@ -6,7 +6,9 @@ use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
     if msg == WM_PAD { pad_message(h, wp); return 0; }          // controller actions (input.rs, posted by the worker)
     if msg == WM_CK { ck_message(wp); return 0; }               // checkpoint replay (checkpoint.rs, from the worker)
-    // checkpoint keys (F5 save / F8 load) - in a mission only (no menu pointer, laptop down, console closed)
+    if (msg == 0x020B || msg == 0x020C) && mouse_turn(h, msg, wp) { return 1; }   // Mouse 4 / 5 turn (mouse_turn.rs)
+    if msg == 0x0008 || (msg == 0x001C && wp == 0) { mouse_turn_release(h); }
+    // checkpoint keys (F5 save / F9 load) - in a mission only (no menu pointer, laptop down, console closed)
     if msg == 0x0100 && lp & (1 << 30) == 0 && CONSOLE.load(SeqCst) == 0 {
         let (sk, lk) = (CK_SAVE_KEY.load(SeqCst), CK_LOAD_KEY.load(SeqCst));
         if (sk != 0 && wp == sk) || (lk != 0 && wp == lk) {
@@ -49,7 +51,10 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
         return r;
     }
     let rk = RS_KEY.load(SeqCst);
-    if msg == 0x0100 && rk != 0 && wp == rk && lp & (1 << 30) == 0 && RS_STATE.load(SeqCst) == 0 {   // F9: restart
+    // F10 (the default since playtest 004) comes as WM_SYSKEYDOWN / WM_SYSKEYUP: its key-up would put the window into
+    // menu mode (DefWindowProc SC_KEYMENU - the game loop stalls), so the restart key's key-up never reaches it
+    if msg == 0x0105 && rk != 0 && wp == rk { return 0; }
+    if (msg == 0x0100 || msg == 0x0104) && rk != 0 && wp == rk && lp & (1 << 30) == 0 && RS_STATE.load(SeqCst) == 0 {   // F10: restart
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
         if !menu && !laptop_up() {
             if let Some(t) = TICKS {
@@ -92,6 +97,9 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
         let delta = ((wp >> 16) & 0xffff) as u16 as i16;
         if delta != 0 { map_zoom_step(if delta > 0 { -1 } else { 1 }); }
         return 0;
+    }
+    if msg == 0x020A && ctx_menu_open() {                            // the context menu steps itself (items.rs)
+        return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);
     }
     if msg == 0x020A && WHEEL_ON.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0 {   // mouse wheel: cycle items
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };

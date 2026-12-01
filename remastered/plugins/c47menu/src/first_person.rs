@@ -8,6 +8,17 @@ use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 // 150.0 (or 100.0); the camera eases to it and sits that far behind its target at 47's eye height. 0.0 = the camera
 // stays at the target: a first-person view (no head in the way, the game's own aiming). Toggled by rewriting the
 // two immediates; only while no menu pointer is shown (in a mission).
+// NOT 0.0 exactly (playtest 004, "first person completely broken"): the camera eases its current distance (+0x51)
+// towards that target by x 0.909 per camera FRAME (0xfce7172, constant 0x0feb17f8; it only stops at the target when
+// it falls below it, which a target of 0 never allows), so with 0 the distance shrinks forever until the camera's
+// look direction degenerates: the view froze at yaw +90 deg (and pitch 0) while 47 turned and walked his own way.
+// Counted in camera frames, so at the owner's 165 fps it was frozen ~2 s after pressing V; in the tests' 30 fps
+// lockstep it still turned after 12 s and was frozen ~45 s in (tests/test_free_look.py --fp0); the old tests looked
+// within 2 s. Measured in the owner's setup (tools/scratch/cam_real_mouse.py: his inis, plugins, Hitman.cfg / .sav,
+// h1w at 1920x1080, real-time frames, a 1000 Hz mouse moving an emulated cursor): 47 -39.7 deg, view 0.0; with a
+// 0.5 cm target the view follows 47 exactly.
+// FP_FOLLOW cm behind the eye point, added back to FirstPersonForward, so the eye stays where it was.
+pub(crate) const FP_FOLLOW: f32 = 4.0;
 pub(crate) const FP_SITES: [(usize, [u8; 4]); 2] = [(0x0fce_7152, [0x00, 0x00, 0x16, 0x43]), (0x0fce_715b, [0x00, 0x00, 0xc8, 0x42])];
 pub(crate) static FP_READY: AtomicUsize = AtomicUsize::new(0);           // 1 = sites checked
 pub(crate) static NAV_LOOKUP_ONLY: AtomicUsize = AtomicUsize::new(0);    // NAV set up for the pointer check only (MenuKeys off)
@@ -85,6 +96,24 @@ pub(crate) unsafe fn fp_mouse_on() {
     if *p == 0 { *p = 1; }
 }
 
+// First person: the stock follow camera tilts its view with its own height / elevation (vertical mouse with a
+// weapon drawn, `FIXES` "First-person mode": +-45 cm), which at the tiny first-person distance (FP_FOLLOW) is a big
+// angle - measured in the owner's setup: +330 counts down = -45 deg instead of our pitch's -26 (and -31 deg at rest
+// after the first move). So the view is levelled before our pitch is applied: forward and right projected onto the
+// ground plane, up = world up. Up / down is then only FirstPersonPitch's (PitchSpeed, PitchMax).
+pub(crate) static mut FP_LEVELS: u32 = 0;                                // tests: views levelled
+pub(crate) unsafe extern "C" fn fp_level(ebp: usize) {
+    if FP_ON.load(SeqCst) != 2 { return; }
+    let m = (ebp - 0x104) as *mut f32;
+    let (fx, fz, rx, rz) = (*m, *m.add(2), *m.add(6), *m.add(8));
+    let lf = sqrt_f(fx * fx + fz * fz); let lr = sqrt_f(rx * rx + rz * rz);
+    if !(lf > 0.05) || !(lr > 0.05) { return; }                              // looking straight up / down: leave it
+    *m = fx / lf; *m.add(1) = 0.0; *m.add(2) = fz / lf;
+    *m.add(3) = 0.0; *m.add(4) = 1.0; *m.add(5) = 0.0;
+    *m.add(6) = rx / lr; *m.add(7) = 0.0; *m.add(8) = rz / lr;
+    FP_LEVELS = FP_LEVELS.wrapping_add(1);
+}
+
 pub(crate) unsafe fn fp_clamp_ray(ebp: usize) {
     if FP_SCENE_IAT == 0 { return; }
     let pos = (ebp - 0x68) as *mut f32;
@@ -131,6 +160,9 @@ pub(crate) unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, 
     let mut c = Code { b: [0; 512], n: 0 };
     c.put(&[0x83, 0x3d]); c.u32(d); c.put(&[0x00]);                  // cmp dword [on],0
     c.put(&[0x0f, 0x84]); let j = c.n; c.u32(0);                     // je orig (near)
+    // first person: level the stock view first (pushad ; push ebp ; call fp_level ; add esp,4 ; popad)
+    c.put(&[0x60, 0x55, 0xb8]); c.u32(fp_level as usize);
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
     // pitch angle from the live vertical mouse, every frame on the game thread:
     //   a = clamp(-(mouse_y - base) * k_rad, -max, +max) ; cos/sin via fsincos   (identity unless enabled)
     let (cs, sn) = (d + PITCH_AT, d + PITCH_AT + 4);
@@ -231,7 +263,7 @@ pub(crate) unsafe fn pitch_tick() {
 
 /// Camera views: 0 = stock, 1 = over the shoulder, 2 = first person.
 /// (follow distance, forward, side, drop) per view; set from the ini at start.
-pub(crate) static mut VIEWS: [(f32, f32, f32, f32); 3] = [(150.0, 0.0, 0.0, 0.0), (80.0, 0.0, 35.0, 0.0), (0.0, 30.0, 0.0, 40.0)];
+pub(crate) static mut VIEWS: [(f32, f32, f32, f32); 3] = [(150.0, 0.0, 0.0, 0.0), (80.0, 0.0, 35.0, 0.0), (FP_FOLLOW, 30.0 + FP_FOLLOW, 0.0, 40.0)];
 pub(crate) static mut SHOULDER: bool = true;
 
 pub(crate) unsafe fn fp_set(view: usize) {

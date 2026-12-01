@@ -8,8 +8,11 @@ mouse turn would be 0.032 deg/px = 77 deg). Lockstep makes both runs frame-exact
 what the mouse did. The final camera view (what the camera set call 0xfce7eb1 got) is copied every frame by a
 test-only stub at 0xfce7eb7.
 Pass = camera yaw differs by > 40 deg between the runs at the end of the mouse moves while 47's facing differs by
-< 1 deg, the strangle still runs its full length and ends in the drag (RRDRAGGING 1), and 1.5 s after the strangle
-the camera is back within 3 deg of run A (behind 47 again). Stock: the mouse does nothing during the strangle.
+< 1 deg, the strangle still runs its full length and ends in the drag (RRDRAGGING 1), and afterwards (c47turn.ini
+[Camera] FreeLook=1, the default since playtest 004) the camera STAYS where the mouse left it (1.5 s after the
+strangle within 3 deg of run B's frame 90) and 47 turns to face that way (at the last frame his turn B - A is within
+3 deg of the camera's). Before FreeLook the camera swung back behind 47. Stock: the mouse does nothing during the
+strangle.
 --stock: without c47turn (expected FAIL).   exit 0 = pass
 """
 import math, os, struct, sys, shutil, time
@@ -97,17 +100,19 @@ def main():
     sb, b, lb = strangle(stock, mouse)
     length = [sum(1 for x in run if x[2]) for run in (a, b)]
     end = max(i for i, x in enumerate(b) if x[2]) if any(x[2] for x in b) else 0
-    for f in (0, 10, 30, 50, 70, 90, end, min(end + 45, len(b) - 1)):
+    for f in (0, 10, 30, 50, 70, 90, end, min(end + 45, len(b) - 1), min(end + 100, len(b) - 1), len(b) - 1):
         print("frame %3d: camera yaw A %7.1f B %7.1f (diff %6.1f)  47 yaw A %7.1f B %7.1f  strangling %d/%d" % (
             f, a[f][0], b[f][0], wrap(b[f][0] - a[f][0]), a[f][1], b[f][1], a[f][2], b[f][2]))
     cam_d = abs(wrap(b[90][0] - a[90][0])); hero_d = max(abs(wrap(b[f][1] - a[f][1])) for f in range(0, 91))
-    back = abs(wrap(b[min(end + 45, len(b) - 1)][0] - a[min(end + 45, len(a) - 1)][0]))
+    stay = abs(wrap(b[min(end + 45, len(b) - 1)][0] - b[90][0]))                  # camera kept its look
+    follow = abs(wrap(wrap(b[-1][1] - a[-1][1]) - wrap(b[-1][0] - a[-1][0])))      # 47 turned to the camera
     print("strangle started %s / %s frames after the release, lasted %d / %d frames" % (sa, sb, length[0], length[1]))
     print("2400 px of mouse X during the strangle: camera turned %.1f deg more, 47 %.1f deg; 1.5 s after the strangle "
-          "the camera is %.1f deg from run A" % (cam_d, hero_d, back))
+          "the camera moved %.1f deg (stays); at the end 47 turned %+.1f deg vs the camera's %+.1f (off by %.1f)" % (
+          cam_d, hero_d, stay, wrap(b[-1][1] - a[-1][1]), wrap(b[-1][0] - a[-1][0]), follow))
     for l in lb: print("  B:", l)
     ok = (sa is not None and sb is not None and cam_d > 40 and hero_d < 1 and abs(length[0] - length[1]) <= 2
-          and length[1] > 90 and any("RRDRAGGING 1" in l for l in lb) and back < 3)
+          and length[1] > 90 and any("RRDRAGGING 1" in l for l in lb) and stay < 3 and follow < 3)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

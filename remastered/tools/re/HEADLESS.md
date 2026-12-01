@@ -188,6 +188,7 @@ game input is message-based (keymaps, laptop pages); the polled path matters for
 
 - C47_WIDE screenshots (2026-11-30): `shot()` crops a wide render to the render size (sysinterface +0x21/+0x25; differs from the logical size under c47hud scale), not by bbox (the laptop leaves its right third black, which broke `menu_px`). Positions read from ZWindows objects are logical units: subtract ((lw-640)/2, (lh-480)/2) for menu coords. Tests that pass real screenshot pixels set `g.pixel_coords = True`.
 
+- C47GFX_ASSUME_FOCUS=1 (headless.py sets it for every game, 2026-11-30): c47gfx gates the renderer's focus / cursor calls and drops input while the game is not the foreground window; a game on the hidden desktop never is, so it assumes it is in front. tests/test_focus_grab.py and test_run_background.py remove it. RR_NO_FOCUS_PATCH=1: the harness leaves System.dll's frame function alone (FOCUS_PATCH), so c47gfx's own RunInBackground patch is what keeps an unfocused game running. Note: a headless game counts itself focused (sysinterface+0x3991 = 1, active window of its own desktop) until it gets WM_ACTIVATE(0) / WM_ACTIVATEAPP(0).
 - C47GFX_NO_DPI=1 (headless.py sets it for every game, 2026-11-30): c47gfx makes the game per-monitor DPI aware;
   on this machine's 125 % desktop an aware game's menus missed every posted-mouse click. Test games stay unaware;
   tests/test_dpi_aware.py removes the variable.

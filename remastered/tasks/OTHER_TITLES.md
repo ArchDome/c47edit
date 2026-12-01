@@ -1,6 +1,6 @@
 # The later Glacier games as reference (2026-11-30)
 
-The owner's own copies (Steam) are in `C47/other hitman titles/` - LOCAL ONLY: git ignores the folder, the fork
+The owner's own copies (Steam) are in `C47/other ioi games/` - LOCAL ONLY: git ignores the folder, the fork
 backup never walks it, nothing from it is ever uploaded or shipped. Don't extract their files into tools/ or tasks/.
 
 ## What's there
@@ -130,7 +130,7 @@ RR_Crouch_* in 47's Pack.ANM set), built from the player's own Contracts install
 
 ## Code of all three games (2026-11-30)
 H2SA / Blood Money decompressed with `tools/re/pe_memdump.py` (the game unpacks itself on a hidden desktop; image
-copied from memory; dumps in other hitman titles/_dumps, local only). `tools/scratch/glacier_strings.py` surveys them.
+copied from memory; dumps in other ioi games/_dumps, local only). `tools/scratch/glacier_strings.py` surveys them.
 - H2SA (closest successor of C47) exports its save serializer by name: 103 `ZSaveGame` / `ZLoadGame` symbols
   (operator<< / >> for ZGEOM, ZGROUP, ZSTDOBJ, REFTAB, LINKREFTAB, TIMETYPE, matrices ...) = the blueprint for real
   saves in this engine family. ~96 MSG_ ids C47 lacks (CLIMBWALL / CLIMBWINDOW, ACTIVATEPIANOWIRE, SAVECURRENTINV ...).

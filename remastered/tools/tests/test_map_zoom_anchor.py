@@ -23,6 +23,7 @@ RUN_ALONE = True      # menu route by keys and cursor (see HEADLESS.md)
 OUT = os.path.join(TOOLS, "test-results", "map_zoom_anchor")
 VIEW = (140, 135, 598, 412)            # map viewport, 640x480 laptop coordinates
 LEFT, RIGHT = (269, 274), (469, 274)
+CENTRE = (369, 274)
 
 def crop(g, path):
     im = Image.open(path).convert("L")
@@ -67,7 +68,25 @@ def main():
         s = z0 / max(zi, 1.0)
         want = (s - 1.0) * (RIGHT[0] - LEFT[0]) * k               # screenshot px
         print("zoom x%.2f; map shift between the two zooms: dx %d dy %d px (expected about +-%.0f, 0)" % (s, dx, dy, want))
-        ok = zi < z0 * 0.8 and abs(abs(dx) - want) < want * 0.35 and abs(dy) < want * 0.2 and g.alive()
+        ok_in = zi < z0 * 0.8 and abs(abs(dx) - want) < want * 0.35 and abs(dy) < want * 0.2
+        # 3. zoom OUT (playtest 004: "zooming out goes the opposite way"): zoom in x4 at the viewport centre, then the
+        # cursor left / right and wheel down x2. Following the mouse = the view moves towards the cursor, like zooming
+        # in: the shift between the two must have the SAME sign as in 1/2 (a still point under the cursor - the
+        # pre-fix behaviour - gives the opposite sign)
+        outs = []
+        for name, pt in (("left", LEFT), ("right", RIGHT)):
+            g.menu_point(*CENTRE); g.advance(0.3); wheel(g, 4)
+            g.menu_point(*pt); g.advance(0.3); wheel(g, -2); zo = zoom(g, p)
+            path = os.path.join(OUT, tag + "out_" + name + ".png"); g.shot(path); outs.append(path)
+            print("zoom out, cursor %-5s: distance %.0f" % (name, zo))
+            wheel(g, -8)
+        (a2, _), (b2, _) = crop(g, outs[0]), crop(g, outs[1])
+        dxo, dyo = shift(a2, b2)
+        print("zoom out: map shift between the two: dx %d dy %d px (zoom in gave dx %d; same sign = follows the mouse)"
+              % (dxo, dyo, dx))
+        ok_out = abs(dxo) >= 20 and (dxo > 0) == (dx > 0) and abs(dyo) < abs(dxo) * 0.5
+        print("zoom in follows the mouse %s, zoom out follows the mouse %s" % (ok_in, ok_out))
+        ok = ok_in and ok_out and g.alive()
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

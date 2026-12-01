@@ -672,7 +672,10 @@ unsafe extern "C" fn garrote_cam(target: usize, ebp: usize) {
     let cur = ((si + 0xa95) as *const f32).read_unaligned();
     let speed = ((si + 0x37dd) as *const f64).read_unaligned() as f32;
     let st = rd32((target + 0x3034) as *const u8);
-    if st & STRANGLE != 0 && GC_ON {
+    let m = (ebp - 0x14c) as *mut f32;
+    let orb = camera::orbit_frame(target, m, cur, GC_PREV, GC_HAVE, speed);   // unlocked mode / free look (camera.rs)
+    if camera::following() { GC_YAW = 0.0; }                          // free look already turns the camera round him
+    else if st & STRANGLE != 0 && GC_ON {
         *dbg.add(4) = (*dbg.add(4)).wrapping_add(1);
         let d = GC_PREV - cur;                                         // same sign as 47's turn (0xfdf106a)
         if GC_HAVE && d == d { GC_YAW = wrap_pi(GC_YAW - d * speed * 0.1 * 0.017_453_292); }
@@ -680,8 +683,7 @@ unsafe extern "C" fn garrote_cam(target: usize, ebp: usize) {
         GC_YAW *= 0.85;                                                // back behind 47 in ~0.5 s
         if GC_YAW.abs() < 0.002 { GC_YAW = 0.0; }
     }
-    let m = (ebp - 0x14c) as *mut f32;
-    let yaw = wrap_pi(GC_YAW + camera::orbit_frame(m, cur, GC_PREV, GC_HAVE, speed));   // + unlocked camera mode
+    let yaw = wrap_pi(GC_YAW + orb);
     GC_PREV = cur; GC_HAVE = true;
     *dbg.add(3) = (GC_YAW * 57.295_78).to_bits();
     if yaw == 0.0 { return; }
@@ -702,7 +704,7 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
     if mem.is_null() { return; }
     let jrel = |c: &mut Code, base: usize, to: usize| { c.put(&[0xe9]); let p = c.n; c.u32(0);
         let v = (to as i32 - (base + p + 4) as i32).to_le_bytes(); c.b[p..p + 4].copy_from_slice(&v); };
-    if GC_ON || camera::ORB_ON {
+    if GC_ON || camera::ORB_ON || camera::FREE_LOOK {
         if !same(at(GC_SITE), &GC_ORIG) { *dbg = -1i32 as u32; } else {
             // pushad ; push ebp ; push dword [ebp-0x20] ; call garrote_cam ; add esp,8 ; popad ; (orig) ; jmp back
             let base = mem as usize;
@@ -771,6 +773,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         GC_ON = f(b"Garrote\0".as_ptr(), b"FreeCamera\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         GA_ON = f(b"Garrote\0".as_ptr(), b"NoActionBreak\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         camera::ORB_ON = f(b"Camera\0".as_ptr(), b"Unlocked\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        camera::FREE_LOOK = f(b"Camera\0".as_ptr(), b"FreeLook\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
     }
     VQ = export(k, b"VirtualQuery");
     let valloc: FnVirtualAlloc = core::mem::transmute(va);

@@ -5,7 +5,7 @@ copy the whole mapped image, then end that process (our own child, in a job obje
 
 python re/pe_memdump.py "<game exe>" <out .bin>
 Output: the raw memory image (load it in Ghidra as raw binary at the printed image base, x86 32-bit) + a .txt with
-the section layout. Dumps stay local (C47/other hitman titles/_dumps: git-ignored, never backed up or uploaded)."""
+the section layout. Dumps stay local (C47/other ioi games/_dumps: git-ignored, never backed up or uploaded)."""
 import collections, ctypes, math, os, struct, sys, time
 from ctypes import wintypes
 k32 = ctypes.WinDLL("kernel32", use_last_error=True); u32 = ctypes.WinDLL("user32", use_last_error=True)

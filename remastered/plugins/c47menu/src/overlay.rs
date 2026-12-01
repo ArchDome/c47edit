@@ -74,7 +74,8 @@ pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
     }
     match id { TOAST_NOTHING => Some(b"Nothing of that kind\0"), 2 => Some(b"Classic camera\0"),
                3 => Some(b"Over the shoulder\0"), 4 => Some(b"First person\0"),
-               TOAST_RS_ARM => Some(b"Press F9 again to restart the mission\0"), TOAST_RS_GO => Some(b"Restarting the mission\0"),
+               TOAST_RS_ARM => Some(match RS_KEY.load(SeqCst) { 0x79 => &b"Press F10 again to restart the mission\0"[..],
+                   0x78 => b"Press F9 again to restart the mission\0", _ => b"Press the key again to restart the mission\0" }), TOAST_RS_GO => Some(b"Restarting the mission\0"),
                TOAST_CK_SAVED => Some(b"Checkpoint saved\0"), TOAST_CK_LOADING => Some(b"Loading the checkpoint\0"),
                TOAST_CK_LOADED => Some(b"Checkpoint loaded\0"), TOAST_CK_NONE => Some(b"No checkpoint saved yet (F5)\0"),
                TOAST_CAM_CLASSIC => Some(b"Camera: classic (locked behind 47)\0"),

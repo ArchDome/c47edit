@@ -313,7 +313,13 @@ def replace_scripts(dst, swap, zr, restore=None):
 def patch_locale(src, dst):
     zin = zipfile.ZipFile(src); x = zin.read("resources.xml")
     edits = []
-    if on("loud_name"): edits.append((b"<string>Unsilenced Silverballer</string>", b"<string>Loud Silverballer</string>"))
+    if on("loud_name"):
+        # playtest 004: the loud one is just "Silverballer" (shop and game); the silenced one, which held that name,
+        # becomes "Silverballer SD" (the stock pistols' own style: "Hardballer SD", "Beretta 92SD")
+        edits.append((b'<resource id="GunBeretta92_Silenced">\n<string>Silverballer</string>',
+                      b'<resource id="GunBeretta92_Silenced">\n<string>Silverballer SD</string>'))
+        edits.append((b"<string>Unsilenced Silverballer</string>", b"<string>Silverballer</string>"))
+        edits.append((b"<string>Loud Silverballer</string>", b"<string>Silverballer</string>"))
     if on("c4_1_typo"): edits.append((b"one of his planes crashed few days ago", b"one of his planes crashed a few days ago"))
     if on("tzun_warnings"):
         anchor = b'<resource id="Recievedsafecombination">'
@@ -394,7 +400,7 @@ def main():
             rel = os.path.relpath(os.path.join(d, f), FRESH).replace("\\", "/")
             if rel.count("/") == 1 and is_mission(rel): rels.add(rel)
     rels |= {"Intro.zip", "Setup/locale.zip"}
-    if on("laptop_hires_previews"):                      # laptops whose shop lacks hi-res weapon models
+    if on("laptop_hires_previews") or on("mercers_label"):   # laptops: hi-res weapon models / the money label
         rels |= {os.path.relpath(z, FRESH).replace("\\", "/") for z in glob.glob(os.path.join(FRESH, "C*", "*_Lap[tT]op.zip"))}
 
     for rel in sorted(rels):
@@ -409,10 +415,15 @@ def main():
             src, split_notes = split_base(rel, os.path.join(FRESH, rel), skip)     # fresh + hand-made groups
             notes = split_notes + patch_level(src, dst, os.path.basename(rel)[:4], False)
             os.remove(src); log("%s [fresh] %s" % (rel, ", ".join(notes) or "unchanged"))
-        elif is_laptop(rel) and on("laptop_hires_previews"):
-            added = add_hires(src, dst, FRESH, log=lambda m: None)
-            if added: log("%s [%s] hi-res previews: %s" % (rel, base, ", ".join(added)))
-            elif hm: shutil.copy2(src, dst); log("%s [%s] copied" % (rel, base))
+        elif is_laptop(rel) and (on("laptop_hires_previews") or on("mercers_label")):
+            added = add_hires(src, dst, FRESH, log=lambda m: None) if on("laptop_hires_previews") else None
+            notes = ["hi-res previews: " + ", ".join(added)] if added else []
+            if not added and (hm or on("mercers_label")): shutil.copy2(src, dst)
+            if on("mercers_label"):
+                import rr_laptop_mercers
+                n = rr_laptop_mercers.apply_zip(dst, dst, FRESH)
+                notes.append("money label MERCERS" if n else "money label: LaptopFrame_03 not found")
+            if notes or hm: log("%s [%s] %s" % (rel, base, ", ".join(notes) or "copied"))
         else:
             shutil.copy2(src, dst); log("%s [%s] copied" % (rel, base))
     if on("hud_scale"):                                  # Rust plugin (plugins/c47hud), loaded by the ASI loader
@@ -445,7 +456,8 @@ def main():
                         "; DisguiseFull=1: ... and the pat-down after it can't be skipped either - the whole change plays out\n"
                         ";   (0 = the pat-down can be skipped by moving; DisguiseNoSkip=0 = the original: any move cancels).\n"
                         "; FreeCamera=1: while 47 strangles someone with the fibre wire, the mouse turns the camera around\n"
-                        ";   him so you can look any way; afterwards it swings back behind him (0 = the original locked view).\n"
+                        ";   him so you can look any way; afterwards it swings back behind him (0 = the original locked view;\n"
+                        ";   with [Camera] FreeLook=1 the camera stays where you look and 47 turns that way afterwards).\n"
                         "; NoActionBreak=1: the action key (take clothes, pick up the victim's gun) can't cut a fibre-wire\n"
                         ";   strangle short; do it once he has finished (0 = the original: the strangle breaks off).\n"
                         "; StayDown=1: while sneaking or crouching 47 keeps that pose where the game would put him in his\n"
@@ -453,8 +465,11 @@ def main():
                         "; [Camera] Unlocked=1: the UNLOCKED camera mode (toggled with CameraModeKey in c47menu.ini, U):\n"
                         ";   the mouse orbits the camera round 47 (look at his face); while he walks he turns to face\n"
                         ";   the camera's way, so W walks into the screen like Blood Money (0 = the mode does nothing).\n"
+                        "; [Camera] FreeLook=1: in the CLASSIC mode and in first person the mouse always turns the camera at\n"
+                        ";   once - during animations, falls, actions and bullet time too - and 47 turns to face that way as\n"
+                        ";   soon as he can (0 = the original: the camera only follows 47's body).\n"
                         "[Turn]\nSteadyHead=1\nStayDown=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\nDisguiseFull=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\n"
-                        "[Camera]\nUnlocked=1\n")
+                        "[Camera]\nUnlocked=1\nFreeLook=1\n")
             log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped, fibre-wire camera + no break-out, unlocked camera orbit)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
@@ -463,8 +478,19 @@ def main():
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
             shutil.copy2(asi, os.path.join(RELEASE, "scripts", "c47gfx.asi"))
-            log("scripts/c47gfx.asi (graphics menu: all screen sizes, honest checkboxes, max-quality default,"
-                " OpenGL recommended, restart question, DPI aware; no ini)")
+            with open(os.path.join(RELEASE, "scripts", "c47gfx.ini"), "w", newline="\r\n") as f:
+                f.write("; c47gfx (Remastered and Restored): window and screen settings. 1 = on, 0 = off.\n"
+                        "; FocusFix=1: the game never pulls Windows focus or the mouse back while another program is in\n"
+                        ";   front, lets go of the mouse when you switch away, and ignores keys / mouse until you come back.\n"
+                        "; RunInBackground=1: keep playing and drawing while another program is in front, at most\n"
+                        ";   BackgroundFps frames a second (30 = about 7 % of one CPU core; 0 = no limit).\n"
+                        "; ConsoleScale: console text size (0 = by screen height: x2 at 1080p, x3 at 1440p; 1 = original).\n"
+                        "; ScreenSway=1: the camera's gentle handheld sway at the same speed at any frame rate (it ran\n"
+                        ";   faster the higher the frame rate); 0 = no sway.\n"
+                        "[Window]\nFocusFix=1\nRunInBackground=1\nBackgroundFps=30\nConsoleScale=0\nScreenSway=1\n")
+            log("scripts/c47gfx.asi + c47gfx.ini (graphics menu: all screen sizes, honest checkboxes, max-quality default,"
+                " OpenGL recommended, restart question on top, DPI aware; no focus grab, run in background,"
+                " bigger console text, frame-rate independent camera sway)")
         else:
             log("  graphics_menu: mod/assets/plugins/c47gfx.asi missing (run tools/build_plugins.py)")
     if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy") or on("debris_gravity"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
@@ -508,14 +534,16 @@ def main():
                         "; FirstShotAccurate=1: 47's first shot after FirstShotPauseMs (ms) without firing has no spread.\n"
                         "; Messages=1: short text on screen (\"Fast forward x4\" while held, a quick key with nothing of\n"
                         ";   its kind, the camera view V picked). OpenGL display driver only.\n"
-                        "; CheckpointSaveKey / CheckpointLoadKey (116 = F5 / 119 = F8; 0 = off): save a checkpoint in a\n"
+                        "; CheckpointSaveKey / CheckpointLoadKey (116 = F5 / 120 = F9; 0 = off): save a checkpoint in a\n"
                         ";   mission (47's spot, health, armour, disguise, items + spare ammo and who is dead where) and load it\n"
                         ";   (the mission restarts, start it from the laptop, then everything is put back; the gun's clip is full).\n"
                         ";   Living guards start their routines again. Saved in c47_checkpoint.bin (per mission). Needs LaptopKeys=1.\n"
                         "; CrouchKey (17 = Ctrl; 0 = off): HOLD to crouch-walk - separate from the stock sneak walk (Space).\n"
                         ";   Needs the crouch animations ported from your own Hitman: Contracts (no Contracts = the key does nothing).\n"
                         "; QuickRestartKey: press it twice in a mission to restart the mission (Windows virtual key\n"
-                        ";   code, 120 = F9; 0 = off). Needs LaptopKeys=1.\n"
+                        ";   code, 121 = F10; 0 = off). Needs LaptopKeys=1.\n"
+                        "; MouseTurn=1: mouse button 4 / 5 (the side buttons) turn 47 left / right like the TurnLeft /\n"
+                        ";   TurnRight keys of your Hitman.cfg (so 1 / 2 can go to weapons). 0 = off.\n"
                         "; DamageMulAllRanges=1: weapon damage multipliers count at close range too (the game only\n"
                         ";   applied them beyond a weapon's NearRange - why the sniper / knife buffs did nothing).\n"
                         "; DebrisGravity=1: broken glass / bottles / vases keep falling at high frame rates (the engine\n"
@@ -542,7 +570,7 @@ def main():
                         "QuickItems=%d\nQuick1Key=51\nQuick1=CloseCombatPianoWire,CloseCombat*,PoisonInjection,Stun*\n"
                         "Quick2Key=52\nQuick2=GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\n"
                         "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\nWheelItems=1\nWheelTakeMs=0\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=120\nCheckpointSaveKey=116\nCheckpointLoadKey=119\nCrouchKey=17\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\n"
+                        "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\n"
                         "[Controller]\nEnabled=1\nStick=1\nDeadZone=8000\nRepeatDelay=400\nRepeatRate=120\nGameplay=1\nLookSpeed=50\nRunAt=29000\nRumble=1\n"
                         "Up=DpadUp\nDown=DpadDown\nLeft=DpadLeft\nRight=DpadRight\nAccept=A\nBack=B\nMenu=Start\n"
                         "PageNext=RB\nPagePrev=LB\n"

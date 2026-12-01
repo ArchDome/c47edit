@@ -1,9 +1,10 @@
-"""Automated headless test: F9 twice in a mission restarts it (c47menu QuickRestart; part of quick_items' plugin).
+"""Automated headless test: F10 twice in a mission restarts it (c47menu QuickRestart; part of quick_items' plugin).
 
-Real route (menu -> level list -> C1_2 -> laptop -> power), walk 47 forward, then F9 once (only a hint), F9 again:
+Real route (menu -> level list -> C1_2 -> laptop -> power), walk 47 forward, then F10 once (only a hint), F10 again
+(posted the way Windows sends F10: WM_SYSKEYDOWN / WM_SYSKEYUP; default key since playtest 004, was F9):
 the plugin ends 47 the way a fatal hit does, presses through the death screen (Enter), the briefing laptop's power
 button (Esc) and the restart OK (Enter). Expected: the level is pushed again via its pre-scene (the scene log shows
-"Prescene push C1_HongKong\\C1_2") and the briefing laptop comes back up; one F9 alone does nothing.
+"Prescene push C1_HongKong\\C1_2") and the briefing laptop comes back up; one F10 alone does nothing.
 `--wide`: with the widescreen fix at 1280x720. `--stock`: without the plugin (expected to FAIL).
 """
 import os, sys, time
@@ -13,7 +14,13 @@ import headless
 
 RUN_ALONE = True      # real menu route + wall-clock key presses by the plugin
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
-headless.Game.KEYS["f9"] = (0x78, 0x43)
+
+def f10(g):
+    """F10 the way Windows delivers it (a system key: WM_SYSKEYDOWN / WM_SYSKEYUP, scan code 0x44)."""
+    import ctypes
+    u = ctypes.windll.user32
+    u.PostMessageW(g.hwnd, 0x0104, 0x79, 1 | (0x44 << 16)); g.step(5)
+    u.PostMessageW(g.hwnd, 0x0105, 0x79, 1 | (0x44 << 16) | (3 << 30)); g.step(1)
 
 def main():
     stock = "--stock" in sys.argv
@@ -33,16 +40,16 @@ def main():
         g.advance(4); g.press("esc"); g.advance(10); log()
         g.hold("forward", 2.0); g.advance(0.5)
         p0 = [round(v) for v in g.hero_pos()]
-        g.press("f9"); g.advance(1.0); one = log()
+        f10(g); g.advance(1.0); one = log()
         alive_after_one = g.p.u32(g.hero() + 0x3024)
-        g.press("f9")
+        f10(g)
         seen = []
         for _ in range(160):                         # the plugin times its presses on the wall clock (death screen ~20 s)
             g.advance(0.25); time.sleep(0.25); seen += log()
             if any("Prescene push C1_HongKong\\C1_2" in s for s in seen) and any(s.endswith("C1_2_Laptop") for s in seen[-2:]): break
         g.advance(2); seen += log()
-        print("47 walked to %s; one F9: scenes %s, health %d" % (p0, one, alive_after_one))
-        print("F9 F9: scenes %s" % seen)
+        print("47 walked to %s; one F10: scenes %s, health %d" % (p0, one, alive_after_one))
+        print("F10 F10: scenes %s" % seen)
         restarted = any("Prescene push C1_HongKong\\C1_2" in s for s in seen) and any(s.endswith("C1_2_Laptop") for s in seen)
         ok = not one and alive_after_one > 0 and restarted
         print("one press harmless %s, mission restarted %s" % (not one and alive_after_one > 0, restarted))

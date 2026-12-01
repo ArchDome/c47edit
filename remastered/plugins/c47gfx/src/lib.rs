@@ -34,6 +34,10 @@ use core::arch::asm;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
+mod focus;
+mod sway;
+static mut INI: [u8; 300] = [0; 300];                // c47gfx.ini next to this plugin (focus.rs settings)
+
 #[panic_handler]
 fn panic(_: &PanicInfo) -> ! { loop {} }
 
@@ -547,6 +551,36 @@ unsafe fn save_drawdll() {
     ch(h);
 }
 
+static OWNER: AtomicUsize = AtomicUsize::new(0);        // test export c47gfx_box_owner: owner of the last box
+static FOUND_WIN: AtomicUsize = AtomicUsize::new(0);
+type FnEnumWindows = unsafe extern "system" fn(unsafe extern "system" fn(usize, isize) -> i32, isize) -> i32;
+type FnGetClassNameA = unsafe extern "system" fn(usize, *mut u8, i32) -> i32;
+static mut GCN: Option<FnGetClassNameA> = None;
+static mut GWTP: Option<unsafe extern "system" fn(usize, *mut u32) -> u32> = None;
+static mut ME_PID: u32 = 0;
+unsafe extern "system" fn find_game_cb(h: usize, _: isize) -> i32 {
+    let mut pid = 0u32; (GWTP.unwrap())(h, &mut pid);
+    if pid != ME_PID { return 1; }
+    let mut b = [0u8; 32];
+    let n = (GCN.unwrap())(h, b.as_mut_ptr(), 32) as usize;
+    if n >= 12 && &b[..12] == b"ZSystemClass" { FOUND_WIN.store(h, SeqCst); return 0; }
+    1
+}
+/// The game window (System.dll's "ZSystemClass..." top-level window of this process; measured: not on the thread
+/// that runs the ini writer, so EnumThreadWindows there finds nothing).
+unsafe fn game_window(u: usize) -> usize {
+    let (ew, gc, tp, pid) = (export(u, b"EnumWindows"), export(u, b"GetClassNameA"), export(u, b"GetWindowThreadProcessId"),
+                             export(module(b"kernel32.dll"), b"GetCurrentProcessId"));
+    if ew == 0 || gc == 0 || tp == 0 || pid == 0 { return 0; }
+    GCN = Some(core::mem::transmute(gc)); GWTP = Some(core::mem::transmute(tp));
+    ME_PID = (core::mem::transmute::<usize, FnU32>(pid))(); FOUND_WIN.store(0, SeqCst);
+    (core::mem::transmute::<usize, FnEnumWindows>(ew))(find_game_cb, 0);
+    FOUND_WIN.load(SeqCst)
+}
+/// Test export: the owner window of the last "Restart now?" box (0 = none).
+#[no_mangle]
+pub extern "system" fn c47gfx_box_owner() -> usize { OWNER.load(SeqCst) }
+
 unsafe fn ask_restart() {
     let why = RESTART_WHY.swap(0, SeqCst);
     if why == 0 { return; }
@@ -562,9 +596,14 @@ unsafe fn ask_restart() {
     } else {
         b"The new screen size is used after a restart.\n\nRestart the game now?\0"
     };
-    // MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST | MB_TASKMODAL
-    let r = (core::mem::transmute::<usize, FnMessageBoxA>(mb))(0, text.as_ptr(), b"Hitman: Codename 47\0".as_ptr(),
-        0x4 | 0x20 | 0x10000 | 0x40000 | 0x2000);
+    // Playtest 004: the box (no owner) opened BEHIND the game - in fullscreen the game window is WS_EX_TOPMOST too
+    // (RenderOpenGL window setup 0xfb9bb..: ex style 0x208 when sysinterface+0x12) and stayed in front. Owned by the
+    // game window it is always above it (Windows keeps owned windows over their owner, topmost owners included).
+    // MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST (+ MB_TASKMODAL only without an owner)
+    let owner = game_window(u);
+    OWNER.store(owner, SeqCst);
+    let r = (core::mem::transmute::<usize, FnMessageBoxA>(mb))(owner, text.as_ptr(), b"Hitman: Codename 47\0".as_ptr(),
+        0x4 | 0x20 | 0x10000 | 0x40000 | if owner == 0 { 0x2000 } else { 0 });
     if r != 6 { RESTART_ASKED.fetch_or(1, SeqCst); return; }        // IDYES = 6
     let ge = export(k, b"GetEnvironmentVariableA");
     let mut b = [0u8; 8];
@@ -800,6 +839,12 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let mut t = 0u32;
     while module(b"hitmandlc.dlc") == 0 { sleep(2); t += 2; if t > 300_000 { return 1; } }
     if !api() { return 1; }
+    focus::setup(core::ptr::addr_of!(INI) as *const u8);   // window focus / background (focus.rs)
+    let ct = export(k, b"CreateThread");
+    if ct != 0 {
+        let ct: FnCreateThread = core::mem::transmute(ct);
+        ct(core::ptr::null_mut(), 0, focus::watcher, core::ptr::null_mut(), 0, core::ptr::null_mut());
+    }
     enum_modes();
     // the widescreen fix's ini sits next to h1w.asi
     let mut waited = 0u32;
@@ -887,6 +932,14 @@ pub extern "system" fn DllMainCRTStartup(h: usize, reason: u32, _r: *mut u8) -> 
             let k = module(b"kernel32.dll");
             let ct = export(k, b"CreateThread");
             SELF.store(h, SeqCst);
+            let gmfn = export(k, b"GetModuleFileNameA");
+            if gmfn != 0 {                                   // c47gfx.ini = this DLL's path with .ini
+                let p = core::ptr::addr_of_mut!(INI) as *mut u8;
+                let n = (core::mem::transmute::<usize, FnGetModuleFileNameA>(gmfn))(h, p, 260) as usize;
+                let mut dot = n;
+                let mut i = n; while i > 0 { i -= 1; if *p.add(i) == b'.' { dot = i; break; } if *p.add(i) == b'\\' { break; } }
+                if n > 0 && n < 260 { for (j, c) in b".ini\0".iter().enumerate() { *p.add(dot + j) = *c; } } else { *p = 0; }
+            }
             if ct != 0 {                                     // no work under the loader lock: start a thread
                 let ct: FnCreateThread = core::mem::transmute(ct);
                 ct(core::ptr::null_mut(), 0, worker, core::ptr::null_mut(), 0, core::ptr::null_mut());

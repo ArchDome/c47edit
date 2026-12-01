@@ -1,0 +1,33 @@
+"""Static test (no game): the Silverballer names in Setup/locale.zip (tools/build_mod.py patch_locale, loud_name).
+
+Playtest 004: rename "Loud Silverballer" -> "Silverballer". Both name sections of the locale (shop and game) are
+checked: GunHardBaller (the loud one) = "Silverballer", GunBeretta92_Silenced (the silenced one, which was called
+"Silverballer") = "Silverballer SD". Runs patch_locale on your hand-made locale (mod/handmade/Setup/locale.zip) into
+a temporary file. `--stock`: the hand-made locale as it is (expected to FAIL).
+"""
+import os, re, sys, tempfile, zipfile
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
+sys.path.insert(0, TOOLS)
+
+RUN_ALONE = False
+
+def main():
+    src = os.path.join(C47, "mod", "handmade", "Setup", "locale.zip")
+    if "--stock" in sys.argv: out = src
+    else:
+        import build_mod as B
+        out = os.path.join(tempfile.gettempdir(), "c47_test_locale_%d.zip" % os.getpid())
+        B.log = lambda m: None
+        B.patch_locale(src, out)
+    x = zipfile.ZipFile(out).read("resources.xml")
+    names = re.findall(rb'<resource id="(GunHardBaller|GunBeretta92_Silenced)">\s*<string>([^<]*)</string>', x)
+    names = [(a.decode(), b.decode()) for a, b in names]
+    if out != src: os.remove(out)
+    print("names:", names)
+    loud = [b for a, b in names if a == "GunHardBaller"]; sd = [b for a, b in names if a == "GunBeretta92_Silenced"]
+    ok = len(loud) == 2 and set(loud) == {"Silverballer"} and len(sd) == 2 and set(sd) == {"Silverballer SD"}
+    print("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__":
+    main()

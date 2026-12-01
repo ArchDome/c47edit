@@ -1,10 +1,10 @@
-"""Automated headless test: checkpoint lite - F5 save, F8 load (c47menu checkpoint.rs; part of quick_items' plugin).
+"""Automated headless test: checkpoint lite - F5 save, F9 load (c47menu checkpoint.rs; part of quick_items' plugin).
 
 Real route (menu -> level list -> C1_2 -> laptop -> power), twice:
   game 1: 47 is moved 3 m, the 2 nearest NPCs are killed (Die native), health set to 90, 47 dressed as a Red Dragon (vfunc 0x504) -> F5. Then 47 is moved
-          elsewhere -> F8: the plugin restarts the mission (death screen -> briefing laptop -> OK), the test starts it
+          elsewhere -> F9: the plugin restarts the mission (death screen -> briefing laptop -> OK), the test starts it
           from the laptop (Esc = power) and the plugin replays the checkpoint.
-  game 2: a NEW game process, no F5 at all -> F8: the checkpoint comes from <game>\\c47_checkpoint.bin (same level
+  game 2: a NEW game process, no F5 at all -> F9: the checkpoint comes from <game>\\c47_checkpoint.bin (same level
           fingerprint) and is replayed the same way.
 Expected each time: 47 within 50 cm of the saved spot with health 90, still in the Red Dragon outfit, both NPCs dead again, bodies within 50 cm,
 and his items as saved (game 1 adds an Uzi, removes the car bomb and sets the Hardballer reserve to 37 before F5).
@@ -18,7 +18,7 @@ import numpy as np
 
 RUN_ALONE = True      # real menu route + wall-clock plugin logic
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
-headless.Game.KEYS["f5"] = (0x74, 0x3F); headless.Game.KEYS["f8"] = (0x77, 0x42)
+headless.Game.KEYS["f5"] = (0x74, 0x3F); headless.Game.KEYS["f9"] = (0x78, 0x43)   # load: F9 since playtest 004 (was F8)
 DIE = 0xfe009c0
 saved_inv = None
 
@@ -82,7 +82,7 @@ def to_mission(g):
 def load_and_check(g, saved, save_pos, stock, tag):
     run(g, 1.0)                                              # "laptop up" is wall-clock (400 ms): let it lapse
     loads_before = 0 if stock else (g.plugin_call(ASI, "c47menu_checkpoint") >> 8) & 0xff
-    g.take_log(); g.press("f8")
+    g.take_log(); g.press("f9")
     seen = []
     for _ in range(240):                                     # death screen ~20 s, briefing laptop, OK -> level reload
         run(g, 0.25); seen += [l for l in g.take_log() if "cene" in l]
@@ -143,14 +143,14 @@ def main():
         save_pos = np.array(g.hero_pos())
         g.press("f5"); run(g, 0.5)
         move(g, h, save_pos + np.array([-600.0, 10.0, 0.0])); g.advance(1.0)
-        ok1 = load_and_check(g, saved, save_pos, stock, "same game, F8")
+        ok1 = load_and_check(g, saved, save_pos, stock, "same game, F9")
     finally:
         g.close()
     print("checkpoint file written:", os.path.exists(ck_file))
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins)
     try:
         to_mission(g)
-        ok2 = load_and_check(g, saved, save_pos, stock, "new game, F8 from the file")
+        ok2 = load_and_check(g, saved, save_pos, stock, "new game, F9 from the file")
     finally:
         g.close()
         if os.path.exists(ck_file): os.remove(ck_file)

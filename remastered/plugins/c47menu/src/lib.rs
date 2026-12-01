@@ -30,7 +30,7 @@
 //!   Messages        short text drawn by the plugin itself (OpenGL renderer): "Fast forward xN" while the key is
 //!                   held, "Nothing of that kind" for a quick key with no such item, the camera view V picked
 //!                   (see the Messages section).
-//!   QuickRestartKey F9 twice in a mission = restart it the game's own way (see QuickRestart).
+//!   QuickRestartKey F10 twice in a mission = restart it the game's own way (see QuickRestart).
 //!   Controller      ([Controller] section) an XInput pad drives the menus and the laptop through the same input
 //!                   actions as the keys (input.rs): D-pad / left stick move, A clicks, B back, Start = menu /
 //!                   laptop power, LB/RB = PageUp/PageDown. Only while a menu pointer is shown or the laptop is up.
@@ -76,6 +76,8 @@ mod crouch;
 pub(crate) use crouch::*;
 mod camera;
 pub(crate) use camera::*;
+mod mouse_turn;
+pub(crate) use mouse_turn::*;
 
 #[panic_handler]
 pub(crate) fn panic(_: &PanicInfo) -> ! { loop {} }
@@ -281,7 +283,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         // Over the shoulder (view row 2 = right, measured; scratch/try_shoulder.py): 110 cm behind, 35 cm to the right (45 at 4:3 is too far left at 16:9),
         // 40 cm lower = 47's head and shoulders on the left third (raising it pushes him out of frame: the view
         // direction is computed before the offset).
-        VIEWS[2] = (0.0, ini_int(b"FirstPersonForward\0", 30), 0.0, ini_int(b"FirstPersonDrop\0", 40));
+        VIEWS[2] = (FP_FOLLOW, ini_int(b"FirstPersonForward\0", 30) + FP_FOLLOW, 0.0, ini_int(b"FirstPersonDrop\0", 40));   // FP_FOLLOW: first_person.rs
         VIEWS[1] = (ini_int(b"ShoulderDistance\0", 110), 0.0, ini_int(b"ShoulderSide\0", 35), ini_int(b"ShoulderDrop\0", 40));
         SHOULDER = ini_int(b"ShoulderView\0", 1) != 0.0;
         PITCH_ON = ini_int(b"FirstPersonPitch\0", 1) != 0.0;
@@ -336,6 +338,8 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
                 FF_TEXT[14] = b'0' + FF_SPEED as u8; }
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);      // fast path (else the bar is stepped)
             if !mem.is_null() && qi_hook(mem, dlc, vprot) { QI_HOOKED.store(1, SeqCst); state |= 64; }
+            let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);      // context menu: wheel passes (items.rs)
+            if !mem.is_null() { cui_hook(mem, dlc as usize, vprot); }
         }
     }
     if on(b"FirstShotAccurate\0") {
@@ -373,15 +377,17 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     // QuickRestart needs the laptop's Esc = power (LaptopKeys) and the object lookups (NAV)
     if state & 2 != 0 && NAV.is_some() && gpi != 0 {
         let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
-        let k = f(b"Menu\0".as_ptr(), b"QuickRestartKey\0".as_ptr(), 0x78, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
+        let k = f(b"Menu\0".as_ptr(), b"QuickRestartKey\0".as_ptr(), 0x79, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
         if k != 0 { RS_KEY.store(k, SeqCst); state |= 2048; }
         // checkpoints (checkpoint.rs) load through the same restart route
         let ks = f(b"Menu\0".as_ptr(), b"CheckpointSaveKey\0".as_ptr(), 0x74, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
-        let kl = f(b"Menu\0".as_ptr(), b"CheckpointLoadKey\0".as_ptr(), 0x77, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
+        let kl = f(b"Menu\0".as_ptr(), b"CheckpointLoadKey\0".as_ptr(), 0x78, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
         if ks != 0 && kl != 0 { CK_SAVE_KEY.store(ks, SeqCst); CK_LOAD_KEY.store(kl, SeqCst); state |= 0x4000; }
         // hold-to-crouch (crouch.rs): 17 = Ctrl, 0 = off
         let kc = f(b"Menu\0".as_ptr(), b"CrouchKey\0".as_ptr(), 0x11, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
         if kc != 0 { CROUCH_KEY.store(kc, SeqCst); state |= 0x8000; }
+        // Mouse 4 / 5 = TurnLeft / TurnRight (mouse_turn.rs)
+        mt_init(f(b"Menu\0".as_ptr(), b"MouseTurn\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0, module(b"user32.dll"));
     }
     STATE = state;
     if state & (2 | 8 | 16 | 32) == 0 { return 0; }

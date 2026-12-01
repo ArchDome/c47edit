@@ -6,6 +6,24 @@ Tell me what feels wrong, with the level and roughly where.)
 === CHECK THIS BUILD FIRST (2026-11-30 afternoon) - launch "Play latest playtest.lnk" ===
 About 15 minutes. C1_2 (Wang Fou restaurant) is a good level for 1-3; any level works.
 
+WINDOW / MENUS (your playtest 004 list):
+   a) Alt-tab to your browser while playing (windowed and fullscreen), click around in it, move the mouse across
+      the game window: the game must not pull the focus or the mouse back. Come back by clicking the game.
+   b) While you are in the browser the game keeps running and drawing (it shows the live game, not an old frame).
+      Your keys / mouse do nothing in the game meanwhile. Off: scripts\c47gfx.ini RunInBackground=0.
+   c) Laptop map: the mouse wheel zooms IN and OUT towards the mouse pointer.
+   d) Options > Graphics: change the display driver -> Ok: the "Restart now?" box must be in front of the game.
+   e) The shop and the game call the loud one "Silverballer", the silenced one "Silverballer SD". (The shop's (i)
+      picture still shows the stock Hardballer - not fixed yet.)
+   f) Hold mouse button 5 / 4 (side buttons): 47 turns right / left like your turn keys.
+   g) Mouse wheel: the item menu steps at once; open the context menu (RIGHT mouse button near something with
+      options) and scroll it with the wheel - that was blocked before.
+   h) Console (key above Tab): the text is 2x at 1080p, 3x at 1440p (scripts\c47gfx.ini ConsoleScale).
+   i) F9 = load your checkpoint (was F8), F10 twice = restart the mission (was F9).
+   j) The camera's gentle sway now moves at the same speed at any frame rate; ScreenSway=0 in scripts\c47gfx.ini
+      turns it off. Is that sway the "screen shake" you meant?
+   k) Laptop (briefing and shop): the money counter at the bottom left is labelled "MERCERS" (was "CREDIT").
+
 MOVEMENT / DISGUISE (your playtest 003 list):
    a) Hold Ctrl (crouch) and stand still, then move the mouse left / right and use your turn keys: 47 must stay
       crouched while he turns. Same with Space (sneak): he turns in a sneak pose now (Contracts' sneak turn).
@@ -32,13 +50,16 @@ CAMERA (your playtest 003 list; new keys, both changeable in scripts\c47menu.ini
    a) U = camera mode: CLASSIC (locked behind 47, as before) <-> UNLOCKED (the mouse swings the camera round 47 -
       look at his face; walk with W and he turns to walk the way the camera looks, like Blood Money).
    b) N = camera distance: near (the original) -> medium -> far (47 head to toe) -> near. Works in both modes.
-   c) First person (V): mouse left/right now turns as fast as up/down. I still could not make left/right fail
-      here (with your keys, widescreen fix, 165 fps, after falls) - if it still does nothing for you, please tell
-      me: which level, did it ever work in that session, is a controller plugged in, and does F1 change it?
-      Also new: the mouse can no longer be switched off for good by the ToggleMouseControl key (F1 for you).
-   d) After a fall (walk off a ledge): does the mouse still turn 47? (I could not reproduce the problem; if it
-      happens, how high was the fall and what did 47 do - stumble, land on his back?)
-   e) Binoculars (5) and sniper scope: W / A / S / D keep walking while you look; the wheel zooms. Binoculars: a
+   c) First person (V) - FOUND AND FIXED (playtest 004): stay in first person for a while (it used to break about
+      2 s after V at your frame rate) and look left / right, walk, look up / down: the view must follow the mouse,
+      walking goes where you look, up / down as fast as left / right.
+   d) The mouse always moves the camera, at once: during animations (take clothes, pick something up, reload,
+      the fibre wire, a fall) the camera turns round 47 freely, and he turns to face that way as soon as he can.
+      After the fibre wire the camera now stays where you looked (47 turns to it) instead of swinging back.
+      Does 47 ever turn in a way you didn't ask for (after a cutscene, a ladder, a door)? Switch: scripts\c47turn.ini
+      [Camera] FreeLook=0 = the old behaviour.
+   e) Bullet time (Scroll Lock): left / right look must be as fast as up / down, in every view.
+   f) Binoculars (5) and sniper scope: W / A / S / D keep walking while you look; the wheel zooms. Binoculars: a
       notch up zooms in until you flick again, a notch down zooms out the same way. Scope: one step per notch.
 
 0. RESOLUTION FIX (the "Unable to switch to fullscreen" error you hit): Options > Graphics, pick 1920x1080, Ok, quit,

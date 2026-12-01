@@ -214,7 +214,10 @@ pub(crate) unsafe fn map_up() -> bool {
 // wheel path it held leftovers (read 1.4e-312 / 3.9e233 on C1_2, tools/scratch/probe_map_anchor.py), so the view was
 // pushed until the pan clamp stopped it = a corner. Now each wheel notch first writes the mouse pointer's position
 // (layout units = the same W x H space), kept inside the map viewport; no pointer -> the viewport centre.
-pub(crate) unsafe fn map_anchor() {
+// Playtest 004: "zooming in follows the mouse, zooming out goes the opposite way" - a still point under the cursor
+// makes the view move TOWARDS the cursor when zooming in but AWAY from it when zooming out. Zooming out now holds
+// the point mirrored through the viewport centre still, so the view moves towards the cursor both ways.
+pub(crate) unsafe fn map_anchor(out: bool) {
     let this = *MAP_DATA.add(10) as usize;
     let nv = match &NAV { Some(n) => n, None => return };
     let si = u32at(nv.sysi_var);
@@ -226,6 +229,7 @@ pub(crate) unsafe fn map_anchor() {
     if let Some((_, x, y, _)) = pointer(nv) { px = x as f64; py = y as f64; }
     let cl = |v: f64, a: f64, b: f64| if v < a { a } else if v > b { b } else { v };
     px = cl(px, x0, x0 + 458.0); py = cl(py, y0, y0 + 277.0);
+    if out { px = 2.0 * (x0 + 229.0) - px; py = 2.0 * (y0 + 138.5) - py; }
     ((this + 0xaf) as *mut f64).write_unaligned(px);
     ((this + 0xb7) as *mut f64).write_unaligned(h - py);
     MAP_ANCHOR.store(((px as usize & 0xffff) << 16) | (py as usize & 0xffff), SeqCst);
@@ -238,7 +242,7 @@ pub extern "system" fn c47menu_map_anchor() -> usize { MAP_ANCHOR.load(SeqCst) }
 /// Queue map zoom steps (+ = out, - = in; applied on the map's next frame). false = the map is not up.
 pub(crate) unsafe fn map_zoom_step(steps: i32) -> bool {
     if !map_up() { return false; }
-    map_anchor();
+    map_anchor(steps > 0);
     // the stub takes the count with xchg (game thread); callers may be the window hook or the worker
     let q = &*(MAP_DATA.add(1) as *const core::sync::atomic::AtomicI32);
     let _ = q.fetch_update(SeqCst, SeqCst, |v| Some((v + steps).clamp(-4, 4)));   // at most x0.4 / x1.6 a frame

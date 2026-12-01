@@ -5,7 +5,8 @@ Playtest 003. A new display driver only takes effect at the next start. Main men
      game's memory through the push the plugin repointed)
   2. tick Direct3D -> Ok: Hitman.ini gets "DrawDll RenderD3D.dll" and a Windows Yes/No box "...Restart the game
      now?" appears (a watcher thread finds it on the test desktop, reads its text and answers No): the game keeps
-     running, the plugin records No. The box is modal on the game thread, so frames run freely from the Ok on
+     running, the plugin records No. Playtest 004: the box must be owned by the game window and lie above it in
+     the z-order (it opened behind the game). The box is modal on the game thread, so frames run freely from the Ok on
      (a lockstep frame holding it would never end).
   3. a second game, answer Yes with env C47GFX_RELAUNCH_DRY=1: the plugin records "Yes" instead of starting a new copy
   4. the relaunch helper itself (no game): 32-bit rundll32 runs c47gfx_relaunch "<pid> <command>" for a process
@@ -50,6 +51,14 @@ def watcher(g, answer, seen, stop):
         b = find_box(g)
         if b:
             seen.append(b[1]); time.sleep(0.3)
+            # playtest 004: the box opened behind the game. It must be owned by the game window and above it
+            owner = u32.GetWindow(b[0], 4)                      # GW_OWNER
+            h, above = b[0], False
+            for _ in range(500):                                # walk the z-order down from the box (GW_HWNDNEXT)
+                h = u32.GetWindow(h, 2)
+                if not h: break
+                if h == g.hwnd: above = True; break
+            g._box_info = (owner or 0, above)
             u32.PostMessageW(b[0], 0x0111, answer, 0)
             return
         time.sleep(0.1)
@@ -107,6 +116,10 @@ def one_game(stock, answer, tag, out, checks, first):
         print("  %s: DrawDll lines %s, box %r, answered %s, recorded %d, game alive %s" % (tag, [l for l in (ini or [])
               if l.lower().startswith("drawdll")], seen, word, ans, g.alive()))
         if first: checks["driver saved"] = ini is not None and "DrawDll RenderD3D.dll" in ini
+        owner, above = getattr(g, "_box_info", (0, False))
+        if not stock and g.alive(): print("  plugin's box owner: %#x" % (g.plugin_call(G.GFX, "c47gfx_box_owner") & 0xffffffff))
+        print("  %s: box owner %#x (game window %#x), box above the game in z-order: %s" % (tag, owner, g.hwnd or 0, above))
+        checks["box on top, " + word] = bool(seen) and owner == g.hwnd and above
         checks["asked, " + word] = (bool(seen) and "Restart the game now?" in seen[0] and g.alive()
                                     and ans == (1 if answer == 7 else 2))
     finally:

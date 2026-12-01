@@ -35,6 +35,11 @@ RUNS = os.path.join(HERE, "headless_runs")
 # calibrated on an unaware game, and on a scaled desktop an aware one missed every menu click. Games inherit this
 # process's environment; tests/test_dpi_aware.py removes it.
 os.environ.setdefault("C47GFX_NO_DPI", "1")
+# c47gfx gates the renderer's focus / cursor calls and drops input while the game is not the foreground window
+# (plugins/c47gfx/src/focus.rs); a test game on the hidden desktop never is, so it is told to assume it is in front.
+# tests/test_focus_grab.py and test_run_background.py remove it. RR_NO_FOCUS_PATCH=1: leave System.dll's frame
+# function alone (FOCUS_PATCH below) - test_run_background.py checks c47gfx's own RunInBackground patch.
+os.environ.setdefault("C47GFX_ASSUME_FOCUS", "1")
 k32 = ctypes.windll.kernel32; u32 = ctypes.windll.user32
 k32.VirtualProtectEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
 try: u32.SetProcessDPIAware()
@@ -624,7 +629,7 @@ class Game:
             mods = self.p.modules()
             if not focus and "system.dll" in mods:
                 rva, old, new = FOCUS_PATCH; a = mods["system.dll"] + rva
-                if self.p.read(a, 2) == old: self.p.write(a, new)
+                if self.p.read(a, 2) == old and os.environ.get("RR_NO_FOCUS_PATCH") != "1": self.p.write(a, new)
                 if self.deterministic:
                     rva, old, new = SEED_PATCH; a = mods["system.dll"] + rva
                     if self.p.read(a, len(old)) == old: self.p.write(a, new)

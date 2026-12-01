@@ -2,7 +2,10 @@
 Tests with a line `RUN_ALONE = True` run afterwards, one at a time (menu-click tests that can't share
 the machine).
 
-python tests/run_all.py [--compile] [--smoke]
+python tests/run_all.py [name ...] [--compile] [--smoke]
+  name       only the tests whose file name contains one of these (e.g. `run_all.py free_look garrote` runs
+             test_free_look, test_garrote_*). Sessions run just what their change touches; the FULL suite runs once,
+             at ship (AGENTS.md: the machine's game slots are the bottleneck).
   --compile  also run re/compile_check.py all
   --smoke    also run re/smoke.py all --secs 30 --lock (lockstep, uncapped) with mod/assets/plugins/*.asi loaded
 """
@@ -28,7 +31,11 @@ def run(cmd):
 
 def main():
     files = sorted(glob.glob(os.path.join(HERE, "test_*.py")))
-    alone = [f for f in files
+    names = [a.lower().replace(".py", "") for a in sys.argv[1:] if not a.startswith("--")]
+    if names:
+        files = [f for f in files if any(n in os.path.basename(f).lower() for n in names)]
+        if not files: sys.exit("no test matches %s" % " ".join(names))
+    alone =[f for f in files
              if any(l.startswith("RUN_ALONE = True") for l in open(f, encoding="utf-8").read().splitlines())]
     jobs = [[os.path.relpath(p, TOOLS)] for p in files if p not in alone]
     if "--compile" in sys.argv: jobs.append([os.path.join("re", "compile_check.py"), "all", "--jobs", "4"])
@@ -37,8 +44,10 @@ def main():
         jobs.append([os.path.join("re", "smoke.py"), "all", "--secs", "30", "--lock", "--jobs", "4", "--cmd", "god 1"]
                     + [x for a in asis for x in ("--plugin", a)])
     t0 = time.time()
-    with ThreadPoolExecutor(len(jobs)) as ex:
-        res = list(ex.map(run, jobs))
+    res = []
+    if jobs:
+        with ThreadPoolExecutor(len(jobs)) as ex:
+            res = list(ex.map(run, jobs))
     res += [run([os.path.relpath(p, TOOLS)]) for p in alone]           # then the RUN_ALONE tests, one at a time
     # a failure under the full parallel load gets one re-run on its own: passing then = FLAKY (reported, not fatal);
     # failing again = a real FAIL. Several agents share this machine's game slots, so load flakes happen.
@@ -68,6 +77,7 @@ def main():
     print("\n".join(lines))
     # also on disk: a piped / backgrounded run (| tail) otherwise loses the FAIL lines and the exit code
     name = "last_run_wide.txt" if os.environ.get("C47_WIDE") == "1" else "last_run.txt"
+    if names: name = name.replace("last_run", "last_run_some")         # a partial run never stands in for the full one
     try:
         os.makedirs(os.path.join(TOOLS, "test-results"), exist_ok=True)
         with open(os.path.join(TOOLS, "test-results", name), "w", encoding="utf-8") as f: f.write("\n".join(lines) + "\n")

@@ -8,35 +8,148 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 ## Playtest 004 feedback 2026-11-30 evening (your list, grouped by session)
 Praise: Agent Smith's escape ("incredible ... first try"), the pause as he steps out of the restaurant; map zoom-in.
 
-UI / window / menus (session ui, worktree menus-gfx)
-- [ ] FOCUS GRAB (top priority): the game pulls focus back, you can't click your browser. Known cause (HEADLESS.md):
-      RenderOpenGL imports SetForegroundWindow / SetFocus / SetCapture / ClipCursor / SetCursorPos; the harness stubs
-      them. Do the same for players in c47gfx: only when the game is already the foreground window; release the
-      cursor clip on deactivate.
-- [ ] Keep running and drawing when the game window loses focus (now it shows an old frame): System.dll frame loop
-      0xffae110 waits while sysinterface+0x3991 (focus flag) is 0, `jne` 0xffae12e -> `jmp` (the harness patch).
-      Option RunInBackground=1; keyboard/mouse must not reach the game while unfocused.
-- [ ] Map zoom: zooming in follows the mouse, zooming out goes the opposite way. Both should follow the mouse.
-- [ ] "Restart now?" box after a graphics change is hidden behind the game: it must open on top (topmost) and be
-      visible in fullscreen. The flags already include MB_TOPMOST | MB_SETFOREGROUND, so check the owner window
-      and fullscreen mode.
-- [ ] Buy menu shows the stock high-res Hardballer for the Silverballer; in game it's the new Silverballer model, and
-      they must match. Rename "Loud Silverballer" -> "Silverballer".
-- [ ] Weapon inventory: a small square to the left of each weapon row showing its number hotkey, Half-Life 2 style:
-      the hotkey highlights/scrolls to the weapon, and you still pick it with a click. Use the numbering from the later
-      Hitman games (Hitman 2's hotkey code is a starting point); misc items = 0.
-- [ ] Mouse 5 = turn right, Mouse 4 = turn left, which frees 1 and 2 for weapon hotkeys.
-- [ ] Mouse-wheel input feels delayed: slightly off in weapon selection, broken in the context menu.
-- [ ] Hold E opens the context menu; W/S scroll it, and while it's open W/S don't move 47.
-- [ ] Console text bigger at high resolutions.
-- [ ] Options menu in game: screen shake on/off/strength (and not tied to high fps).
-- [ ] F9 = quick load, F10 = restart. Look into shift+tab fast restart (it doesn't need 47 to die).
+UI / window / menus (session ui, worktree menus-gfx; branch menus-gfx 2026-11-30 night)
+- [x] FOCUS GRAB. Fixed (c47gfx focus.rs, `tests/test_focus_grab.py`, --stock = gates off FAIL). What RenderOpenGL
+      did: while its clip flag (+299) is on, EVERY mouse move re-centres the real cursor (SetCursorPos in 0xfb99b10) -
+      also while another program is in front and the cursor only crosses the game window; activation 0xfb99de0 =
+      SetFocus + ClipCursor(client); button down 0xfb9b4f0 = SetCapture; window setup = SetForegroundWindow; nothing
+      released the clip on deactivation. Now the renderer's (OpenGL / D3D / 3DFX) import slots for those 5 calls go
+      through gates that call Windows only while a window of the game's process is the foreground window
+      (SetForegroundWindow also before the game was ever in front = first start; ClipCursor(NULL) always). A watcher
+      thread (10 ms) releases the clip and posts releases for held keys / mouse buttons when you switch away. Input:
+      System.dll's only pump (GetMessageA import 0xffd31f4) gets a wrapper that turns key presses, mouse moves, button
+      presses and wheel turns into WM_NULL while the game is behind (releases pass). Test on the hidden desktop (its own
+      windows): in front 12 cursor re-centres pass and 47 turns -15 deg; switched away 0 calls pass (the renderer's
+      SetFocus / ClipCursor blocked), 47 still, clip released once; --stock all pass, 47 turns +15. Harness: env
+      C47GFX_ASSUME_FOCUS=1 for every test game (a game on the hidden desktop is never in front). NOT verified on your
+      real desktop (tests never touch it): please alt-tab / click your browser while playing.
+- [x] Run in background. Done (c47gfx, ini scripts\c47gfx.ini [Window] RunInBackground=1, BackgroundFps=30;
+      `tests/test_run_background.py`, --stock FAIL = no frame in 10 s). The wait in the frame function (10 bytes at
+      System.dll 0xffae130) -> `push ms; call [Sleep]; jmp 0xffae159`: frames run unfocused, Sleep(1000/fps) each.
+      COST measured (C1_2, unfocused): 21.5 frames/s at 7 % of one CPU core (the 15.6 ms timer rounds Sleep(33) up);
+      without the cap (the harness's jump) 643 frames/s at 133 %. Keys / mouse don't reach it (focus fix above).
+      Harness: RR_NO_FOCUS_PATCH=1 leaves the frame function to the plugin. The headless game counted itself focused
+      (count 1: it is the active window of its own desktop) - the test deactivates it first (count 0).
+      Not checked: real fullscreen (OpenGL changes the display mode; Windows may minimise it on alt-tab).
+- [x] Map zoom-out follows the mouse (c47menu laptop.rs map_anchor(out); `tests/test_map_zoom_anchor.py` part 3).
+      The zoom holds the point under the cursor still: zooming in moves the view TOWARDS the cursor, zooming out AWAY.
+      Zooming out now holds the point mirrored through the viewport centre still. Measured (wide): zoom in L vs R
+      shift +110 px, zoom out +36 px (same sign = towards the mouse; the old anchor gives the opposite sign).
+- [x] "Restart now?" on top (c47gfx ask_restart; `tests/test_graphics_restart.py` "box on top"). The box had no owner
+      (MessageBoxA(0, ...)); in fullscreen the game window is WS_EX_TOPMOST (RenderOpenGL window setup: ex style 0x208)
+      and stayed in front. Now owned by the game window (found by process + "ZSystemClass"; it is NOT on the thread
+      that runs the ini writer), which Windows keeps above its owner. Measured: owner = game window, box above it in
+      the z-order (before: owner 0). Not checked in real exclusive fullscreen.
+- [x] Silverballer renamed (build_mod patch_locale, `tests/test_silverballer_names.py`): the loud one is
+      "Silverballer" in the shop and the game; the silenced one, which was called "Silverballer", is now
+      "Silverballer SD" (the stock pistols' style, "Hardballer SD"). QUESTION: OK, or another name for the silenced one?
+- [x] Laptop money label "CREDIT" -> "MERCERS" (added to the list later the same evening; `tools/rr_laptop_mercers.py`,
+      feature mercers_label, `tests/test_laptop_mercers.py`, --stock FAIL). Not a text: no locale key holds it (the
+      locale's "Credits" entries are the main menu's credits button), and the laptop looks up no such key (shown-text
+      capture on all five briefing pages, scratch/credit_text.py). The word is painted into the laptop frame picture
+      LaptopFrame_03 (640x480, 256 colours, StateMain clip; its own copy in all 11 stock laptops + your 3 hand-made
+      ones) at x 111..176, y 431..439 over "TIME". The build redraws only that box: the laptop's own Bank Gothic
+      (BNKGOTHL.TTF from AllLevels/LapTopMain.zip, emboldened, 9 px caps, squeezed to x 111..181 so it ends before the
+      LCD counter at ~187), CREDIT's ink colour, the LCD's gradient + dither rebuilt behind it; nearest colours of the
+      picture's own palette, every other pixel and tile unchanged (changed tiles get a new crc32 tile word, as the HUD
+      icon patch does). Installer: also backs up AllLevels/LapTopMain.zip (the build reads the font from it).
+- [ ] Silverballer model in the buy menu: NOT DONE (open). The (i) preview loads `Weapons/Hardballer_Hires/Hardballer_Hires` from each laptop's
+      Items_hires.zip = the stock hi-res Hardballer (1013 verts, length along x, -15.5..6.1); the in-game Silverballer
+      (your c47edit import in C1_3: Items/GunHardBaller/Hardballer 555 verts + Hardballer_Slide 280, length along z,
+      5..34, up = +x) is two meshes in another axis frame. Needs a transplant with a name map + axis swap/scale
+      (c47_transplant matches by equal path only) and a second object for the slide (clone_subtree), into every
+      laptop, then an eye check of the preview.
+- [?] Weapon inventory hotkey squares: NOT STARTED, researched. The item menu is ZWindows "InventoryList" (vtable
+      0xfeb41c8); rows are ZBUTTON children (vtable 0xfeb8be8, [+0x44] = list, [+0x3c] & 0x100000 shown, name +0x34;
+      items.rs qi_rows walks them); position = +8 / +0xc summed up the parents, half size +0x20 / +0x24, in the
+      ZSysInterface +0x19 / +0x1d layout space. The engine has no immediate draw call for a plugin there: the square +
+      digit would be drawn in c47menu overlay.rs's SwapBuffers hook (OpenGL; glRectf to add). QUESTION: the numbers -
+      our quick keys are 3 = melee/wire, 4 = pistols, 6 = SMG/rifles today; which digit for which weapon class do you
+      want (you said "like the later Hitman games", misc = 0)? E.g. 1 fibre wire/melee, 2 pistols, 3 SMGs, 4 shotguns,
+      5 rifles, 6 snipers, 0 items? That needs 1 / 2 freed from TurnLeft/TurnRight in your Hitman.cfg (Mouse 4/5 now).
+- [x] Mouse 5 = turn right, Mouse 4 = turn left (c47menu mouse_turn.rs, ini MouseTurn=1; `tests/test_mouse_turn.py`).
+      Holding a side button posts the game's own TurnLeft / TurnRight key (down / up), read from Hitman.cfg: the LAST
+      mapping of the action counts (this install lists 75/77 first and 2/3 later; posting 77 turns nothing, 3 does).
+      Measured: 30 frames held = -145 / +145 deg, same as the key; stops on release. To free 1 / 2: delete the
+      TurnLeft / TurnRight lines with SCode 2 / 3 in Hitman.cfg (the plugin then uses the keypad ones).
+- [x] Mouse-wheel delay (c47menu items.rs). (1) Context menu: the WheelItems branch of the window hook took EVERY
+      notch in a mission, so the open context menu never got one. A stub on CUI (vtable 0xfeb1fb4) slot +0x1c records
+      the UI object; while its CrossHairSelection (+0xc) has byte +4 = open, the wheel goes to the game
+      (`tests/test_ctx_wheel.py`: open -> the game's wheel accumulator +0xa9d moves 120, closed -> WheelItems).
+      (2) Item wheel: its waits were fixed ms (first step >= 130 ms after the notch, then 50 ms a step); each now ends
+      after 1-2 frames (CUI updates counted by the stub) or the old ms, whichever is first (~25 ms to the first step,
+      ~12 ms a step at 165 fps). test_wheel_items / test_quick_items still PASS. The engine itself makes ONE step per
+      input poll however many notches came in (0xffa1dc0: index = acc / 120 -> MW_UP/DOWN once) - not changed.
+- [?] Hold E = context menu, W/S scroll it: NOT DONE, researched. The stock context menu does NOT open with the action
+      key: it opens with ActivateContext = the RIGHT mouse button (action table 0xfee2e2c; E = DoAction runs the HUD's
+      default action); inside it the wheel or SelectPrev/Next steps (CrossHairSelection vtable 0xfeb1f94 [0xc] prev /
+      [0x10] next), Select / DoAction chooses. Plan: E held 200 ms in a mission with a menu available ([cs+0x15] > 0,
+      [cs+0x69] == 0) -> post the right-button press; W/S swallowed while [cs+4] == 1 (steps on the game thread);
+      release = choose ([cs+0x59] = 1, list vfunc 0x268 SELECT, vtbl[4]) - E itself can't choose (DoAction fires the
+      HUD action too). QUESTION: did you know the right mouse button opens it (and the wheel now works in it)? Is
+      "hold E" still wanted on top of that, and should a short E tap keep doing the default action?
+- [x] Console text bigger at high resolutions (c47gfx focus.rs console_font, ini ConsoleScale=0;
+      `tests/test_console_font.py`, --stock FAIL). The console is RenderOpenGL's own 5x6-pixel MiniFont in real
+      pixels; device [[0xfba7274]+0x74] keeps the scale at +0xf3 and glyph size +0x123 / +0x127 (setter 0xfb97740 =
+      console variable r_font_size). Set once per device to max(1, height / 480): measured 1920x1080 -> x2 (10x12
+      glyphs, test-results/console_font/1080.png), 640x480 -> x1; 1440p -> x3. Only raised (no buffer resize).
+- [?] Screen shake option (c47gfx sway.rs, ini ScreenSway=1/0; `tests/test_screen_sway.py`, --stock FAIL). There is
+      no explosion / hit shake in the engine (static search: no shake strings, no random camera offsets). What moves
+      the view is a handheld sway on the follow camera (+-2 cm), the dialogue and activation cameras (+-4): four phases
+      that grew a FIXED step per frame - 4x faster at 120 fps than at 30. Its 12 `fadd` operands now point at steps x
+      (frame time x 30): measured phase a 0.300 rad/s at 30 fps and 0.323 at 120 (stock 0.300 / 1.188); ScreenSway=0
+      = 0. No in-game options entry and no strength slider yet (strength needs a hook per camera; ini only).
+      QUESTION: is this sway what you meant by "screen shake", or something else you saw (when / where)?
+- [x] F9 = quick load (checkpoint), F10 = restart (twice) (c47menu defaults + build_mod c47menu.ini:
+      CheckpointLoadKey=120, QuickRestartKey=121). F10 comes as WM_SYSKEYDOWN; its key-up is swallowed (else Windows
+      puts the window into menu mode and the game loop stalls). `tests/test_quick_restart.py` (posts F10 as a system
+      key) and `tests/test_checkpoint.py` (F9) PASS. Shift+Tab fast restart: not looked into yet.
 
 Camera (session camera)
-- [ ] First person still completely broken, as described before (mouse left/right, walking direction).
-- [ ] Mouse always moves the camera: never wait for 47's body/animation. Free 360 camera during animations, like the
-      later games.
-- [ ] Bullet time (Scroll Lock): up/down look is fine but left/right is much slower.
+- [x] First person still completely broken, as described before (mouse left/right, walking direction).
+      FOUND + FIXED 2026-11-30 (branch camera; c47menu first_person.rs FP_FOLLOW + fp_level, `tests/test_free_look.py`
+      item 1, `--fp0` = the old distance, FAIL). Reproduced in your setup (`tools/scratch/cam_real_mouse.py`: copy of
+      the test install with your playtest-004 inis, plugins, Hitman.cfg, Hitman.sav, dsound ASI loader, h1w at
+      1920x1080 / Resolution 800x600, DPI aware, real-time frames at 166 fps; SetCursorPos / ClipCursor recorded instead
+      of stubbed, a 1000 Hz "mouse" moves that emulated cursor by raw counts, clamped to the clip rect, one
+      WM_MOUSEMOVE pending at a time like Windows): classic +-19.8 deg = 47; first person 47 -39.7, VIEW 0.0, frozen at
+      yaw +90, pitch 0 - walking went 47's way, not the view's. Cause: the follow camera eases its distance +0x51 to
+      the target [esi+0x55] by x 0.909 PER CAMERA FRAME (0xfce7172, 0x0feb17f8) and only stops when it falls below
+      the target - with first person's 0.0 it shrank forever until the look direction degenerated. Counted in frames:
+      ~2 s after V at 165 fps, ~45 s in at the tests' 30 fps lockstep; every earlier test / probe looked within
+      2-12 s. With a 0.5 cm target the view followed 47 exactly. Now the first-person target is FP_FOLLOW = 4 cm (added
+      back to FirstPersonForward: same eye point). A non-zero distance brought back the stock camera's own tilt from its
+      height / elevation (vertical mouse with a weapon drawn): +330 counts = -45 deg instead of our -26, bullets
+      +33 / -31 instead of +20 / -18 - so in first person the hook levels the stock view (forward / right projected
+      to the ground, up = world up) before our pitch. Your setup now: view = 47 = -39.7 / +39.5, pitch -26.6 per 332
+      counts (= PitchSpeed 8), test_mouse_look 0.064 deg/px both ways, test_first_person_aim +1.2 / +19.8 / -18.2.
+      Probe artefact to know: the emulated cursor starts at (0,0), so the first move is a jump (as with a real cursor
+      left anywhere on screen). The 1000 Hz probe ends in a C1_2 script event ~28 s in that turns 47's input off and
+      stops the camera update (hero+0x8a6 = 1, state bit 0x200) - stock behaviour, also in lockstep.
+- [x] Mouse always moves the camera: never wait for 47's body/animation. Free 360 camera during animations, like the
+      later games. DONE 2026-11-30 (branch camera; c47turn camera.rs FREE LOOK, c47turn.ini [Camera] FreeLook=1,
+      `tests/test_free_look.py` item 3, `--old` = FreeLook 0, FAIL). Why the camera waited: the mouse reaches the
+      classic / first-person view only through 47's yaw (the follow camera's heading comes from his matrix), and
+      that turn is lost whenever he can't take it - his input handler is off during actions (player vfunc 0x6a8 /
+      0x6ac: counter hero+0x8a6, byte hero+0x8a1; the handler still consumes the mouse delta), the picker (player
+      vfunc 0x8d8 = 0xfdeae00, the only place hero+0x2e59 becomes a yaw) is skipped while vfunc 0x900 (0xfde98a0,
+      state bit 0x20000) holds and ignores turns while Falling (0x2000), root-motion animations (vfunc 0x4dc) replace
+      it. Now (classic mode and first person; UNLOCKED mode unchanged) the camera keeps its own heading CH, turned by
+      the raw mouse every camera frame (same scale as 47's own turn), the hook rotates the camera's copy of his matrix
+      to it, and in his input hook his mouse turn is dropped and replaced by "turn to CH" (the whole gap from his live
+      heading +0x8c4, at most 30 deg an input frame). Turn keys still turn him and the camera with him; a heading jump
+      > 45 deg a frame (teleport, checkpoint) moves CH along; a new hero (level) starts behind him. Measured: input
+      off, +600 px -> camera -19.2 deg, 47 0.0 (stock: camera 0.0); input on -> 47 -19.2 within 1.5 s. Real time in
+      your setup the same (-19.8 / then 47 lines up). Fibre wire: the strangle's own free camera (GC_YAW) steps aside;
+      the camera now STAYS where you looked and 47 turns to it once the drag pick-up lets him (-76.8 = camera's -76.8,
+      ~100 frames after the strangle); `test_garrote_camera` checks that instead of the swing-back.
+      Open for you: does he ever turn unasked (after cutscenes, ladders, doors)? FreeLook=0 = old behaviour.
+- [x] Bullet time (Scroll Lock): up/down look is fine but left/right is much slower. FIXED 2026-11-30 (same change,
+      `tests/test_free_look.py` item 2). The key is the stock "SlowMotion" action (HitmanDlc mission loop, checked next
+      to ShowMap / ShowStatus; name string 0x0fee5398): it toggles the time scale sysinterface +0x398d between 1.0 and 0.1. 47's turn runs in game
+      time, our first-person pitch reads the mouse directly. Measured (lockstep, first person, deg per px across /
+      up-down): FreeLook 0: normal 0.064 / 0.064, bullet time 0.050 / 0.064 (not measured stock at 165 fps);
+      now 0.064 / 0.064 in both (real time in your setup: 0.0133 per count across = normal speed). The camera heading is real time now, so the classic view too.
 
 Movement / actions (session movement)
 - [ ] All 3 sprint-backwards animations (back, back-left, back-right) play too slowly.
@@ -64,6 +177,12 @@ Levels / AI / saves (session levels)
       the sides of the Rotterdam port. Use your hand-made maps as reference. Later: splash.
 - [ ] Audio cut out when the VIP room by the fountain got busy: find the sound-channel limit.
 
+Later additions (owner, 2026-11-30 evening)
+- [ ] Mission failed: remove the countdown timer that auto-restarts the mission (wait for the player).
+- Difficulty, saves/respawns, permadeath, challenges, trophies, free play, mercers, campaign history, cheats,
+  Badass Assassin rating, Lee Hong poison path, Kim Bo Kastekniv bonus mission: all in
+  `tasks/SPEC_DIFFICULTY_AND_PROGRESSION.md` (with the suspicion meter).
+
 Wishlist / design (big, later; not started)
 - Difficulty modes: Easy = constant autosaves + today's forgiving trespass AI (guards walk up slowly);
   Professional replaces Hard. Trespass zones (what we built) vs hostile zones (shoot at full suspicion).
@@ -83,6 +202,26 @@ Wishlist / design (big, later; not started)
   after the mission make people forget, for a price.
 - Playstyle rating that builds towards Professional or Psychotic (GTA-style); end-of-game stats (level time,
   restarts, ...) and a final grade, MGS-style. (Joins the stats/ratings/economy design further down.)
+- Graphics post-processing layer (owner, 2026-11-30, inspired by Kane & Lynch 2's look): c47gfx already hooks
+  RenderOpenGL's SwapBuffers (the harness's frame capture) - draw full-screen shader passes there before the swap:
+  colour grading/LUT, bloom, film grain, vignette, FXAA/SMAA, then depth-based ones (SSAO, depth of field, fog,
+  motion blur) once the depth buffer is copied to a texture. Each effect optional, "Original" = all off.
+  Reference: the Kane & Lynch 2 decompile (`J:\Tools\ghidra_projects\decomp\kl2.exe.c`) for its post chain.
+  Quick check for the owner meanwhile: ReShade (OpenGL mode) on C47 shows which effects are worth building in.
+- Multiplayer (owner, 2026-11-30), in order of realism:
+  1. Ghost runs + leaderboards: record a run as per-frame inputs (the harness's lockstep already replays runs
+     exactly) and play it back as a see-through 47 alongside you; challenge/rating/time leaderboards.
+  2. One player is 47, the other takes over a guard (hide-and-seek): the engine keeps one hero, the second player
+     drives an NPC.
+  3. Real co-op (two 47s): lockstep networking (exchange inputs only, both PCs simulate), plus a second hero in
+     camera/HUD/AI/saves. Months; risk of desyncs (physics) and engine walls.
+  Reference code from other Glacier 1 games, if the owner owns them (decompile like Blood Money, local only, no
+  DRM removal):
+  - Freedom Fighters (2003): 2-player split-screen, the closest era to C47; shows how Glacier 1 runs two players
+    and two cameras.
+  - Kane & Lynch: Dead Men (2007) / Kane & Lynch 2 (2010): online multiplayer (Fragile Alliance) and co-op, so
+    Glacier 1's network layer, replication and lobby.
+  First check each game's copy protection; if the exe is DRM-protected, we don't unpack it.
 - Better guard AI in general: use the later games (Hitman 2, Contracts, Blood Money, and World of Assassination's
   scripting) as reference. Question: how much would decompiling the other Glacier titles help (AI, graphics)?
 
@@ -90,7 +229,8 @@ Wishlist / design (big, later; not started)
 Praise: crouch "looks seamless"; Agent Smith skip + longer run works; map mouse zoom works.
 
 Camera / view (plugins c47menu camera.rs + c47turn camera.rs; branch camera, 2026-11-30)
-- [?] First person still broken: mouse can't look left/right (only up/down), walking direction is off. NOT REPRODUCED
+- [x] First person still broken: mouse can't look left/right (only up/down), walking direction is off. CAUSE FOUND
+      in playtest 004 (the follow distance easing to 0 per frame - see the playtest 004 Camera notes). Was: NOT REPRODUCED
       AGAIN; two changes that cover the likely causes, question back to you in the checklist.
       Measured (`scratch/cam_fp_probe.py`, `cam_rt_probe.py`): with the shipped plugin set through the real ASI loader
       (h1w, c47hud/gfx/turn/menu, your Hitman.cfg = the test install's), small moves (4 px/frame) lockstep: view and
@@ -427,7 +567,8 @@ Levels / AI / physics
       Second candidate: a game window the engine counts as "inactive" ignores the mouse while keys still work (the
       FP test turned 0.0 deg under run_all load until it posted WM_ACTIVATEAPP + WM_ACTIVATE first) - e.g. after
       Alt+Tab, if the game misses the activation. That would hit the normal view too.
-- [ ] First person: walking isn't straight relative to where the camera looks. NOT REPRODUCED: walking straight
+- [x] First person: walking isn't straight relative to where the camera looks. Same cause as above, FIXED in playtest
+      004 (frozen view, 47 walked his own way). Was: NOT REPRODUCED: walking straight
       in first person the view stays 0.5 deg off the walk direction every frame (`scratch/fp_probe9.py`, also with
       h1w), the picture expands from the screen centre (focus of expansion x 0.50 / y 0.50, with h1w at 1280x720
       x 0.53, `scratch/fp_foe.py`), and strafing goes 90 deg sideways. Same question as above.
