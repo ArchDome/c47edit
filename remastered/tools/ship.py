@@ -30,7 +30,17 @@ def unmerged():
     r = subprocess.run(["git", "-C", c47, "grep", "-l", "-E", "^(<<<<<<< |>>>>>>> )"], capture_output=True, text=True)
     return bad + [l for l in r.stdout.splitlines() if l.strip() and l not in bad]
 
+LOCK = os.path.join(HERE, "test-results", "ship.lock")     # scheduled_backup.py skips while this exists
+
 def main():
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    open(LOCK, "w").write(str(os.getpid()))
+    try: run()
+    finally:
+        try: os.remove(LOCK)
+        except OSError: pass
+
+def run():
     bad = unmerged()
     if bad: sys.exit("ship: unresolved merge / conflict markers in: " + ", ".join(bad))
     msg = next((a for a in sys.argv[1:] if not a.startswith("--")), None)

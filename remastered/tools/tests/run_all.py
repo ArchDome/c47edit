@@ -148,7 +148,8 @@ def main():
     nl = sum(w.startswith("laptop") for _, _, _, _, w in res)
     lines.append("%d of %d passed in %.0f s (%d on the laptop, %d on this PC)" % (len(res) - fails, len(res), time.time() - t0,
                                                                                 nl, len(res) - nl))
-    print("\n".join(lines))
+    # PASS rows go only to the file below unless --verbose: ~100 of them cost every agent tokens on each run
+    print("\n".join(lines if "--verbose" in sys.argv else [l for l in lines if not l.startswith("PASS ")]))
     # also on disk: a piped / backgrounded run (| tail) otherwise loses the FAIL lines and the exit code
     name = "last_run_wide.txt" if os.environ.get("C47_WIDE") == "1" else "last_run.txt"
     if names: name = name.replace("last_run", "last_run_some")         # a partial run never stands in for the full one
