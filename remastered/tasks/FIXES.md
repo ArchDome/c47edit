@@ -5,6 +5,68 @@ Started 2026-11-28 from playtesting with Claude. The older task lists are `Level
 Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a level in ~20 s).
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
+## Patdowns (session patdowns, branch `patdowns`, 2026-12-01)
+- [x] C1_4 brothel door patdown (switch `brothel_patdown`; `tools/rr_patdown.py` + `tools/rr_frisk_anim.py`;
+      `tests/test_patdown.py` PASS, `--stock` FAIL). Owner's design: with the invitation the pimp asks to search 47;
+      walk away = no search, door stays locked; stay = he takes every gun and melee weapon, the fibre wire is never
+      found; a guard disguise is waved through without an invitation.
+      Findings:
+      - The game's only patdown: C1_3 `C1_3_FrontDoorGuard` (Cheung Chau club front door), states
+        GuardTheFront.GoStripHim -> StripSearch: `msg_DisableControls`, walks to 1.5 m, `PlayAnimWait("Frisk_Search")`,
+        `SendCommand(rMyGuy, "MSG_REMOVEWEAPONSFROMINVENTORY")`, `PlayAnimWait("Frisk_Search_Ok")`,
+        `msg_EnableControls`; triggered by CheckInsideEnter "HitmanClosingIn" when 47 wears RedDragonMember /
+        BlueLotusMember; its line C1_3/Dialog/FrontDoorGuard/1/1G "So there you are! Let me just take your weapons!".
+        Frisk_Search_Gun is a third (unused) clip.
+      - Unused generic patdown VOICE sets (never played by any script): AllLevels/GuardsChinese/Frisk/1..3/1G,
+        FriskNoAlarm/1/1G ("Okay - move on."); AllLevels/GuardsEuropeans/Frisk/1G..3G/1G (note the folder names),
+        FriskNoAlarm/1/1G. Lines: "Sorry sir, this will only take a second." / "Please hold. I'll have to search you." /
+        "Okay, you know the drill. I'll be quick about it." Audio is in the global Sounds/Speech/English.idx/.bin, so
+        Dialog.ShowText plays them in any level.
+      - Animations: body clips live in the level's Pack.ANM / PackRepeat.ANM (the .mor files are face morphs only).
+        Frisk_Search (151 fr) / Frisk_Search_Ok (76 fr) / Frisk_Search_Gun are in C1_3's and C1_4's Skeleton 07 set
+        (the guards' skeleton) and in no other skeleton there (other levels not listed; their Skeleton_07.mor has
+        the Frisk face morphs, so probably the same). C1_4 PimpDaddy is Skeleton 03 (set 6; his own
+        Skeleton 03\PimpDaddy.anm set is empty): PlayAnim("Frisk_Search") returned 0 for him. rr_frisk_anim copies
+        both clips onto Skeleton 03 in the same Pack.ANM (same 25-bone biped; rotations as they are, bone lengths
+        from his Stand_Relaxed, hips/root scaled 76.6/87.6); C1_4 now ships a full Pack.ANM (expanded against the
+        global Repeat.ANM - added to the installer's backup list). Plays: 6.1 s + 3.1 s. anm_crouch_port still works
+        on the result (its one FAIL, RR_Run_Back45_Right fidelity 0.67, is the same on main's build).
+      - Brothel door: PimpDaddy (C1_4_Pimp.sdl, extends Guard), post PimpGuardPoint (3269, 0, 1770), door DDoor01_00
+        (3300, 155, 1670) = iRefDoor = BrothelDoor, box CheckInsideBoxes/BrothelEntrance (3300, 100, 1800). Constructor
+        ProtectDoor; WarnHitman: Item.GetRef(iRefHitman, "BrothelInvitation") -> DialogFriendly (ChangeOpenMsg
+        OpenDoor2 + UnprotectDoor, for good) else DialogHostile (Hostile1-3). The invitation item: the bartender
+        (C1_4_Bartender.sdl StartingPoint) creates "BrothelInvitation". Two more brothel doors from the restaurant
+        side: AsianBodyguardLobby1 / AsianBodyguardCorridor1 (C1_4_HallRoomFlyerGuard.sdl, same invitation check,
+        share scene int SomeSawBrothelInvitation) - not changed.
+      - Inventory from scripts (probed, tools/scratch/patdown_probe.py): MSG_REMOVEWEAPONSFROMINVENTORY takes the fibre
+        wire too, and once also the invitation, binoculars, sniper case and poison; a wire given back with
+        Item.SetOwner was not in the inventory again (Item.GetRef 0 while Item.GetOwner said 47).
+        Item.DestroyItem on a carried item aborts the script ("Irregular runtime error" -> "Invalid script opcode").
+        Item.TransferItem(from, to, item) works (needs plain int variables: GeomObj.Ref() in a variable, as
+        C1_4_HerbShopOwner). So the pimp takes each of the 16 C1_4 weapon items except CloseCombatPianoWire, plus
+        SuitcaseSniper, into his own pocket (test checks the list against the level).
+        Item.CreateItem + Item.SetOwner(iRefHitman, r) gives 47 an item (test hooks).
+      - GSC: `"text" # bool` = "Signature mismatch for NIF call System.print()"; an expression as a NATIVE argument
+        can also fail (`Com.SetSceneFloat("x", a + b)`: signature mismatch - pass a variable).
+      - Test harness: the action key opens C1_4's brothel door only from ~35 cm (70 cm does nothing).
+      Open: once open the door stays open (stock behaviour); the guard voice is not the pimp's.
+
+### Patdown proposals (for the owner - not built)
+  1. C1_4 restaurant-side brothel doors: AsianBodyguardLobby1 / AsianBodyguardCorridor1 (C1_4_HallRoomFlyerGuard)
+     check the same invitation - same search there (Skeleton 07 bodyguards: the stock clips work as they are).
+  2. C2_1 strip joint door: DutchGangMemberGuard01 keeps DoorStripJoint locked unless 47 wears gang clothes. Gang
+     clothes = waved through, but a patdown first (European voice set; skeleton to check). Needs the levels session's
+     OK (it is editing C2 guard AI).
+  3. C1_2 Wang Fou: the Red Dragon guards at the restaurant door (C1_2_RedDragonMember WarnHitman; its ProtectDoor is
+     commented out) - a patdown for a Red Dragon disguise at the front door.
+  4. C3_1 hotel: TerroristGuard01 lets the bellboy / room service into the terrorists' room (DialogInit by suit,
+     StepAsideRight) - frisk the "bellboy" before stepping aside; a found gun = alarm (FriskNoAlarm/IntoAlarm lines).
+  5. C1_3 front door: the stock patdown itself could get the choice (walk away) and keep the wire, like the brothel.
+  6. C4_3 mansion doors (MansionGuard, ProtectDoor + Repel lines): a soldier-disguise patdown at the mansion entrance
+     (South American guards have no Frisk lines - Europeans' or text only).
+  7. Generic (bigger): any C47 guard with a NoEntrance box could frisk a disguised 47 at random (WoA-style), using
+     Frisk/1-3 + FriskNoAlarm and IntoAlarm ("He's packing!") when a gun is found.
+
 ## Playtest 004 feedback 2026-11-30 evening (your list, grouped by session)
 Praise: Agent Smith's escape ("incredible ... first try"), the pause as he steps out of the restaurant; map zoom-in.
 
@@ -278,16 +340,29 @@ Movement / actions (session movement)
       Cost: at most one 0.025 s step per 0.025 s of game time per awake body - never more than stock at 40+ fps, fewer
       steps at high fps / in bullet time (the blend is 16 particles x 3 floats per frame). Bodies still go to sleep when
       at rest, so not "24/7" (the count value -1 would do that; not needed now).
-- [ ] Bullet decals and all damage last much longer (bodies and 47). NOT DONE (2026-11-30, first look only): a hit on
-      level geometry creates a "BulletHole" object (HitmanDlc 0xfdd76d0, ~0xfdd7a20: created through [sysinterface
-      +0x59]+0x10a vfunc 0x444("BulletHole", "ZSTDOBJ"), placed with vfunc 0x450, then registered with
-      [sysinterface+0x59] vfunc 4 (ref, 1.0f, -1, -1, 0, flag) - the lifetime / count limit should be in that
-      manager); hits on characters / dynamic objects go through the target's vfunc 0x454 (a decal on the model).
-      Next: find the manager's list length / fade time behind vfunc 4 and the model decal ring behind 0x454.
-- [ ] Tie clips into the shirt on death. NOT STARTED: 47's / the NPCs' tie is part of the skinned mesh; on death
-      the ragdoll (particle body above) bends the torso past what the skin weights cover. A mesh / weights fix in your
-      c47edit-Blender pipeline, or limiting the ragdoll's spine bend (its constraints) - which body did you see it on
-      (47 or a guard; screenshot)?
+- [x] Bullet decals and all damage last much longer (bodies and 47). DONE 2026-12-01 (branch movement, c47turn Decals,
+      c47turn.ini [Physics] DecalSeconds=300, `tests/test_decals_long.py`) - NOT seen on screen yet (see below).
+      A bullet hit's handler (HitmanDlc 0xfdd76d0, a projectile vfunc) collects the decal-taking objects (class mask
+      bit 0x200000) in a 2 m box round the impact (scene vfunc 0x3c4) - or the hit character - and for each either
+      creates a "BulletHole" registered with EngineData's decal manager ([sysinterface+0x59] vfunc 4 = 0xff645d0 ->
+      0xff75530) or calls the object's vfunc 0x454. The manager's update (0xff75990..) fades an entry from 5 s after it
+      was made (double 0xff90480 = 5.0 at 0xff75bcf / 0xff75bde, x [0xff904a0] = 0.2) and deletes it at 10 s
+      (0xff90490 at 0xff75ac4); more than 50 on one surface (cmp eax,0x32 at 0xff7558e) start the oldest fading
+      (0xff755da). Those five operands now point at the plugin's doubles: fade from 300 s over 10 s; the limit is 127.
+      Test: live operands 300 / 300 / 300 / 310 / 0.1, limit 127 (stock 5 / 10 / 0.2 / 50), shots run fine.
+      Not verified: a hole fading. In every headless set-up tried (street, restaurant wall, the door guard; silenced
+      pistol and SMG) the handler ran but its box query returned NO decal-taking object, so no hole was ever made
+      (`scratch/mv_decal_path.py`, counters on both branches and on the class test). Bodies: characters' geometry has
+      class mask 0x100001 (no 0x200000), and no other damage timer was found - question to the owner in the checklist.
+- [?] Tie clips into the shirt on death. LOOKED AT 2026-12-01 (branch movement), not fixed - need to know whose tie.
+      47's tie is its own cloth simulation, separate from the body: HitmanDlc 0xfe65330 ("MoveHeroTie" profiler tag;
+      a Verlet step with its own damping 0xfef7be4 and gravity 0xfef7bec, dt capped at 0xfeb1878, then collisions via
+      0xfe63eb0 against points from 0xfe50020 / 0xfe50180), driven from 0xfe50670 (mode +0x5d: 4 / 5 / default); when
+      a step fails it re-runs 20 small steps (up to 500 times). NPC ties (guards in suits) are part of their skinned
+      meshes and follow the ragdoll's bones. I could not watch 47 die headless: the game's own fatal-hit route (health
+      0, vfunc 0x920(1), as QuickRestart) shows the white death screen at once, also at time scale 0.1
+      (`scratch/mv_tie_death.py`). QUESTION in the checklist: whose tie (47 or a guard in a suit), which level, and
+      when (while falling, lying still, being dragged)? A screenshot would settle where to look.
 - [x] High-fps bugs (physics?): check. FIXED 2026-12-01 (branch movement): bodies (ragdolls, dragged bodies) slept by
       FRAME counts and stepped with frame-sized steps - see "Bodies shot in slow-mo" above (same fix, same test, its 300 fps
       run). Already fixed earlier: glass / debris (DebrisGravity), the C1_4 skylight; camera / turn speeds are per mouse
@@ -436,6 +511,19 @@ Later additions (owner, 2026-11-30 evening)
       the Accept action (Enter / Space / E / click; pad A / RT) runs it on the game thread. Measured (real route, C1_2):
       still held 30 s after the death, message drawn, Enter -> laptop pushed within 0.5 s; WaitAfterDeath=0 -> laptop by
       itself at 20 s. test_quick_restart and test_checkpoint still pass (they go the death route).
+- [x] Difficulty screen shows the rules + a Permadeath toggle (spec section 8; 2026-12-01; c47menu newgame.rs, ini
+      NewGameRules=1 / DifficultyFromProfile=1; `tests/test_newgame.py`, --stock FAIL). The game's new-game screen
+      (Start game -> New: StateNewGame, name box + "SliderDifficulty" vtable 0xfebbab0; position = [+0x113] / [+0x10f] +
+      [+0x103] rounded, slider vfunc 0x4f4) gets a panel over its right half with the picked difficulty's rules - only
+      what the mod really does: saves (unlimited + autosaves / 5 / none), guards' notice rate (x0.6 / x1 / x1.4), meter
+      shown / shown / hidden, respawns (10 / 3 "soon" / none) - and a Permadeath box (one life for the whole campaign,
+      any difficulty; effect later): Tab, LB / RB (actions PagePrev / PageNext) or a click, kept in c47campaign.ini
+      [NewGame] Permadeath. The game's locale already calls Hard "Professional". Also: a mission now takes its difficulty
+      from the profile's current savegame (read the game's way, profile ctor 0xfd246b0 / vfunc 0x58 / 0x40, record
+      +0x14) when it differs from the last one synced -> saves.rs limits and suspicion.rs rate + meter (they had only
+      their ini value). Measured: panel drawn, follows the slider (Normal, then Easy / Professional via the slider's
+      setter); Tab -> on, file =1, Tab -> off, file =0; C1_2 on the harness profile (difficulty 2): synced, saves use 2.
+      test_suspicion forces its difficulties with DifficultyFromProfile=0.
 - [?] Respawns per mission by difficulty (spec section 8: Easy 10, Normal 3, Professional 0). PLUMBING DONE, OFF BY
       DEFAULT (c47menu respawn.rs, ini Respawns=0 / RespawnsEasy / RespawnsNormal / RespawnsPro; `tests/test_respawns.py`,
       `--full` FAILS = the bug below). The engine has the respawn already, unused: LevelControl (vtable 0xfeb2f38) keeps

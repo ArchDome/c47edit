@@ -47,6 +47,7 @@ pub(crate) unsafe fn game_key(h: usize, vk: usize, scan: isize, down: bool, repe
 pub(crate) unsafe fn do_action(h: usize, a: Action, repeat: bool) -> bool {
     if sv_action(h, a, repeat) { return true; }                 // saves.rs: the save / load screen is up
     if a == Action::Accept && !repeat && dh_release() { return true; }   // mission failed: go on (death.rs)
+    if ng_action(a, repeat) { return true; }                            // new-game screen: Permadeath (newgame.rs)
     if laptop_action(h, a, repeat) { return true; }             // laptop.rs: back / power buttons
     if let Some((dx, dy)) = a.dir() {
         return menu_keys_on() && nav_step(h, dx, dy, repeat);

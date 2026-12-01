@@ -202,6 +202,10 @@ def patch_level(src, dst, tag, from_handmade):
         if nw: notes.append("water walls x%d" % nw)
     if lv.dirty: lv.save(dst)
     else: shutil.copy2(src, dst)
+    if tag == "C1_4" and on("brothel_patdown"):        # the pimp (Skeleton 03) gets the guards' Frisk_Search clips
+        import rr_frisk_anim
+        n = rr_frisk_anim.apply_zip(dst, REPEAT_DIR or FRESH)
+        if n: notes.append(n)
     # scripts: the game runs precompiled scripts (PSCR); a script missing from PSCR is compiled from the zip's .sdl
     swap = {}
     zr = zipfile.ZipFile(dst)
@@ -228,6 +232,9 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("door_guard_teeth") and on("guard_escort"):   # door guards act on their warning (HUD lines: guard_escort)
         import rr_door_guard
         swap.update(rr_door_guard.patch(read)); notes.append("door guard teeth")
+    if tag == "C1_4" and on("brothel_patdown"):        # the pimp searches 47 at the brothel door (C1_3's patdown)
+        import rr_patdown
+        swap.update(rr_patdown.patch(read)); notes.append("brothel patdown")
     if tag == "C1_4" and on("disguise_enforcers"):     # WoA-style enforcers: Lee Hong's guards see through disguises
         import rr_enforcers
         swap.update(rr_enforcers.patch(read)); notes.append("enforcers")
@@ -361,6 +368,11 @@ def patch_locale(src, dst):
         import rr_enforcers
         anchor = b'<resource id="Recievedsafecombination">'
         extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_enforcers.LOCALE)
+        if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
+    if on("brothel_patdown"):
+        import rr_patdown
+        anchor = b'<resource id="Recievedsafecombination">'
+        extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_patdown.LOCALE)
         if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
     if on("enforcers_all"):
         import rr_enforcers_all
@@ -500,8 +512,10 @@ def main():
                         "; [Physics] RagdollTime=1: falling bodies are simulated in game time - they fall the same at any frame\n"
                         ";   rate and in bullet time and come to rest on the ground, never frozen in mid-air (0 = the original:\n"
                         ";   tied to the frame rate). RagdollSmooth=1: they are drawn smoothly between simulation steps.\n"
+                        "; [Physics] DecalSeconds=300: bullet holes stay that many seconds before they fade (the original: 5;\n"
+                        ";   0 = the original). Up to 127 on one surface (was 50).\n"
                         "[Turn]\nSteadyHead=1\nStayDown=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\nDisguiseFull=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\nPlayThrough=1\n"
-                        "[Camera]\nUnlocked=1\nFreeLook=1\n[Physics]\nRagdollTime=1\nRagdollSmooth=1\n")
+                        "[Camera]\nUnlocked=1\nFreeLook=1\n[Physics]\nRagdollTime=1\nRagdollSmooth=1\nDecalSeconds=300\n")
             log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped, fibre-wire camera + no break-out, unlocked camera orbit)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
@@ -601,6 +615,10 @@ def main():
                         ";   instead of going to the mission-failed laptop by itself after ~20 s. 0 = the game's own timer.\n"
                         "; Respawns=0: respawns per mission by difficulty (RespawnsEasy 10 / RespawnsNormal 3 / RespawnsPro 0;\n"
                         ";   Space on the death screen = 47 stands up again). Off: unfinished (a death after a respawn).\n"
+                        "; NewGameRules=1: the new-game screen lists each difficulty's rules and has a Permadeath switch\n"
+                        ";   (Tab, LB / RB or a click; kept in c47campaign.ini, its effect comes later).\n"
+                        "; DifficultyFromProfile=1: each mission uses your profile's difficulty (saves, suspicion);\n"
+                        ";   0 = the Difficulty value below.\n"
                         "; HoldContext=1: hold the action key (E) HoldContextMs (200) to open the context menu (the right\n"
                         ";   mouse button still does); W / S scroll it without moving 47, letting go of E chooses. A short\n"
                         ";   E tap does the default action as before.\n"
@@ -640,7 +658,7 @@ def main():
                         "Quick5Key=53\nQuick5=RifleM16*,RifleKala*,RifleM60*,RifleMinigun*,-RifleFranchi*,-RiflePersuader*,-RifleR93*,-RifleWalther*,-RifleBlowgun*,Rifle*\n"
                         "Quick6Key=54\nQuick6=RifleR93*,RifleWalther*,RifleBlowgun*,SuitcaseSniper*\n"
                         "Quick7Key=48\nQuick7=?\nWheelItems=1\nWheelTakeMs=0\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\nDragKey=66\nBulletTimeKey=70\nDualKey=9\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nHoldContext=1\nHoldContextMs=200\nWaitAfterDeath=1\nRespawns=0\nRespawnsEasy=10\nRespawnsNormal=3\nRespawnsPro=0\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\nDrown=%d\nSuspicion=%d\nDifficulty=1\nSuspicionMeter=1\n"
+                        "FastForwardKey=%d\nFastForwardSpeed=4\nDragKey=66\nBulletTimeKey=70\nDualKey=9\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nHoldContext=1\nHoldContextMs=200\nWaitAfterDeath=1\nNewGameRules=1\nDifficultyFromProfile=1\nRespawns=0\nRespawnsEasy=10\nRespawnsNormal=3\nRespawnsPro=0\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\nDrown=%d\nSuspicion=%d\nDifficulty=1\nSuspicionMeter=1\n"
                         "; [Saves] Enabled=1: save / load screen (SaveMenuKey, 117 = F6) in a mission (the game stands still\n"
                         ";   while it is up) - save the mission now, load any of its saves (the mission restarts behind a black\n"
                         ";   screen, then 47, his items, the dead and the living are put back). Saves per mission:\n"

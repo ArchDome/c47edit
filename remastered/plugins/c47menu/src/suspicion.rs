@@ -197,7 +197,9 @@ pub(crate) unsafe extern "stdcall" fn sus_seen(tlo: usize, rec: usize) -> u32 {
     let i = slot(tlo, now);
     let w = &mut (*core::ptr::addr_of_mut!(WATCH))[i];
     // (a watcher's records aren't visited every frame: gaps up to 0.35 s count, longer ones = he lost sight)
-    let dt = (now - w.last_sample).max(0.0).min(0.35);
+    let gap = (now - w.last_sample).max(0.0);
+    let dt = gap.min(0.35);
+    if gap > 0.35 && gap < 3.0 && w.s > 0.0 { *dbg(15) += ((gap - 0.35) * 1000.0) as u32; }   // tests: time the cap dropped
     w.last_sample = now; w.last_seen = now;
     let ch = u32at(tlo + 0x44);
     if ok(ch, 0x14) { w.pos = [f32at(ch + 8), f32at(ch + 12), f32at(ch + 16)]; }

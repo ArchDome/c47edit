@@ -1157,6 +1157,53 @@ unsafe fn ragdoll_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
     if put_jmp(at(RD_TAIL), 9, base, vprot, fic) { *dbg = 1; }
 }
 
+// ---------------------------------------------------------------- Decals: bullet holes stay much longer (playtest 004)
+// EngineData's decal manager ([ZSysInterface+0x59] vfunc 4 = 0xff645d0 -> 0xff75530; a bullet hit registers its
+// "BulletHole" there from HitmanDlc 0xfdd7cf2, other decals alike) keeps each entry's start time; its update
+// (0xff75990..) fades an entry from 5 s on (fld/fsub qword [0xff90480] = 5.0 at 0xff75bcf / 0xff75bde, alpha = 255 -
+// (t - 5) * [0xff904a0] (0.2) * 255) and deletes it at 10 s (fld qword [0xff90490] = 10.0 at 0xff75ac4); when one
+// surface holds more than 50 (cmp eax,0x32 at 0xff7558e) the oldest is aged to start fading now (fsub [0xff90480] at
+// 0xff755da). Those five operands now point at the plugin's own doubles: fade from DecalSeconds (c47turn.ini
+// [Physics], default 300 s) over 10 s, and the per-surface limit is 127. The 5.0 / 10.0 constants themselves are
+// shared with other code (0xff759e3, 0xff78128) and stay.
+const ED_BASE: usize = 0x0ff6_0000;                         // EngineData.dll's preferred base
+const DC_SITES: [(usize, usize, usize); 5] = [              // operand address, original target, our double (index)
+    (0x0ff7_55dc, 0x0ff9_0480, 0), (0x0ff7_5bd1, 0x0ff9_0480, 0), (0x0ff7_5be0, 0x0ff9_0480, 0),
+    (0x0ff7_5ac6, 0x0ff9_0490, 1), (0x0ff7_5be6, 0x0ff9_04a0, 2)];
+const DC_CAP: usize = 0x0ff7_5590;                          // imm8 of cmp eax,0x32
+static mut DC_ON: bool = true;
+static mut DC_SECS: f64 = 300.0;
+static mut DC_VALUES: [f64; 3] = [300.0, 310.0, 0.1];
+/// Exported for tests: [0] 1 = patched (-1 unknown version, 0 off / not yet), [1] fade start (s), [2] removal (s),
+/// [3] per-surface limit.
+#[no_mangle]
+pub static mut c47turn_decals: [u32; 4] = [0; 4];
+
+unsafe fn decal_install(vprot: FnVirtualProtect, fic: usize) {
+    let d = core::ptr::addr_of_mut!(c47turn_decals) as *mut u32;
+    let mut ed = 0usize;
+    for _ in 0..30_000 { ed = module(b"enginedata.dll") as usize; if ed != 0 { break; } }
+    if ed == 0 { return; }
+    let at = |va: usize| (va - ED_BASE + ed) as *mut u8;
+    let ok = DC_SITES.iter().all(|&(s, t, _)| (at(s) as *const u32).read_unaligned() as usize == t - ED_BASE + ed)
+        && *at(DC_CAP - 2) == 0x83 && *at(DC_CAP - 1) == 0xf8 && *at(DC_CAP) == 0x32
+        && (at(0x0ff9_0480) as *const f64).read_unaligned() == 5.0 && (at(0x0ff9_0490) as *const f64).read_unaligned() == 10.0;
+    if !ok { *d = -1i32 as u32; return; }
+    let v = core::ptr::addr_of_mut!(DC_VALUES) as *mut f64;
+    let secs = if DC_SECS < 5.0 { 5.0 } else { DC_SECS };
+    *v = secs; *v.add(1) = secs + 10.0; *v.add(2) = 0.1;
+    for &(s, _, k) in DC_SITES.iter() {
+        let p = at(s); let mut old = 0u32;
+        if vprot(p, 4, 0x40, &mut old) == 0 { return; }
+        (p as *mut u32).write_unaligned(v.add(k) as u32);
+        vprot(p, 4, old, &mut old);
+        if fic != 0 { let f: FnFlushIC = core::mem::transmute(fic); f(-1, p, 4); }
+    }
+    let p = at(DC_CAP); let mut old = 0u32;
+    if vprot(p, 1, 0x40, &mut old) != 0 { *p = 0x7f; vprot(p, 1, old, &mut old); }
+    *d = 1; *d.add(1) = secs as u32; *d.add(2) = (secs + 10.0) as u32; *d.add(3) = *p as u32;
+}
+
 unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let k = module(b"kernel32.dll");
     let (sl, va, vp, fic) = (export(k, b"Sleep"), export(k, b"VirtualAlloc"), export(k, b"VirtualProtect"),
@@ -1178,6 +1225,8 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         camera::ORB_ON = f(b"Camera\0".as_ptr(), b"Unlocked\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         camera::FREE_LOOK = f(b"Camera\0".as_ptr(), b"FreeLook\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         RD_ON = f(b"Physics\0".as_ptr(), b"RagdollTime\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        let ds = f(b"Physics\0".as_ptr(), b"DecalSeconds\0".as_ptr(), 300, core::ptr::addr_of!(INI) as *const u8);
+        DC_ON = ds != 0; DC_SECS = ds as f64;
         RD_INTERP = f(b"Physics\0".as_ptr(), b"RagdollSmooth\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
     }
     VQ = export(k, b"VirtualQuery");
@@ -1193,6 +1242,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     if CL_ON { disguise_install(dlc, valloc, vprot, fic); }
     garrote_install(dlc, valloc, vprot, fic);
     if RD_ON { ragdoll_install(dlc, valloc, vprot, fic); }
+    if DC_ON { decal_install(vprot, fic); }
     let site = (SITE - PREF_BASE + dlc) as *mut u8;
     for i in 0..ORIG.len() { if *site.add(i) != ORIG[i] { STATE = -1; return 1; } }
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);

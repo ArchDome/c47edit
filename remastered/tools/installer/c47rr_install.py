@@ -180,10 +180,10 @@ def install(game, uninstall=False):
     backup = os.path.join(game, BACKUP_NAME)
     os.makedirs(backup, exist_ok=True)
     # every mission level + menu + locale + the hand-made files
-    # + HitmanDlc.dlc and Repeat.PAL/.DXT (read by the laptop hi-res preview step: the build treats this backup as the clean game; the mod
+    # + HitmanDlc.dlc and Repeat.PAL/.DXT (read by the laptop hi-res preview step; Repeat.ANM: brothel_patdown expands C1_4's animations; the build treats this backup as the clean game; the mod
     # never changes it) and every mission laptop (C?_?_Laptop.zip: donors for that step, and rewritten by it)
     # + AllLevels/LapTopMain.zip (its Bank Gothic font draws the laptop's "MERCERS" label, rr_laptop_mercers.py; never changed)
-    rels = touched_files() | {"Intro.zip", "Setup/locale.zip", "gsc.dll", "HitmanDlc.dlc", "Repeat.PAL", "Repeat.DXT",
+    rels = touched_files() | {"Intro.zip", "Setup/locale.zip", "gsc.dll", "HitmanDlc.dlc", "Repeat.PAL", "Repeat.DXT", "Repeat.ANM",
                               "AllLevels/LapTopMain.zip"}
     for d in os.listdir(game):
         if os.path.isdir(os.path.join(game, d)) and d[:1] == "C" and d[1:2].isdigit():

@@ -8,8 +8,12 @@ RedDragonMember_sf_vip_Corr01Elevator (a trespass zone). Lockstep; c47menu with 
           engine's own range / line-of-sight check takes 0.3-0.5 s after a teleport - stock reacts at 0.8 s), the guard's trespass warning (HUD C1_4/Info/RRTrespass) comes
           only after the meter is full (>= 1.5 s; full at 0.3/s standing still = ~3.3 s) and within 6 s; the meter is
           drawn (frames > 0) with the zone reason (1).
-  easy    the same, slower: the warning >= 1.3 x Normal's time (rise x 0.6 = 1.67 in theory; 1.4-1.7 measured, the guard's vision loop visits its records irregularly).
-  pro     the meter is not drawn (hidden-frames > 0, drawn 0) but the guard still waits for it (warning >= 1.5 s).
+  easy    the same, slower: its rise rate is 0.6 x Normal's (c47menu_sus[7], same spot and action). The warning time
+          ratio is printed, not judged: frames where 47 is outside the guard's 60-degree cone (his idle animation turns
+          him) hold the meter without a rise, and they fall at other moments each run (merged main 2026-12-01: 1.14 and
+          1.25 in two runs of the same build, 1.66 earlier; rates exact, no time lost to sample gaps).
+  pro     the meter is not drawn (hidden-frames > 0, drawn 0) but the guard still waits for it (warning >= 1.5 s);
+          rise rate 1.4 x Normal's.
   needle  (Normal) 47 turned to face 4 ways: the needle (degrees, + = right of ahead) matches the top watcher's
           (c47menu_sus[5]: two guards see him there) real bearing
           within 20 degrees; 47's right is found by stepping him with the "right" key (no sign assumed).
@@ -32,7 +36,7 @@ DIFF = {"normal": 1, "easy": 0, "pro": 2, "needle": 1}
 def plugin_dir(case):
     d = os.path.join(TOOLS, "test-results", "suspicion_%s" % case); os.makedirs(d, exist_ok=True)
     shutil.copy2(ASI, d)
-    with open(os.path.join(d, "c47menu.ini"), "w") as f: f.write("[Menu]\nSuspicion=1\nDifficulty=%d\n" % DIFF[case])
+    with open(os.path.join(d, "c47menu.ini"), "w") as f: f.write("[Menu]\nSuspicion=1\nDifficulty=%d\nDifficultyFromProfile=0\n" % DIFF[case])   # forced, not the profile's
     return os.path.join(d, "c47menu.asi")
 
 def place(g, pos, deg=None):
@@ -68,8 +72,9 @@ def run(case):
                 if full_at is None and s[3] > 0: full_at = t
                 if "RRTrespass" in hud: warned = t
             s = rd(sus, 16, "I"); m = rd(met, 8, "i")
-            line = "  %s: first rise %s s, full %s s, warning %s s; meter drawn %d hidden %d reason %d" % (
-                case, None if first_fill is None else "%.2f" % first_fill, None if full_at is None else "%.2f" % full_at,
+            line = "  %s: rate %.3f/s, samples held %d, time lost to sample gaps %.2f s; first rise %s s, full %s s, warning %s s; meter drawn %d hidden %d reason %d" % (
+                case, s[7] / 1000.0, s[1], s[15] / 1000.0,
+                None if first_fill is None else "%.2f" % first_fill, None if full_at is None else "%.2f" % full_at,
                 None if warned is None else "%.2f" % warned, m[0], m[4], m[3])
             if STOCK: good = warned is not None and warned >= 1.5
             else:
@@ -77,17 +82,17 @@ def run(case):
                         and warned >= full_at - 0.15 and warned >= 1.5 and warned <= (6.0 if case == "normal" else 10.0))
                 if case == "normal": good &= m[0] > 0 and m[3] == 1
                 if case == "pro": good &= m[0] == 0 and m[4] > 0
-            print(line + ("" if good else "   <- FAIL")); return good, warned
+            print(line + ("" if good else "   <- FAIL")); return good, warned, s[7] / 1000.0
         finally:
             g.close()
     finally:
         if os.path.exists(path): os.remove(path)
 
 def needle(g, sus, met, rd):
-    if STOCK: print("  needle: no plugin   <- FAIL"); return False, None
+    if STOCK: print("  needle: no plugin   <- FAIL"); return False, None, 0
     tg = [t for t in g.characters() if g.p.cstr(g.p.u32(g.p.u32(t + 0x44) + 0x34), 60) == GUARD]
     ok = bool(tg)
-    if not ok: print("  needle: guard not found   <- FAIL"); return False, None
+    if not ok: print("  needle: guard not found   <- FAIL"); return False, None, 0
     # 47's right: face +x, step with "right", see which way he went
     place(g, SPOT, 0.0); g.advance(0.5); a = np.array(g.hero_pos()); g.hold("right", 0.5); b = np.array(g.hero_pos())
     rgt = math.degrees(math.atan2(b[2] - a[2], b[0] - a[0]))          # world angle of "right" when facing 0
@@ -107,13 +112,20 @@ def needle(g, sus, met, rd):
         print("  needle facing %3.0f: top watcher %s at %+.0f deg (his right +), needle %+d, fill %d%s" % (
             deg, who, want, got, fill, "" if good else "   <- FAIL"))
         ok &= good
-    return ok, None
+    return ok, None, 0
 
 if __name__ == "__main__":
     res = {c: run(c) for c in CASES}
     ok = all(r[0] for r in res.values())
-    if not STOCK and "normal" in res and "easy" in res and res["normal"][1] and res["easy"][1]:
-        ratio = res["easy"][1] / res["normal"][1]
-        print("  easy / normal warning time: %.2f (>= 1.3)%s" % (ratio, "" if ratio >= 1.3 else "   <- FAIL")); ok &= ratio >= 1.3
+    if not STOCK and "normal" in res:
+        n = res["normal"]
+        for c, k in (("easy", 0.6), ("pro", 1.4)):
+            if c not in res or not res[c][2] or not n[2]: continue
+            r = res[c][2] / n[2]
+            good = abs(r - k) < 0.02
+            print("  %s / normal rise rate: %.3f (want %.1f)%s; warning time %.1f / %.1f s (for information: the guard's idle"
+                  " animation turns him away at times, so the time to full varies run to run)" % (
+                      c, r, k, "" if good else "   <- FAIL", res[c][1], n[1]))
+            ok &= good
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

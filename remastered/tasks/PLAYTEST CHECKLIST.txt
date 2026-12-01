@@ -3,6 +3,22 @@ PLAYTEST CHECKLIST - what changed recently and how to try it
 (Copied into each playtest folder by tools/make_playtest.py; history of all playtests: playtests/README.md.
 Tell me what feels wrong, with the level and roughly where.)
 
+=== NEW: brothel door patdown (C1_4, switch brothel_patdown) ===
+About 5 minutes. C1_4 (Lee Hong's restaurant): the pimp at the brothel's street door, next to the restaurant.
+   a) Get the invitation from the bartender (as usual), carry a pistol, a knife and the fibre wire, and walk up to the
+      pimp: he says "Please hold. I'll have to search you." and the HUD says to wait or walk away. Stand still: he
+      steps up and pats you down (the same animation the Cheung Chau club guard uses in C1_3), takes every gun and
+      knife ("The pimp confiscated your weapons."), welcomes you, and the door opens. The fibre wire is still in your
+      inventory. Does the patdown animation look right on him (he is shorter and stockier than the guards it was
+      made for)?
+   b) Same again, but walk away when he asks: "No search, no entry." - you keep everything and the door stays
+      locked. Come back and he asks again.
+   c) In a Red Dragon or bodyguard outfit (no invitation needed): "Okay - move on." and the door opens, no search.
+   d) Nothing on you but the wire: he searches, finds nothing, "Okay - move on."
+   QUESTIONS: his "search you" lines are the game's unused guard patdown lines, so they are a guard's voice, not
+   the pimp's own (only his welcome line is his). OK, or text only? Once the door has opened it stays open (as in
+   the original game), so you could fetch weapons afterwards - should he search you every time you go in?
+
 === CHECK THIS BUILD FIRST (2026-11-30 afternoon) - launch "Play latest playtest.lnk" ===
 About 15 minutes. C1_2 (Wang Fou restaurant) is a good level for 1-3; any level works.
 
@@ -11,6 +27,13 @@ BODIES / PHYSICS (your playtest 004 list, session movement):
       no more freezing in mid-air. Same without bullet time at your 165 fps (bodies used to stop before settling).
       The fall should look smooth in slow motion. Bodies also fall a little faster than before at 30 fps (the old
       game slowed them there). Off: scripts\c47turn.ini [Physics] RagdollTime=0.
+   b) Shoot a wall, a door or a crate a few times: the bullet holes should stay for 5 minutes now (they faded after
+      5 s and were gone at 10 s). PLEASE CHECK: I could not get a bullet hole to appear in my test runs at all (none
+      of the surfaces I hit takes them), so this is the first real look - tell me where you see holes, and whether
+      blood / damage on bodies changed (I found no separate timer for that). scripts\c47turn.ini DecalSeconds.
+   c) QUESTION (tie clipping into the shirt on death): whose tie was it - 47's (it is a small cloth simulation of its
+      own) or a guard's in a suit (part of his body mesh) - which level, and when: while falling, lying still, or
+      being dragged? A screenshot (F12 / your capture tool) would show me where to look.
 
 SAVES (new, first version):
    s1) In a mission press F6: the save / load screen opens and the game stands still behind it. Enter on
@@ -76,6 +99,10 @@ WINDOW / MENUS (your playtest 004 list):
    n) Get 47 killed: the game no longer jumps to the mission-failed laptop by itself after ~20 s. The screen says
       "Mission failed - press Enter (or click) to continue" and waits as long as you like; Enter, Space, E, a click
       or the pad's A goes on. (F10 restart and F9 checkpoint load still go straight through.)
+   o) Main menu -> Start game -> New: next to the name box a panel lists the rules of the difficulty you pick
+      (saves, how fast guards notice you, the meter, respawns) and changes as you move the slider. Its Permadeath
+      box switches with Tab, LB / RB or a click (it is only remembered for now - it does nothing yet). Then play
+      a mission: the save screen (F6) should show the limit of the difficulty you picked.
 
 MOVEMENT / ACTIONS (your playtest 004 list; branch movement, not in a playtest yet):
    a) Fibre wire: the strangle now plays to its very end (about 1.8 s longer than before) - try to pick up the

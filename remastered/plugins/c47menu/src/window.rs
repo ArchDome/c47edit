@@ -10,6 +10,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     if sv_key(h, msg, wp, lp) { return 0; }                     // the save / load screen (saves.rs)
     if let Some(r) = dh_msg(h, msg, wp, lp) { return r; }       // mission failed: waiting for Accept (death.rs)
     if let Some(r) = rp_msg(h, msg, wp, lp) { return r; }       // dead, respawn on offer: Accept = Space (respawn.rs)
+    if let Some(r) = ng_msg(h, msg, wp, lp) { return r; }       // new-game screen: Tab / click = Permadeath (newgame.rs)
     if (msg == 0x020B || msg == 0x020C) && mouse_turn(h, msg, wp) { return 1; }   // Mouse 4 / 5 turn (mouse_turn.rs)
     if msg == 0x0008 || (msg == 0x001C && wp == 0) { mouse_turn_release(h); hc_reset(); }
     // checkpoint keys (F5 save / F9 load) - in a mission only (no menu pointer, laptop down, console closed)

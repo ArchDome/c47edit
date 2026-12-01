@@ -38,9 +38,27 @@ const MISSION_EVENT: usize = 0x0fd0_6840;               // its event handler (th
 
 unsafe extern "thiscall" fn rp_event2(this: usize, ev: usize) -> usize {
     let orig: unsafe extern "thiscall" fn(usize, usize) -> usize = core::mem::transmute(RP_ORIG2);
-    if u32at(this) == RP_VT_MISSION { RP_MISSION.store(this, SeqCst); }
+    if u32at(this) == RP_VT_MISSION && RP_MISSION.swap(this, SeqCst) != this && RP_SYNC.load(SeqCst) == 1 {
+        // a new mission: its difficulty is the profile's (saves.rs limits, suspicion.rs rate and meter)
+        if let Some(nv) = &NAV {
+            if let Some(d) = difficulty(nv.dlc) {
+                // only when the profile's difficulty is new (first mission, another profile): a mission reloaded by
+                // a save / checkpoint keeps what was set meanwhile (c47menu_sv_set_difficulty, tests)
+                let d = d.clamp(0, 2) as usize;
+                if RP_DIFF.swap(d as isize, SeqCst) != d as isize {
+                    c47menu_sv_set_difficulty(d); SUS_DIFF.store(d, SeqCst); RP_SYNCED.fetch_add(1, SeqCst);
+                }
+            }
+        }
+    }
     orig(this, ev)
 }
+static RP_APPLY: AtomicUsize = AtomicUsize::new(0);                 // write the respawn counts (ini Respawns)
+static RP_SYNC: AtomicUsize = AtomicUsize::new(0);                  // the mission's difficulty from the profile
+static RP_SYNCED: AtomicUsize = AtomicUsize::new(0);                // tests: missions synced
+/// Test export: missions whose difficulty came from the profile | that difficulty << 8 (0xff = none read).
+#[no_mangle]
+pub extern "system" fn c47menu_difficulty() -> usize { (RP_SYNCED.load(SeqCst) & 0xff) | ((RP_DIFF.load(SeqCst) as usize) & 0xff) << 8 }
 static mut RP_PROFILE: [u8; 0x40] = [0; 0x40];                      // the profile object (game's size 0x21)
 
 /// The current savegame's difficulty, read the game's way (game thread). None = no profile.
@@ -61,7 +79,7 @@ unsafe fn difficulty(dlc: usize) -> Option<isize> {
 
 unsafe extern "thiscall" fn rp_event(this: usize, ev: usize) -> usize {
     let orig: unsafe extern "thiscall" fn(usize, usize) -> usize = core::mem::transmute(RP_ORIG);
-    if RP_LC.swap(this, SeqCst) != this && ok(this, 0x3d8) {
+    if RP_LC.swap(this, SeqCst) != this && ok(this, 0x3d8) && RP_APPLY.load(SeqCst) == 1 {
         if let Some(nv) = &NAV {
             let d = difficulty(nv.dlc).unwrap_or(1);
             RP_DIFF.store(d, SeqCst);
@@ -75,8 +93,10 @@ unsafe extern "thiscall" fn rp_event(this: usize, ev: usize) -> usize {
 }
 
 /// Point every vtable slot holding the LevelControl event handler at the hook. ini Respawns + the three counts.
-pub(crate) unsafe fn rp_init(on: bool, counts: [i32; 3], dlc: usize, vprot: FnVirtualProtect, fic: usize) {
-    if !on { return; }
+pub(crate) unsafe fn rp_init(on: bool, counts: [i32; 3], sync: bool, dlc: usize, vprot: FnVirtualProtect, fic: usize) {
+    // the hooks go in when either part is wanted: the counts (Respawns, off by default) or the difficulty sync
+    if !on && !sync { return; }
+    RP_APPLY.store(on as usize, SeqCst); RP_SYNC.store(sync as usize, SeqCst);
     for i in 0..3 { RP_COUNTS[i].store(counts[i].max(0) as isize, SeqCst); }
     let orig = LC_EVENT - PREF_BASE + dlc;
     let ctor = PROFILE_CTOR - PREF_BASE + dlc;
