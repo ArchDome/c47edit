@@ -91,6 +91,21 @@ def max_graphics_ini(text):
     while out and not out[-1].strip(): out.pop()
     return "\r\n".join(out + MAX_GRAPHICS) + "\r\n"
 
+# Sound channels (playtest 004: "audio cut out when the VIP room by the fountain got busy"): Hitman.cfg
+# <Sound ... NumBuffers="8"/> is how many sounds play at once (GOG default 8). EngineData's config reader clamps it to
+# 3..16 (0xff61f30: < 3 -> 3, > 16 -> 16) and hands it to the sound system ([sysi+0x38f5] vfunc 0x3c(UseHW,
+# UseStreaming, NumBuffers)); the Options > Sound slider (SliderNrBuffers) offers 3..min(16, the driver's count).
+# Switch sound_channels: the installer sets 16, the engine's maximum (tests/test_sound_channels.py).
+SOUND_CHANNELS = 16
+import re as _re
+def numbuffers(text):
+    m = _re.search(r'NumBuffers="(\d+)"', text); return int(m.group(1)) if m else None
+def sound_channels_cfg(text, n=SOUND_CHANNELS):
+    """Hitman.cfg text with <Sound NumBuffers> raised to n (left alone when already >= n or missing)."""
+    cur = numbuffers(text)
+    if cur is None or cur >= n: return text
+    return _re.sub(r'NumBuffers="\d+"', 'NumBuffers="%d"' % n, text, count=1)
+
 # ------------------------------------------------------------------ helpers
 def replace_picture(lv, name, png):
     objs = [o for o in lv.objects if o.classname in ("ZPICOBJ", "ZWINOBJ") and o.name == name]
@@ -235,6 +250,10 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_lure
         out = rr_lure.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("noise lure")
+    if on("body_blame") and BIG_SCRIPTS:               # 47 found standing by a body gets the blame; known targets cool down
+        import rr_body_blame
+        out = rr_body_blame.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("body blame")
     if on("garrote_drag") and BIG_SCRIPTS:             # fibre-wire kill -> 47 drags the body at once
         import rr_garrote_drag
         out = rr_garrote_drag.patch(tag, read, zr.namelist())
@@ -400,7 +419,7 @@ def main():
             rel = os.path.relpath(os.path.join(d, f), FRESH).replace("\\", "/")
             if rel.count("/") == 1 and is_mission(rel): rels.add(rel)
     rels |= {"Intro.zip", "Setup/locale.zip"}
-    if on("laptop_hires_previews") or on("mercers_label"):   # laptops: hi-res weapon models / the money label
+    if on("laptop_hires_previews") or on("mercers_label") or on("silverballer_shop_model"):   # laptops
         rels |= {os.path.relpath(z, FRESH).replace("\\", "/") for z in glob.glob(os.path.join(FRESH, "C*", "*_Lap[tT]op.zip"))}
 
     for rel in sorted(rels):
@@ -415,10 +434,14 @@ def main():
             src, split_notes = split_base(rel, os.path.join(FRESH, rel), skip)     # fresh + hand-made groups
             notes = split_notes + patch_level(src, dst, os.path.basename(rel)[:4], False)
             os.remove(src); log("%s [fresh] %s" % (rel, ", ".join(notes) or "unchanged"))
-        elif is_laptop(rel) and (on("laptop_hires_previews") or on("mercers_label")):
+        elif is_laptop(rel) and (on("laptop_hires_previews") or on("mercers_label") or on("silverballer_shop_model")):
             added = add_hires(src, dst, FRESH, log=lambda m: None) if on("laptop_hires_previews") else None
             notes = ["hi-res previews: " + ", ".join(added)] if added else []
-            if not added and (hm or on("mercers_label")): shutil.copy2(src, dst)
+            if not added and (hm or on("mercers_label") or on("silverballer_shop_model")): shutil.copy2(src, dst)
+            if on("silverballer_shop_model"):                    # the shop's (i) Silverballer = the in-game model
+                import rr_laptop_silverballer
+                if rr_laptop_silverballer.apply_zip(dst, dst, SILVERBALLER_DONOR, FRESH): notes.append("Silverballer preview model")
+                else: notes.append("Silverballer preview: no Hardballer_Hires")
             if on("mercers_label"):
                 import rr_laptop_mercers
                 n = rr_laptop_mercers.apply_zip(dst, dst, FRESH)
@@ -460,6 +483,8 @@ def main():
                         ";   with [Camera] FreeLook=1 the camera stays where you look and 47 turns that way afterwards).\n"
                         "; NoActionBreak=1: the action key (take clothes, pick up the victim's gun) can't cut a fibre-wire\n"
                         ";   strangle short; do it once he has finished (0 = the original: the strangle breaks off).\n"
+                        "; PlayThrough=1: the strangle animation plays to its very end before 47 is free again (0 = the\n"
+                        ";   original: its last 1.8 s can be cut short by any action).\n"
                         "; StayDown=1: while sneaking or crouching 47 keeps that pose where the game would put him in his\n"
                         ";   standing pose (turning with the mouse, reloading) - he stays down behind cover.\n"
                         "; [Camera] Unlocked=1: the UNLOCKED camera mode (toggled with CameraModeKey in c47menu.ini, U):\n"
@@ -468,7 +493,7 @@ def main():
                         "; [Camera] FreeLook=1: in the CLASSIC mode and in first person the mouse always turns the camera at\n"
                         ";   once - during animations, falls, actions and bullet time too - and 47 turns to face that way as\n"
                         ";   soon as he can (0 = the original: the camera only follows 47's body).\n"
-                        "[Turn]\nSteadyHead=1\nStayDown=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\nDisguiseFull=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\n"
+                        "[Turn]\nSteadyHead=1\nStayDown=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\nDisguiseFull=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\nPlayThrough=1\n"
                         "[Camera]\nUnlocked=1\nFreeLook=1\n")
             log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped, fibre-wire camera + no break-out, unlocked camera orbit)")
         else:
@@ -485,12 +510,19 @@ def main():
                         "; RunInBackground=1: keep playing and drawing while another program is in front, at most\n"
                         ";   BackgroundFps frames a second (30 = about 7 % of one CPU core; 0 = no limit).\n"
                         "; ConsoleScale: console text size (0 = by screen height: x2 at 1080p, x3 at 1440p; 1 = original).\n"
-                        "; ScreenSway=1: the camera's gentle handheld sway at the same speed at any frame rate (it ran\n"
-                        ";   faster the higher the frame rate); 0 = no sway.\n"
-                        "[Window]\nFocusFix=1\nRunInBackground=1\nBackgroundFps=30\nConsoleScale=0\nScreenSway=1\n")
+                        "; ScreenSway=1: the camera's gentle handheld sway (the \"screen shake\") at the same speed at any\n"
+                        ";   frame rate (it ran faster the higher the frame rate); 0 = no sway at all.\n"
+                        "; SwayStrength: its size, 0-100 % of the original (50 = half).\n"
+                        "[Window]\nFocusFix=1\nRunInBackground=1\nBackgroundFps=30\nConsoleScale=0\n"
+                        + "ScreenSway=%d\nSwayStrength=50\n" % on("camera_sway") +
+                        "\n; Post-processing (OpenGL only; needs a graphics card with OpenGL 2.0). All 0 = original graphics.\n"
+                        "; ColorGrade=1: a film-like colour grade (GradeStrength 0-100). LutFile: your own grade as a .bmp\n"
+                        ";   LUT strip next to this file (e.g. LutFile=mylut.bmp; 1024x32 or 256x16, ReShade's LUT layout).\n"
+                        "; FilmGrain=1: fine film grain (GrainStrength 0-100).\n"
+                        "[Post]\nColorGrade=0\nGradeStrength=100\nLutFile=\nFilmGrain=0\nGrainStrength=30\n")
             log("scripts/c47gfx.asi + c47gfx.ini (graphics menu: all screen sizes, honest checkboxes, max-quality default,"
                 " OpenGL recommended, restart question on top, DPI aware; no focus grab, run in background,"
-                " bigger console text, frame-rate independent camera sway)")
+                " bigger console text, camera sway half size + frame-rate independent (or off: camera_sway))")
         else:
             log("  graphics_menu: mod/assets/plugins/c47gfx.asi missing (run tools/build_plugins.py)")
     if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy") or on("debris_gravity"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
@@ -523,14 +555,22 @@ def main():
                         ";   PitchSpeed = degrees per 100 mouse counts, PitchMax = limit in degrees.\n"
                         ";   FirstPersonForward / FirstPersonDrop: camera cm ahead of / below the stock eye point\n"
                         ";   (less forward or drop can show the inside of 47's head while he walks).\n"
-                        "; QuickItems=1: number keys pick items in a mission (the item menu opens and takes it).\n"
-                        ";   QuickNKey = Windows virtual key code (51 = '3', 52 = '4', 54 = '6'; 0 = off), QuickN = item\n"
-                        ";   object names in order ('*' at the end = any name starting so, '-' = never). Pressing the\n"
-                        ";   key again takes the next one you carry. WheelItems=1: the mouse wheel steps through the\n"
+                        "; QuickItems=1: number keys pick items in a mission like the later Hitman games: 1 melee / fibre\n"
+                        ";   wire, 2 pistols, 3 SMGs, 4 shotguns, 5 assault rifles, 6 sniper rifles, 0 everything else.\n"
+                        ";   The item menu opens with that item highlighted (again = the next one of that kind); click\n"
+                        ";   to take it (QuickTake=1: the key takes it at once). KeySquares=1: each row shows its number in a\n"
+                        ";   small square on the left (OpenGL, needs Messages=1).\n"
+                        ";   QuickNKey = Windows virtual key code (49 = '1' ... 54 = '6', 48 = '0'; 0 = off), QuickN = item\n"
+                        ";   object names in order ('*' at the end = any name starting so, '-' = never, '?' = any item\n"
+                        ";   no other key takes). WheelItems=1: the mouse wheel steps through the\n"
                         ";   items in a mission; click the left mouse button to take the highlighted one (pad: LB/RB,\n"
                         ";   then Fire). WheelTakeMs = take it by itself that many ms after the last notch (0 = off).\n"
                         "; FastForwardKey: hold it in a mission and time runs FastForwardSpeed times faster (Windows\n"
                         ";   virtual key code, 84 = T; 0 = off; speed 2-8).\n"
+                        "; DragKey (66 = B): drag the nearest body in reach, press again to let go (B no longer opens the\n"
+                        ";   laptop; F1 does). BulletTimeKey (70 = F): bullet time on / off, like Scroll Lock. DualKey (9 =\n"
+                        ";   Tab): hold it in the item menu and pick two pistols to dual wield (Ctrl still works too).\n"
+                        ";   Windows virtual key codes, 0 = off.\n"
                         "; FirstShotAccurate=1: 47's first shot after FirstShotPauseMs (ms) without firing has no spread.\n"
                         "; Messages=1: short text on screen (\"Fast forward x4\" while held, a quick key with nothing of\n"
                         ";   its kind, the camera view V picked). OpenGL display driver only.\n"
@@ -544,6 +584,9 @@ def main():
                         ";   code, 121 = F10; 0 = off). Needs LaptopKeys=1.\n"
                         "; MouseTurn=1: mouse button 4 / 5 (the side buttons) turn 47 left / right like the TurnLeft /\n"
                         ";   TurnRight keys of your Hitman.cfg (so 1 / 2 can go to weapons). 0 = off.\n"
+                        "; HoldContext=1: hold the action key (E) HoldContextMs (200) to open the context menu (the right\n"
+                        ";   mouse button still does); W / S scroll it without moving 47, letting go of E chooses. A short\n"
+                        ";   E tap does the default action as before.\n"
                         "; DamageMulAllRanges=1: weapon damage multipliers count at close range too (the game only\n"
                         ";   applied them beyond a weapon's NearRange - why the sniper / knife buffs did nothing).\n"
                         "; DebrisGravity=1: broken glass / bottles / vases keep falling at high frame rates (the engine\n"
@@ -567,10 +610,14 @@ def main():
                         "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\nFirstPersonTurnSpeed=8\nKeepMouseControl=1\n"
                         "CameraModeKey=85\nCameraMode=0\nCameraDistanceKey=78\nCameraDistances=150,250,400\nCameraDistance=0\n"
                         "ScopeWheel=1\nScopeMove=1\n"
-                        "QuickItems=%d\nQuick1Key=51\nQuick1=CloseCombatPianoWire,CloseCombat*,PoisonInjection,Stun*\n"
-                        "Quick2Key=52\nQuick2=GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\n"
-                        "Quick3Key=54\nQuick3=Sub*,Rifle*,GunSawnOffShotgun\nQuick4Key=0\nQuick4=\nWheelItems=1\nWheelTakeMs=0\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\n"
+                        "QuickItems=%d\nQuickTake=0\nKeySquares=1\nQuick1Key=49\nQuick1=CloseCombatPianoWire,CloseCombat*,Shuriken*\n"
+                        "Quick2Key=50\nQuick2=GunBeretta92Silenced,GunBeretta92_Silenced,GunHardBaller,-GunSawnOff*,Gun*\n"
+                        "Quick3Key=51\nQuick3=Sub*\n"
+                        "Quick4Key=52\nQuick4=GunSawnOff*,RifleFranchi*,RiflePersuader*\n"
+                        "Quick5Key=53\nQuick5=RifleM16*,RifleKala*,RifleM60*,RifleMinigun*,-RifleFranchi*,-RiflePersuader*,-RifleR93*,-RifleWalther*,-RifleBlowgun*,Rifle*\n"
+                        "Quick6Key=54\nQuick6=RifleR93*,RifleWalther*,RifleBlowgun*,SuitcaseSniper*\n"
+                        "Quick7Key=48\nQuick7=?\nWheelItems=1\nWheelTakeMs=0\n"
+                        "FastForwardKey=%d\nFastForwardSpeed=4\nDragKey=66\nBulletTimeKey=70\nDualKey=9\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nHoldContext=1\nHoldContextMs=200\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\n"
                         "[Controller]\nEnabled=1\nStick=1\nDeadZone=8000\nRepeatDelay=400\nRepeatRate=120\nGameplay=1\nLookSpeed=50\nRunAt=29000\nRumble=1\n"
                         "Up=DpadUp\nDown=DpadDown\nLeft=DpadLeft\nRight=DpadRight\nAccept=A\nBack=B\nMenu=Start\n"
                         "PageNext=RB\nPagePrev=LB\n"
@@ -603,6 +650,10 @@ def main():
                     if f == "BUILD_LOG.txt": continue
                     p = os.path.join(d, f); rel = os.path.relpath(p, root); dst = os.path.join(TEST, rel)
                     os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copy2(p, dst); written.append(rel)
+        cfg = os.path.join(TEST, "Hitman.cfg")             # what the installer does to the player's Hitman.cfg
+        if on("sound_channels") and os.path.exists(cfg):
+            t = open(cfg, encoding="latin-1").read(); t2 = sound_channels_cfg(t)
+            if t2 != t: open(cfg, "w", encoding="latin-1", newline="").write(t2); written.append("Hitman.cfg")
         json.dump(sorted(set(written)), open(man, "w"), indent=0)
         log("test install ready: " + TEST)
 

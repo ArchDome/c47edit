@@ -1,0 +1,78 @@
+"""Laptop shop: the (i) preview of the loud pistol shows the Silverballer you get in game, not the stock Hardballer
+(playtest 004: "they must match").
+
+The preview (StateWeapon, HitmanDlc 0xfd408a0) loads the hi-res model named by the engine's item table
+(GunHardBaller -> "Weapons\\Hardballer_Hires", rr_laptop_hires.py) from the laptop's Items_hires.zip clip group:
+the ZGROUP Weapons/Hardballer_Hires with ONE mesh, Hardballer_Hires (1013 verts; length along x, muzzle at -x,
+grip down at -z). The game's Silverballer is your c47edit import (mod/handmade/C1_HongKong/C1_3.zip, the
+build's SILVERBALLER_DONOR): two meshes, Items/GunHardBaller/Hardballer (frame, 555 verts) and Hardballer_Slide
+(280), length along z (muzzle at +z, grip at z ~ 9), up = +x, thickness y 0..4.2.
+This clones Hardballer_Hires as a sibling (Hardballer_Hires_Slide: same position / matrix) and transplants the two
+meshes into the pair (c47_transplant with a target map), each vertex turned into the hi-res axes - X = -z, Y = y,
+Z = x (determinant +1: faces keep their winding) - scaled to fit the stock model's box (the larger of the two
+ratios that keeps it inside) and centred on it. Textures come along (new ids in the laptop's packs).
+
+python rr_laptop_silverballer.py LAPTOP.zip OUT.zip [DONOR.zip]
+"""
+import os, struct, sys, tempfile
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import c47spk as S, c47mesh as M
+from c47_transplant import transplant, find_by_suffix, path_key
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DONOR = os.path.join(os.path.dirname(HERE), "mod", "handmade", "C1_HongKong", "C1_3.zip")
+FRAME, SLIDE = "Items/GunHardBaller/Hardballer", "Items/GunHardBaller/Hardballer_Slide"
+HIRES = "Weapons/Hardballer_Hires/Hardballer_Hires"
+HIRES_SLIDE = "Weapons/Hardballer_Hires/Hardballer_Hires_Slide"
+
+
+def verts(lv, suffix):
+    return np.frombuffer(M.mesh_raw(lv, find_by_suffix(lv, suffix))["verts"], "<f4").reshape(-1, 3).astype(np.float64)
+
+
+def make_xform(donor_lv, laptop_lv):
+    """fn(vertex bytes) -> vertex bytes: donor item axes -> the hi-res model's, fitted into its box."""
+    d = np.vstack([verts(donor_lv, FRAME), verts(donor_lv, SLIDE)])
+    h = verts(laptop_lv, HIRES)
+    # donor (x up, y thick, z long, muzzle +z) -> hi-res (x long, muzzle -x; y thick; z up)
+    turn = lambda v: np.stack([-v[:, 2], v[:, 1], v[:, 0]], axis=1)
+    t = turn(d)
+    dmin, dmax, hmin, hmax = t.min(0), t.max(0), h.min(0), h.max(0)
+    s = float(min((hmax - hmin)[0] / (dmax - dmin)[0], (hmax - hmin)[2] / (dmax - dmin)[2]))
+    dc, hc = (dmin + dmax) / 2, (hmin + hmax) / 2
+    def fn(b):
+        v = np.frombuffer(b, "<f4").reshape(-1, 3).astype(np.float64)
+        return ((turn(v) - dc) * s + hc).astype("<f4").tobytes()
+    return fn, s
+
+
+def apply_zip(laptop_zip, out_zip, donor_zip=DONOR, game_dir=None, log=lambda m: None):
+    """True when the laptop's preview model was replaced. A laptop without its own Pack.PAL / Pack.DXT (it uses the
+    global Repeat packs) is expanded first (c47_unrepeat, as rr_laptop_hires does; game_dir = the clean install)."""
+    import zipfile
+    if "Pack.PAL" not in zipfile.ZipFile(laptop_zip).namelist():
+        import c47_unrepeat
+        full = os.path.join(tempfile.gettempdir(), "c47_sbu_%d_%s" % (os.getpid(), os.path.basename(laptop_zip)))
+        c47_unrepeat.convert(laptop_zip, full, game_dir or os.path.join(os.path.dirname(HERE), "Hitman Codename 47 GOG FRESH"))
+        try: return apply_zip(full, out_zip, donor_zip, game_dir, log)
+        finally: os.remove(full)
+    lv = S.Level(laptop_zip)
+    hits = [o for o in lv.objects if path_key(o, 3) == HIRES]
+    if len(hits) != 1: return False
+    if not any(path_key(o, 3) == HIRES_SLIDE for o in lv.objects):
+        lv.clone_subtree(hits[0], name=HIRES_SLIDE.rsplit("/", 1)[1])
+    tmp = os.path.join(tempfile.gettempdir(), "c47_sb_%d_%s" % (os.getpid(), os.path.basename(laptop_zip)))
+    lv.save(tmp)
+    D = S.Level(donor_zip)
+    fn, s = make_xform(D, S.Level(tmp))
+    out_tmp = out_zip + ".sb.zip"
+    transplant(donor_zip, tmp, out_tmp, [FRAME, SLIDE], log=log, target_of={FRAME: HIRES, SLIDE: HIRES_SLIDE},
+               vert_xform={FRAME: fn, SLIDE: fn})
+    os.replace(out_tmp, out_zip); os.remove(tmp)
+    log("  Silverballer preview model (scale %.3f)" % s)
+    return True
+
+
+if __name__ == "__main__":
+    print(apply_zip(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else DONOR, log=print))

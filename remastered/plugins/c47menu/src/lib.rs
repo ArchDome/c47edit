@@ -72,12 +72,20 @@ mod pad_game;
 pub(crate) use pad_game::*;
 mod checkpoint;
 pub(crate) use checkpoint::*;
+mod subtitles;
+pub(crate) use subtitles::*;
 mod crouch;
 pub(crate) use crouch::*;
 mod camera;
 pub(crate) use camera::*;
+mod keys;
+pub(crate) use keys::*;
 mod mouse_turn;
 pub(crate) use mouse_turn::*;
+mod inv_squares;
+pub(crate) use inv_squares::*;
+mod ctx_hold;
+pub(crate) use ctx_hold::*;
 
 #[panic_handler]
 pub(crate) fn panic(_: &PanicInfo) -> ! { loop {} }
@@ -316,13 +324,21 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         let gps: FnGetPrivateProfileStringA = core::mem::transmute(gps);
         let gpi: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
         let ini = core::ptr::addr_of!(INI) as *const u8;
-        // defaults: 3 = fibre wire / knives, 4 = pistols (silenced first), 6 = SMGs, rifles, shotguns
-        const KEYS: [&[u8]; QI_SLOTS] = [b"Quick1Key\0", b"Quick2Key\0", b"Quick3Key\0", b"Quick4Key\0"];
-        const NAMES: [&[u8]; QI_SLOTS] = [b"Quick1\0", b"Quick2\0", b"Quick3\0", b"Quick4\0"];
-        const DEF_KEY: [i32; QI_SLOTS] = [0x33, 0x34, 0x36, 0];
-        const DEF: [&[u8]; QI_SLOTS] = [b"CloseCombatPianoWire,CloseCombat*,PoisonInjection,Stun*\0",
-            b"GunBeretta92Silenced,GunHardBaller,-GunSawnOffShotgun,Gun*\0",
-            b"Sub*,Rifle*,GunSawnOffShotgun\0", b"\0"];
+        // defaults (playtest 004, the later Hitman games' numbering): 1 melee / fibre wire, 2 pistols (silenced
+        // first), 3 SMGs, 4 shotguns, 5 assault rifles / machine guns, 6 sniper rifles, 0 everything else ("?" = any
+        // row no other slot takes: keys, binoculars, poison, bombs, ...). Item names: HitmanDlc's item table.
+        const KEYS: [&[u8]; QI_SLOTS] = [b"Quick1Key\0", b"Quick2Key\0", b"Quick3Key\0", b"Quick4Key\0",
+            b"Quick5Key\0", b"Quick6Key\0", b"Quick7Key\0", b"Quick8Key\0"];
+        const NAMES: [&[u8]; QI_SLOTS] = [b"Quick1\0", b"Quick2\0", b"Quick3\0", b"Quick4\0", b"Quick5\0",
+            b"Quick6\0", b"Quick7\0", b"Quick8\0"];
+        const DEF_KEY: [i32; QI_SLOTS] = [0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x30, 0];
+        const DEF: [&[u8]; QI_SLOTS] = [b"CloseCombatPianoWire,CloseCombat*,Shuriken*\0",
+            b"GunBeretta92Silenced,GunBeretta92_Silenced,GunHardBaller,-GunSawnOff*,Gun*\0",
+            b"Sub*\0",
+            b"GunSawnOff*,RifleFranchi*,RiflePersuader*\0",
+            b"RifleM16*,RifleKala*,RifleM60*,RifleMinigun*,-RifleFranchi*,-RiflePersuader*,-RifleR93*,-RifleWalther*,-RifleBlowgun*,Rifle*\0",
+            b"RifleR93*,RifleWalther*,RifleBlowgun*,SuitcaseSniper*\0",
+            b"?\0", b"\0"];
         for i in 0..QI_SLOTS {
             QI_KEY[i] = gpi(b"Menu\0".as_ptr(), KEYS[i].as_ptr(), DEF_KEY[i], ini) as usize & 0xff;
             gps(b"Menu\0".as_ptr(), NAMES[i].as_ptr(), DEF[i].as_ptr(), QI_PAT[i].as_mut_ptr(), 255, ini);
@@ -331,7 +347,11 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if NAV.is_some() {
             QI_READY.store(1, SeqCst); state |= 32;
             if gpi(b"Menu\0".as_ptr(), b"WheelItems\0".as_ptr(), 1, ini) != 0 { WHEEL_ON.store(1, SeqCst); state |= 128; }
+            QI_TAKE.store((gpi(b"Menu\0".as_ptr(), b"QuickTake\0".as_ptr(), 0, ini) != 0) as usize, SeqCst);
             let wt = gpi(b"Menu\0".as_ptr(), b"WheelTakeMs\0".as_ptr(), 0, ini); WHEEL_TAKE_MS.store(if wt > 0 { wt as usize } else { 0 }, SeqCst);
+            DRAG_KEY.store(gpi(b"Menu\0".as_ptr(), b"DragKey\0".as_ptr(), 0x42, ini) as usize & 0xff, SeqCst);        // B (keys.rs)
+            BT_KEY.store(gpi(b"Menu\0".as_ptr(), b"BulletTimeKey\0".as_ptr(), 0x46, ini) as usize & 0xff, SeqCst);    // F
+            DUAL_KEY.store(gpi(b"Menu\0".as_ptr(), b"DualKey\0".as_ptr(), 0x09, ini) as usize & 0xff, SeqCst);         // Tab
             let ffk = gpi(b"Menu\0".as_ptr(), b"FastForwardKey\0".as_ptr(), 0x54, ini) as usize & 0xff;   // T
             let ffs = gpi(b"Menu\0".as_ptr(), b"FastForwardSpeed\0".as_ptr(), 4, ini);
             if ffk != 0 && ffs > 1 { FF_KEY.store(ffk, SeqCst); FF_SPEED = (if ffs > 8 { 8 } else { ffs }) as f32; FF_ON.store(1, SeqCst); state |= 256;
@@ -370,6 +390,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
                              tx: 0.0, ty: 0.0, valid: false, k: (0.0, 0.0) }); }
     }
     let msgs = on(b"Messages\0");
+    if msgs && on(b"KeySquares\0") { SQ_ON.store(1, SeqCst); }       // item-menu number squares (inv_squares.rs)
     let af = if gpi != 0 { let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
         f(b"Menu\0".as_ptr(), b"MaxAnisotropy\0".as_ptr(), 16, core::ptr::addr_of!(INI) as *const u8) as usize } else { 16 };
     if af > 1 { AF_MAX.store(if af > 16 { 16 } else { af }, SeqCst);
@@ -388,6 +409,9 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if kc != 0 { CROUCH_KEY.store(kc, SeqCst); state |= 0x8000; }
         // Mouse 4 / 5 = TurnLeft / TurnRight (mouse_turn.rs)
         mt_init(f(b"Menu\0".as_ptr(), b"MouseTurn\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0, module(b"user32.dll"));
+        // hold E = context menu, W/S scroll it (ctx_hold.rs; needs the CUI stub of the quick items)
+        hc_init(f(b"Menu\0".as_ptr(), b"HoldContext\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0,
+                f(b"Menu\0".as_ptr(), b"HoldContextMs\0".as_ptr(), 200, core::ptr::addr_of!(INI) as *const u8) as i32);
     }
     STATE = state;
     if state & (2 | 8 | 16 | 32) == 0 { return 0; }
@@ -399,7 +423,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if msgs && n % 50 == 25 && STATE & 1024 == 0 && ov_install(vprot) { STATE |= 1024; }
         if af > 1 && n % 5 == 2 && STATE & 4096 == 0 && af_install(vprot) { STATE |= 4096; }
-        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); sq_tick(t()); hc_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); sub_tick(hooked, t()); }
         if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
             if menu || laptop_up() || CONSOLE.load(SeqCst) != 0 { ff_set(false); }

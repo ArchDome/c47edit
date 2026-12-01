@@ -99,6 +99,7 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 			fRRTime = Dialog.ShowText(DialogPrefix);
 			fRRUntil = System.GetTime() + fRRTime;
 					Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
+					Com.SetSceneInt("RR_SubOwner", iRefThis);
 			sleep(fRRTime);
 		}
 		else
@@ -112,6 +113,7 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 					fRRTime = Dialog.ShowText(sRRText);
 					fRRUntil = System.GetTime() + fRRTime;
 					Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
+					Com.SetSceneInt("RR_SubOwner", iRefThis);
 					sleep(fRRTime);
 				}
 				sRRText = DialogPrefix # iRRLine # DialogPostfixB;
@@ -121,12 +123,16 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 					fRRTime = Dialog.ShowText(sRRText);
 					fRRUntil = System.GetTime() + fRRTime;
 					Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
+					Com.SetSceneInt("RR_SubOwner", iRefThis);
 					sleep(fRRTime);
 				}
 				iRRLine++;
 			}
 		}
 		Dialog.RemoveText();
+		if (Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+			Com.SetSceneInt("RR_SubOwner", 0);
+		}
 		switchAbsDerivedState(DialogEnd);
 
 		handleEvent(inevent ev) {

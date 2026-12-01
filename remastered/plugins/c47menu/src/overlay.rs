@@ -135,7 +135,7 @@ pub(crate) unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
 }
 
 pub(crate) unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
-    if let Some(g) = &GL { if let Some(t) = ov_text() { ov_draw(g, hdc, t); } }
+    if let Some(g) = &GL { if !ck_curtain(g, hdc) { sq_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } } }   // checkpoint.rs curtain hides the rest
     let real: FnSwap = core::mem::transmute(OV_REAL);
     real(hdc)
 }

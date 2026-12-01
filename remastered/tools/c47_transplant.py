@@ -30,16 +30,21 @@ def tex_ids(pack):
     return {struct.unpack_from("<I", c.maindata, 0)[0]: c for c in pack.subchunks if len(c.maindata) >= 4}
 
 def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing=False, reuse_textures=False,
-               drop_lightmaps=False):
+               drop_lightmaps=False, target_of=None, vert_xform=None):
     """reuse_textures: keep the donor's texture id when the target already has the identical texture under it.
     Lit faces (lightmaps) are copied only when donor and target have the identical Pack.LGT; drop_lightmaps=True
-    copies them as plain textured faces instead (lightmap flag 0xC0 cleared, no lightmap UVs)."""
+    copies them as plain textured faces instead (lightmap flag 0xC0 cleared, no lightmap UVs).
+    target_of: {donor suffix: target suffix} for objects named differently in the target (default: the same path).
+    vert_xform: {donor suffix: fn(vertex bytes) -> vertex bytes} applied to the copied vertices (e.g. another axis
+    frame / scale; same vertex count)."""
+    target_of = target_of or {}; vert_xform = vert_xform or {}
+    tgt = lambda s: target_of.get(s, s)
     D, T = S.Level(donor_zip), S.Level(target_zip)
     if skip_missing:
         def present(lv, s):
             n = s.count("/") + 1
             return sum(1 for o in lv.objects if path_key(o, n) == s) == 1
-        suffixes = [s for s in suffixes if present(T, s)]
+        suffixes = [s for s in suffixes if present(T, tgt(s))]
         if not suffixes: return None
     zd, zt = zipfile.ZipFile(donor_zip), zipfile.ZipFile(target_zip)
     packs = {}
@@ -78,7 +83,7 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
         needed |= set(M.texids(mm))
     for tid in sorted(needed): map_tex(tid)
     for suf in suffixes:
-        do, to = find_by_suffix(D, suf), find_by_suffix(T, suf)
+        do, to = find_by_suffix(D, suf), find_by_suffix(T, tgt(suf))
         if not (M.has_mesh(D, do) and M.has_mesh(T, to)): raise SystemExit("%s: not a mesh object in both levels" % suf)
         m = M.mesh_raw(D, do); p = m["p"]
         if p[9] & 0x80000000: raise SystemExit("%s: texture-animated mesh not supported" % suf)
@@ -93,7 +98,10 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
             for f in faces:
                 if f[0] & 0x30: f[2] = map_tex(f[2])
             rev, caf, xtf, cvu = (bytearray(R(t).maindata) for t in ("REVP", "CAFP", "XTFP", "CVUP"))
-            voff = len(rev) // 4; rev += m["verts"]
+            vx = vert_xform.get(suf)
+            verts = vx(m["verts"]) if vx else m["verts"]
+            assert len(verts) == len(m["verts"]), suf
+            voff = len(rev) // 4; rev += verts
             qoff = len(caf) // 2; caf += m["quads"]
             toff = len(caf) // 2; caf += m["tris"]
             ftxo = 0
@@ -130,8 +138,9 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
     # verify: re-read and compare transplanted meshes with the donor's
     V = S.Level(out_zip)
     for suf in suffixes:
-        a, b = M.mesh_raw(D, find_by_suffix(D, suf)), M.mesh_raw(V, find_by_suffix(V, suf))
-        assert (a["verts"], a["quads"], a["tris"], a["uv1"]) == (b["verts"], b["quads"], b["tris"], b["uv1"]), suf
+        a, b = M.mesh_raw(D, find_by_suffix(D, suf)), M.mesh_raw(V, find_by_suffix(V, tgt(suf)))
+        av = vert_xform[suf](a["verts"]) if suf in vert_xform else a["verts"]
+        assert (av, a["quads"], a["tris"], a["uv1"]) == (b["verts"], b["quads"], b["tris"], b["uv1"]), suf
     return texmap
 
 if __name__ == "__main__":

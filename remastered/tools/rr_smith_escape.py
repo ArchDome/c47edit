@@ -29,14 +29,20 @@ FAR_POINT = (3700.0, 0.0, 2550.0)
 # the south side to the T junction at the west end of the street (RoadT_02, x -6850) and turns into the side street
 # there (CORNER, probed: no detour). Only then is he teleported to rExitPoint (PosExitCia, (-7100, 0, -1800): the
 # level's own exit point, just round that corner) and hidden as before. ~100 s from the cell.
-ROUTE = [FAR_POINT + (25.0,),
-         (-750.0, 0.0, 300.0, 30.0),           # front steps of the restaurant
-         (-4350.0, 0.0, -400.0, 30.0),         # in front of the roadblock, at its widest gap
-         (-4850.0, 0.0, -420.0, 15.0),         # through it
-         (-6900.0, 0.0, -500.0, 25.0),         # to the T junction at the end of the street
-         (-6950.0, 0.0, -900.0, 10.0),         # into the side street
+# 2026-11-30 evening (playtest 004: "he keeps running the whole way to where he vanishes, then slows to a quick stop - no
+# early stop, no awkward stops at/after the barricade; keep the pause outside the restaurant"): each leg used to wait
+# until he was within 1.2 m of its point - the path ends there, so he braked to a stand at every waypoint before the next
+# one was given. Now the next leg is given while he is still R m out (5th value), so he runs on through; only the front
+# steps (the pause you liked) and the last point (the quick stop) keep the 1.2 m arrival. Roadblock legs: 1.5 m (an
+# earlier turn would cut towards the sawhorses).
+ROUTE = [FAR_POINT + (25.0, 3.0),
+         (-750.0, 0.0, 300.0, 30.0, 1.2),      # front steps of the restaurant (he stops: the pause outside)
+         (-4350.0, 0.0, -400.0, 30.0, 1.5),    # in front of the roadblock, at its widest gap
+         (-4850.0, 0.0, -420.0, 15.0, 1.5),    # through it
+         (-6900.0, 0.0, -500.0, 25.0, 3.0),    # to the T junction at the end of the street
+         (-6950.0, 0.0, -900.0, 10.0, 3.0),    # into the side street
          ]
-CORNER = (-7050.0, 0.0, -1300.0, 10.0)         # round the corner, out of sight of the street
+CORNER = (-7050.0, 0.0, -1300.0, 10.0, 1.2)    # round the corner, out of sight of the street: the quick stop
 ROUTE.append(CORNER)
 
 # GSC: a negative literal (or any expression) as an argument to a SCRIPT function is a parse error (native calls take
@@ -45,21 +51,26 @@ OLD = """//		WaitForNifEvent(OBS_PATHFINISHED, TracklinkObj.RunToReflocation(rPr
 		WaitForNifEvent(OBS_PATHREQUEST, TracklinkObj.RunToReflocation(rPreExitPoint2));
 """
 NEW = ("""		// R&R: run through the basement, out of the restaurant and away down the street before disappearing (was:
-		// gone as soon as the path to the first point was requested)
+		// gone as soon as the path to the first point was requested). On the run nothing stops him (playtest 004:
+		// "Smith is invincible": a shot's damage comes off iHitPoints, man.sdl HitByWeapon dies at 0) and C1_4's
+		// guards who see him shoot at him (scene int RR_SmithRef = his ref; rr_trespass.py RRShootSmith)
+		iHitPoints = 100000;
+		Com.SetSceneInt("RR_SmithRef", iRefThis);
 		RRRunTo(rPreExitPoint1);
 		RRRunTo(rPreExitPoint2);
 """ + "".join("\t\tTracklinkObj.RunToAbsolute(%.1f, %.1f, %.1f);\n\t\tfRRWX = %.1f;\n\t\tfRRWZ = %.1f;\n"
-              "\t\tRRWaitNear(fRRWX, fRRWZ, %.1f);\n" % (x, y, z, x, z, t) for (x, y, z, t) in ROUTE)
-       + """		System.print("RRSMITH gone");
+              "\t\tRRWaitNear(fRRWX, fRRWZ, %.1f, %.1f);\n" % (x, y, z, x, z, t, r * r * 10000.0) for (x, y, z, t, r) in ROUTE)
+       + """		Com.SetSceneInt("RR_SmithRef", 0);
+		System.print("RRSMITH gone " # iHitPoints);
 """)
 
 # (GetDistanceToObject only measures to characters; the exit points are plain position objects: horizontal distance
 # from GetPosition / GetObjectPos, in game units (cm))
 LEAVING = "\tstate Leaving() \n\t{\n"
 LEAVING_DECL = "\t\tfloat fRRWX;\n\t\tfloat fRRWZ;\n"
-FUNC = """	// R&R: wait until he is within 1.2 m (horizontally) of (fX, fZ), or fMax seconds (a failed path can't keep him here;
-	// a leg that times out just goes on to the next one)
-	function RRWaitNear(float fX, float fZ, float fMax)
+FUNC = """	// R&R: wait until he is within sqrt(fR2) (horizontally; fR2 in cm^2) of (fX, fZ), or fMax seconds (a failed path
+	// can't keep him here; a leg that times out just goes on to the next one)
+	function RRWaitNear(float fX, float fZ, float fMax, float fR2)
 	{
 		Position pRRMe;
 		float fRRdx;
@@ -67,10 +78,13 @@ FUNC = """	// R&R: wait until he is within 1.2 m (horizontally) of (fX, fZ), or 
 		float fRRStart = System.GetTime();
 		while (System.GetTime() - fRRStart < fMax) {
 			Sleep(0.25);
+			// guards' vision doesn't report him: tell every live character within 20 m he runs past (rr_trespass.py
+			// RRSmithNear; HitmanDlc 0xfe029e0 posts the event to each one's script; the distance is in cm)
+			TrackLinkObj.MsgToAllActors("RRSmithNear", 2000.0);
 			pRRMe = TrackLinkObj.GetPosition();
 			fRRdx = pRRMe.fx - fX;
 			fRRdz = pRRMe.fz - fZ;
-			if (fRRdx * fRRdx + fRRdz * fRRdz < 14400.0)
+			if (fRRdx * fRRdx + fRRdz * fRRdz < fR2)
 				return;
 		}
 	}
@@ -80,14 +94,37 @@ FUNC = """	// R&R: wait until he is within 1.2 m (horizontally) of (fX, fZ), or 
 	{
 		Vector vRRT = TrackLinkObj.GetObjectPos(rTarget);
 		TracklinkObj.RunToReflocation(rTarget);
-		RRWaitNear(vRRT.fx, vRRT.fz, 10.0);
+		RRWaitNear(vRRT.fx, vRRT.fz, 10.0, 14400.0);
 	}
 
 """
 FUNC_ANCHOR = "\tfunction OnDead() \n"           # with the other functions: they must come before any state
 
+# a head shot (Msg_InstantDeath) goes past HitByWeapon: swallowed while he is free
+EVENT_OLD = """		StartDialog:
+		{
+			SwitchState( Dialog );
+		}
+"""
+EVENT_NEW = """		StartDialog:
+		{
+			SwitchState( Dialog );
+		}
+
+		Msg_InstantDeath:
+		{
+			if ( !bFree )
+			{
+				InheritedHandler();
+			}
+		}
+"""
+
 def patch_text(t):
     nl = "\r\n" if "\r\n" in t else "\n"
+    ev = EVENT_OLD.replace("\n", nl)
+    assert t.count(ev) == 1, "CIA agent HandleEvent not as expected"
+    t = t.replace(ev, EVENT_NEW.replace("\n", nl))
     old = OLD.replace("\n", nl)
     assert t.count(old) == 1, "CIA agent Leaving state not as expected"
     t = t.replace(old, NEW.replace("\n", nl))

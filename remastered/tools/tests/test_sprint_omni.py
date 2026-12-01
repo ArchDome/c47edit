@@ -5,11 +5,14 @@ Needs the owner's own Hitman: Contracts install (other hitman titles/Hitman Cont
 Lockstep, a crouch-ported private C1_4 (open street, as test_sprint_modifier); before every combo 47 is put back at his start with his
 start facing (vfunc 0x5a0, as test_disguise_noskip). Measured over 12 frames after a 12-frame start, as
 test_sprint_modifier: speed, direction from his facing (+90 = left), and the clip in the slot the picker chose (+0x945).
-  back+run        -> RR_Run_Backward, > 200 cm/s straight back (measured 215; before: C47 back-pedal 176)
-  back+left+run   -> RR_Run_Back45_Left,  > 200 cm/s at +135 deg (216)
-  back+right+run  -> RR_Run_Back45_Right, > 200 cm/s at -135 deg (227)
-  left+run        -> RR_Run_Strafe_Left,  > 300 cm/s at +90 deg (611; before: C47 45-deg-forward clip)
-  right+run       -> RR_Run_Strafe_Right, > 300 cm/s at -90 deg
+  back+run        -> RR_Run_Backward, > 300 cm/s straight back (measured 360; C47 back-pedal 176)
+  back+left+run   -> RR_Run_Back45_Left,  > 300 cm/s at +135 deg (355)
+  back+right+run  -> RR_Run_Back45_Right, > 300 cm/s at -135 deg (351)
+  left+run        -> RR_Run_Strafe_Left,  300..520 cm/s at +90 deg (399; before: C47 45-deg-forward clip)
+  right+run       -> RR_Run_Strafe_Right, 300..520 cm/s at -90 deg (400)
+  Playtest 004 ("all 3 sprint-backwards animations play too slowly"): the slot's +0x1c (root motion per frame, what the
+  picker scales 47's speed to) kept the stock clip's value - back runs moved at the back-pedal's 215-227 cm/s with the
+  legs at about half rate, the strafes at 611 (too fast for their clip). Now every RR clip runs at its own rate.
   forward+left+run -> still C47's Run_Strafe_Left (the forward diagonal it was made for), ~45 deg
   back (walk)     -> unchanged (C47's own walk back, not a run clip)
 --stock: without c47turn (expected FAIL).   exit 0 = pass"""
@@ -23,11 +26,11 @@ PL = os.path.join(C47, "mod", "assets", "plugins")
 STOCK = "--stock" in sys.argv
 PLUGINS = ([] if STOCK else [os.path.join(PL, "c47turn.asi")]) + [os.path.join(PL, "c47menu.asi")]
 WANT = {   # keys: (clip name, min speed, max speed, direction, tolerance)
-    "back+run":         ("RR_Run_Backward", 200, 1e9, 180, 20),
-    "back+left+run":    ("RR_Run_Back45_Left", 200, 1e9, 135, 25),
-    "back+right+run":   ("RR_Run_Back45_Right", 200, 1e9, -135, 25),
-    "left+run":         ("RR_Run_Strafe_Left", 300, 1e9, 90, 15),
-    "right+run":        ("RR_Run_Strafe_Right", 300, 1e9, -90, 15),
+    "back+run":         ("RR_Run_Backward", 300, 1e9, 180, 20),
+    "back+left+run":    ("RR_Run_Back45_Left", 300, 1e9, 135, 25),
+    "back+right+run":   ("RR_Run_Back45_Right", 300, 1e9, -135, 25),
+    "left+run":         ("RR_Run_Strafe_Left", 300, 520, 90, 15),
+    "right+run":        ("RR_Run_Strafe_Right", 300, 520, -90, 15),
     "forward+left+run": ("Run_Strafe_Left", 300, 1e9, 45, 20),
     "back":             (None, 50, 250, 180, 20),
 }
@@ -48,11 +51,15 @@ def main():
     try:
         g.advance(2); g.press("esc"); g.advance(1); h = g.hero()
         m0 = g.p.read(h + 0x8c4, 36); p_start = np.array(g.hero_pos())
-        def home():
-            bm = g.remote.alloc(m0 + bytes(16)); bp = g.remote.alloc(struct.pack("<3f", *(p_start + np.array([0, 10.0, 0]))) + bytes(4))
+        # 47 turned round (yaw + 180) for the back and left runs: at playtest 004's speeds (back ~350 cm/s) the street's
+        # wall behind / left of his start was reached inside the measuring window
+        r = struct.unpack("<9f", m0)
+        m180 = struct.pack("<9f", *[(-v if k % 3 != 1 else v) for k, v in enumerate(r)])
+        def home(flip=False):
+            bm = g.remote.alloc((m180 if flip else m0) + bytes(16)); bp = g.remote.alloc(struct.pack("<3f", *(p_start + np.array([0, 10.0, 0]))) + bytes(4))
             g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (bm, bp), this=h); g.step(20)
         for name in WANT:
-            home()
+            home(name.startswith("back") or name == "left+run")
             keys = name.split("+"); h0 = g.hero_yaw() + 180
             for k in keys: g.key_down(k); g.step(1)
             g.step(12 - len(keys)); p0 = np.array(g.hero_pos())

@@ -31,7 +31,11 @@ def main():
     ok = False
     try:
         g.step(10)
-        y0 = g.hero_yaw(); g.key_down("turnright"); g.step(30); y1 = g.hero_yaw(); g.key_up("turnright"); g.step(5)
+        # reference: the TurnRight scan code itself (key '2' in this Hitman.cfg - which is now the pistols quick key, so
+        # it is posted with virtual key 0, as the plugin does)
+        y0 = g.hero_yaw()
+        u32.PostMessageW(g.hwnd, 0x0100, 0, 1 | (0x03 << 16)); g.step(30); y1 = g.hero_yaw()
+        u32.PostMessageW(g.hwnd, 0x0101, 0, 1 | (0x03 << 16) | (3 << 30)); g.step(5)
         ref = d(y0, y1)
         r5, after5 = button(g, 2)
         r4, after4 = button(g, 1)

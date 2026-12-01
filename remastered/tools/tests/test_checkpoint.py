@@ -8,6 +8,11 @@ Real route (menu -> level list -> C1_2 -> laptop -> power), twice:
           fingerprint) and is replayed the same way.
 Expected each time: 47 within 50 cm of the saved spot with health 90, still in the Red Dragon outfit, both NPCs dead again, bodies within 50 cm,
 and his items as saved (game 1 adds an Uzi, removes the car bomb and sets the Hardballer reserve to 37 before F5).
+The death screen and the briefing laptop stay hidden behind the plugin's black "Loading the checkpoint" curtain
+(playtest 004): 6 s after F9 and when the laptop is up the curtain is drawn (its frame counter grows; screenshots
+- mean brightness, 8.7 when they catch it - are printed only: the harness can re-wrap SwapBuffers in front of
+c47menu after a slow shot and then reads the frame before the curtain), the mission after the
+load > 20 (measured 8.7 / 8.7 / 61.1).
 `--stock`: without the plugin (expected to FAIL).
 """
 import os, sys, time, struct
@@ -83,10 +88,16 @@ def load_and_check(g, saved, save_pos, stock, tag):
     run(g, 1.0)                                              # "laptop up" is wall-clock (400 ms): let it lapse
     loads_before = 0 if stock else (g.plugin_call(ASI, "c47menu_checkpoint") >> 8) & 0xff
     g.take_log(); g.press("f9")
-    seen = []
+    seen = []; dark = []; drawn = []; t8 = time.time()
     for _ in range(240):                                     # death screen ~20 s, briefing laptop, OK -> level reload
         run(g, 0.25); seen += [l for l in g.take_log() if "cene" in l]
-        if any("Prescene push C1_HongKong" in l for l in seen) and any(l.rstrip().endswith("C1_2_Laptop") for l in seen[-3:]): break
+        if not dark and time.time() - t8 > 6:                # the death screen is up: the curtain must cover it
+            c0 = (0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")); run(g, 0.5); drawn.append((0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")) - c0)
+            dark.append(float(np.asarray(g.shot().convert("L")).mean()))
+        if any("Prescene push C1_HongKong" in l for l in seen) and any(l.rstrip().endswith("C1_2_Laptop") for l in seen[-3:]):
+            c0 = (0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")); run(g, 0.5); drawn.append((0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")) - c0)                  # the briefing laptop: covered too
+            dark.append(float(np.asarray(g.shot().convert("L")).mean()))
+            break
     g.advance(3); g.press("esc"); g.advance(1)               # the briefing laptop's power button starts the mission
     # wait for the plugin to report the replay finished (loads counter up, phase back to idle) - a fixed 4 s was too
     # short under load (2026-11-30: the check ran before the replay, reading an empty inventory)
@@ -108,7 +119,13 @@ def load_and_check(g, saved, save_pos, stock, tag):
     inv = sorted((m, a) for _, m, a in inventory(g))
     print("%s: 47 %.0f cm from the saved spot, health %d (saved 90), wearing %r; NPCs %s; plugin %#x" % (tag, dist, hp2, dr, res, dbg))
     print("   items %s (saved %s); plugin items %#x" % (inv, saved_inv, items_dbg))
-    return (dist < 50 and hp2 == 90 and dr == "RedDragonMember" and all(d and (x is not None and x < 50) for d, x in res.values())
+    after = float(np.asarray(g.shot().convert("L")).mean())
+    curtain = 0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")
+    print("   curtain: %d frames; brightness death screen / laptop %s, after the load %.1f (black < 12, mission > 20)"
+          % (curtain, ["%.1f" % d for d in dark], after))
+    print("   curtain frames drawn in 0.5 s on the death screen / laptop: %s (the screenshots only see the curtain when"
+          " the harness's SwapBuffers wrapper sits behind c47menu's - it re-wraps in front after a slow shot)" % drawn)
+    return (curtain > 0 and len(drawn) == 2 and min(drawn) > 0 and after > 20 and dist < 50 and hp2 == 90 and dr == "RedDragonMember" and all(d and (x is not None and x < 50) for d, x in res.values())
             and inv == saved_inv)
 
 def main():

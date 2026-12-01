@@ -34,7 +34,13 @@ OLD_VALIDATE = """		if (rObject == iRefHitman && !HeroDressedUp() && com.GetScen
 			NewTarget(tgt);
 		}
 		return tgt;"""
-NEW_VALIDATE = """		// R&R: real threats first (weapon, body, clothes change, known target), then trespassing
+NEW_VALIDATE = """		// R&R: a line of his that was cut short and has run its time comes off the screen (RRStopSaying)
+		if (Com.GetSceneInt("RR_SubOwner") == iRefThis)
+		{
+			if (System.GetTime() - Com.GetSceneFloat("RR_SpeechUntil") > 0.5)
+				RRStopSaying();
+		}
+		// R&R: real threats first (weapon, body, clothes change, known target), then trespassing
 		int tgt = ValidateAttackForGuard(rObject);
 		if (tgt) {
 			NewTarget(tgt);
@@ -52,8 +58,69 @@ NEW_VALIDATE = """		// R&R: real threats first (weapon, body, clothes change, kn
 		}
 		return 0;"""
 
+# In-world lines (Dialog.ShowText ... sleep ... Dialog.RemoveText) end with the guard's own RemoveText, which a state
+# switch skips: a guard killed, strangled or turned hostile mid-line left "Leave immediately!" on screen for good
+# (playtest 004). The speaker stores his ref in scene int RR_SubOwner; this family's hooks that the base states call
+# on the way out (being.sdl Killed/Strangulated -> OnDead/OnStrangulate, Guard.sdl AttackTarget/HuntTarget/Guard ->
+# OnAttackTarget/OnHuntTarget/OnBeginGuard) and his next ValidateAttack after the line's time take it off.
+# (Ahead of OnDead: the compiler is one-pass, functions must be defined before they are called.)
+STOP_SAYING = """	// R&R: take this guard's in-world line off the screen if it is still up (rr_trespass.py)
+	function RRStopSaying()
+	{
+		if (Com.GetSceneInt("RR_SubOwner") == iRefThis)
+		{
+			Com.SetSceneInt("RR_SubOwner", 0);
+			Dialog.RemoveText();
+		}
+	}
+
+	function OnStrangulate() {
+		RRStopSaying();
+		TrackLinkObj.AimWeaponAtThreat(0);
+		TrackLinkObj.SetFacing(0);
+	}
+
+	function OnAttackTarget() {
+		RRStopSaying();
+	}
+
+	function OnHuntTarget() {
+		RRStopSaying();
+	}
+
+	function OnBeginGuard() {
+		RRStopSaying();
+	}
+
+"""
+
+SMITH_EVENT = "InEvent RRSmithNear;          // R&R: Agent Smith runs past (rr_smith_escape.py)\n"
+SMITH_HANDLER = """		RRSmithNear:
+		{
+			int iRRSm = Com.GetSceneInt("RR_SmithRef");     // (a NIF result can't be passed straight to a NIF)
+			float fRRNowS = System.GetTime();
+			// not while he is already at it (each message would restart the state; 70 s = the state's longest run;
+			// event code takes no assignments outside a Handler block)
+			if (iStatus != 1 && (!bRRSmithShooting || fRRNowS - fRRSmithShootAt > 70.0))
+			{
+				if (iRRSm != 0)
+				{
+					if (TrackLinkObj.IsObjectInLineOfSight(iRRSm))
+					{
+						Handler {                         // (event code: state switches only in a Handler block)
+							SwitchState(RRShootSmith);
+						}
+					}
+				}
+			}
+		}
+
+"""
+
 MEMBERS = """	// R&R trespassing / escort
 	bool  bRREscorting = false;
+	bool  bRRSmithShooting = false;
+	float fRRSmithShootAt = 0.0;
 	float fRRStart = 0.0;
 """
 
@@ -83,7 +150,67 @@ FUNCTIONS = """	// R&R: decide what to do about a trespassing 47. Returns true w
 
 """
 
-STATES = """	// R&R: walk up to 47 and warn him
+STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoot on sight, the last one mutters 'not again!'").
+	// The guards' vision only reports 47 and bodies (no ObjectVisible / ValidateAttack for him, measured), so while he
+	// runs he sends RRSmithNear to every actor within 20 m (TrackLinkObj.MsgToAllActors, rr_smith_escape.py) and a
+	// guard with him in line of sight (TrackLinkObj.IsObjectInLineOfSight: a ray test, HitmanDlc 0xfe01ae0) comes here:
+	// shoot at him while he is near (25 m, at most 8 s, bursts only while in line of sight); the last guard to shoot at him curses once he is gone - the
+	// game has no "not again" line, "Damn you!" (Action/12G) is the closest. He can't be hurt (rr_smith_escape.py).
+	state RRShootSmith()
+	{
+		int iRRSmith = Com.GetSceneInt("RR_SmithRef");
+		float fRRT0 = System.GetTime();
+		float fRRTime;
+		float fRRUntil;
+		iStatus = 2;
+		bRRSmithShooting = true;
+		fRRSmithShootAt = fRRT0;
+		Com.SetSceneInt("RR_SmithShooter", iRefThis);
+		System.print("RRSMITH shoot " # iRefThis);
+		StopPath();
+		DrawWeapon();
+		LockAim(iRRSmith);
+		LockFacing(iRRSmith);
+		while (Com.GetSceneInt("RR_SmithRef") == iRRSmith && System.GetTime() - fRRT0 < 8.0 && TrackLinkObj.GetDistanceToObject(iRRSmith) < 25.0)
+		{
+			if (TrackLinkObj.IsObjectInLineOfSight(iRRSmith))
+				fire2shot();
+			sleep(0.4);
+		}
+		UnlockAim();
+		UnlockFacing();
+		// the last one to shoot at him waits (up to 60 s) for him to be gone, then curses
+		fRRT0 = System.GetTime();
+		while (Com.GetSceneInt("RR_SmithRef") == iRRSmith && Com.GetSceneInt("RR_SmithShooter") == iRefThis && System.GetTime() - fRRT0 < 60.0)
+		{
+			sleep(0.5);
+		}
+		if (Com.GetSceneInt("RR_SmithRef") == 0)
+		{
+			if (Com.GetSceneInt("RR_SmithShooter") == iRefThis)
+			{
+				Com.SetSceneInt("RR_SmithShooter", 0);
+				Dialog.SetActorA(TrackLinkObj.Ref());
+				Dialog.SetActorB(0);
+				while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil")) {
+					sleep(0.25);
+				}
+				System.print("RRSAY AllLevels/GuardsChinese/Action/12G");
+				fRRTime = Dialog.ShowText("AllLevels/GuardsChinese/Action/12G");
+				fRRUntil = System.GetTime() + fRRTime;
+				Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
+				Com.SetSceneInt("RR_SubOwner", iRefThis);
+				sleep(fRRTime);
+				RRStopSaying();
+			}
+		}
+		bRRSmithShooting = false;
+		TrackLinkObj.LookAt(0);
+		GoToGuardPoint();
+		SwitchAbsDerivedState(Guard);
+	}
+
+	// R&R: walk up to 47 and warn him
 	state RREscortApproach()
 	{
 		iStatus = 0;
@@ -141,8 +268,9 @@ STATES = """	// R&R: walk up to 47 and warn him
 		float fTime = Dialog.ShowText(sLine);
 		float fUntil = System.GetTime() + fTime;
 		Com.SetSceneFloat("RR_SpeechUntil", fUntil);
+		Com.SetSceneInt("RR_SubOwner", iRefThis);
 		sleep(fTime);
-		Dialog.RemoveText();
+		RRStopSaying();
 		SwitchState(RREscortFollow);
 	}
 
@@ -210,9 +338,11 @@ def patch(read):
     out = {}
     s = read(SCRIPTS + "C1_4_AlarmGuard.sdl").decode("latin-1")
     s = _sub(s, "	bool bLockedDoor = false;\n", "	bool bLockedDoor = false;\n" + MEMBERS)
+    s = _sub(s, "InEvent ProtectDoorOpen;\n", "InEvent ProtectDoorOpen;\n" + SMITH_EVENT)
+    s = _sub(s, "	HandleEvent(InEvent ev)\n	{\n", "	HandleEvent(InEvent ev)\n	{\n" + SMITH_HANDLER)
     # one-pass compiler: functions must be defined before use, so put ours in front of ValidateAttack
     s = _sub(s, "	function int ValidateAttack(int rObject) {\n", FUNCTIONS + "	function int ValidateAttack(int rObject) {\n")
-    s = _sub(s, "	function OnDead() {\n", "	function OnDead() {\n		if (bRREscorting) {\n			Com.SetSceneInt(\"RR_Escorter\", 0);\n		}\n")
+    s = _sub(s, "	function OnDead() {\n", STOP_SAYING + "	function OnDead() {\n		RRStopSaying();\n		if (bRREscorting) {\n			Com.SetSceneInt(\"RR_Escorter\", 0);\n		}\n")
     s = _sub(s, OLD_VALIDATE, NEW_VALIDATE)
     i = s.rfind("	HandleEvent(InEvent ev)")
     s = s[:i] + STATES.replace("\n", "\r\n" if "\r\n" in s else "\n") + s[i:]

@@ -32,6 +32,31 @@ def max_graphics(game, B):
     open(ini, "w", encoding="latin-1", newline="").write(B.max_graphics_ini(text))
     print("Hitman.ini: maximum graphics quality (your old one: %s)" % INI_COPY)
 
+CFG_NOTE = "Hitman.cfg.NumBuffers_before_RemasteredRestored"   # sound_channels: your NumBuffers before the mod
+
+def sound_channels(game, B, uninstall=False):
+    """Switch sound_channels: Hitman.cfg NumBuffers (sounds playing at once, GOG default 8) raised to 16, the engine's
+    maximum (build_mod.sound_channels_cfg). The old value is noted in CFG_NOTE; uninstall puts it back (only that
+    number - key bindings changed since stay)."""
+    cfg, note = os.path.join(game, "Hitman.cfg"), os.path.join(game, CFG_NOTE)
+    if not os.path.exists(cfg): return
+    text = open(cfg, encoding="latin-1").read()
+    if uninstall:
+        if os.path.exists(note):
+            old = open(note, encoding="utf-8").read().strip()
+            if old.isdigit():
+                import re
+                text = re.sub(r'NumBuffers="\d+"', 'NumBuffers="%s"' % old, text, count=1)
+                open(cfg, "w", encoding="latin-1", newline="").write(text)
+            os.remove(note)
+        return
+    if not B.on("sound_channels"): return
+    new = B.sound_channels_cfg(text)
+    if new == text: return
+    if not os.path.exists(note): open(note, "w", encoding="utf-8").write("%d\n" % B.numbuffers(text))
+    open(cfg, "w", encoding="latin-1", newline="").write(new)
+    print("Hitman.cfg: %d sound channels (was %d)" % (B.SOUND_CHANNELS, B.numbuffers(text)))
+
 def read_added(game):
     p = os.path.join(game, ADDED_NAME)
     return set(l.strip() for l in open(p, encoding="utf-8") if l.strip()) if os.path.exists(p) else set()
@@ -180,6 +205,7 @@ def install(game, uninstall=False):
             if os.path.exists(p): os.remove(p)
         if os.path.exists(os.path.join(game, INI_COPY)):        # max_graphics: your Hitman.ini from before the mod
             os.replace(os.path.join(game, INI_COPY), os.path.join(game, "Hitman.ini"))
+        sound_channels(game, None, uninstall=True)                 # Hitman.cfg NumBuffers back as it was
         for extra in (ADDED_NAME, "RemasteredRestored_install_log.txt", "c47_checkpoint.bin"):   # + the F5 checkpoint
             if os.path.exists(os.path.join(game, extra)): os.remove(os.path.join(game, extra))
         print("Original files restored%s." % (", %d added files removed" % len(added) if added else "")); return
@@ -229,6 +255,7 @@ def install(game, uninstall=False):
         open(os.path.join(game, ADDED_NAME), "w", encoding="utf-8").write("".join(r + chr(10) for r in sorted(now_added)))
         shutil.copy2(os.path.join(B.RELEASE, "BUILD_LOG.txt"), os.path.join(game, "RemasteredRestored_install_log.txt"))
         max_graphics(game, B)
+        sound_channels(game, B)
         crouch_step(game, work)
         print("\nInstalled %d files. Change the switches and install again to adjust; Uninstall restores the originals." % len(shipped))
     finally:

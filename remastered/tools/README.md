@@ -45,7 +45,10 @@ up to 16x speed, with console, input, script-log capture and screenshots. See `r
 `python re/smoke.py all --secs 60 --speed 8 --cmd "god 1"` (all levels in ~30 s),
 `python re/compile_check.py all --errors` (~16 s), `python tests/test_tzun_warnings.py --speed 16` (~2 s).
 `python tests/run_all.py --compile --smoke` runs every automated test (30 on 2026-11-29; the RUN_ALONE ones after the
-parallel batch, ~2.5 min). `Game(level, lock=True)`
+parallel batch, ~2.5 min). When the owner's laptop answers ssh (`c47laptop`), run_all syncs this checkout's changed
+files to it and runs the non-RUN_ALONE tests on both machines, 4 game slots each (`remote.py`; `C47_REMOTE=0` = this PC
+only; details in `re/HEADLESS.md`, "Second machine"). On the laptop, `C:\GameDev\C47-slots\viewer\Laptop tests.bat`
+opens a window that shows what's running there and when it's safe to close the lid (with a Pause button). `Game(level, lock=True)`
 = lockstep: frame-exact, repeatable runs (`step()` / `advance()`); `g.hero_pos()` / `g.hero_yaw()` read 47 directly.
 Longer checks: `python re/soak.py 120 [--wide]` (every level, random play with all plugins, optionally with the
 widescreen fix), `python re/menu_smoke.py --shipped` (real menu -> laptop -> mission with the plugins),

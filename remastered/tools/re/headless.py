@@ -385,6 +385,10 @@ class Game:
         self.pid = pi.dwProcessId; self.hproc = pi.hProcess; self._iat_done = set()
         if not keep: _kill_with_us(self.hproc)
         self.p = Proc(self.pid)
+        if os.environ.get("C47_REBASE_DLC") == "1":    # HitmanDlc loads elsewhere (players' games often rebase it:
+            k32.VirtualAllocEx.restype = ctypes.c_void_p   # tests/test_rebased_hooks.py) - reserve its preferred base
+            k32.VirtualAllocEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD, wintypes.DWORD]
+            k32.VirtualAllocEx(self.p.h, 0x0fcc0000, 0x10000, 0x2000, 0x01)
         addr, old, new = MUTEX_PATCH
         if self.p.read(addr, len(old)) == old: self.p.write(addr, new)
         # ...and its OWN mutex name: hitman.exe starts with CreateMutexA("Hitboy") and silently exits when it already

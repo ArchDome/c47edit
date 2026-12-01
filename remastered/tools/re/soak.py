@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 headless.Game.KEYS["t"] = (0x54, 0x14)
+headless.Game.KEYS.setdefault("f1", (0x70, 0x3B))   # laptop (B is c47menu's DragKey since playtest 004)
 from headless import u32, wintypes, ctypes
 PLUG = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 # c47menu LAST: remote calls suspend every game thread, and a plugin worker suspended inside the loader lock (it
@@ -60,7 +61,7 @@ def run(rel):
             "fire": lambda: (click(rnd.randint(3, 30)), g.advance(0.3)),
             "menu": lambda: ([g.press("pagedown") for _ in range(rnd.randint(1, 4))], click(3), g.advance(0.5)),
             "holster": lambda: (g.press("holster"), g.advance(0.5)),
-            "laptop": lambda: (g.press("laptop"), pause(0.6), g.press(rnd.choice(["backspace", "esc", "esc"])), pause(0.6),
+            "laptop": lambda: (g.press("f1"), pause(0.6), g.press(rnd.choice(["backspace", "esc", "esc"])), pause(0.6),
                                g.press("esc") if rnd.random() < 0.3 else None, pause(0.4)),
             "arrows": lambda: ([g.press(rnd.choice(["arrowup", "arrowdown", "arrowleft", "arrowright"])) for _ in range(3)]),
             "wheel": lambda: ([(u32.PostMessageW(g.hwnd, 0x020A, ((rnd.choice([-120, 120])) & 0xffff) << 16, 0), g.step(2))

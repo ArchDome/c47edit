@@ -121,6 +121,56 @@ Tools built on it:
 | `python re/headless_selftest.py` | background simulation, no focus stealing, two instances. |
 | `python tests/run_all.py [--compile] [--smoke]` | every `tests/test_*.py` in parallel (each on its own private level copy, `headless.private_level`) - 4 checks in 21 s. |
 
+## Second machine (the laptop) - 4 more game slots (2026-12-01)
+`tools/remote.py` adds the owner's laptop as a second pool of headless slots, and `tests/run_all.py` uses it by itself:
+- **Reach:** ssh alias `c47laptop` (env `C47_REMOTE_HOST`): standard account `c47runner`, key login only, shell cmd.exe.
+  The laptop holds the runner bundle (`make_runner_bundle.py`) at `C:\GameDev\C47` with its own Python
+  (`python\python.exe`, numpy/pillow/capstone/pefile). run_all checks `ssh -o ConnectTimeout=3 -o BatchMode=yes` once
+  (3 s when it is asleep); unreachable or `C47_REMOTE=0` = this PC only, with no message.
+- **Sync:** every checkout has its own laptop folder `C:\GameDev\C47-slots\<checkout folder name>` (worktrees build
+  their own plugins / levels / test install). `remote.sync()` compares size + whole-second mtime of the bundle parts
+  (tools, mod/assets, mod/setup, mod/features.ini, AGENTS.md, the TEST install, the clean install; not test-results,
+  headless_runs, caches) and sends only what differs in ONE tar stream; files gone here are deleted there. A new
+  folder starts as a copy of the bundle made on the laptop (first sync of a worktree: ~14 s, 186 MB). Nothing to
+  send: ~0.7 s. One sync at a time per checkout (mutex `Local\C47LaptopSync_<name>`). A file the laptop can't write
+  (held by a running game) fails the sync and run_all uses this PC only, with one line saying so.
+- **Run:** `remote.run_test(["tests/test_x.py"])` runs the test in that folder with the C47_* / RR_* / C47GFX_*
+  environment of this side (+ C47_CRASHLOG=1), times it out 30 s before run_all's limit (the test process is killed;
+  its games die with its job object), and returns exit code + output; every file the test wrote under
+  `tools/test-results` comes back to this checkout's test-results. run_all saves failures in `test-results/failed`
+  as before, then re-runs them HERE: failed on the laptop + passed here = `FLAKY laptop>pc`.
+- **Slots:** laptop jobs from every session on this PC share named mutexes `Local\C47LaptopSlot0..3` (one per test,
+  env `C47_REMOTE_SLOTS`). On the laptop, ssh sessions all run in session 0 and share the `Local\` namespace
+  (checked: the 2nd ssh session's CreateMutex got ERROR_ALREADY_EXISTS), so headless.py's own slots there also cap
+  its games at 4 (a two-game test like test_lockstep may wait there for its second). The laptop's desktop: see
+  `_interactive_winsta` (no hidden desktop in the non-interactive ssh window station).
+- **Placement** (`run_all.Dispatch`): a job goes to whichever machine has a free slot first - this PC's slots are
+  peeked (`remote.local_free_slots`, a take-and-give-back of each `Local\C47HeadlessPlace%d`), and a job started here
+  holds back one slot for 10 s until its game has taken a real one. RUN_ALONE tests, `--compile`, `--smoke` and
+  `remote.LOCAL_ONLY` (tests that need this PC) stay here; with the laptop up the RUN_ALONE chain starts AT ONCE
+  here instead of after the parallel batch, while the laptop runs the rest. The summary's 3rd column says where.
+- By hand: `python remote.py sync`, `python remote.py run tests/test_lockstep.py`, `python remote.py list`,
+  `python remote.py drop <name>` (delete a removed worktree's laptop folder; ~0.8 GB each, the laptop has ~78 GB free).
+- Refresh the base bundle on the laptop after big changes (fewer files to send for new worktrees): make_runner_bundle
+  then `tar -cf - C47 | ssh c47laptop "tar -xf - -C C:\GameDev"` from Git Bash (never pipe binary through PowerShell 5.1).
+
+**On the laptop: "Laptop tests" window (when is it safe to close the lid?).** Sign in to the laptop as yourself and
+double-click `C:\GameDev\C47-slots\viewer\Laptop tests.bat` (pin it or put a shortcut on the desktop; every sync
+refreshes it from `tools/laptop_viewer`). A small always-on-top window shows the 4 game slots (test, who sent it, how
+long it has been running), the last 20 results, and a big line at the top: green **Safe to close** when no test is running and
+nothing arrived in the last minute, red **Busy: N tests running, ~X min left** otherwise (X comes from each test's
+last time on the laptop). Before closing the lid, press **Pause, I'm closing the laptop**: the PC then sends no new
+tests or syncs (run_all says "laptop paused by its owner" and runs the rest on the PC), the running ones finish, and
+the line turns green "Safe to close (paused)". **Resume** lets the PC use the laptop again. Closing the window changes
+nothing. How it works: every agent call updates `C:\GameDev\C47-slots\status.json` (busy slots with a deadline, so a
+test whose ssh died drops out; recent results; durations; last contact) under the laptop mutex `Local\C47LaptopStatus`,
+and refuses work while `C47-slots\_control\pause.flag` exists (checked under the same lock as claiming a slot). The
+agent gives BUILTIN\Users read on C47-slots and modify on `_control` once (icacls, marker `_control\acl_v1`), so your
+own account can read the status and write the flag. The window is PowerShell 5.1 + WinForms (`laptop_viewer.ps1`),
+because the laptop's test Python has no Tkinter and nothing extra gets installed there. `laptop_viewer.ps1 -Once`
+prints what it would show (tests/test_remote_agent.py uses this with a fake laptop). env `C47_SESSION` sets the
+sender name the window shows (default: the checkout folder name).
+
 ## How (all addresses at the DLLs' preferred bases; they load there)
 
 | Problem | Fix |
@@ -217,7 +267,11 @@ game input is message-based (keymaps, laptop pages); the polled path matters for
   game - RenderOpenGL's SwapBuffers import -> wrapper calling glReadPixels(back buffer, render size) on request
   (_install_glcap / _gl_shot). tests/test_no_focus.py checks no game ever owns the foreground.
 
-- OPEN (2026-11-30): with the crash catcher attached (C47_CRASHLOG=1, a debugger from process start) c47turn's
-  disguise / garrote counters stay 0 - test_disguise_drag and test_garrote_action fail with it and pass without
-  (A/B, same machine). c47turn uses no exceptions / debug registers. Both tests set C47_CRASHLOG=0 until the cause
-  is found (debugger event pauses vs a wall-clock window in c47turn? a game path that checks IsDebuggerPresent?).
+- (2026-11-30, likely cause found) with the crash catcher attached (C47_CRASHLOG=1) c47turn's disguise / garrote
+  counters stayed 0 - test_disguise_drag and test_garrote_action failed with it. HitmanDlc does not always load at
+  its preferred base 0x0fcc0000 (it varies run to run with what else sits there), and c47turn's checks of two
+  sites with absolute addresses failed after a rebase, leaving those hooks off. Fixed in c47turn (reloc5); the
+  tests still set C47_CRASHLOG=0 until re-checked with the catcher.
+- C47_REBASE_DLC=1: the game is started with 64 KB reserved at 0x0fcc0000, so HitmanDlc always loads elsewhere.
+  tests/test_rebased_hooks.py uses it; any plugin patch or test address must be written `va - 0x0fcc0000 + base`,
+  including addresses INSIDE compared or patched bytes (push imm32 of a string, call [abs]).

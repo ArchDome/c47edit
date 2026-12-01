@@ -53,20 +53,32 @@ UI / window / menus (session ui, worktree menus-gfx; branch menus-gfx 2026-11-30
       LCD counter at ~187), CREDIT's ink colour, the LCD's gradient + dither rebuilt behind it; nearest colours of the
       picture's own palette, every other pixel and tile unchanged (changed tiles get a new crc32 tile word, as the HUD
       icon patch does). Installer: also backs up AllLevels/LapTopMain.zip (the build reads the font from it).
-- [ ] Silverballer model in the buy menu: NOT DONE (open). The (i) preview loads `Weapons/Hardballer_Hires/Hardballer_Hires` from each laptop's
-      Items_hires.zip = the stock hi-res Hardballer (1013 verts, length along x, -15.5..6.1); the in-game Silverballer
-      (your c47edit import in C1_3: Items/GunHardBaller/Hardballer 555 verts + Hardballer_Slide 280, length along z,
-      5..34, up = +x) is two meshes in another axis frame. Needs a transplant with a name map + axis swap/scale
-      (c47_transplant matches by equal path only) and a second object for the slide (clone_subtree), into every
-      laptop, then an eye check of the preview.
-- [?] Weapon inventory hotkey squares: NOT STARTED, researched. The item menu is ZWindows "InventoryList" (vtable
-      0xfeb41c8); rows are ZBUTTON children (vtable 0xfeb8be8, [+0x44] = list, [+0x3c] & 0x100000 shown, name +0x34;
-      items.rs qi_rows walks them); position = +8 / +0xc summed up the parents, half size +0x20 / +0x24, in the
-      ZSysInterface +0x19 / +0x1d layout space. The engine has no immediate draw call for a plugin there: the square +
-      digit would be drawn in c47menu overlay.rs's SwapBuffers hook (OpenGL; glRectf to add). QUESTION: the numbers -
-      our quick keys are 3 = melee/wire, 4 = pistols, 6 = SMG/rifles today; which digit for which weapon class do you
-      want (you said "like the later Hitman games", misc = 0)? E.g. 1 fibre wire/melee, 2 pistols, 3 SMGs, 4 shotguns,
-      5 rifles, 6 snipers, 0 items? That needs 1 / 2 freed from TurnLeft/TurnRight in your Hitman.cfg (Mouse 4/5 now).
+- [x] Silverballer model in the buy menu (2026-12-01; `tools/rr_laptop_silverballer.py`, feature silverballer_shop_model,
+      `tests/test_laptop_silverballer.py`, --stock FAIL; screenshot test-results/laptop_silverballer/new.png). The (i)
+      preview loads `Weapons/Hardballer_Hires` from each laptop's Items_hires.zip: one mesh, the stock hi-res Hardballer
+      (1013 verts, length along x, muzzle -x, grip down -z). Your in-game Silverballer (c47edit import in C1_3:
+      Items/GunHardBaller/Hardballer 555 verts + Hardballer_Slide 280) lies along z (muzzle +z, grip at z ~ 9), up +x.
+      The build clones Hardballer_Hires as a sibling (Hardballer_Hires_Slide) and transplants frame + slide into the pair
+      with c47_transplant's new target_of / vert_xform options: X = -z, Y = y, Z = x (determinant +1, faces keep their
+      winding), scaled into the stock model's box (0.74 for the stock laptops) and centred; 9 textures come along. Laptops
+      without their own Pack.PAL are expanded first (c47_unrepeat). Measured on C2_1 (stock laptop): the preview group
+      holds Hardballer_Hires + Hardballer_Hires_Slide, the preview differs from stock by 12.9 grey levels on average, and
+      by eye it is the Silverballer (engraved long slide, red sights, decorated grips), whole and the same way round.
+      Your hand-made laptops (C1_1, C1_2, C4_1) already had the Silverballer frame as their hi-res model (identical
+      bounds); they get the slide now too.
+- [x] Weapon inventory hotkeys + squares (2026-12-01; your answer: 1 melee / fibre wire, 2 pistols, 3 SMGs, 4 shotguns,
+      5 assault rifles, 6 sniper rifles, 0 misc; Half-Life 2 style). c47menu items.rs: 8 quick slots (1-6, 0, a spare
+      Quick8 = off) with name patterns from HitmanDlc's item table (shotguns GunSawnOff* / RifleFranchi* /
+      RiflePersuader*, snipers RifleR93* / RifleWalther* / RifleBlowgun* / SuitcaseSniper*, assault Rifle* minus those;
+      "?" = every row no other slot takes, minus the holster / cancel rows). A key now only HIGHLIGHTS (the menu opens with
+      the bar on the next item of that kind, again = the next one); the click takes it (ini QuickTake=1 = the old
+      instant take). `tests/test_quick_items.py` rewritten: 1 -> fibre wire, 1 -> a knife, 2 -> Beretta SD, 2 ->
+      Hardballer, 3 -> Uzi, 0 -> a non-weapon; each time the menu is open with hands unchanged, then the click takes it.
+      Squares: c47menu inv_squares.rs (ini KeySquares=1): the worker caches every shown row's layout rect + digit
+      (~40 ms), the overlay's SwapBuffers hook draws a framed square with the digit left of each row (OpenGL).
+      `tests/test_key_squares.py`: 25 squares on C1_4's giveall menu, every digit = the row's class, frame + inside
+      pixels in the screenshot; checked by eye at 640x480 and 1280x720 wide. Keys 1 / 2 no longer turn 47 (Mouse 4/5
+      does; it now posts the turn key with virtual key 0 so the quick-key handler can't take it).
 - [x] Mouse 5 = turn right, Mouse 4 = turn left (c47menu mouse_turn.rs, ini MouseTurn=1; `tests/test_mouse_turn.py`).
       Holding a side button posts the game's own TurnLeft / TurnRight key (down / up), read from Hitman.cfg: the LAST
       mapping of the action counts (this install lists 75/77 first and 2/3 later; posting 77 turns nothing, 3 does).
@@ -80,26 +92,38 @@ UI / window / menus (session ui, worktree menus-gfx; branch menus-gfx 2026-11-30
       after 1-2 frames (CUI updates counted by the stub) or the old ms, whichever is first (~25 ms to the first step,
       ~12 ms a step at 165 fps). test_wheel_items / test_quick_items still PASS. The engine itself makes ONE step per
       input poll however many notches came in (0xffa1dc0: index = acc / 120 -> MW_UP/DOWN once) - not changed.
-- [?] Hold E = context menu, W/S scroll it: NOT DONE, researched. The stock context menu does NOT open with the action
-      key: it opens with ActivateContext = the RIGHT mouse button (action table 0xfee2e2c; E = DoAction runs the HUD's
-      default action); inside it the wheel or SelectPrev/Next steps (CrossHairSelection vtable 0xfeb1f94 [0xc] prev /
-      [0x10] next), Select / DoAction chooses. Plan: E held 200 ms in a mission with a menu available ([cs+0x15] > 0,
-      [cs+0x69] == 0) -> post the right-button press; W/S swallowed while [cs+4] == 1 (steps on the game thread);
-      release = choose ([cs+0x59] = 1, list vfunc 0x268 SELECT, vtbl[4]) - E itself can't choose (DoAction fires the
-      HUD action too). QUESTION: did you know the right mouse button opens it (and the wheel now works in it)? Is
-      "hold E" still wanted on top of that, and should a short E tap keep doing the default action?
+- [x] Hold E = context menu, W/S scroll it (2026-12-01; c47menu ctx_hold.rs, ini HoldContext=1, HoldContextMs=200;
+      `tests/test_hold_context.py`, --stock FAIL). The stock menu opens with ActivateContext = the RIGHT mouse button
+      (action table 0xfee2e2c) and still does. With a menu available under the crosshair ([CrossHairSelection +0x15] > 0,
+      +0x69 == 0): E is held back; released within 200 ms = passed on (the HUD's default action, as before); held =
+      the game's own right click is posted (open). While open (either way) W / S become wheel notches (the game's own
+      scroll path) and never reach 47; releasing E posts the left click (= Select, chooses). Posted buttons must stay down
+      for frames: down + up posted together opened nothing (measured); they are now released 2 frames later (CUI update
+      count). Measured (C1_2, 47 at a fresh body, view tilted onto it): E held 0.6 s -> open; S / W -> "Cancel" / "Take
+      clothes", 47 moved 0.0 cm; release on "Take clothes" -> 47 wears 'RedDragonMember' (was 'Hero'); the right button
+      still opens it. Note: there only "Take clothes" and "Cancel" can be highlighted ("Pick up UZI" never is - the
+      stock wheel toggles between the same two), so W and S look alike on that menu.
 - [x] Console text bigger at high resolutions (c47gfx focus.rs console_font, ini ConsoleScale=0;
       `tests/test_console_font.py`, --stock FAIL). The console is RenderOpenGL's own 5x6-pixel MiniFont in real
       pixels; device [[0xfba7274]+0x74] keeps the scale at +0xf3 and glyph size +0x123 / +0x127 (setter 0xfb97740 =
       console variable r_font_size). Set once per device to max(1, height / 480): measured 1920x1080 -> x2 (10x12
       glyphs, test-results/console_font/1080.png), 640x480 -> x1; 1440p -> x3. Only raised (no buffer resize).
-- [?] Screen shake option (c47gfx sway.rs, ini ScreenSway=1/0; `tests/test_screen_sway.py`, --stock FAIL). There is
+- [x] Screen shake option (c47gfx sway.rs, ini ScreenSway=1/0 + SwayStrength, feature camera_sway;
+      `tests/test_screen_sway.py`, --stock FAIL). Your answer (2026-12-01): yes, the sway is the shake - reduce it and
+      add an off switch. Now: half the size by default and no sway at all when off. The two sway sums of each camera
+      (6 sites `faddp; [fadd st0,st0;] fstp [ebp-x]`, no jump lands inside them) jump to stubs that multiply by
+      SwayStrength / 100 before the store (default 50; ScreenSway=0 or camera_sway = no -> 0, the view stands still,
+      no frozen offset). Measured (C1_2, 47 standing, the view position at [camera +8] +8 fitted to the sway terms):
+      gain 1.414 at 100 %, 0.707 at the default (= 0.500 of it), 0.000 off; speed 0.300 / 0.306 rad/s at 30 / 120 fps.
+      Menu toggle: not in the game's Options screens - their checkboxes are built one by one in each screen's own setup
+      code (Graphics: 0xfd2a060) with no spare one, so a new box means building a new widget there. The installer
+      window shows camera_sway as a checkbox (it lists every features.ini switch).
+      Before (2026-11-30): There is
       no explosion / hit shake in the engine (static search: no shake strings, no random camera offsets). What moves
       the view is a handheld sway on the follow camera (+-2 cm), the dialogue and activation cameras (+-4): four phases
       that grew a FIXED step per frame - 4x faster at 120 fps than at 30. Its 12 `fadd` operands now point at steps x
       (frame time x 30): measured phase a 0.300 rad/s at 30 fps and 0.323 at 120 (stock 0.300 / 1.188); ScreenSway=0
-      = 0. No in-game options entry and no strength slider yet (strength needs a hook per camera; ini only).
-      QUESTION: is this sway what you meant by "screen shake", or something else you saw (when / where)?
+      = 0.
 - [x] F9 = quick load (checkpoint), F10 = restart (twice) (c47menu defaults + build_mod c47menu.ini:
       CheckpointLoadKey=120, QuickRestartKey=121). F10 comes as WM_SYSKEYDOWN; its key-up is swallowed (else Windows
       puts the window into menu mode and the game loop stalls). `tests/test_quick_restart.py` (posts F10 as a system
@@ -152,30 +176,214 @@ Camera (session camera)
       now 0.064 / 0.064 in both (real time in your setup: 0.0133 per count across = normal speed). The camera heading is real time now, so the classic view too.
 
 Movement / actions (session movement)
-- [ ] All 3 sprint-backwards animations (back, back-left, back-right) play too slowly.
-- [ ] Garrote must play through: mid-strangle you could pick up the victim's pistol and skip the rest.
-- [ ] Putting on a disguise still finishes instantly if you move during the animation.
-- [ ] B = drag a nearby body (new shortcut).
-- [ ] Dual wield: the modifier moves from Ctrl to Tab (away from crouch).
-- [ ] Scopes: a long fast wheel scroll gives jittery zoom sounds/camera. Accept more wheel input per notch.
-- [ ] Bullet time also on F; expand it (see wishlist: meter that charges with kills).
+- [x] All 3 sprint-backwards animations (back, back-left, back-right) play too slowly. FIXED 2026-11-30 (branch
+      movement, c47turn run_clips, `tests/test_sprint_omni.py` thresholds raised). The picker (0xfdeae00) scales 47's
+      move vector to the playing slot's double +0x1c (0xfe76e80) = the clip's root motion per frame (stock Run_Backward
+      146.2 cm / 25 frames = 5.85 -> his 175 cm/s). run_clips wrote the RR clip's handle, frames and root motion but
+      left +0x1c at the stock clip's value, so RR_Run_Backward (214.8 cm / 16 frames, 336 cm/s natural) moved at the
+      back-pedal's speed with its legs at about half rate. Now +0x1c = |root| / frames of the RR clip
+      (`scratch/mv_runback.py`, `mv_slotvary.py`). Measured C1_4: back 215 -> 360 cm/s, back-left 216 -> 355,
+      back-right 227 -> 351; the straight strafes come DOWN 611 -> 400 (their clip's own rate; before they were faster
+      than the forward run, 573). Forward diagonals and walking unchanged. c47turn.ini [Move] RunRateFix=0 = before
+      (test switch, not in the shipped ini). The test turns 47 round for the back / left runs (the street wall behind
+      his start was reached inside the window at the new speeds).
+- [x] Garrote must play through: mid-strangle you could pick up the victim's pistol and skip the rest. FIXED
+      2026-11-30 (branch movement, c47turn Garrote PlayThrough, c47turn.ini [Garrote] PlayThrough=1,
+      `tests/test_garrote_full.py`). The wire plays 47's clip "Carrot" (slot +0x2e21, clip frames 110..255 = 145 at
+      25 fps, 5.8 s; `scratch/mv_clip_info.py`), but the strangle registers its end callback (0xfdf2250 -> 0xfde7d70
+      clears bit 0x8000000) at clip frame 100 (`push 100.0` at 0xfde8198): the last 1.8 s played with 47 free, and any
+      action (pickup, take clothes) replaced them. The earlier tests patched garrote_drag in, which starts the drag
+      right there and hid it; players have it off. Now the push reads the clip's last frame - 2 (143; Carrot_Dummy
+      0xfde7d33 80 -> 113, Poison 0xfde817b 40 -> 62), so the bit and NoActionBreak's refusals cover the whole clip.
+      Test (no drag, as players): action at frame 130 -> stock Carrot cut at 132 frames (Change_Clothes), fixed 174
+      (bit 172 frames, the action dropped). Walking never cut the tail (stock too). With the drag patch the drag still
+      starts (test_garrote_camera / _action PASS; strangle 171 frames there now).
+      Note: the action list can't be scrolled in the mod at all - c47menu's WheelItems takes every wheel notch (the
+      "wheel broken in the context menu" item for session ui). How the game reads the wheel: RenderOpenGL adds each
+      WM_MOUSEWHEEL delta to sysinterface +0xa9d, system.dll 0xffa1dc0 turns its change into MW_UP / MW_DOWN; adding
+      +-120 there from a test did NOT move the action-list selection in a quick try (`scratch/mv_wire_pick.py`).
+- [x] Putting on a disguise still finishes instantly if you move during the animation. FIXED 2026-11-30 (branch
+      movement, c47turn reloc5, `tests/test_rebased_hooks.py`). Cause: HitmanDlc often loads at another base (seen
+      0x13f90000, 0x0f8b0000, 0x140d0000 - whatever else sits at 0x0fcc0000: ASI plugins, h1w, the crash catcher), and
+      c47turn's byte checks for the disguise start sites (`push "Change_Clothes"`, 0xfdd9908 / 0xfdd9f0f) and the
+      strangle pickup refusal (`push 0xfead02b` at 0xfd9b030) compared ABSOLUTE addresses at their preferred-base
+      values: after a rebase the check failed, c47turn_disguise_state = -1 / garrote action = -1, and the hooks stayed
+      off (no disguise hold, no pickup refusal - also behind the garrote report above). Probably also the old note
+      "c47turn counters stay 0 with the crash catcher attached": the load address varies from run to run.
+      Now the expected bytes are relocated. Harness: C47_REBASE_DLC=1 reserves 64 KB at 0x0fcc0000 before the game
+      runs, so HitmanDlc is always rebased. Test: all four plugins, normal vs rebased run - c47turn's hooks in both,
+      c47menu_state (1310719) and c47gfx_state (767) identical (so their checks are rebase-safe), and
+      test_disguise_noskip passes rebased (0 cm at 1 s / 8 s, 327 cm at 13 s). The playtest-004 c47turn.asi reports
+      disguise -1 / pickup -1 when rebased. The inputs the owner may have used were all tried with the playtest plugin
+      set at the preferred base (`scratch/mv_disguise_inputs.py`: walking into the action, strafe, sprint, mouse,
+      Ctrl crouch, holster, quick item 3): 47 stays put for the whole 9.5 s clip in each, so the rebase is the cause.
+- [x] B = drag a nearby body (new shortcut). DONE 2026-11-30 (branch movement, c47menu keys.rs DragKey=66 + c47turn
+      Drag section, `tests/test_action_keys.py`). c47menu's window hook counts B presses (export c47menu_keys[0]) and
+      eats the key; c47turn (game thread, 47's input hook) acts on each new press: dragging (state 0x600000) -> hero
+      vfunc 0x934(0) lets go; else the nearest dead body within 160 cm -> vfunc 0x934(body) (0xfddec70: state 0x200000,
+      MSG_DRAGSTART - where the action list's drag ends up too: message [hero+0x971] -> 0x934). Bodies = the track-link
+      objects (vtable 0x0feca998) in ZSysMem's object table, dead = [obj+0x76e] == 1 (exactly the IsDeadBody native
+      0xfdfe840), position [[obj+0x44]+8]. Test (C1_2, NPC killed, 47 25 cm away): B -> dragging, walking back 142
+      cm/s (drag speed; 233 free), B -> let go; 5 m away B takes nothing. Not while strangling / falling.
+      Known limit: a ragdoll's root ([geom+8]) doesn't follow the body while it is dragged, so after a long drag B
+      may not find the body again until 47 is near where the drag started (the engine's own action list still works).
+      [?] for you: in the stock Hitman.cfg B was ALSO the laptop key - B is now drag only, the laptop stays on F1
+      (c47menu.ini DragKey=0 gives B back). The controller's laptop button is unchanged.
+- [x] Dual wield: the modifier moves from Ctrl to Tab (away from crouch). DONE 2026-11-30 (branch movement, c47menu
+      keys.rs DualKey=9, `tests/test_action_keys.py`). C47's dual wield = the item menu's "MultipleSelection" action
+      (hold it, pick two pistols; CUI inventory 0xfcf568d), default key VK_CONTROL (HitmanDlc default action table,
+      entry 0xfee2f11: {name, type, key string, 0x0fedf9b0, 0}, 20 bytes each). Repointing that entry's key string at
+      the table's "VK_TAB" (tried in c47turn) changed nothing: the input manager parses the table into heap copies
+      while HitmanDlc loads, before any plugin thread runs. Now c47menu passes Tab to the game as Ctrl (VK 0x11, scan
+      0x1d; c47menu's crouch hook never sees it). Test: the input manager's own MultipleSelection query (vfunc 0x24 of
+      ZSysInterface +0x37b1) answers 1 with Tab held (stock 0). Ctrl still works as before (not removed).
+- [x] Scopes: a long fast wheel scroll gives jittery zoom sounds/camera. Accept more wheel input per notch. FIXED
+      2026-11-30 (branch movement, c47menu camera.rs scope_wheel - camera session's module, one block added;
+      `tests/test_scope_wheel_burst.py`). Every WM_MOUSEWHEEL counted as a notch and the binoculars TOGGLE their zoom on
+      each one (start / stop, each with its sound), so a flick of N notches started and stopped N times; fine-step
+      wheels (delta < 120 per message) toggled on every message. Now deltas add up to whole notches (120), and notches
+      in the same direction less than 250 ms (game time) apart are ONE input. Test: 8 notches in 8 frames -> zoom keeps
+      going in (before: stopped again at once, 0.384 -> 0.384); 4 x delta -30 = one notch -> stops (before: 4 toggles,
+      zoomed back out); sniper: 6 fast notches -> one level. test_scope_zoom still PASS. Export c47menu_cam[11] =
+      whole notches seen.
+- [x] Bullet time also on F; expand it (see wishlist: meter that charges with kills). F DONE 2026-11-30 (branch
+      movement, c47menu keys.rs BulletTimeKey=70, `tests/test_action_keys.py`): F is passed on as Scroll Lock (VK_SCROLL,
+      scan 0x46) = the engine's own "SlowMotion" action (default key table: SlowMotion = VK_SCROLL; handler 0xfd06e3e
+      toggles ZSysInterface +0x398d between 1.0 and 0.1). Test: F -> 0.10, F again -> 1.00. F's own default action is
+      the cheat-only "BackToLife". The meter (wishlist) is not started.
 - [ ] Bodies shot in slow-mo freeze in mid-air: gravity must always apply. Investigate physics active 24/7 (report the
-      performance cost) or a longer physics-active timer.
-- [ ] Bullet decals and all damage last much longer (bodies and 47).
-- [ ] Tie clips into the shirt on death.
-- [ ] High-fps bugs (physics?): check.
+      performance cost) or a longer physics-active timer. CAUSE FOUND 2026-11-30 (branch movement), fix designed, NOT
+      shipped (no headless ragdoll yet to prove it). The character body simulation is HitmanDlc 0xfe59660 (the Verlet
+      particle body, Engine\Dynamics "partic": "Bad skeleton", 16 particles at [[rd+0x14]+0xf], 0x39 bytes each,
+      position +0xc; the same code holds a dragged body by 47's LHand / RHand). Its sleep test (tail block
+      0xfe59f19..0xfe59f75; ebx = 0, esi = the body) counts FRAMES, like the glass did (DebrisGravity):
+        energy  a13 [+0x4c] = a13 * 0.9 + E   (E = the step's motion / its dt from 0xfe63ff0 - a speed, frame-rate free)
+        if a13 < 10 * a12 [+0x48]: still [+0x1b4] += 1 else 0;   a12 *= 1.002;   sleep if still > 20
+        steps [+0x44]: 1000 when woken (0xfe549db, 0xfe56eba, 0xfe5719a, 0xfe59ddc, 0xfe59e63; -1 = never), -1 per
+        sub-step (one per frame from 20 fps up; 0.025 s sub-steps below); sleep at 0 -> +0x43 = 1, actor +0x75e
+        bit 0x2000000 cleared = frozen where it is, also in mid-air.
+      At 30 fps x1: 33 s of simulation, threshold x1.06 per second. At the owner's 165 fps in bullet time (0.1): 1000
+      frames = 0.6 s of GAME time, and the threshold grows x27 per game second (1.002^1650) while the body barely
+      moves per frame - so it sleeps in mid-flight. (Also a plain high-fps bug, see below.)
+      Fix design (same as DebrisGravity, exact at 30 fps): n = clamp(game dt, 0, 0.05) * 30 per frame;
+      a13 = a13 * 0.9^n + E * 10 * (1 - 0.9^n); still += round(256 n) (sleep above 20 * 256); a12 *= 1.002^n; the five
+      1000s become 256000 and the stub subtracts round(256 n) - k (k = the frame's sub-steps). On "24/7": the counter
+      value -1 already means "never sleep by count" (checked at 0xfe549d5 / 0xfe57194), so always-on would be a one-byte
+      change per site - but every body would then be simulated for the rest of the level; the time-based fix keeps
+      bodies awake exactly as long (in game time) as at 30 fps, so the cost is unchanged from stock at 30 fps.
+      Cost NOT measured yet (needs the same ragdoll set-up).
+      Blocker: a headless ragdoll. The scripts' Die native plays a death animation (no particle body: a test-only stub at
+      0xfe59660's entry never fired, also not while dragging such a body - `scratch/mv_ragdoll_slowmo.py`); shooting
+      from a test put the view at the sky (`scratch/mv_slowmo_body.py`, `mv_ragdoll_find.py`). Next: kill with a
+      projectile hit message (the strangle sends "ProjectileHit" to its victim, 0xfde81c1) or fix the aim, then the
+      stub above + the WIP probe measure stock vs fixed and the frame cost.
+- [ ] Bullet decals and all damage last much longer (bodies and 47). NOT DONE (2026-11-30, first look only): a hit on
+      level geometry creates a "BulletHole" object (HitmanDlc 0xfdd76d0, ~0xfdd7a20: created through [sysinterface
+      +0x59]+0x10a vfunc 0x444("BulletHole", "ZSTDOBJ"), placed with vfunc 0x450, then registered with
+      [sysinterface+0x59] vfunc 4 (ref, 1.0f, -1, -1, 0, flag) - the lifetime / count limit should be in that
+      manager); hits on characters / dynamic objects go through the target's vfunc 0x454 (a decal on the model).
+      Next: find the manager's list length / fade time behind vfunc 4 and the model decal ring behind 0x454.
+- [ ] Tie clips into the shirt on death. NOT STARTED: 47's / the NPCs' tie is part of the skinned mesh; on death
+      the ragdoll (particle body above) bends the torso past what the skin weights cover. A mesh / weights fix in your
+      c47edit-Blender pipeline, or limiting the ragdoll's spine bend (its constraints) - which body did you see it on
+      (47 or a guard; screenshot)?
+- [ ] High-fps bugs (physics?): check. ONE FOUND 2026-11-30 (branch movement), not fixed yet: bodies (ragdolls and
+      dragged bodies) go to sleep by FRAME counts - see "Bodies shot in slow-mo" above: at 165 fps a body gets 1000
+      frames = 6 s of simulation (33 s at 30 fps) and its rest threshold grows 0.2 % per frame (x27 per second at 165
+      fps, x1.06 at 30), so bodies stop earlier and can freeze before they have settled, even without bullet time.
+      Same fix. Already fixed earlier: glass / debris (DebrisGravity), the C1_4 skylight; camera / turn speeds are per
+      mouse count, not per frame. Anything else you saw at high fps (what, where)?
 
 Levels / AI / saves (session levels)
-- [ ] CRASH loading a checkpoint. Also: loading a checkpoint must skip the death screen (confusing).
-- [ ] Trespass subtitle "leave immediately" never went away.
-- [ ] A guard heard a commotion, found the bodies, saw 47 next to them unarmed, and walked away. He should blame 47.
-      The danger alert cools down over time.
-- [ ] Agent Smith escape: he keeps running the whole way to where he vanishes, then slows to a quick stop (no early
+- [?] CRASH loading a checkpoint. NOT REPRODUCED; question for you in the checklist. Your playtest folder's
+      c47_checkpoint.bin (C1_4, fingerprint 0x8ceb25a8, 47 + 8 items, no dead NPCs; copied, never touched there) loads
+      fine headless on this branch's build: real route menu -> C1_4 -> F8 from the file, crash catcher attached
+      (`scratch/ck_crash_c1_4.py file <bin>`): 47 placed, all 8 items back, no exception. Also fine: F5 + F8 in the same
+      game (test_checkpoint, C1_2). The harness can't run your setup with sound + h1w (sound with the crash catcher
+      dies at the menu, h1w via remote LoadLibrary fails) - those two and what 47 was doing at F8 are the open
+      differences. No crash log exists for players (the crash catcher is the test harness's debugger).
+      DONE: the death screen is gone from the load (`tests/test_checkpoint.py`, curtain checks added): from F8 until
+      the replay is done c47menu clears every frame to black with "Loading the checkpoint" (checkpoint.rs ck_curtain,
+      drawn in the overlay's SwapBuffers hook; phases 1-3, at most 75 s). The load itself still goes the game's way
+      (47 dies -> death screen -> briefing laptop -> OK), because a direct scene switch ends the process. Measured:
+      mean brightness 6 s after F8 and on the briefing laptop 8.7 / 8.7, the mission afterwards 61.1; 47 4 cm from
+      the saved spot, items and bodies as saved. Engine notes for a later direct load (`scratch/death_seq_stop.py`):
+      the LevelControl update 0xfd06840 pushes the briefing laptop once its byte +0x1d2 is set (TerminateLevel
+      0xfd07030); "DeathSequence" is an action of the input manager [sysi+0x37b1] (vfunc 0x24 = pressed, 0x44 / 0x48);
+      calling 0x48("DeathSequence") early changes nothing. 0xfd05ae0 also holds the engine's own "Continue (n/m)"
+      respawn (HITMAN_RESPAWN, continues at LevelControl[0xf5]) - unused by the shipped levels, a possible in-place load.
+      Also fixed: CK_PHASE stayed 4 if the replay found the checkpoint invalid.
+- [x] Trespass subtitle "leave immediately" never went away. FIXED twice (`tests/test_subtitle_clear.py`; --stock
+      FAILs). Cause: in-world lines are ShowText ... sleep ... RemoveText in one state; a state switch in between (the
+      guard attacked / alerted / turned hostile mid-line - e.g. the door guard's final "Leave immediately!" in
+      RRDoorWatch passes events on to the normal handler) skips the RemoveText. Dialog.RemoveText = MSG_WRITESUBTITLE(0)
+      to the HUD's IngameDisplay (handler 0xfd13d00 -> vfunc 0x64 0xfd147b0 -> the "SubTitles" window, vtable 0feba088,
+      vfunc 0x214(1) hides it; shown = +0x3c & 0x100000; +0x80 / +0x7c = text buffer / length; `scratch/osd_subtitle_probe.py`).
+      (1) c47menu subtitles.rs, every level: the same text up for 15 s is hidden (no voice line runs that long; each
+      new line writes new text). (2) C1_4 scripts: the speaker marks his line (scene int RR_SubOwner = his ref;
+      rr_trespass RREscortApproach, rr_door_guard RRDoorSay, rr_free_speech RRSpeech) and C1_4_AlarmGuard's new
+      RRStopSaying() takes it off from the hooks the base states call on the way out (OnDead, OnStrangulate,
+      OnAttackTarget, OnHuntTarget, OnBeginGuard; the door guard's own OnBeginGuard too) and from his next
+      ValidateAttack once the line has run its time. Measured: a HUD line nobody removes - up at 10 s, gone at 17 s
+      (stock: still up at 20 s); the door guard's NoEntrance line still shows and ends. Note: the scripts' Die native
+      does not cut a line short (stock clears it at 1.9 s too), so part 2 is a regression check; compile_check C1_4 OK.
+- [x] A guard heard a commotion, found the bodies, saw 47 next to them unarmed, and walked away. He should blame 47.
+      The danger alert cools down over time. FIXED, new switch `body_blame` (every mission, tools/rr_body_blame.py
+      on the shared Guard.sdl after small talk / lure; `tests/test_body_blame.py`, --stock FAILs; compile_check all
+      13 levels OK). Stock: ApproachDeadBody -> ExamineBody shows "found a dead ..." and blames 47 only for a stripped
+      body (and even then no attack), then looks round twice and goes back. Now at the end of ExamineBody and after each
+      look-round turn: 47 visible and within 5 m of the body or 4 m of the guard -> "suspect behaviour", 47 becomes the
+      target (his outfit broadcast, like the stock help request) and the guard attacks. Cooldown: a guard who SEES 47
+      as his target stamps scene float RR_ThreatSeenAt (NewTarget / IsTarget); IsTarget 120 s after the last stamp
+      forgets him (that guard no longer shoots him on sight in that outfit; "RRCOOL" in the log). Measured (C1_2 street
+      guard): body at his feet, 47 2 m away -> RRBLAME at 7.2 s, 47 shot 150 -> 147; 47 away unseen 14 s (test copy
+      cooldown 10 s) -> back 6 m in front of the guard: RRCOOL, no shots for 15 s. Notes: once his outfit is broadcast
+      every guard hunts him - at 92 m the far side's guards found him after ~20 s, so the cooldown only runs while
+      nobody sees him (as intended); "invisible 1" doesn't stop guards already attacking, and "god 1" doesn't stop
+      their shots in a DefaultScene boot. Killing a mission character or several guards ends C1_2.
+- [x] Agent Smith escape: he keeps running the whole way to where he vanishes, then slows to a quick stop (no early
       stop, no awkward stops at/after the barricade; keep the pause outside the restaurant). Guards who see him shoot
-      on sight, the last one mutters "not again!"; Smith is invincible.
-- [ ] Remove invisible walls that stop bodies (keep the play area limited): catwalk above the fountain (C1_4), rivers,
-      the sides of the Rotterdam port. Use your hand-made maps as reference. Later: splash.
-- [ ] Audio cut out when the VIP room by the fountain got busy: find the sound-channel limit.
+      on sight, the last one mutters "not again!"; Smith is invincible. DONE (`tests/test_smith_escape.py`):
+      (1) rr_smith_escape: each leg waited until he was within 1.2 m - the path ends there, so he braked to a stand at
+      every waypoint; now the next leg starts while he is 3 m out (1.5 m at the roadblock, so he doesn't cut towards
+      the sawhorses); the front steps (your pause) and the last point round the corner keep the 1.2 m arrival.
+      Measured with the old routing: stops of 1.25 s at the basement stairwell and 1.5 s at the T junction, 49.5 s in
+      all; now none, 42.75 s; roadblock clearance 99 cm. (2) invincible while free: iHitPoints = 100000 (man.sdl's
+      HitByWeapon dies at 0) and head shots (Msg_InstantDeath) ignored. (3) the guards' vision only reports 47 and
+      bodies - no ObjectVisible / ValidateAttack ever comes for him (measured) - so while he runs he sends
+      "RRSmithNear" to every live character within 20 m (TrackLinkObj.MsgToAllActors(name, dist): HitmanDlc 0xfe029e0
+      posts the event to each one's script; the distance is in cm). C1_4's guard family (C1_4_AlarmGuard: door,
+      restaurant, red dragon, patrol, safe guards) with him in line of sight (TrackLinkObj.IsObjectInLineOfSight, a ray
+      test 0xfe01ae0) goes into RRShootSmith: aims, fires bursts while he is in sight and within 25 m (8 s at most); the
+      last guard to shoot waits for him to be gone and then speaks. Measured: 12 guards shot at him, he got away, one
+      line after he vanished. (4) The game has no "not again" line: the closest guard bark, "Damn you!"
+      (AllLevels/GuardsChinese/Action/12G), is used. GSC lessons: in event code (handleEvent) a state switch must sit in
+      a `Handler { }` block and plain assignments aren't allowed ("Cannot recognize valid eventcode statement"); a NIF
+      call's result can't be passed straight into another NIF call ("Signature mismatch").
+- [?] Remove invisible walls that stop bodies (keep the play area limited): catwalk above the fountain (C1_4), rivers,
+      the sides of the Rotterdam port. Use your hand-made maps as reference. Later: splash. NOT DONE - found the
+      walls, question for you in the checklist. The invisible walls are ZSTDOBJ boxes with NoWalk 1, Invisible 1, Shot
+      0, Background 1 (`scratch/list_invisible.py <level> [filter]` prints them with world boxes). Your hand-made C1_1
+      moved its 29 NoWalk boxes 10 km down (switch no_invisible_walls); your hand-made C1_4 / C2 have none removed.
+      C1_4 fountain: NoWalk_02_Balcony fills the whole space beside the catwalk (x -4600..-3730, y 800..1247,
+      z 1330..2200) and NoWalk_01 sits over the fountain basin (y 100..547): a body knocked off the catwalk lands on an
+      invisible box 5 m up. Rotterdam: C2_1 NoWalkBox_01..19 along both harbour sections (y 20 = quay level), C2_2
+      NoWalkBox_03..35 along the harbour and the pier (y 770). Rivers: C4_1 / C4_2 have no NoWalk-named objects; C4_2
+      has C4-2__ColiBoxes (NoWalk 1 boxes 6 m high) - which river do you mean? The catch: nothing found separates
+      "blocks bodies" from "blocks 47" - the same boxes do both (no other flag differs; the property names aren't in
+      the decompiled code), so removing them also lets 47 walk off the catwalk (7 m drop into the fountain) and off
+      the quays into the water. Probe (`scratch/nowalk_probe.py stock|nobg|nonowalk|moved`): a body put there by
+      script doesn't simulate and the character position doesn't follow the ragdoll, so stock and "moved" read the
+      same - a real test needs a body knocked over the edge by a shot.
+- [x] Audio cut out when the VIP room by the fountain got busy: find the sound-channel limit. FOUND + FIXED (new switch
+      `sound_channels`, `tests/test_sound_channels.py`, --stock FAILs): the limit is Hitman.cfg
+      <Sound NumBuffers="8"/> (GOG default, and yours). EngineData's config reader 0xff61f30 clamps it to 3..16 and
+      the sound system gets it through [sysi+0x38f5] vfunc 0x3c(UseHW, UseStreaming, NumBuffers); Options > Sound's
+      SliderNrBuffers offers 3..min(16, the driver's count, vfunc 0x1ac). The installer now raises it to 16, the
+      game's maximum (old number noted in Hitman.cfg.NumBuffers_before_RemasteredRestored; uninstall puts it back),
+      build_mod does the same to the test install. Measured: C1_4 with Sound.dll - the engine's settings block in
+      memory holds 16 (stock 8). Beyond 16 would need the EngineData clamp (cmp 0x11 / 0x10) and the slider patched
+      and Sound.dll checked for fixed-size arrays - not done.
 
 Later additions (owner, 2026-11-30 evening)
 - [ ] Mission failed: remove the countdown timer that auto-restarts the mission (wait for the player).
@@ -208,6 +416,21 @@ Wishlist / design (big, later; not started)
   motion blur) once the depth buffer is copied to a texture. Each effect optional, "Original" = all off.
   Reference: the Kane & Lynch 2 decompile (`J:\Tools\ghidra_projects\decomp\kl2.exe.c`) for its post chain.
   Quick check for the owner meanwhile: ReShade (OpenGL mode) on C47 shows which effects are worth building in.
+  - [x] Step 1 (branch `graphics`, 2026-11-30): guide `tasks/GRAPHICS_RESHADE.md`, roadmap `tasks/SPEC_GRAPHICS.md`
+        (what RenderOpenGL does + ranked upgrades + how BM/K&L/MN/FF did each), prototype c47gfx `post.rs`:
+        colour grading LUT (built-in grade or `LutFile=` BMP strip) + film grain, c47gfx.ini [Post], all default 0.
+        Hook: the present function 0xfb748f0's `call [glFinish]` at 0xfb74902 -> operand 0xfb74904 (aligned: one
+        atomic store from the watcher) points at our cell; the pass copies the back buffer (glCopyTexSubImage2D),
+        draws one GLSL 1.10 quad (GL 2.0 via wglGetProcAddress in the legacy context), restores state with
+        glPush(Client)Attrib, then calls glFinish. The IAT is untouched, so the harness's SwapBuffers capture runs
+        after the pass and screenshots show it. With every effect off nothing is patched.
+        Found: the window context is current at the swap (vtable 0xfb9f340: +0x90 BeginScene 0xfb73210 makes it
+        current, +0x94 EndScene 0xfb73290 releases it after SwapBuffers) - ReShade's present path should run.
+        No glLight calls anywhere (lighting is baked / CPU vertex colours); textures capped at 256 px (0xfb83700,
+        bigger -> 2x2 dummy); pixel format any depth, no stencil / multisample (0xfb71ff0).
+        Built-in grade first used S-curve 0.5: brightness x0.84 on C1_2, 47's suit crushed -> 0.3.
+        Test: test_post_fx (defaults unpatched; grade + grain toggled on one frozen frame; --stock FAIL).
+        Open: HUD is graded too (run the pass before the 2D layer); bloom/FXAA next; option on the Graphics screen.
 - Multiplayer (owner, 2026-11-30), in order of realism:
   1. Ghost runs + leaderboards: record a run as per-frame inputs (the harness's lockstep already replays runs
      exactly) and play it back as a see-through 47 alongside you; challenge/rating/time leaderboards.

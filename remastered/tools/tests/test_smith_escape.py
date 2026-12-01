@@ -9,6 +9,10 @@ widest gap (while crossing x -4500..-4850 he stays >= 70 cm from every sawhorse'
 (x < -6700) and round the corner (z < -700 there), then RRSMITH gone; stock: he vanishes almost on the
 spot (< 1.5 m). (2026-11-29: only to the top of the cell block stairs, 4.6 m; 2026-11-29 evening: to the basement
 stairwell's door, 19.6 m; 2026-11-30: down the street.)
+Playtest 004 (2026-11-30 evening) also: no stop on the way (>= 0.5 s under 40 cm/s once out of the cell block, except
+the pause on the front steps and the final stop round the corner; the previous routing stopped 1.25 s at the basement
+stairwell and 1.5 s at the T junction), at least one guard shoots at him (RRSMITH shoot <guard>), he still gets away
+(invincible: "RRSMITH gone <his hit points>") and exactly one "Damn you!" (RRSAY .../Action/12G) after he is gone.
 """
 import os, sys, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -18,6 +22,7 @@ import numpy as np, shutil
 
 CELL = np.array([1791.0, -602.0, 1993.0])
 # the roadblock west of the restaurant (RoadSign+Lamp03..08, level data: pivot x, z of each ~1 m sawhorse)
+CORNER = np.array(rr_smith_escape.CORNER[:3])
 SAWHORSES = [(-4586, -493), (-4575, -314), (-4574, -182), (-4620, -91), (-4699, -2), (-4792, 205)]
 OLD_WAIT = "\t\tTrackLinkObj.SetMovementControl( 0 );\n\t\t// WaitforEvent( CheckInsideEnter );\n\t\tSwitchState( DoNothing );"
 NEW_WAIT = "\t\tSleep(2.0);\n\t\tbFree = true;\n\t\tSwitchState( Leaving );"
@@ -46,11 +51,12 @@ def main():
             g.capture_log(); g.advance(1.0)
             agent = min(g.characters(), key=lambda c: np.linalg.norm(np.array(g.char_pos(c)) - CELL))
             far = 0.0; top = -1e9; gone = None; log = []; start = np.array(g.char_pos(agent)); last = start
-            west = 1e9; gap_z = []; outside = False; corner = False
+            west = 1e9; gap_z = []; outside = False; corner = False; track = []
             for k in range(240 * 4):
                 g.advance(0.25)
                 p = np.array(g.char_pos(agent))
                 if np.linalg.norm((p - last)[[0, 2]]) > 500: gone = k * 0.25; break       # teleported to the exit point
+                track.append((k * 0.25, p, float(np.linalg.norm((p - last)[[0, 2]]))))
                 last = p
                 far = max(far, float(np.linalg.norm((p - start)[[0, 2]]))); top = max(top, float(p[1]))
                 if p[2] < 600 and p[0] < 0: outside = True                     # on the street in front of the restaurant
@@ -58,14 +64,32 @@ def main():
                     gap_z.append(min(np.hypot(p[0] - sx, p[2] - sz) for sx, sz in SAWHORSES))
                 west = min(west, float(p[0]))
                 if p[0] < -6700 and p[2] < -700: corner = True                 # round the corner at the end of the street
-            log = [l for l in g.take_log() if "RRSMITH" in l]
+            g.advance(5.0)                                                       # the last shooter's line
+            lines = g.take_log()
+            log = [l for l in lines if "RRSMITH gone" in l]
+            shooters = sorted(set(l.strip().split()[-1] for l in lines if "RRSMITH shoot" in l))
+            shots = len([l for l in lines if "RRSMITH shoot" in l])
+            hp_left = [l.strip().split()[-1] for l in log]                 # "RRSMITH gone <his hit points>"
+            curse = [l.strip()[-45:] for l in lines if "RRSAY AllLevels/GuardsChinese/Action/12G" in l]
+            # stops: >= 0.5 s at < 40 cm/s once he is out of the cell block (y > -100), except the pause on the front
+            # steps and the quick stop at the end
+            stops = []; run = []
+            for t, p, d in track:
+                slow = p[1] > -100 and d < 10.0 and np.hypot(p[0] + 750, p[2] - 300) > 300                        and np.hypot(p[0] - CORNER[0], p[2] - CORNER[2]) > 300
+                if slow: run.append((t, p))
+                else:
+                    if len(run) >= 2: stops.append((run[0][0], len(run) * 0.25, [round(v) for v in run[0][1]]))
+                    run = []
+            if len(run) >= 2: stops.append((run[0][0], len(run) * 0.25, [round(v) for v in run[0][1]]))
+            print("   stops on the way (t, s, where): %s; guards shooting at him: %d (%d times), his hit points at the "
+                  "end %s (100000 at the start); curse after he is gone: %s" % (stops, len(shooters), shots, hp_left, curse))
             print("%s: ran up to %.0f cm from where he stood, highest y %.0f, out on the street %s, closest to a "
                   "roadblock sawhorse %s cm, farthest west x %.0f, round the corner %s, teleported away after %s s, RRSMITH gone: %s"
                   % ("stock" if stock else "fixed", far, top, outside, "%.0f" % min(gap_z) if gap_z else "-",
                      west, corner, gone, bool(log)))
             ok = (far < 150 and gone is not None) if stock else (
                 far >= 1500 and top > -100 and outside and gap_z and min(gap_z) >= 70 and west < -6700 and corner
-                and gone is not None and bool(log))
+                and gone is not None and bool(log) and not stops and shooters and len(curse) == 1)
         finally:
             g.close()
     finally:

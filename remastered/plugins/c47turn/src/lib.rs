@@ -195,6 +195,7 @@ unsafe fn clips(hero: usize) -> &'static Clips {
     c.run_strafe = [find_clip(s as usize, b"RR_Run_Strafe_Left\0"), find_clip(s as usize, b"RR_Run_Strafe_Right\0")];
     c.orig_back = rd32((hero + SLOT_RUN_BACK) as *const u8);
     c.orig_side = [rd32((hero + SLOT_RUN_SIDE[0]) as *const u8), rd32((hero + SLOT_RUN_SIDE[1]) as *const u8)];
+    garrote_ends(hero);
     let dbg = core::ptr::addr_of_mut!(c47turn_clips) as *mut u32;
     *dbg = hero as u32;
     *dbg.add(1) = (c.sneak_turn[0] != 0) as u32 | ((c.sneak_turn[1] != 0) as u32) << 1;
@@ -312,6 +313,7 @@ const RUNDIR_SITE: usize = 0x0fde_b148;               // mov ecx,[ebp+0x10] ; mo
 const RUNDIR_ORIG: [u8; 6] = [0x8b, 0x4d, 0x10, 0x8b, 0x55, 0x08];
 const RUNDIR_SKIP: usize = 0x0fde_b17c;               // after the "dir -= forward" block
 static mut SPRINT_MOD: bool = true;
+static mut RUN_RATE_FIX: bool = true;                 // test switch (env-free: ini [Move] RunRateFix, default 1)
 static mut RUN_SIDE: u32 = 0;
 /// Exported for tests: [0] state word before, [1] after the fix, [2] RUN_SIDE, [3] input frames seen.
 #[no_mangle]
@@ -337,7 +339,91 @@ unsafe extern "C" fn sprint_fix(hero: usize) {
     *dbg.add(1) = st; *dbg.add(2) = RUN_SIDE;
     if SPRINT_MOD { run_clips(hero, st); }
     camera::orbit_input(hero);                                       // unlocked camera mode (camera.rs)
+    drag_key(hero);
 }
+
+// ---------------------------------------------------------------- Drag key (playtest 004: "B = drag a nearby body")
+// c47menu (keys.rs, DragKey = B) counts presses in its export c47menu_keys[0]; here, on the game thread, each new
+// press toggles a drag: dragging (state 0x600000) -> hero vfunc 0x934(0) lets go (0xfddec70: clears the bits,
+// MSG_DRAGEND); else the nearest dead body within DRAG_REACH of 47 -> vfunc 0x934(body) (MSG_DRAGSTART, 47's drag state
+// 0x200000 - what the action list's "drag" entry ends in: message [hero+0x971] -> vfunc 0x934, ZT1Obj handler).
+// Bodies: the scripted characters' track-link objects (vtable 0x0feca998) in ZSysMem's object table ([sysmem+0xd]),
+// dead = [obj+0x76e] == 1 (the IsDeadBody native 0xfdfe840 tests exactly that), position = [[obj+0x44]+8].
+// (scratch/mv_drag_call.py: vfunc 0x934(track-link object) and (its geometry) both drag - the body follows 47.)
+const TLO_VTABLE: usize = 0x0feca998;
+const DRAG_REACH: f32 = 160.0;                                 // cm, 47 to the body's root, horizontally
+static mut MENU_KEYS: usize = 0;
+static mut KEYS_TRIES: u32 = 0;
+static mut DRAG_SEEN: u32 = 0;
+static mut SYSMEM_VAR: usize = 0;
+/// Exported for tests: [0] drag presses handled, [1] drags started, [2] drops, [3] presses with no body in reach,
+/// [4] bodies looked at (dead, last press), [5] distance of the body taken (f32 cm).
+#[no_mangle]
+pub static mut c47turn_drag: [u32; 8] = [0; 8];
+
+unsafe fn drag_key(hero: usize) {
+    if MENU_KEYS == 0 {
+        KEYS_TRIES = KEYS_TRIES.wrapping_add(1);
+        if KEYS_TRIES % 120 == 1 { MENU_KEYS = export(module(b"c47menu.asi"), b"c47menu_keys"); }
+        if MENU_KEYS == 0 { return; }
+        DRAG_SEEN = rd32(MENU_KEYS as *const u8);
+    }
+    let n = rd32(MENU_KEYS as *const u8);
+    if n == DRAG_SEEN { return; }
+    DRAG_SEEN = n;
+    let d = core::ptr::addr_of_mut!(c47turn_drag) as *mut u32;
+    *d = (*d).wrapping_add(1);
+    let toggle: unsafe extern "thiscall" fn(usize, usize) = core::mem::transmute(rd32((rd32(hero as *const u8) + 0x934) as *const u8));
+    let st = rd32((hero + 0x3034) as *const u8);
+    if st & 0x60_0000 != 0 { toggle(hero, 0); *d.add(2) = (*d.add(2)).wrapping_add(1); return; }
+    if st & (STRANGLE | 0x2000) != 0 { return; }                     // strangling / falling
+    let body = nearest_body(hero);
+    if body.0 == 0 { *d.add(3) = (*d.add(3)).wrapping_add(1); return; }
+    *d.add(5) = body.1.to_bits();
+    toggle(hero, body.0);
+    *d.add(1) = (*d.add(1)).wrapping_add(1);
+}
+
+/// The nearest dead scripted character within DRAG_REACH (0 = none) and its distance.
+unsafe fn nearest_body(hero: usize) -> (usize, f32) {
+    if SYSMEM_VAR == 0 { SYSMEM_VAR = export(module(b"globals.dll"), b"?g_pSysMem@@3PAVZSysMem@@A"); }
+    if SYSMEM_VAR == 0 || GC_DLC == 0 { return (0, 0.0); }
+    let sm = rd32(SYSMEM_VAR as *const u8) as usize;
+    if !readable(sm, 0x11) { return (0, 0.0); }
+    let table = rd32((sm + 0xd) as *const u8) as usize;
+    if !readable(table, 0x40000 * 4) { return (0, 0.0); }
+    let vt = TLO_VTABLE - PREF_BASE + GC_DLC;
+    let hp = (hero + 0x8e8) as *const f32;
+    let (hx, hz) = (hp.read_unaligned(), hp.add(2).read_unaligned());
+    let (mut best, mut best_d, mut seen) = (0usize, DRAG_REACH, 0u32);
+    // object pointers cluster in a few heap regions: one VirtualQuery per region, not per object
+    let (mut rb, mut re) = (0usize, 0usize);
+    for i in 0..0x40000usize {
+        let p = rd32((table + 4 * i) as *const u8) as usize;
+        if p < 0x10000 || p == 0xffff_ffff { continue; }
+        if !(p >= rb && p + 0x780 <= re) {
+            if VQ == 0 { return (0, 0.0); }
+            let f: unsafe extern "system" fn(usize, *mut u32, usize) -> usize = core::mem::transmute(VQ);
+            let mut m = [0u32; 7];
+            if f(p, m.as_mut_ptr(), 28) == 0 { continue; }
+            let (base, size, state, prot) = (m[0] as usize, m[3] as usize, m[4], m[5]);
+            if !(state == 0x1000 && prot & 0x101 == 0 && prot & 0xee != 0) { rb = 0; re = 0; continue; }
+            rb = base; re = base + size;
+            if p + 0x780 > re { continue; }
+        }
+        if rd32(p as *const u8) as usize != vt || rd32((p + 0x76e) as *const u8) != 1 { continue; }
+        seen += 1;
+        let g = rd32((p + 0x44) as *const u8) as usize;
+        if !readable(g + 8, 12) { continue; }
+        let gp = (g + 8) as *const f32;
+        let (dx, dz) = (gp.read_unaligned() - hx, gp.add(2).read_unaligned() - hz);
+        let dist = sqrt(dx * dx + dz * dz);
+        if dist < best_d { best = p; best_d = dist; }
+    }
+    *(core::ptr::addr_of_mut!(c47turn_drag) as *mut u32).add(4) = seen;
+    (best, best_d)
+}
+
 
 /// Omnidirectional sprint (playtest 003): with the Contracts run clips in the level (tools/anm_crouch_port.py), the
 /// picker's run slots play them - run + back = RR_Run_Backward (C47's own is the 141 cm/s back-pedal), run + back +
@@ -367,6 +453,14 @@ unsafe fn run_clips(hero: usize, st: u32) {
             ((p as usize + 0x24) as *mut u32).write_unaligned(rd32((r + 0x64) as *const u8).wrapping_sub(rd32((r + 0x60) as *const u8)));
             for i in 0..3 { ((p as usize + 0x28 + 4 * i) as *mut f32).write_unaligned(new[i]); }
             let (ln, lo) = (len(new), len(old));
+            // +0x1c (double) = root motion per clip frame: the picker (0xfdeae00) scales 47's move vector to it
+            // (0xfe76e80) - stock Run_Backward 146.2 / 25 = 5.85 = his 175 cm/s. Left at the stock value, the RR clips
+            // (RR_Run_Backward 214.8 cm / 16 frames) moved at the back-pedal's speed and their legs played at about
+            // half rate (playtest 004: "sprint-backwards animations play too slowly").
+            let fr = rd32((r + 0x64) as *const u8).wrapping_sub(rd32((r + 0x60) as *const u8));
+            if fr > 0 && fr < 2000 && ln > 1.0 && RUN_RATE_FIX {
+                ((p as usize + 0x1c) as *mut f64).write_unaligned(ln as f64 / fr as f64);
+            }
             if lo > 1.0 {
                 for o in [0x34usize, 0x3c] {
                     let d = (p as usize + o) as *mut f64; d.write_unaligned(d.read_unaligned() * (ln / lo) as f64);
@@ -432,6 +526,14 @@ unsafe fn build_rundir(mem: *mut u8, dlc: usize) -> usize {
     c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
     for i in 0..c.n { *mem.add(i) = c.b[i]; }
     code_at
+}
+
+/// `push imm32` whose immediate is an address in HitmanDlc (written at the preferred base): the bytes as they are in
+/// memory when the DLL loaded at `dlc` (the loader's relocation added the difference).
+fn reloc5(orig: &[u8; 5], dlc: usize) -> [u8; 5] {
+    let a = u32::from_le_bytes([orig[1], orig[2], orig[3], orig[4]]) as usize - PREF_BASE + dlc;
+    let b = (a as u32).to_le_bytes();
+    [orig[0], b[0], b[1], b[2], b[3]]
 }
 
 /// jmp site -> stub, the rest of the overwritten bytes NOPs (rel32 + NOPs first, the opcode last).
@@ -532,7 +634,10 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
     let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
     let same = |p: *mut u8, o: &[u8]| (0..o.len()).all(|i| *p.add(i) == o[i]);
     let thunk_ok = |va: usize, disp: u32| { let p = at(va); same(p, &[0x8b, 0x01, 0xff, 0xa0]) && (p.add(4) as *const u32).read_unaligned() == disp };
-    if !CL_START.iter().all(|&s| same(at(s), &CL_START_ORIG)) || !same(at(CL_CANCEL), &CL_CANCEL_ORIG)
+    // `push "Change_Clothes"` holds an absolute address: relocated when HitmanDlc doesn't load at its preferred base
+    // (players' games often rebase it - playtest 004: this check failed there and the disguise hooks stayed off)
+    let start_orig = reloc5(&CL_START_ORIG, dlc);
+    if !CL_START.iter().all(|&s| same(at(s), &start_orig)) || !same(at(CL_CANCEL), &CL_CANCEL_ORIG)
         || !CL_THUNK.iter().all(|&(s, d)| thunk_ok(s, d)) { CL_STATE = -1; return; }
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
     if mem.is_null() { return; }
@@ -624,6 +729,42 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
 //   pick up an item (the victim drops his AK ~10 frames in): another message, passed on to the base handler 0xfda51c0,
 //     which queues it with 47's vfunc 0x5b0 (0xfd9b030(0x2000, item); the queue runs via vfunc 0x5b8 -> pickup
 //     animation) - 47's requests are refused at its entry while the bit is set.
+// PlayThrough (playtest 004: "mid-strangle you could pick up the victim's pistol and skip the rest"): the strangle
+// registers its end callback (0xfdf2250 -> 0xfde7d70 clears the bit) at clip frame 100 of "Carrot" (slot +0x2e21,
+// clip frames 110..255 = 145 frames at 25 fps; scratch/mv_clip_info.py), so the last 45 frames (1.8 s) play with 47
+// free: any action, pickup or move replaces them. The drag set-up of the earlier tests hid it (garrote_drag starts the
+// drag right there; it is off for players). The other two variants alike: Carrot_Dummy (+0x2e1d, 115 frames, callback
+// 80, 0xfde7d33) and Poison (+0x2e25, 64 frames, callback 40, 0xfde817b). Each `push <frame>` becomes a jump to
+// `push dword [END_k] ; jmp next`, END_k = the clip's last frame - 2 (read from 47's slot when his clips are looked
+// up; the original frame until then). Nothing else changes: the bit just lasts to the clip's end, so NoActionBreak's
+// refusals and the engine's own strangle lock cover the whole animation. If something cuts the clip short, the
+// engine flushes its callbacks (0xfdb26b0) and the bit is cleared as before.
+const GE_SITES: [(usize, u32, usize, usize); 3] = [                 // push site, original frame, slot, next instruction
+    (0x0fde_8198, 0x42c8_0000, 0x2e21, 0x0fde_819d),                   // Carrot (fibre wire)
+    (0x0fde_7d33, 0x42a0_0000, 0x2e1d, 0x0fde_7d38),                   // Carrot_Dummy
+    (0x0fde_817b, 0x4220_0000, 0x2e25, 0x0fde_8180),                   // Poison
+];
+static mut GE_ON: bool = true;
+static mut GE_END: [f32; 3] = [100.0, 80.0, 40.0];
+/// Exported for tests: [0] 1 = end-frame hooks in (-1 unknown version), [1..4] the end frames used (f32 bits).
+#[no_mangle]
+pub static mut c47turn_garrote_end: [u32; 4] = [0; 4];
+
+/// 47's clips looked up (clips()): the strangle end callbacks move to their clip's end.
+unsafe fn garrote_ends(hero: usize) {
+    let d = core::ptr::addr_of_mut!(c47turn_garrote_end) as *mut u32;
+    for (k, &(_, orig, slot, _)) in GE_SITES.iter().enumerate() {
+        let r = rd32((hero + slot) as *const u8) as usize;
+        let mut end = f32::from_bits(orig);
+        if readable(r, 0x70) {
+            let (f0, f1) = (rd32((r + 0x60) as *const u8), rd32((r + 0x64) as *const u8));
+            if f1 > f0 && f1 - f0 < 2000 && (f1 - f0) as f32 - 2.0 > end { end = (f1 - f0) as f32 - 2.0; }
+        }
+        GE_END[k] = end;
+        *d.add(1 + k) = end.to_bits();
+    }
+}
+
 const GC_SITE: usize = 0x0fce_7259;                    // lea edx,[ebp-0x14c]
 const GC_ORIG: [u8; 6] = [0x8d, 0x95, 0xb4, 0xfe, 0xff, 0xff];
 const GA_SITE: usize = 0x0fdd_f3fb;                    // cmp ebx,[esi+0x96d] ; jne 0xfddf4ad
@@ -717,6 +858,24 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
             if put_jmp(at(GC_SITE), 6, base, vprot, fic) { *dbg = 1; }
         }
     }
+    if GE_ON {
+        let d = core::ptr::addr_of_mut!(c47turn_garrote_end) as *mut u32;
+        if !GE_SITES.iter().all(|&(s, f, _, _)| *at(s) == 0x68 && (at(s).add(1) as *const u32).read_unaligned() == f) {
+            *d = -1i32 as u32;
+        } else {
+            // push dword [END_k] ; jmp next
+            let mut ok = true;
+            for (k, &(s, _, _, next)) in GE_SITES.iter().enumerate() {
+                let base = mem as usize + 0x400 + 0x20 * k;
+                let mut c = Code { b: [0; 256], n: 0 };
+                c.put(&[0xff, 0x35]); c.u32(core::ptr::addr_of!(GE_END) as usize + 4 * k);
+                jrel(&mut c, base, next - PREF_BASE + dlc);
+                for i in 0..c.n { *mem.add(0x400 + 0x20 * k + i) = c.b[i]; }
+                ok &= put_jmp(at(s), 5, base, vprot, fic);
+            }
+            if ok { *d = 1; }
+        }
+    }
     if GA_ON {
         if !same(at(GA_SITE), &GA_ORIG) { *dbg.add(1) = -1i32 as u32; } else {
             // cmp ebx,[esi+0x96d] ; jne next ; test dword [esi+0x3034],STRANGLE ; jnz drop ; jmp do
@@ -737,7 +896,9 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
             if !put_jmp(at(GA_SITE), 12, base, vprot, fic) { return; }
         }
         if *dbg.add(1) == -1i32 as u32 { return; }
-        if !same(at(GP_SITE), &GP_ORIG) { *dbg.add(1) = -1i32 as u32; return; }
+        // push 0xfead02b is an absolute address (relocated when HitmanDlc is rebased - playtest 004)
+        let mut gp = GP_ORIG; gp[2..7].copy_from_slice(&reloc5(&[0x68, GP_ORIG[3], GP_ORIG[4], GP_ORIG[5], GP_ORIG[6]], dlc));
+        if !same(at(GP_SITE), &gp) { *dbg.add(1) = -1i32 as u32; return; }
         // mov eax,[ecx] ; cmp eax,HERO ; jne orig ; test dword [ecx+0x3034],STRANGLE ; jz orig ; inc [count] ; ret 8
         // orig: push -1 ; push 0xfead02b (relocated) ; jmp site+7
         let base = mem as usize + 0x300;
@@ -768,10 +929,12 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         HEAD_ON = f(b"Turn\0".as_ptr(), b"SteadyHead\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         STD_SWAP = f(b"Turn\0".as_ptr(), b"StayDown\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         SPRINT_MOD = f(b"Move\0".as_ptr(), b"SprintModifier\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        RUN_RATE_FIX = f(b"Move\0".as_ptr(), b"RunRateFix\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         CL_ON = f(b"Move\0".as_ptr(), b"DisguiseNoSkip\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         CL_FULL = (f(b"Move\0".as_ptr(), b"DisguiseFull\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0) as u8;
         GC_ON = f(b"Garrote\0".as_ptr(), b"FreeCamera\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         GA_ON = f(b"Garrote\0".as_ptr(), b"NoActionBreak\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        GE_ON = f(b"Garrote\0".as_ptr(), b"PlayThrough\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         camera::ORB_ON = f(b"Camera\0".as_ptr(), b"Unlocked\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         camera::FREE_LOOK = f(b"Camera\0".as_ptr(), b"FreeLook\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
     }

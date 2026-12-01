@@ -342,7 +342,48 @@ pub(crate) unsafe fn ck_load(h: usize) -> bool {
     CK_OLD_HERO.store(old, SeqCst);
     RS_HWND.store(h, SeqCst); RS_AT.store(now.wrapping_add(2500) as usize, SeqCst);
     RS_UNTIL.store(now.wrapping_add(60_000) as usize, SeqCst); RS_STATE.store(1, SeqCst);
-    CK_PHASE.store(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst);
+    CK_PHASE.store(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store(now as usize | 1, SeqCst);
+    true
+}
+
+// ---- the curtain (playtest 004: "loading a checkpoint must skip the death screen - confusing"): the load still goes
+// the game's own way (47 dies -> death screen -> briefing laptop -> OK -> fresh level, see restart.rs: switching the
+// scene directly ends the process), but from F8 until the replay is done (phases 1-3, at most CURTAIN_MS) every frame
+// is cleared to black with "Loading the checkpoint" on it, drawn in the overlay's SwapBuffers hook (overlay.rs).
+pub(crate) static CK_LOAD_AT: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static CK_CURTAIN_FRAMES: AtomicUsize = AtomicUsize::new(0);    // for tests
+const CURTAIN_MS: u32 = 75_000;
+static mut GL_CLEAR: usize = 0;
+static mut GL_CLEAR_COLOR: usize = 0;
+#[no_mangle]
+pub extern "system" fn c47menu_ck_curtain() -> usize { CK_CURTAIN_FRAMES.load(SeqCst) }
+
+/// SwapBuffers hook (render thread = game thread): true = the curtain was drawn (no other message this frame).
+pub(crate) unsafe fn ck_curtain(g: &Gl, hdc: usize) -> bool {
+    let ph = CK_PHASE.load(SeqCst);
+    if ph == 0 || ph > 3 { return false; }
+    let now = match TICKS { Some(t) => t(), None => return false };
+    let at = CK_LOAD_AT.load(SeqCst);
+    if at == 0 || now.wrapping_sub(at as u32) > CURTAIN_MS { return false; }
+    if GL_CLEAR == 0 || GL_CLEAR_COLOR == 0 {
+        let gl = module(b"opengl32.dll");
+        if gl.is_null() { return false; }
+        GL_CLEAR = export(gl, b"glClear"); GL_CLEAR_COLOR = export(gl, b"glClearColor");
+        if GL_CLEAR == 0 || GL_CLEAR_COLOR == 0 { return false; }
+    }
+    let mut r = [0i32; 4];
+    let w = (g.win_from_dc)(hdc);
+    if w == 0 || (g.client_rect)(w, &mut r) == 0 { return false; }
+    let clear: FnGl1 = core::mem::transmute(GL_CLEAR);
+    let color: FnGl4f = core::mem::transmute(GL_CLEAR_COLOR);
+    (g.push_attrib)(0x000f_ffff);                                  // GL_ALL_ATTRIB_BITS (clear colour, scissor, ...)
+    (g.disable)(0x0c11);                                           // GL_SCISSOR_TEST
+    (g.viewport)(0, 0, r[2], r[3]);
+    color(0.0, 0.0, 0.0, 1.0);
+    clear(0x4000 | 0x100);                                         // colour + depth
+    (g.pop_attrib)();
+    ov_draw(g, hdc, b"Loading the checkpoint\0");
+    CK_CURTAIN_FRAMES.fetch_add(1, SeqCst);
     true
 }
 
@@ -377,9 +418,10 @@ pub(crate) unsafe fn ck_tick(now: u32) {
 
 /// Game thread: WM_CK from the worker. 1 = 47 + kills, 2 = put the bodies back.
 pub(crate) unsafe fn ck_message(wp: usize) {
+    if wp == 3 { sub_hide(); return; }                          // subtitles.rs: a stale line
     let nv = match &NAV { Some(n) => n, None => return };
     let ck = &*core::ptr::addr_of!(CK);
-    if !ck.valid { return; }
+    if !ck.valid { CK_PHASE.store(0, SeqCst); return; }           // (phase 4 would otherwise stay set)
     let vt = rl(nv, VT_TLO);
     if wp == 1 {
         let h = hero(nv);

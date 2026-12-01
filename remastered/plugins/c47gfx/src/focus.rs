@@ -31,7 +31,7 @@
 //! core and the GPU. The harness's own patch is the plain `jne` -> `jmp` at 0xffae12e (no sleep).
 //!
 //! Settings: c47gfx.ini next to the plugin, [Window] FocusFix=1, RunInBackground=1, BackgroundFps=30, ConsoleScale=0,
-//! ScreenSway=1 (sway.rs) (missing = these).
+//! ScreenSway=1, SwayStrength=50 (sway.rs) (missing = these).
 //! Env (tests): C47GFX_ASSUME_FOCUS=1 (set by the harness for every test game: posted test input must reach a game on
 //! the hidden desktop, which is never in front) = treat the game as always in front; C47GFX_FOCUS_FIX=0 = gates off
 //! (calls still counted: the test's expected-FAIL run).
@@ -234,6 +234,18 @@ unsafe fn install_system(s: usize) -> usize {
     bits
 }
 
+/// A decimal environment variable (tests); None = unset or not a number.
+unsafe fn env_num(name: &[u8]) -> Option<usize> {
+    let ge = export(module(b"kernel32.dll"), b"GetEnvironmentVariableA");
+    if ge == 0 { return None; }
+    let mut b = [0u8; 8];
+    let n = (core::mem::transmute::<usize, FnGetEnvA>(ge))(name.as_ptr(), b.as_mut_ptr(), 8) as usize;
+    if n == 0 || n > 7 { return None; }
+    let mut v = 0usize;
+    for &c in &b[..n] { if !c.is_ascii_digit() { return None; } v = v * 10 + (c - b'0') as usize; }
+    Some(v)
+}
+
 unsafe fn env_is(name: &[u8], val: u8) -> bool {
     let ge = export(module(b"kernel32.dll"), b"GetEnvironmentVariableA");
     let mut b = [0u8; 8];
@@ -248,11 +260,13 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             BG.store((gp(b"Window\0".as_ptr(), b"RunInBackground\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
             BG_FPS.store(gp(b"Window\0".as_ptr(), b"BackgroundFps\0".as_ptr(), 30, ini) as usize, SeqCst);
             crate::sway::SWAY.store((gp(b"Window\0".as_ptr(), b"ScreenSway\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
+            crate::sway::STRENGTH.store((gp(b"Window\0".as_ptr(), b"SwayStrength\0".as_ptr(), 50, ini) as usize).min(100), SeqCst);
             CON_SCALE.store((gp(b"Window\0".as_ptr(), b"ConsoleScale\0".as_ptr(), 0, ini) as usize).min(8), SeqCst);
         }
     }
     if env_is(b"C47GFX_FOCUS_FIX\0", b'0') { FIX.store(0, SeqCst); }
     if env_is(b"C47GFX_SWAY\0", b'0') { crate::sway::SWAY.store(0, SeqCst); }       // test: ScreenSway=0
+    if let Some(v) = env_num(b"C47GFX_SWAY_PCT\0") { crate::sway::STRENGTH.store(v.min(100), SeqCst); }  // test: SwayStrength
     if env_is(b"C47GFX_ASSUME_FOCUS\0", b'1') { FORCE.store(1, SeqCst); }
     let k = module(b"kernel32.dll");
     let ll = export(k, b"LoadLibraryA"); let gp = export(k, b"GetCurrentProcessId");
@@ -280,6 +294,7 @@ pub(crate) unsafe extern "system" fn watcher(_: *mut u8) -> u32 {
         console_font();
         if !sway_done { let d = module(b"hitmandlc.dlc"); if d != 0 { crate::sway::sway_install(d); sway_done = true; } }
         crate::sway::sway_tick();
+        crate::post::tick();                              // post-processing pass hook (post.rs)
         let front = in_front();
         if front { EVER_FG.store(1, SeqCst); }
         if WAS_FG.swap(front as usize, SeqCst) == 1 && !front { switched_away(); }

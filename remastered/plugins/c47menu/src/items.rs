@@ -65,7 +65,12 @@ pub(crate) unsafe fn qi_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) 
     vprot(slot as *mut u8, 4, old, &mut old);
     true
 }
-pub(crate) const QI_SLOTS: usize = 4;
+pub(crate) const QI_SLOTS: usize = 8;                     // 1-6, 0, and a spare (Quick8, off)
+// Playtest 004 (Half-Life 2 style): a quick key only HIGHLIGHTS - the menu opens with the bar on the next item of that
+// kind (again = the next one) and the player takes it with the click (pad: Fire), like the wheel. ini QuickTake=1 =
+// the old behaviour (the key takes it at once).
+pub(crate) static QI_TAKE: AtomicUsize = AtomicUsize::new(0);
+static QI_FOUND: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static mut QI_KEY: [usize; QI_SLOTS] = [0; QI_SLOTS];             // virtual key per slot (0 = unused)
 pub(crate) static mut QI_PAT: [[u8; 256]; QI_SLOTS] = [[0; 256]; QI_SLOTS];  // "A,B*,-C" patterns, case-insensitive
 pub(crate) static QI_READY: AtomicUsize = AtomicUsize::new(0);
@@ -112,6 +117,13 @@ pub(crate) unsafe fn qi_patterns(slot: usize, f: &mut dyn FnMut(&[u8], bool)) {
 
 /// Rank of a row's item in the slot's list (pattern order), None = not in this category.
 pub(crate) unsafe fn qi_rank(slot: usize, nm: usize) -> Option<usize> {
+    if QI_PAT[slot][0] == b'?' && QI_PAT[slot][1] == 0 {          // "?" = every row no other slot takes
+        if qi_match(nm, b"Inv*") { return None; }                   // InvNothing (holster) / InvCancel
+        for s in 0..QI_SLOTS {
+            if s != slot && QI_PAT[s][0] != 0 && !(QI_PAT[s][0] == b'?' && QI_PAT[s][1] == 0) && qi_rank(s, nm).is_some() { return None; }
+        }
+        return Some(0);
+    }
     let mut excluded = false; let mut rank = None; let mut i = 0;
     qi_patterns(slot, &mut |p, ex| {
         if qi_match(nm, p) { if ex { excluded = true; } else if rank.is_none() { rank = Some(i); } }
@@ -215,6 +227,7 @@ pub(crate) unsafe fn qi_tick(now: u32) {
             let held = qi_cur(list);
             let pick = qi_pick(slot - 1, held);
             if pick.is_none() { toast(TOAST_NOTHING); }
+            QI_FOUND.store(pick.is_some() as usize, SeqCst);           // nothing of that kind: the click puts the menu away
             let target = pick.unwrap_or(held);                        // none owned: take what's in hand (closes)
             QI_TARGET.store(QI_ROWS[target].0.to_bits() as usize, SeqCst);
             QI_LAST.store(QI_NROWS, SeqCst);
@@ -238,6 +251,10 @@ pub(crate) unsafe fn qi_tick(now: u32) {
             let cur = qi_cur(list);
             let ty = f32::from_bits(QI_TARGET.load(SeqCst) as u32);
             let ti = (0..QI_NROWS).find(|&i| QI_ROWS[i].0 == ty).unwrap_or(cur);
+            if ti == cur && QI_TAKE.load(SeqCst) == 0 && QI_FOUND.load(SeqCst) == 1 {   // highlight only: done
+                QI_LAST.store(QI_NROWS | (ti << 8) | 0x8000_0000, SeqCst);
+                stop(false); return;
+            }
             if ti == cur {
                 let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
                 let c = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
@@ -271,6 +288,10 @@ pub(crate) unsafe fn qi_tick(now: u32) {
             let by = QI_ROWS[ti].0 + 4.0;
             ((list + 0xd4) as *mut f32).write_unaligned(by);
             if QI_SELBAR != 0 && ok(QI_SELBAR, 0x10) { ((QI_SELBAR + 0xc) as *mut f32).write_unaligned(by); }
+            if QI_TAKE.load(SeqCst) == 0 {                           // highlight only: the player clicks
+                QI_LAST.store(QI_NROWS | (ti << 8) | 0x4000_0000 | 0x8000_0000, SeqCst);
+                stop(false); return;
+            }
             let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
             let cc = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
             (nv.post.unwrap())(h, 0x0201, 1, cc); CLICK_AT.store(cc as usize, SeqCst);

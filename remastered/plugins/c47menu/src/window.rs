@@ -7,7 +7,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     if msg == WM_PAD { pad_message(h, wp); return 0; }          // controller actions (input.rs, posted by the worker)
     if msg == WM_CK { ck_message(wp); return 0; }               // checkpoint replay (checkpoint.rs, from the worker)
     if (msg == 0x020B || msg == 0x020C) && mouse_turn(h, msg, wp) { return 1; }   // Mouse 4 / 5 turn (mouse_turn.rs)
-    if msg == 0x0008 || (msg == 0x001C && wp == 0) { mouse_turn_release(h); }
+    if msg == 0x0008 || (msg == 0x001C && wp == 0) { mouse_turn_release(h); hc_reset(); }
     // checkpoint keys (F5 save / F9 load) - in a mission only (no menu pointer, laptop down, console closed)
     if msg == 0x0100 && lp & (1 << 30) == 0 && CONSOLE.load(SeqCst) == 0 {
         let (sk, lk) = (CK_SAVE_KEY.load(SeqCst), CK_LOAD_KEY.load(SeqCst));
@@ -43,6 +43,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     if (msg == 0x0100 || msg == 0x0101) && CONSOLE.load(SeqCst) == 1 {
         return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);
     }
+    if let Some(r) = keys_msg(h, msg, wp, lp) { return r; }        // B drag / F bullet time (keys.rs)
     if msg == 0x0200 && FP_ON.load(SeqCst) == 2 {          // mouse move in first person: let the game take it,
         let before = fp_mouse_before();                    // (turn speed: camera.rs)
         let r = (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);   // then update the pitch at once
@@ -112,6 +113,10 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
                 return 0;
             }
         }
+    }
+    if (msg == 0x0100 || msg == 0x0101) && HC_ON.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0 {   // hold E (ctx_hold.rs)
+        let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+        if !menu && !laptop_up() && hc_key(h, msg, wp, lp) { return 0; }
     }
     if (msg == 0x0100 || msg == 0x0101) && QI_READY.load(SeqCst) == 1 {    // quick item keys (never reach the game)
         if let Some(slot) = (0..QI_SLOTS).find(|&i| QI_KEY[i] != 0 && QI_KEY[i] == wp) {

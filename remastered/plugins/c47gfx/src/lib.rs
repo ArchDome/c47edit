@@ -36,6 +36,7 @@ use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 mod focus;
 mod sway;
+mod post;
 static mut INI: [u8; 300] = [0; 300];                // c47gfx.ini next to this plugin (focus.rs settings)
 
 #[panic_handler]
@@ -840,6 +841,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     while module(b"hitmandlc.dlc") == 0 { sleep(2); t += 2; if t > 300_000 { return 1; } }
     if !api() { return 1; }
     focus::setup(core::ptr::addr_of!(INI) as *const u8);   // window focus / background (focus.rs)
+    post::setup(core::ptr::addr_of!(INI) as *const u8);    // post-processing settings (post.rs)
     let ct = export(k, b"CreateThread");
     if ct != 0 {
         let ct: FnCreateThread = core::mem::transmute(ct);

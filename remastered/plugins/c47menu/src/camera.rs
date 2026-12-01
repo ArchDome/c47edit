@@ -18,7 +18,8 @@ pub(crate) static mut CAM_DIST_I: usize = 0;
 
 /// Read by c47turn and tests: [0] mode (0 classic, 1 unlocked), [1] view (FP_ON: 0 classic, 1 over the shoulder,
 /// 2 first person), [2] distance index, [3] distance (f32 cm), [4] first-person mouse moves scaled,
-/// [5] scope: binocular frames, [6] scope: sniper frames, [7] scope: wheel zooms applied, [8] the scope camera object.
+/// [5] scope: binocular frames, [6] scope: sniper frames, [7] scope: wheel zooms applied, [8] the scope camera object,
+/// [11] scope: whole wheel notches seen.
 #[no_mangle]
 pub static mut c47menu_cam: [u32; 12] = [0; 12];
 
@@ -174,10 +175,35 @@ unsafe extern "C" fn scope_key(held: u32, kind: u32, cam: u32) -> u32 {
     held
 }
 
+// Wheel tolerance (playtest 004, session movement: "a long fast wheel scroll gives jittery zoom sounds / camera"):
+// every WM_MOUSEWHEEL counted as one notch, so a long scroll toggled the binoculars' zoom on / off once per notch
+// (each start and stop with its sound) and fine-step wheels (deltas < 120 per message) even more often. Now deltas
+// add up to whole notches (120), and notches in the same direction less than SC_BURST_MS apart (game time) are one
+// input: a fast scroll starts (or stops) the binocular zoom once, and steps the sniper scope one level.
+static SC_ACC: AtomicIsize = AtomicIsize::new(0);              // wheel delta not yet a whole notch
+static SC_LAST: AtomicUsize = AtomicUsize::new(0);             // game ms of the last notch
+static SC_LAST_DIR: AtomicIsize = AtomicIsize::new(0);
+const SC_BURST_MS: u32 = 250;
+
 /// Window hook, WM_MOUSEWHEEL: true = a scope is up and took the notch.
 pub(crate) unsafe fn scope_wheel(delta: i16) -> bool {
     let now = match game_ms() { Some(t) => t, None => return false };
     let up = |a: &AtomicUsize| recent(now, a.load(SeqCst) as u32);
+    if !up(&SC_BINO_SEEN) && !up(&SC_SNIPER_SEEN) { SC_ACC.store(0, SeqCst); return false; }
+    let mut acc = SC_ACC.load(SeqCst);
+    if (acc > 0 && delta < 0) || (acc < 0 && delta > 0) { acc = 0; }   // turned round: start a new notch
+    acc += delta as isize;
+    let notches = acc / 120;
+    SC_ACC.store(acc - notches * 120, SeqCst);
+    if notches == 0 { return true; }
+    let dir: isize = if notches > 0 { 1 } else { -1 };
+    let last = SC_LAST.swap(now.max(1) as usize, SeqCst) as u32;
+    let d = now.wrapping_sub(last) as i32;
+    let burst = last != 0 && d >= 0 && d < SC_BURST_MS as i32 && SC_LAST_DIR.swap(dir, SeqCst) == dir;
+    SC_LAST_DIR.store(dir, SeqCst);
+    *cam_slot(11) = (*cam_slot(11)).wrapping_add(1);                  // whole notches seen (test)
+    if burst { return true; }                                          // the same fast scroll: already acted on
+    let delta: i16 = if dir > 0 { 120 } else { -120 };
     if up(&SC_BINO_SEEN) {
         let want: isize = if delta > 0 { 1 } else { -1 };
         let d = SC_BINO_DIR.load(SeqCst);

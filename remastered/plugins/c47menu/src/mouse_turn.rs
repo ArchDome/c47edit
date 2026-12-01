@@ -41,26 +41,39 @@ fn scan_for(t: &[u8], action: &[u8]) -> usize {
     last
 }
 
+static CFG_N: AtomicUsize = AtomicUsize::new(usize::MAX);     // bytes of Hitman.cfg read (MAX = not read yet)
+
+/// The last scan code Hitman.cfg (game folder) maps to `action` (e.g. b"\"DoAction\""), 0 = none / no file.
+/// Read once (worker); shared with ctx_hold.rs.
+pub(crate) unsafe fn cfg_scan(action: &[u8]) -> usize {
+    if CFG_N.load(SeqCst) == usize::MAX {
+        let k = module(b"kernel32.dll");
+        let (cf, rf, ch) = (export(k, b"CreateFileA"), export(k, b"ReadFile"), export(k, b"CloseHandle"));
+        let mut n = 0u32;
+        if cf != 0 && rf != 0 && ch != 0 {
+            let h = (core::mem::transmute::<usize, FnCreateFileA>(cf))(b"Hitman.cfg\0".as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
+            if h != -1 {
+                let buf = &mut *core::ptr::addr_of_mut!(CFG);
+                (core::mem::transmute::<usize, FnReadFile>(rf))(h, buf.as_mut_ptr(), buf.len() as u32 - 1, &mut n, 0);
+                (core::mem::transmute::<usize, FnCloseHandle>(ch))(h);
+            }
+        }
+        CFG_N.store(n as usize, SeqCst);
+    }
+    let n = CFG_N.load(SeqCst);
+    let all: &[u8; 16384] = &*core::ptr::addr_of!(CFG);
+    let sc = scan_for(&all[..n], action);
+    if sc < 0x200 { sc } else { 0 }
+}
+
 /// Worker, at start. `on` = ini MouseTurn.
 pub(crate) unsafe fn mt_init(on: bool, user: *const u8) {
     if !on { return; }
-    let k = module(b"kernel32.dll");
-    let (cf, rf, ch) = (export(k, b"CreateFileA"), export(k, b"ReadFile"), export(k, b"CloseHandle"));
     let mv = export(user, b"MapVirtualKeyA");
     if mv != 0 { MAPVK = Some(core::mem::transmute(mv)); }
-    if cf != 0 && rf != 0 && ch != 0 {
-        let h = (core::mem::transmute::<usize, FnCreateFileA>(cf))(b"Hitman.cfg\0".as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
-        if h != -1 {
-            let buf = &mut *core::ptr::addr_of_mut!(CFG);
-            let mut n = 0u32;
-            (core::mem::transmute::<usize, FnReadFile>(rf))(h, buf.as_mut_ptr(), buf.len() as u32 - 1, &mut n, 0);
-            (core::mem::transmute::<usize, FnCloseHandle>(ch))(h);
-            let t = &buf[..n as usize];
-            for (i, a) in [&b"\"TurnLeft\""[..], b"\"TurnRight\""].iter().enumerate() {
-                let sc = scan_for(t, a);
-                if sc > 0 && sc < 0x200 { MT_SC[i].store(sc, SeqCst); }
-            }
-        }
+    for (i, a) in [&b"\"TurnLeft\""[..], b"\"TurnRight\""].iter().enumerate() {
+        let sc = cfg_scan(a);
+        if sc > 0 { MT_SC[i].store(sc, SeqCst); }
     }
     MT_ON.store(1, SeqCst);
 }
@@ -69,7 +82,10 @@ unsafe fn post_key(h: usize, side: usize, down: bool) {
     let Some(nv) = &NAV else { return };
     let Some(post) = nv.post else { return };
     let sc = MT_SC[side].load(SeqCst);
-    let vk = match MAPVK { Some(f) => f((sc & 0xff) as u32 | if sc & 0x100 != 0 { 0xe000 } else { 0 }, 3) as usize, None => 0 };
+    // virtual key 0: the game binds by scan code (measured: vk 0 + scan 3 turns 47 like the key), and no plugin key
+    // handler (quick keys 1-6/0 match by virtual key - in this install TurnLeft/Right ARE keys 1/2) takes it
+    let _ = MAPVK;
+    let vk = 0usize;
     let mut lp = 1 | ((sc & 0xff) << 16) | if sc & 0x100 != 0 { 1 << 24 } else { 0 };
     if !down { lp |= 3 << 30; }
     post(h, if down { 0x0100 } else { 0x0101 }, vk, lp as i32 as isize);

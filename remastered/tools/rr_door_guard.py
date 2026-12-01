@@ -79,8 +79,9 @@ FUNCS = """	// R&R: where is 47 relative to the door this guard keeps? 2 = at th
 		fRRTime = Dialog.ShowText(sRRLine);
 		fRRUntil = System.GetTime() + fRRTime;
 		Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
+		Com.SetSceneInt("RR_SubOwner", iRefThis);         // cut short = taken off by RRStopSaying (rr_trespass.py)
 		sleep(fRRTime);
-		Dialog.RemoveText();
+		RRStopSaying();
 	}
 
 """
@@ -189,10 +190,14 @@ STATE = """	// R&R: after his warning the guard watches 47: on to the door, or s
 """
 STATE_ANCHOR = "\tHandleEvent(InEvent ev)\n\t{\n\t\tCheckInsideEnter:\n"
 
+# his own OnBeginGuard replaces C1_4_AlarmGuard's: keep its "take a cut-short line off the screen" (rr_trespass.py)
+BEGIN_OLD = "\tfunction OnBeginGuard()\n\t{\n\t\tGoToGuardPoint();\n"
+BEGIN_NEW = "\tfunction OnBeginGuard()\n\t{\n\t\tRRStopSaying();\n\t\tGoToGuardPoint();\n"
+
 def patch_text(t):
     nl = "\r\n" if "\r\n" in t else "\n"
     t = t.replace("\r\n", "\n")
-    for old, new in ((MEMBERS_OLD, MEMBERS_NEW), (DIALOGEND_OLD, DIALOGEND_NEW), (DENY_OLD, DENY_NEW),
+    for old, new in ((MEMBERS_OLD, MEMBERS_NEW), (BEGIN_OLD, BEGIN_NEW), (DIALOGEND_OLD, DIALOGEND_NEW), (DENY_OLD, DENY_NEW),
                      (FUNCS_ANCHOR, FUNCS + FUNCS_ANCHOR), (STATE_ANCHOR, STATE + STATE_ANCHOR)):
         assert t.count(old) == 1, ("C1_4_DoorGuard.sdl not as expected", old[:40], t.count(old))
         t = t.replace(old, new)
