@@ -2,7 +2,7 @@
 //! (playtest 003, 2026-11-30). See tasks/FIXES.md "Camera / view".
 #![allow(unused_imports)]
 use crate::*;
-use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
+use core::sync::atomic::{AtomicIsize, AtomicU64, AtomicUsize, Ordering::SeqCst};
 
 // ---------------------------------------------------------------- modes + distance
 // CameraModeKey toggles CLASSIC (the stock camera, locked behind 47) / UNLOCKED (the mouse orbits the camera round
@@ -19,9 +19,9 @@ pub(crate) static mut CAM_DIST_I: usize = 0;
 /// Read by c47turn and tests: [0] mode (0 classic, 1 unlocked), [1] view (FP_ON: 0 classic, 1 over the shoulder,
 /// 2 first person), [2] distance index, [3] distance (f32 cm), [4] first-person mouse moves scaled,
 /// [5] scope: binocular frames, [6] scope: sniper frames, [7] scope: wheel zooms applied, [8] the scope camera object,
-/// [11] scope: whole wheel notches seen.
+/// [11] scope: whole wheel notches seen, [12] binoculars: wheel zooms ended at the zoom limit.
 #[no_mangle]
-pub static mut c47menu_cam: [u32; 12] = [0; 12];
+pub static mut c47menu_cam: [u32; 13] = [0; 13];
 
 pub(crate) unsafe fn cam_slot(i: usize) -> *mut u32 { (core::ptr::addr_of_mut!(c47menu_cam) as *mut u32).add(i) }
 
@@ -137,6 +137,8 @@ const SC_WALK: [usize; 4] = [0x0fee_29bc, 0x0fee_29ac, 0x0fee_29bc, 0x0fee_29ac]
 const SC_CALLS: [(usize, u8, u32); 6] = [(0x0fce_dc1d, 0x52, 0), (0x0fce_dccb, 0x52, 0), (0x0fce_ddce, 0x50, 1),
                                          (0x0fce_de7e, 0x50, 1), (0x0fce_e35c, 0x52, 2), (0x0fce_e394, 0x52, 3)];
 pub(crate) static SC_BINO_DIR: AtomicIsize = AtomicIsize::new(0);   // binoculars: 1 zooming in, -1 out, 0 still
+static SC_BINO_Z: AtomicU64 = AtomicU64::new(0);
+static SC_BINO_STILL: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static SC_SNIPER_PEND: AtomicIsize = AtomicIsize::new(0);// sniper: levels still to step (+ in, - out)
 pub(crate) static SC_BINO_SEEN: AtomicUsize = AtomicUsize::new(0);  // game time (ms) of the last binocular frame
 pub(crate) static SC_SNIPER_SEEN: AtomicUsize = AtomicUsize::new(0);
@@ -163,7 +165,18 @@ unsafe extern "C" fn scope_key(held: u32, kind: u32, cam: u32) -> u32 {
         if !recent(now, last) { SC_BINO_DIR.store(0, SeqCst); }    // binoculars just raised
         *cam_slot(5) = (*cam_slot(5)).wrapping_add(1);
         let d = SC_BINO_DIR.load(SeqCst);
-        if (kind == 0 && d > 0) || (kind == 1 && d < 0) { return 1; }
+        if (kind == 0 && d > 0) || (kind == 1 && d < 0) {
+            // at the zoom limit the camera stops changing but the game keeps asking (and playing the zoom sound):
+            // the wheel's zoom ends once the zoom value ([[cam+8]+0x16e] double) has stood still for 12 calls (a few frames)
+            let cb = u32at(cam as usize + 8);
+            if ok(cb, 0x180) {
+                let z = ((cb + 0x16e) as *const u64).read_unaligned();
+                if z == SC_BINO_Z.swap(z, SeqCst) { 
+                    if SC_BINO_STILL.fetch_add(1, SeqCst) >= 12 { SC_BINO_DIR.store(0, SeqCst); SC_BINO_STILL.store(0, SeqCst); *cam_slot(12) += 1; return held; }
+                } else { SC_BINO_STILL.store(0, SeqCst); }
+            }
+            return 1;
+        }
         return held;
     }
     let last = SC_SNIPER_SEEN.swap(now.max(1) as usize, SeqCst) as u32;
@@ -220,10 +233,10 @@ pub(crate) unsafe fn scope_wheel(delta: i16) -> bool {
 
 /// Worker, at start: the scope patches (ini ScopeWheel=1). Bit 1 of the result = names patched, bit 2 = stubs.
 pub(crate) unsafe fn scope_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) -> u32 {
-    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    let at = |va: usize| (rb(va, PREF_BASE, dlc)) as *mut u8;
     for (i, (site, _)) in SC_NAMES.iter().enumerate() {
         let p = at(*site);
-        if *p != 0x68 || rd32(p.add(1)) as usize != SC_WALK[i] - PREF_BASE + dlc { return 0; }
+        if *p != 0x68 || rd32(p.add(1)) as usize != rb(SC_WALK[i], PREF_BASE, dlc) { return 0; }
     }
     for (site, reg, _) in SC_CALLS.iter() {
         if !same(at(*site), &[0xff, *reg, 0x24, 0x84, 0xc0]) { return 0; }
@@ -239,7 +252,7 @@ pub(crate) unsafe fn scope_install(dlc: usize, valloc: FnVirtualAlloc, vprot: Fn
         c.put(&[0xff, *reg, 0x24, 0x0f, 0xb6, 0xc0, 0x56, 0x68]); c.u32(*kind as usize);
         c.put(&[0x50, 0xb8]); c.u32(scope_key as usize);
         c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x0c, 0x84, 0xc0, 0xe9]);
-        let back = (*site + 5 - PREF_BASE + dlc) as i32 - (base + c.n + 4) as i32; c.u32(back as u32 as usize);
+        let back = (rb(*site + 5, PREF_BASE, dlc)) as i32 - (base + c.n + 4) as i32; c.u32(back as u32 as usize);
         for i in 0..c.n { *(base as *mut u8).add(i) = c.b[i]; }
         let mut j = [0xe9u8, 0, 0, 0, 0];
         j[1..5].copy_from_slice(&((base as i32) - (at(*site) as i32 + 5)).to_le_bytes());
@@ -248,7 +261,7 @@ pub(crate) unsafe fn scope_install(dlc: usize, valloc: FnVirtualAlloc, vprot: Fn
     r |= 2;
     for (site, name) in SC_NAMES.iter() {
         let mut b = [0x68u8, 0, 0, 0, 0];
-        b[1..5].copy_from_slice(&((*name - PREF_BASE + dlc) as u32).to_le_bytes());
+        b[1..5].copy_from_slice(&((rb(*name, PREF_BASE, dlc)) as u32).to_le_bytes());
         if !write(at(*site), &b, vprot, fic) { return r; }
     }
     r | 1
@@ -264,7 +277,7 @@ const SC_INPUT: [(usize, [u8; 6]); 2] = [(0x0fce_e615, [0xff, 0x92, 0xa8, 0x06, 
 
 /// Worker, at start (ini ScopeMove=1): true = patched.
 pub(crate) unsafe fn scope_move_install(dlc: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
-    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    let at = |va: usize| (rb(va, PREF_BASE, dlc)) as *mut u8;
     if !SC_INPUT.iter().all(|(va, orig)| same(at(*va), orig)) { return false; }
     SC_INPUT.iter().all(|(va, _)| write(at(*va), &[0x90; 6], vprot, fic))
 }

@@ -63,7 +63,7 @@ static mut RP_PROFILE: [u8; 0x40] = [0; 0x40];                      // the profi
 
 /// The current savegame's difficulty, read the game's way (game thread). None = no profile.
 unsafe fn difficulty(dlc: usize) -> Option<isize> {
-    let ctor: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(PROFILE_CTOR - PREF_BASE + dlc);
+    let ctor: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(rb(PROFILE_CTOR, PREF_BASE, dlc));
     let p = core::ptr::addr_of_mut!(RP_PROFILE) as usize;
     for i in 0..0x40 { *((p + i) as *mut u8) = 0; }
     let o = ctor(p);
@@ -98,24 +98,24 @@ pub(crate) unsafe fn rp_init(on: bool, counts: [i32; 3], sync: bool, dlc: usize,
     if !on && !sync { return; }
     RP_APPLY.store(on as usize, SeqCst); RP_SYNC.store(sync as usize, SeqCst);
     for i in 0..3 { RP_COUNTS[i].store(counts[i].max(0) as isize, SeqCst); }
-    let orig = LC_EVENT - PREF_BASE + dlc;
-    let ctor = PROFILE_CTOR - PREF_BASE + dlc;
+    let orig = rb(LC_EVENT, PREF_BASE, dlc);
+    let ctor = rb(PROFILE_CTOR, PREF_BASE, dlc);
     // this game version: the handler starts sub esp,0x34; the profile ctor exists
     if *(orig as *const u8) != 0x83 || *(ctor as *const u8) == 0 { return; }
     RP_ORIG = orig;
     let mut n = 0;
-    let mut a = VT_LO - PREF_BASE + dlc;
-    while a < VT_HI - PREF_BASE + dlc {
+    let mut a = rb(VT_LO, PREF_BASE, dlc);
+    while a < rb(VT_HI, PREF_BASE, dlc) {
         if (a as *const u32).read_unaligned() as usize == orig
             && write(a as *mut u8, &(rp_event as usize as u32).to_le_bytes(), vprot, fic) { n += 1; }
         a += 4;
     }
     RP_SLOTS.store(n, SeqCst);
-    let orig2 = MISSION_EVENT - PREF_BASE + dlc;
+    let orig2 = rb(MISSION_EVENT, PREF_BASE, dlc);
     if *(orig2 as *const u8) == 0xa1 {                                // mov eax,[g_pSysInterface]
-        RP_ORIG2 = orig2; RP_VT_MISSION = VT_MISSION - PREF_BASE + dlc;
-        let mut a = VT_LO - PREF_BASE + dlc;
-        while a < VT_HI - PREF_BASE + dlc {
+        RP_ORIG2 = orig2; RP_VT_MISSION = rb(VT_MISSION, PREF_BASE, dlc);
+        let mut a = rb(VT_LO, PREF_BASE, dlc);
+        while a < rb(VT_HI, PREF_BASE, dlc) {
             if (a as *const u32).read_unaligned() as usize == orig2 { write(a as *mut u8, &(rp_event2 as usize as u32).to_le_bytes(), vprot, fic); }
             a += 4;
         }

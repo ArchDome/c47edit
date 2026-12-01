@@ -32,7 +32,7 @@ pub(crate) const DG_STEPS: [(usize, u8, u32); 7] = [(0x0fe6_685a, 0x85, 400), (0
 pub(crate) const DG_K: u32 = 32;
 
 pub(crate) unsafe fn dg_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
-    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    let at = |va: usize| (rb(va, PREF_BASE, dlc)) as *mut u8;
     let site = at(DG_SITE);
     if !same(site, &DG_ORIG) || !same(at(DG_BACK), &[0x33, 0xc0, 0x5e]) { return false; }
     let orig = |m: u8, n: u32| { let v = n.to_le_bytes(); [0xc7, m, 0xa0, 0x00, 0x00, 0x00, v[0], v[1], v[2], v[3]] };
@@ -47,7 +47,7 @@ pub(crate) unsafe fn dg_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, 
     let ka = |i: usize| (k as usize + 4 * i) as u32;
     let mut c = Code { b: [0; 512], n: 0 };
     // st0 = E (this frame's step energy, or 0.0)
-    c.put(&[0xa1]); c.u32(SYS_IAT - PREF_BASE + dlc);            // mov eax, [import g_pSysInterface]
+    c.put(&[0xa1]); c.u32(rb(SYS_IAT, PREF_BASE, dlc));            // mov eax, [import g_pSysInterface]
     c.put(&[0x8b, 0x00]);                                          // mov eax, [eax]
     c.put(&[0xdd, 0x80]); c.u32(0x37c5);                           // fld qword [eax+0x37c5]   game time
     c.put(&[0xdc, 0xa0]); c.u32(0x37cd);                           // fsub qword [eax+0x37cd]  - last frame's = dt

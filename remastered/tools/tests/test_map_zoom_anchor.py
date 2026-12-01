@@ -69,10 +69,10 @@ def main():
         want = (s - 1.0) * (RIGHT[0] - LEFT[0]) * k               # screenshot px
         print("zoom x%.2f; map shift between the two zooms: dx %d dy %d px (expected about +-%.0f, 0)" % (s, dx, dy, want))
         ok_in = zi < z0 * 0.8 and abs(abs(dx) - want) < want * 0.35 and abs(dy) < want * 0.2
-        # 3. zoom OUT (playtest 004: "zooming out goes the opposite way"): zoom in x4 at the viewport centre, then the
-        # cursor left / right and wheel down x2. Following the mouse = the view moves towards the cursor, like zooming
-        # in: the shift between the two must have the SAME sign as in 1/2 (a still point under the cursor - the
-        # pre-fix behaviour - gives the opposite sign)
+        # 3. zoom OUT (playtest 005: one notch back and one forward must return to the exact start view, which a
+        # still point under the cursor gives; the 004 mirrored point did not): zoom in x4 at the viewport centre, then
+        # the cursor left / right and wheel down x2. The point under the cursor stays put, so the view moves AWAY from
+        # the cursor: the shift between the two must have the OPPOSITE sign to zooming in (test_map_zoom: round trip)
         outs = []
         for name, pt in (("left", LEFT), ("right", RIGHT)):
             g.menu_point(*CENTRE); g.advance(0.3); wheel(g, 4)
@@ -82,10 +82,10 @@ def main():
             wheel(g, -8)
         (a2, _), (b2, _) = crop(g, outs[0]), crop(g, outs[1])
         dxo, dyo = shift(a2, b2)
-        print("zoom out: map shift between the two: dx %d dy %d px (zoom in gave dx %d; same sign = follows the mouse)"
+        print("zoom out: map shift between the two: dx %d dy %d px (zoom in gave dx %d; opposite sign = the point under the cursor stays)"
               % (dxo, dyo, dx))
-        ok_out = abs(dxo) >= 20 and (dxo > 0) == (dx > 0) and abs(dyo) < abs(dxo) * 0.5
-        print("zoom in follows the mouse %s, zoom out follows the mouse %s" % (ok_in, ok_out))
+        ok_out = abs(dxo) >= 20 and (dxo > 0) != (dx > 0) and abs(dyo) < abs(dxo) * 0.5
+        print("zoom in follows the mouse %s, zoom out keeps the cursor point still %s" % (ok_in, ok_out))
         ok = ok_in and ok_out and g.alive()
     finally:
         g.close()

@@ -40,12 +40,12 @@ unsafe extern "thiscall" fn dh_terminate(this: usize) {
 /// Point every vtable slot that holds TerminateLevel at the hook. ini WaitAfterDeath.
 pub(crate) unsafe fn dh_init(on: bool, dlc: usize, vprot: FnVirtualProtect, fic: usize) {
     if !on { return; }
-    let orig = TERMINATE - PREF_BASE + dlc;
+    let orig = rb(TERMINATE, PREF_BASE, dlc);
     if *(orig as *const u8) != 0x51 { return; }                        // push ecx: this game version's function
     DH_ORIG = orig;
     let mut n = 0;
-    let mut a = VT_LO - PREF_BASE + dlc;
-    while a < VT_HI - PREF_BASE + dlc {
+    let mut a = rb(VT_LO, PREF_BASE, dlc);
+    while a < rb(VT_HI, PREF_BASE, dlc) {
         if (a as *const u32).read_unaligned() as usize == orig
             && write(a as *mut u8, &(dh_terminate as usize as u32).to_le_bytes(), vprot, fic) { n += 1; }
         a += 4;

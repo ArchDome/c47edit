@@ -85,7 +85,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
         if !menu {
             let cur = FP_ON.load(SeqCst);
             let next = match cur { 0 => if SHOULDER { 1 } else { 2 }, 1 => 2, _ => 0 };
-            fp_set(next); toast(TOAST_VIEW0 + next); return 0;
+            fp_set(next); if next != 2 { toast(TOAST_VIEW0 + next); } return 0;   // no "First person" text (playtest 005)
         }
     }
     if FF_ON.load(SeqCst) == 1 {                                     // fast forward key (held)
@@ -94,7 +94,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             if msg == 0x0101 { ff_set(false); return 0; }
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
             if menu || laptop_up() { ff_set(false); }
-            else if lp & (1 << 30) == 0 { ff_set(true); }
+            else if lp & (1 << 30) == 0 && !hc_take(h) { ff_set(true); }   // T at a context menu = take clothes (ctx_hold.rs)
             return 0;
         }
     }
@@ -128,6 +128,9 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             if msg == 0x0101 { return 0; }
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
             if menu || laptop_up() { return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp); }
+            // playtest 005: after a wheel scroll the wheel stays in state 2 (menu open, idle) until the menu closes, and the
+            // old test (W_STATE == 0) dropped every number key meanwhile. Idle wheel = hand the open menu to the key.
+            if lp & (1 << 30) == 0 && QI_SLOT.load(SeqCst) == 0 && W_STATE.load(SeqCst) == 2 && W_PEND.load(SeqCst) == 0 { wheel_reset(); }
             if lp & (1 << 30) == 0 && QI_SLOT.load(SeqCst) == 0 && W_STATE.load(SeqCst) == 0 && W_PEND.load(SeqCst) == 0 {
                 QI_HWND.store(h, SeqCst); QI_PHASE.store(0, SeqCst);
                 if let Some(t) = TICKS { QI_AT.store(t() as usize, SeqCst); }

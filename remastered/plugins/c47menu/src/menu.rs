@@ -27,7 +27,7 @@ pub(crate) unsafe fn ok(p: usize, n: usize) -> bool {
 }
 pub(crate) unsafe fn u32at(p: usize) -> usize { (p as *const u32).read_unaligned() as usize }
 pub(crate) unsafe fn f32at(p: usize) -> f32 { (p as *const f32).read_unaligned() }
-pub(crate) fn rl(nv: &Nav, va: usize) -> usize { va - PREF_BASE + nv.dlc }
+pub(crate) fn rl(nv: &Nav, va: usize) -> usize { rb(va, PREF_BASE, nv.dlc) }
 
 /// Sum of the ancestors' positions and the ZWindows root above `p` (0 = none).
 pub(crate) unsafe fn ancestry(nv: &Nav, mut p: usize) -> (f32, f32, usize) {

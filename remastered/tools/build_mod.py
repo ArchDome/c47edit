@@ -292,10 +292,14 @@ BIG_SCRIPTS = False
 def patch_gsc(src, dst):
     """Raise the script compiler's code segment limit. Returns True if dst now has the raised limit."""
     d = bytearray(open(src, "rb").read())
-    cur = bytes(d[GSC_PATCH_AT:GSC_PATCH_AT + 5])
+    at = GSC_PATCH_AT                                            # GOG; Steam's gsc.dll has it 3 bytes later (0x14774):
+    if bytes(d[at:at + 5]) not in (GSC_STOCK, GSC_RAISED):      # then the file's only "mov edi, 30000" (or raised)
+        hits = [i for i in range(len(d) - 4) if d[i] == 0xBF and bytes(d[i:i + 5]) in (GSC_STOCK, GSC_RAISED)]
+        if len(hits) == 1: at = hits[0]
+    cur = bytes(d[at:at + 5])
     if cur == GSC_RAISED: shutil.copy2(src, dst); return True
     if cur != GSC_STOCK: log("  gsc.dll: unknown version, size limit not raised"); return False
-    d[GSC_PATCH_AT:GSC_PATCH_AT + 5] = GSC_RAISED; open(dst, "wb").write(d)
+    d[at:at + 5] = GSC_RAISED; open(dst, "wb").write(d)
     log("  gsc.dll: script code limit 30000 -> 131072 bytes"); return True
 
 def fresh_sources(tag, zr):
@@ -628,6 +632,7 @@ def main():
                         ";   counted their settle time in frames: at 60+ fps pieces froze in mid-air).\n"
                         "; Drown=1: 47 drowns in deep water (the walls along quays, rivers and the sea are gone; the game\n"
                         ";   had no water, he fell through the world). 0 = he keeps falling.\n"
+                        "; Subtitles=0: no subtitles at all (voices still play). 1 = as the game shows them.\n"
                         "; Suspicion=1: guards don't spot you in one frame - each one's suspicion fills while he sees you\n"
                         ";   do something suspicious, and he reacts when it is full (a yellow meter at the top of the screen).\n"
                         ";   Difficulty: 0 Easy (slower) / 1 Normal / 2 Professional (faster, no meter). SuspicionMeter=0 hides\n"
@@ -648,7 +653,7 @@ def main():
                         ";   RunAt (29000) = how far the stick must go to run. Rumble=1: a short buzz on every shot.\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
                         "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
-                        "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=50\nFirstPersonTurnSpeed=8\nKeepMouseControl=1\n"
+                        "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=75\nFirstPersonTurnSpeed=8\nKeepMouseControl=1\n"
                         "CameraModeKey=85\nCameraMode=0\nCameraDistanceKey=78\nCameraDistances=150,250,400\nCameraDistance=0\n"
                         "ScopeWheel=1\nScopeMove=1\n"
                         "QuickItems=%d\nQuickTake=0\nKeySquares=1\nQuick1Key=49\nQuick1=CloseCombatPianoWire,CloseCombat*,Shuriken*\n"
@@ -658,7 +663,7 @@ def main():
                         "Quick5Key=53\nQuick5=RifleM16*,RifleKala*,RifleM60*,RifleMinigun*,-RifleFranchi*,-RiflePersuader*,-RifleR93*,-RifleWalther*,-RifleBlowgun*,Rifle*\n"
                         "Quick6Key=54\nQuick6=RifleR93*,RifleWalther*,RifleBlowgun*,SuitcaseSniper*\n"
                         "Quick7Key=48\nQuick7=?\nWheelItems=1\nWheelTakeMs=0\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\nDragKey=66\nBulletTimeKey=70\nDualKey=9\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nHoldContext=1\nHoldContextMs=200\nWaitAfterDeath=1\nNewGameRules=1\nDifficultyFromProfile=1\nRespawns=0\nRespawnsEasy=10\nRespawnsNormal=3\nRespawnsPro=0\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\nDrown=%d\nSuspicion=%d\nDifficulty=1\nSuspicionMeter=1\n"
+                        "FastForwardKey=%d\nFastForwardSpeed=4\nDragKey=66\nBulletTimeKey=70\nDualKey=9\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nHoldContext=1\nHoldContextMs=200\nKeyHints=1\nWaitAfterDeath=1\nNewGameRules=1\nDifficultyFromProfile=1\nRespawns=0\nRespawnsEasy=10\nRespawnsNormal=3\nRespawnsPro=0\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\nSubtitles=1\nDrown=%d\nSuspicion=%d\nDifficulty=1\nSuspicionMeter=1\n"
                         "; [Saves] Enabled=1: save / load screen (SaveMenuKey, 117 = F6) in a mission (the game stands still\n"
                         ";   while it is up) - save the mission now, load any of its saves (the mission restarts behind a black\n"
                         ";   screen, then 47, his items, the dead and the living are put back). Saves per mission:\n"

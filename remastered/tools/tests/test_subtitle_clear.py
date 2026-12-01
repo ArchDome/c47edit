@@ -13,7 +13,7 @@ Two fixes, two parts:
      (OnDead, OnStrangulate, OnAttackTarget, OnHuntTarget, OnBeginGuard) and at his next ValidateAttack once the line
      has run its time. Test (regression: lines still show and end): like test_door_guard, a copy of the BUILT C1_4
      with 47 in the warning box of AsianBodyguard_YoungGardenNearMeetingRoom; 47 walks out and back in -> his
-     "NoEntrance" line (RRSAY) -> subtitle up -> the guard is killed at once (Die native) -> down within 2 s.
+     "NoEntrance" line (RRSAY) -> subtitle up -> the guard is killed at once (Die native) -> down within 4 s (the Die native runs no hooks: line time 1.9 s + the 1.5 s hold; real kills clear it at once).
      (Measured: the Die native does NOT cut the line short - the stock scripts clear it too, at 1.9 s - so part 2
      cannot fail on stock; the interrupting events need a real fight.)
 """
@@ -128,7 +128,7 @@ def main():
         if os.path.exists(path): os.remove(path)
     print("part 2 %s: windows %s; line %s; subtitle up at the kill %s" % ("stock" if stock else "fixed", r.get("found"), r["said"], r["up"]))
     print("   after the kill (s, subtitle up): %s" % r["after"])
-    down2 = [u for t, u in r["after"] if t >= 2.0]
+    down2 = [u for t, u in r["after"] if t >= 4.0]   # Die does not run the hooks: the line runs its time (1.9 s) + the 1.5 s hold
     ok2 = bool(r["said"]) and r["up"] is True and len(down2) > 0 and not any(down2)
     print("part 2: line shown %s, down after the kill %s" % (r["up"], ok2))
     ok = ok1 and ok2

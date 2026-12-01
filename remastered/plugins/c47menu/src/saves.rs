@@ -413,6 +413,7 @@ unsafe fn gaks_install() {
 // game ("Execute Pop Scene", "At Exit"; tests 2026-12-01).
 const FROZEN: f32 = 0.0001;
 static SV_FROZE: AtomicUsize = AtomicUsize::new(0);
+static SV_PREV_SCALE: AtomicUsize = AtomicUsize::new(0);     // f32 bits of the scale before the freeze
 unsafe fn scale_ptr() -> Option<*mut f32> {
     let nv = (*core::ptr::addr_of!(NAV)).as_ref()?;
     let si = u32at(nv.sysi_var);
@@ -423,9 +424,15 @@ unsafe fn freeze(on: bool) {
     let f = match scale_ptr() { Some(f) => f, None => return };
     if on {
         ff_set(false);                                           // fast forward back to 1.0 first
-        if SV_FROZE.load(SeqCst) == 0 && f.read_unaligned() == 1.0 { f.write_unaligned(FROZEN); SV_FROZE.store(1, SeqCst); }
+        // any running scale is frozen: 1.0, or 0.1 in bullet time (Scroll Lock / BulletTimeKey) - on close the same
+        // value goes back, so bullet time carries on afterwards (review 2026-12-01: only 1.0 was frozen)
+        let cur = f.read_unaligned();
+        if SV_FROZE.load(SeqCst) == 0 && cur != FROZEN && cur > 0.0 {
+            SV_PREV_SCALE.store(cur.to_bits() as usize, SeqCst);
+            f.write_unaligned(FROZEN); SV_FROZE.store(1, SeqCst);
+        }
     } else if SV_FROZE.swap(0, SeqCst) != 0 && f.read_unaligned() == FROZEN {
-        f.write_unaligned(1.0);
+        f.write_unaligned(f32::from_bits(SV_PREV_SCALE.load(SeqCst) as u32));
     }
 }
 /// For the controller source (input.rs): menu actions go to the screen while it is up.
@@ -459,7 +466,8 @@ pub(crate) unsafe fn sv_action(h: usize, a: Action, repeat: bool) -> bool {
         Action::PageNext => { select(sel + ROWS); }
         Action::Left | Action::Right => {
             if row_save(sel).is_some() {
-                let ops: &[usize] = if can_save() { &[0, 1, 2] } else { &[0, 2] };
+                let ow = can_save() && row_save(sel).map_or(false, |hd| hd.slot != 0);
+                let ops: &[usize] = if ow { &[0, 1, 2] } else { &[0, 2] };
                 let cur = ops.iter().position(|&o| o == SV_OP.load(SeqCst)).unwrap_or(0);
                 let next = if a == Action::Right { (cur + 1) % ops.len() } else { (cur + ops.len() - 1) % ops.len() };
                 SV_OP.store(ops[next], SeqCst); SV_CONFIRM.store(0, SeqCst);
@@ -496,7 +504,7 @@ pub(crate) unsafe fn sv_action(h: usize, a: Action, repeat: bool) -> bool {
                     }
                     SV_CONFIRM.store(0, SeqCst);
                     if op == 1 {
-                        if can_save() && sv_save(hd.slot as usize) { say(MSG_SAVED); } else { say(MSG_NONE_LEFT); }
+                        if hd.slot != 0 && can_save() && sv_save(hd.slot as usize) { say(MSG_SAVED); } else { say(MSG_NONE_LEFT); }
                     } else {
                         let mut path = [0u8; 300];
                         let del = k32(b"DeleteFileA");
@@ -581,10 +589,12 @@ pub(crate) unsafe fn sv_tick(t: u32) {
         }
     }
     match SV_LOADING.load(SeqCst) {
-        1 => { if CK_PHASE.load(SeqCst) != 0 { SV_LOADING.store(2, SeqCst); }
+        1 => { if CK_PHASE.load(SeqCst) != 0 { SV_LOADING.store(2, SeqCst); SV_LOAD_AT.store(t.wrapping_add(60_000) as usize, SeqCst); }
                else if due(SV_LOAD_AT.load(SeqCst), t) { SV_LOADING.store(0, SeqCst); } }
-        2 => { if CK_PHASE.load(SeqCst) == 0 { SV_LOADING.store(3, SeqCst); SV_LOAD_AT.store(t.wrapping_add(400) as usize, SeqCst); } }
-        3 => { if due(SV_LOAD_AT.load(SeqCst), t) && hw != 0 { SV_LOADING.store(4, SeqCst); post(hw, WM_SV, 2, 0); } }
+        2 => { if CK_PHASE.load(SeqCst) == 0 { SV_LOADING.store(3, SeqCst); SV_LOAD_AT.store(t.wrapping_add(400) as usize, SeqCst); }
+               else if due(SV_LOAD_AT.load(SeqCst), t) { SV_LOADING.store(0, SeqCst); SV_ERR.store(7, SeqCst); } }
+        3 => { if due(SV_LOAD_AT.load(SeqCst), t) && hw != 0 { SV_LOADING.store(4, SeqCst); SV_LOAD_AT.store(t.wrapping_add(5_000) as usize, SeqCst); post(hw, WM_SV, 2, 0); } }
+        4 => { if due(SV_LOAD_AT.load(SeqCst), t) { SV_LOADING.store(0, SeqCst); SV_ERR.store(8, SeqCst); } }
         _ => {}
     }
     // a new 47 that no load / respawn made = the mission started fresh: the save count starts again

@@ -44,6 +44,8 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 
 // feature modules (each `use crate::*`; everything is pub(crate) and re-exported here)
+#[path = "../../common/build_map.rs"] mod build_map;          // per-build address shifts (GOG / Steam), generated
+pub(crate) use build_map::rb;
 mod laptop;
 pub(crate) use laptop::*;
 mod menu;
@@ -92,6 +94,8 @@ mod inv_squares;
 pub(crate) use inv_squares::*;
 mod ctx_hold;
 pub(crate) use ctx_hold::*;
+mod hints;
+pub(crate) use hints::*;
 mod death;
 pub(crate) use death::*;
 mod respawn;
@@ -240,7 +244,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     for _ in 0..120_000 { dlc = module(b"hitmandlc.dlc"); if !dlc.is_null() { break; } sleep(1); }
     if dlc.is_null() { return 1; }
     let dlc = dlc as usize;
-    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    let at = |va: usize| (rb(va, PREF_BASE, dlc)) as *mut u8;
     let mut state = 0;
     if on(b"InGameGraphics\0") {
         if !same(at(GFX_SITE), &GFX_ORIG) { STATE = -1; return 1; }
@@ -310,7 +314,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         SHOULDER = ini_int(b"ShoulderView\0", 1) != 0.0;
         PITCH_ON = ini_int(b"FirstPersonPitch\0", 1) != 0.0;
         PITCH_K = ini_int(b"PitchSpeed\0", 8) / 100.0;                   // degrees per 100 mouse counts
-        PITCH_MAX = ini_int(b"PitchMax\0", 50);
+        PITCH_MAX = ini_int(b"PitchMax\0", 75);
         FP_MASK = ini_int(b"FirstPersonWallMask\0", 5) as i32;
         if same(at(FP_HOOK), &FP_HOOK_ORIG) {
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
@@ -321,6 +325,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if ini_int(b"ScopeMove\0", 1) != 0.0 && scope_move_install(dlc, vprot, fic) { state |= 0x2_0000; }
         FP_READY.store(1, SeqCst); state |= 16;
     }
+    SUBS_ON.store(on(b"Subtitles\0") as usize, SeqCst);       // subtitles.rs: 0 = no subtitles
     DROWN_ON.store(on(b"Drown\0") as usize, SeqCst);          // drown.rs: deep water is fatal
     if gpi != 0 {                                                 // suspicion.rs: off unless the ini says so
         let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
@@ -436,6 +441,8 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         // hold E = context menu, W/S scroll it (ctx_hold.rs; needs the CUI stub of the quick items)
         hc_init(f(b"Menu\0".as_ptr(), b"HoldContext\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0,
                 f(b"Menu\0".as_ptr(), b"HoldContextMs\0".as_ptr(), 200, core::ptr::addr_of!(INI) as *const u8) as i32);
+        // key hints in the context menu texts: "Take clothes (T)", "Drag (B)" (hints.rs)
+        kh_init(f(b"Menu\0".as_ptr(), b"KeyHints\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0);
         // mission failed waits for the player (death.rs; needs the restart route's NAV for its own restart check)
         dh_init(f(b"Menu\0".as_ptr(), b"WaitAfterDeath\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0,
                 dlc, vprot, fic);
@@ -460,7 +467,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if msgs && n % 50 == 25 && STATE & 1024 == 0 && ov_install(vprot) { STATE |= 1024; }
         if af > 1 && n % 5 == 2 && STATE & 4096 == 0 && af_install(vprot) { STATE |= 4096; }
-        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); sq_tick(t()); hc_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); rp_tick(t()); ng_tick(t()); sv_tick(t()); sub_tick(hooked, t()); drown_tick(hooked, t()); }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); sq_tick(t()); hc_tick(t()); kh_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); rp_tick(t()); ng_tick(t()); sv_tick(t()); sub_tick(hooked, t()); drown_tick(hooked, t()); }
         if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
             if menu || laptop_up() || CONSOLE.load(SeqCst) != 0 { ff_set(false); }

@@ -18,7 +18,7 @@ pub(crate) static FS_COUNT: AtomicUsize = AtomicUsize::new(0);              // f
 pub extern "system" fn c47menu_firstshots() -> usize { FS_COUNT.load(SeqCst) }
 
 pub(crate) unsafe fn fs_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize, gap: f32) -> bool {
-    let site = FS_SITE - PREF_BASE + dlc;
+    let site = rb(FS_SITE, PREF_BASE, dlc);
     if !same(site as *const u8, &FS_ORIG) { return false; }
     let d = mem as usize;                                        // data: [0] last shot (f64), [8] gap (f32)
     (d as *mut f64).write_unaligned(-1000.0); ((d + 8) as *mut f32).write_unaligned(gap);
@@ -26,9 +26,9 @@ pub(crate) unsafe fn fs_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, 
     let mut c = Code { b: [0; 512], n: 0 };
     c.put(&[0x8b, 0x43, 0x48, 0x85, 0xc0]);                          // mov eax,[ebx+0x48] ; test eax,eax
     c.put(&[0x74, 0x00]); let j1 = c.n;                              // jz orig
-    c.put(&[0x81, 0x38]); c.u32(HERO_VT - PREF_BASE + dlc);           // cmp dword [eax],HERO_VT
+    c.put(&[0x81, 0x38]); c.u32(rb(HERO_VT, PREF_BASE, dlc));           // cmp dword [eax],HERO_VT
     c.put(&[0x75, 0x00]); let j2 = c.n;                              // jne orig
-    c.put(&[0xa1]); c.u32(SYS_IAT - PREF_BASE + dlc);                 // mov eax,[g_pSysInterface import]
+    c.put(&[0xa1]); c.u32(rb(SYS_IAT, PREF_BASE, dlc));                 // mov eax,[g_pSysInterface import]
     c.put(&[0x8b, 0x00]);                                            // mov eax,[eax]
     c.put(&[0xdd, 0x80, 0xc5, 0x37, 0x00, 0x00]);                    // fld qword [eax+0x37c5]   now
     c.put(&[0xd9, 0xc0]);                                            // fld st0

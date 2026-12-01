@@ -5,7 +5,7 @@ Tab is the dual-wield modifier.
 C1_2, shipped plugin set (c47turn + c47menu):
 D  the nearest NPC killed (the scripts' Die native), 47 placed 25 cm from the body. B: 47 drags it (state bit
    0x200000), walking back he moves at drag speed (< 150 cm/s; walking back alone ~175); B again: he lets go. 47 put
-   5 m away: B takes nothing (no body in reach). The laptop never opens on B (stock Hitman.cfg binds B to ShowLaptop).
+   5 m away: B takes nothing. A right click while dragging does not drop him (playtest 005: B only) (no body in reach). The laptop never opens on B (stock Hitman.cfg binds B to ShowLaptop).
 S  F: the time scale (ZSysInterface +0x398d) goes 1.0 -> 0.1 (the engine's SlowMotion, Scroll Lock), F again -> 1.0.
 T  the input manager's own answer to "MultipleSelection" (vfunc 0x24, the query the item menu makes - C47's dual
    wield: hold it and pick two pistols) while Tab is held: true (stock false; Ctrl still works too).
@@ -58,9 +58,13 @@ def main():
         place(25.0)
         g.press("laptop"); g.step(5); on = bool(st() & 0x200000); c_on = drag_cnt()
         p0 = np.array(g.hero_pos()); g.hold("back", 1.0); speed = float(np.linalg.norm((np.array(g.hero_pos()) - p0)[[0, 2]]))
+        # playtest 005: the right mouse button (stock context menu: "drop") must not drop the body - B only
+        c = (240 << 16) | 320
+        u32.PostMessageW(g.hwnd, 0x0204, 2, c); g.step(3); u32.PostMessageW(g.hwnd, 0x0205, 0, c); g.advance(1.0)
+        rmb = (bool(st() & 0x200000), g.plugin_call(MENU, "c47menu_drag_rmb") if MENU in g.plugin_handles else 0)
         g.press("laptop"); g.step(5); off = bool(st() & 0x200000)
         p0 = np.array(g.hero_pos()); g.hold("back", 1.0); speed2 = float(np.linalg.norm((np.array(g.hero_pos()) - p0)[[0, 2]]))
-        out["drag"] = (far, on, c_on, speed, off, speed2, drag_cnt())
+        out["drag"] = (far, on, c_on, speed, off, speed2, drag_cnt()); out["rmb"] = rmb
         out["alive"] = g.alive()
     finally:
         g.close()
@@ -70,7 +74,8 @@ def main():
     print("D B 5 m from the body: dragging %s (c47turn counters %s); B at 25 cm: dragging %s (body %.0f cm away, %d dead "
           "bodies seen); walking back %.0f cm/s; B again: dragging %s, walking back %.0f cm/s; counters %s" % (
           far[0], far[1][:4], on, struct.unpack("<f", struct.pack("<I", c_on[5]))[0], c_on[4], speed, off, speed2, c_end[:4]))
-    ok = (out["tab"] == 1 and abs(out["slowmo"][0] - 0.1) < 0.01 and out["slowmo"][1] == 1.0
+    print("D right click while dragging: still dragging %s (right clicks kept from the game %d)" % out["rmb"])
+    ok = (out["rmb"][0] and out["rmb"][1] >= 1 and out["tab"] == 1 and abs(out["slowmo"][0] - 0.1) < 0.01 and out["slowmo"][1] == 1.0
           and not far[0] and on and speed < 150 and not off and speed2 > 150 and out["alive"])
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

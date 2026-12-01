@@ -27,8 +27,8 @@ pub(crate) static mut QI_SELBAR: usize = 0;                                   //
 
 /// Stub for the selection object's slot +0x1c: mov [QI_CTL], ecx ; jmp original.
 pub(crate) unsafe fn qi_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) -> bool {
-    let slot = (VT_SELCTL + 0x1c - PREF_BASE + dlc) as *mut u32;
-    let orig = SELCTL_UPDATE - PREF_BASE + dlc;
+    let slot = (rb(VT_SELCTL + 0x1c, PREF_BASE, dlc)) as *mut u32;
+    let orig = rb(SELCTL_UPDATE, PREF_BASE, dlc);
     if slot.read_unaligned() as usize != orig { return false; }
     let req = QI_REQ.as_ptr() as usize;
     let mut c = Code { b: [0; 512], n: 0 };
@@ -341,8 +341,8 @@ pub(crate) static CUI_PTR: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static CUI_FRAMES: AtomicUsize = AtomicUsize::new(0);              // CUI updates = mission frames drawn
 /// Stub for CUI slot +0x1c: mov [CUI_PTR], ecx ; jmp original (the original pops its own stack argument).
 pub(crate) unsafe fn cui_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) -> bool {
-    let slot = (VT_CUI + 0x1c - PREF_BASE + dlc) as *mut u32;
-    let orig = CUI_UPDATE - PREF_BASE + dlc;
+    let slot = (rb(VT_CUI + 0x1c, PREF_BASE, dlc)) as *mut u32;
+    let orig = rb(CUI_UPDATE, PREF_BASE, dlc);
     if slot.read_unaligned() as usize != orig { return false; }
     let mut c = Code { b: [0; 512], n: 0 };
     c.put(&[0x89, 0x0d]); c.u32(CUI_PTR.as_ptr() as usize);          // mov [CUI_PTR],ecx

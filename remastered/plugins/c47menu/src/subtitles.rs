@@ -12,6 +12,7 @@ use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 const VT_SUBTITLES: usize = 0x0feb_a088;
 const STALE_MS: u32 = 15_000;
+pub(crate) static SUBS_ON: AtomicUsize = AtomicUsize::new(1);   // ini Subtitles=0 hides every line
 static SUB_WIN: AtomicUsize = AtomicUsize::new(0);
 static SUB_KEY: AtomicUsize = AtomicUsize::new(0);
 static SUB_SINCE: AtomicUsize = AtomicUsize::new(0);    // GetTickCount | 1 when this text was first seen up
@@ -44,6 +45,7 @@ pub(crate) unsafe fn sub_tick(h: usize, now: u32) {
     let w = sub_window(nv, now);
     if w == 0 || u32at(w + 0x3c) & SHOWN == 0 { SUB_SINCE.store(0, SeqCst); return; }
     let k = key(w);
+    if SUBS_ON.load(SeqCst) == 0 { SUB_KEY.store(k, SeqCst); (nv.post.unwrap())(h, WM_CK, 3, 0); return; }   // subtitles off
     let since = SUB_SINCE.load(SeqCst);
     if since == 0 || k != SUB_KEY.load(SeqCst) { SUB_KEY.store(k, SeqCst); SUB_SINCE.store(now as usize | 1, SeqCst); return; }
     if now.wrapping_sub(since as u32) > STALE_MS {

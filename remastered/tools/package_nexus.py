@@ -19,6 +19,16 @@ ASSETS = os.path.join(C47, "mod", "assets")
 NAME = "C47 Remastered and Restored"
 OUT = os.path.join(C47, "build", "nexus", NAME)
 
+def hidden_imports():
+    """build_mod loads level scripts by name at install time, so PyInstaller can't see them: every rr_* / c47_* module
+    plus the fixed helpers (a hand-kept list went stale: Antigravity review 2026-12-01)."""
+    names = ["build_mod", "pscr", "c47mesh", "anm_decode", "anm_expand", "anm_crouch_port"]
+    names += sorted(f[:-3] for f in os.listdir(HERE) if f.endswith(".py") and (f.startswith("rr_") or f.startswith("c47_")))
+    out = []
+    for n in dict.fromkeys(names):
+        if os.path.exists(os.path.join(HERE, n + ".py")): out += ["--hidden-import", n]
+    return out
+
 def explode(src_zip, fresh_zip, out_dir):
     """Write members of src_zip that differ from fresh_zip as loose files. Returns (written, kept)."""
     zs = zipfile.ZipFile(src_zip)
@@ -74,7 +84,7 @@ def main():
     cmd = [sys.executable, "-m", "PyInstaller", "--onefile", "--console", "--noconfirm", "--name", NAME,
            "--distpath", OUT, "--workpath", work, "--specpath", work,
            "--paths", HERE, "--paths", os.path.join(C47, "..", "mind palace", "tools"),
-           "--add-data", os.path.join(HERE, "classes.json") + os.pathsep + ".", "--add-data", os.path.join(HERE, "handmade_groups.json") + os.pathsep + ".", "--hidden-import", "build_mod", "--hidden-import", "c47_menu_logo", "--hidden-import", "c47_fence", "--hidden-import", "pscr", "--hidden-import", "rr_trespass", "--hidden-import", "rr_free_speech", "--hidden-import", "rr_small_talk", "--hidden-import", "rr_garrote_drag", "--hidden-import", "c47_handmade_split", "--hidden-import", "c47_unrepeat", "--hidden-import", "c47_transplant", "--hidden-import", "c47mesh", "--hidden-import", "anm_decode", "--hidden-import", "anm_expand", "--hidden-import", "anm_crouch_port",
+           "--add-data", os.path.join(HERE, "classes.json") + os.pathsep + ".", "--add-data", os.path.join(HERE, "handmade_groups.json") + os.pathsep + ".", *hidden_imports(),
            os.path.join(HERE, "installer", "c47rr_install.py")]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode: print(r.stdout[-3000:], r.stderr[-3000:]); raise SystemExit("PyInstaller failed")

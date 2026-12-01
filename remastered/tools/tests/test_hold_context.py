@@ -1,15 +1,16 @@
-"""Automated headless test: hold E = the context menu, W/S scroll it, releasing E chooses (c47menu ctx_hold.rs;
-playtest 004). The right mouse button keeps working.
+"""Automated headless test: hold E = the context menu, the wheel scrolls it, releasing E chooses (c47menu ctx_hold.rs;
+playtest 004; playtest 005: the wheel only, no W/S). The right mouse button keeps working.
 
 C1_2, lockstep, c47menu: the nearest NPC is killed (Die native), 47 is put 70 cm from the body facing it (test_disguise_
 noskip's recipe) and the view is tilted down until the context menu has entries ([CrossHairSelection +0x15] > 0;
 measured: "Pick up UZI / Take clothes / Cancel"). Checks, read from the game's memory (CUI +0xc = CrossHairSelection,
 byte +4 = open, +5 = the highlighted entry's text, hero +0x4c = item in hand):
   1. E held 0.6 s -> the menu is open
-  2. S then W pressed while it is open -> the highlighted text changes and comes back; 47 does not walk (< 5 cm)
-  3. W / S to "Take clothes", then E released -> the menu closes and 47 changes into the guard's clothes
+  2. a wheel notch down then up while it is open -> the highlighted text changes and comes back; 47 stays (< 5 cm)
+  3. the wheel to "Take clothes", then E released -> the menu closes and 47 changes into the guard's clothes
   4. the right mouse button still opens it (stock path)
-  5. a quick E tap (released at once) does not open it (E passes on as the default action)
+  5. a quick E tap (released at once) does not open it and does the default action (something changes: the item in
+     hand, the outfit or what the crosshair offers)
 `--stock`: no plugin (expected to FAIL: E never opens the menu).
 """
 import math, os, struct, sys, time
@@ -54,6 +55,12 @@ def cs(g, cui):
     return {"open": g.p.read(c + 4, 1)[0], "count": struct.unpack("<i", g.p.read(c + 0x15, 4))[0],
             "text": g.p.cstr(t, 40) if t > 0x10000 else ""}
 
+def wheel(g, notches):
+    """Posted wheel notches (+ = up = the previous entry) at the window centre."""
+    for _ in range(abs(notches)):
+        d = 120 if notches > 0 else -120
+        u32.PostMessageW(g.hwnd, 0x020A, (d & 0xffff) << 16, (240 << 16) | 320); wall(g, 0.2)
+
 def wall(g, secs):
     end = time.time() + secs
     while time.time() < end: g.step(1); time.sleep(0.015)
@@ -74,16 +81,16 @@ def main():
         p0 = np.array(g.hero_pos())
         g.key_down("action"); wall(g, 0.6)
         s1 = cs(g, cui); chk["1 E held -> open"] = s1["open"] == 1
-        g.press("back"); wall(g, 0.2); s2 = cs(g, cui)
-        g.press("forward"); wall(g, 0.2); s3 = cs(g, cui)
+        wheel(g, -1); s2 = cs(g, cui)
+        wheel(g, 1); s3 = cs(g, cui)
         moved = float(np.linalg.norm((np.array(g.hero_pos()) - p0)[[0, 2]]))
-        print("open: %s; after S: %r; after W: %r; 47 moved %.1f cm" % (s1, s2["text"], s3["text"], moved))
-        chk["2 S/W scroll, 47 stays"] = s2["text"] != s3["text"] and s2["open"] == 1 and s3["open"] == 1 and moved < 5
+        print("open: %s; after wheel down: %r; after wheel up: %r; 47 moved %.1f cm" % (s1, s2["text"], s3["text"], moved))
+        chk["2 wheel scrolls, 47 stays"] = s2["text"] != s3["text"] and s2["open"] == 1 and s3["open"] == 1 and moved < 5
         # here only "Take clothes" and "Cancel" can be highlighted ("Pick up UZI" never is - the game's own wheel
         # toggles between the two as well, scratch/ctx_wheel2.py): step to "Take clothes" and release E there
         for _ in range(3):
             if cs(g, cui)["text"].lower().startswith("take"): break
-            g.press("forward"); wall(g, 0.2)
+            wheel(g, 1)
         s3b = cs(g, cui); suit0 = dress(g)
         g.key_up("action"); wall(g, 0.5); g.advance(4.0)
         s4 = cs(g, cui); cnt = g.plugin_call(ASI, "c47menu_hold_ctx")
@@ -102,10 +109,17 @@ def main():
         print("right click:", s5)
         if s5["open"] == 1:
             u32.PostMessageW(g.hwnd, 0x0204, 2, c); g.step(3); u32.PostMessageW(g.hwnd, 0x0205, 0, c); wall(g, 0.3)
-        g.key_down("action"); g.step(1); g.key_up("action"); wall(g, 0.5)
+        for _ in range(12):
+            if cs(g, cui)["count"] > 0: break
+            g.turn(0, 60); g.step(4)
+        it0 = g.p.u32(g.hero() + 0x4c); d0 = dress(g); a0 = cs(g, cui)
+        g.key_down("action"); g.step(1); g.key_up("action"); wall(g, 0.5); g.advance(3.0)
         s6 = cs(g, cui); cnt2 = g.plugin_call(ASI, "c47menu_hold_ctx")
-        chk["5 tap does not open"] = s6["open"] == 0
-        print("tap: %s, taps passed on %d" % (s6, (cnt2 >> 8) & 0xff))
+        it1 = g.p.u32(g.hero() + 0x4c); d1 = dress(g)
+        # playtest 005: the tap must DO the default action (the game missed an E down + up posted in one go)
+        chk["5 tap = default action, no menu"] = s6["open"] == 0 and (it1 != it0 or d1 != d0 or s6["count"] != a0["count"])
+        print("tap: before %s, after %s, taps passed on %d; item in hand %#x -> %#x, outfit %r -> %r" % (
+            a0, s6, (cnt2 >> 8) & 0xff, it0, it1, d0, d1))
         for k, v in chk.items(): print("  %-28s %s" % (k, "ok" if v else "FAIL"))
         ok = all(chk.values()) and len(chk) == 5 and g.alive()
     finally:

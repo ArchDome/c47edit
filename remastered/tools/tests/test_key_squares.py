@@ -59,10 +59,15 @@ def main():
         px_ok = False
         if sq:
             x, y, _ = sorted(sq, key=lambda v: v[1])[0]
-            side = 16 * 0.9; x1 = x - side * 0.35; x0 = x1 - side; y0 = y + (16 - side) / 2
+            # inv_squares.rs (playtest 005: the 0.9 x row height squares overlapped): 55 % of the smallest gap between
+            # row tops, at most 4 % of the screen height - so neighbours never touch
+            ys = sorted(v[1] for v in sq); gaps = [b - c for b, c in zip(ys[1:], ys) if b - c > 2]
+            pitch = min([16] + gaps); side = max(8.0, min(pitch * 0.55, a.shape[0] * 0.04))
+            x1 = x - side * 0.35; x0 = x1 - side; y0 = y + (16 - side) / 2
+            print("row pitch %d, square side %.1f (gap between squares %.1f)" % (pitch, side, pitch - side))
             box = a[int(y0):int(y0 + side), int(x0):int(x1)].reshape(-1, 3)
             light = float(np.mean((box[:, 1] > 150) & (box[:, 0] < box[:, 1]))); dark = float(np.mean(box.sum(1) < 90))
-            px_ok = light > 0.15 and dark > 0.3
+            px_ok = light > 0.15 and dark > 0.3 and pitch - side >= 2
             print("first square at layout (%d, %d): light-green share %.2f, dark share %.2f" % (x, y, light, dark))
         print("rows %d, squares %d; wrong digit %s; missing %s; on holster/cancel %s" % (len(rows), len(sq), wrong, missing, extra))
         ok = bool(sq) and not wrong and not missing and not extra and px_ok and g.alive()

@@ -13,6 +13,25 @@ Template:
 - Questions for the owner: <or "none">
 ```
 
+## 2026-12-01 16:46 - Antigravity
+- Done: merged `main` (`11c5e26`) into `antigravity`, completed all remaining feature reviews and the current queue in `tasks/ANTIGRAVITY.md`:
+  - Moved `tasks/REVIEWS.md` cursor to `main@11c5e26` and reviewed `ff10118`, `83ad15a`, `11c5e26` (Steam support), `2d16cb6` (discrete saves), `49725d9` (water walls + drowning), and `1a146b6`/`d469abf`/`5d301b4` (suspicion meter).
+  - Found and reported 4 engine/plugin bugs to `comms/MAILBOX.md`: `suspicion.rs` frame-rate-dependent `sus_decay` (16.5x too fast at 165 fps), dead watcher stuck solid yellow for 10 s, missing sneak stance `0.7` check, and `saves.rs` `freeze()` skipping bullet time (`0.1`). Also logged 3 risks (public sprinting raising suspicion, Autosave slot 0 overwrite, `SV_LOADING` states 2/4 timeout).
+  - Fixed `tools/installer/c47rr_gui.py` `detect_game()` so the GUI auto-detects Steam installs via `inst.steam_libs()` (matching `c47rr_install.py`).
+  - Added 2 more ideas to `tasks/IDEAS.md`.
+- Stopped at: all four jobs in `tasks/ANTIGRAVITY.md` are caught up (mailbox clear, reviews up to `main@11c5e26`, all 4 big features reviewed, `BOARD.md` Antigravity Ready lane empty). Working tree clean.
+- Next (Claude / Antigravity): Claude to act on the `suspicion.rs` / `saves.rs` bugs in `comms/MAILBOX.md` and merge `antigravity` into `main` (including the `c47rr_gui.py` Steam detection fix). Next time Antigravity wakes up: merge `main`, review commits past `11c5e26`, and check `BOARD.md` / `MAILBOX.md`.
+- Questions for the owner: none.
+
+## 2026-12-01 16:15 - Antigravity
+- Done: completed "First job" from the rewritten `tasks/ANTIGRAVITY.md`:
+  - Replied in `comms/MAILBOX.md` and merged `main` (already up to date).
+  - Created `tasks/REVIEWS.md` with cursor at `main@49c99e5`; reviewed `59deb4a..main` (`2b71824`, `49c99e5`) and patdowns (`3c5d9cb`). Logged 2 bugs (`tools/scheduled_backup.py:11-13` `tasklist` without `CREATE_NO_WINDOW` + raw substring PID match; `tools/rr_patdown.py:183-196` `RRPatAsk` HUD flash / late `bRRPatLeft` check), 2 risks (`tools/package_nexus.py:77` stale `--hidden-import` list; `scheduled_backup.py` / `ship.lock` race), and 2 nits, and posted the two bugs to `comms/MAILBOX.md`.
+  - Created `tasks/IDEAS.md` with 10 initial proposals across Quality of Life, Gameplay/Restorations, and Tooling.
+- Stopped at: finished sitting #1 of the feature reviews (patdowns `3c5d9cb`). Working tree clean after this commit.
+- Next (Antigravity, next sitting): check `comms/MAILBOX.md`, merge `main`, review any new commits past `main@49c99e5`, then review the next big feature in order: **saves** (`git log --oneline --grep=save main`), followed by **water walls + drowning** and **suspicion meter** (one per sitting).
+- Questions for the owner: none.
+
 ## 2026-12-01 09:40 - Antigravity
 - Done: completed all three new Ready tasks in the Antigravity lane on branch `antigravity`:
   - Refreshed `docs/PLAYER_GUIDE.md` and `docs/CHANGELOG.md` for the 2026-12-01 merges (water walls removed + drowning, opt-in suspicion meter, mission-failed wait for Enter, half-strength camera sway + `camera_sway` switch, OpenGL `[Post]` effects, Binoculars `0` note) (`3cb409a`).

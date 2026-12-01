@@ -96,6 +96,11 @@ FUNCS = """	// R&R patdown: controls back to 47 (the search turns them off, as C
 		Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
 		Com.SetSceneInt("RR_SubOwner", iRefThis);
 		sleep(fRRTime);
+		float fRRHold1 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
+		while (fRRHold1 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+			sleep(0.25);
+			fRRHold1 = fRRHold1 + 0.25;
+		}
 		if (Com.GetSceneInt("RR_SubOwner") == iRefThis) {
 			Com.SetSceneInt("RR_SubOwner", 0);
 			Dialog.RemoveText();
@@ -181,7 +186,10 @@ STATES = """	// R&R patdown: disguised as one of Lee Hong's men - waved through,
 		TrackLinkObj.FaceObject(iRefHitman);
 		TrackLinkObj.LookAt(iRefHitman);
 		RRPatSay("%(ask)s");
-		TrackLinkObj.DisplayInfo("C1_4/Info/RRPatdownAsk", 1, 0.0, 0.0, 0.0);
+		if (GeomObj.GetDistanceToObject(iRefHitman) > 350.0)
+			bRRPatLeft = true;
+		if (!bRRPatLeft)
+			TrackLinkObj.DisplayInfo("C1_4/Info/RRPatdownAsk", 1, 0.0, 0.0, 0.0);
 		fRRT0 = System.GetTime();
 		while (System.GetTime() - fRRT0 < 3.0) {
 			sleep(0.25);

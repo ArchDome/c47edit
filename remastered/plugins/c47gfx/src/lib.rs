@@ -34,6 +34,8 @@ use core::arch::asm;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
+#[path = "../../common/build_map.rs"] mod build_map;          // per-build address shifts (GOG / Steam), generated
+pub(crate) use build_map::rb;
 mod focus;
 mod sway;
 mod post;
@@ -249,7 +251,7 @@ static mut O_SLIDER: usize = 0;
 static mut O_WRITER: usize = 0;
 static mut O_CAPS: usize = 0;
 
-fn rl(va: usize, pref: usize, base: usize) -> usize { va - pref + base }
+fn rl(va: usize, pref: usize, base: usize) -> usize { rb(va, pref, base) }          // + the Steam build's code shift (build_map.rs)
 unsafe fn sysi() -> usize {
     let d = DLC.load(SeqCst);
     if d == 0 { return 0; }
@@ -471,6 +473,18 @@ unsafe extern "thiscall" fn apply_hook(this: usize, p: usize) {
     }
     if wide && (tw, th) != run && tw > 0 && th > 0 { why |= 2; }
     RESTART_WHY.store(why, SeqCst);
+    // Playtest 005: ask on Apply as well (before, only after Ok's ini write). Apply and Ok both end up here; Ok's
+    // writer runs after the answer (writer_hook keeps the picked DrawDll). Cancel re-applies the old settings:
+    // a driver pick saved by an earlier Apply goes back to the running one.
+    if why == 0 && PICK_SAVED.swap(0, SeqCst) != 0 {
+        for n in [&b"RenderOpenGL.dll"[..], b"RenderD3D.dll", b"Render3DFX.dll"] {
+            if module(n) != 0 {
+                let d = &mut *core::ptr::addr_of_mut!(PICKED); d[..n.len()].copy_from_slice(n); d[n.len()] = 0;
+                save_drawdll(); break;
+            }
+        }
+    }
+    ask_restart(false);
 }
 
 // ---------------------------------------------------------------- "Restart now?"
@@ -482,7 +496,7 @@ unsafe extern "thiscall" fn apply_hook(this: usize, p: usize) {
 // Env C47GFX_RELAUNCH_DRY=1 (tests): answer recorded, nothing started, the game keeps running.
 static SELF: AtomicUsize = AtomicUsize::new(0);        // this plugin's module handle
 static RESTART_WHY: AtomicUsize = AtomicUsize::new(0);   // 1 driver, 2 size (h1w)
-static RESTART_ASKED: AtomicUsize = AtomicUsize::new(0); // test export, answers so far: 1 No, 2 Yes (dry run), 4 Yes (relaunch failed)
+static RESTART_ASKED: AtomicUsize = AtomicUsize::new(0); // test export, answers so far: 1 No, 2 Yes (dry run), 4 Yes (relaunch failed); 8 = left fullscreen for the box, 16 = back (topmost, not minimised) after No
 type FnMessageBoxA = unsafe extern "system" fn(usize, *const u8, *const u8, u32) -> i32;
 type FnGetEnvA = unsafe extern "system" fn(*const u8, *mut u8, u32) -> u32;
 type FnCreateProcessA = unsafe extern "system" fn(*const u8, *mut u8, usize, usize, i32, u32, usize, *const u8, *mut u8, *mut u8) -> i32;
@@ -504,6 +518,7 @@ unsafe fn cstr(p: *const u8, max: usize) -> &'static [u8] {
 // (ZSysInterface +0x38f9 -> +4), so after a restart the game came back on the old driver (test_graphics_restart:
 // "DrawDll RenderOpenGL.dll" after picking Direct3D). Hitman.ini is "Key value" lines, not an INI section: replace
 // the first live "DrawDll ..." line (commented "//DrawDll" ones stay) or add one. Runs right after the writer.
+static PICK_SAVED: AtomicUsize = AtomicUsize::new(0);     // a picked driver is in Hitman.ini already (box on Apply)
 static mut PICKED: [u8; 32] = [0; 32];                  // driver DLL picked on the screen (when not the running one)
 static mut INI_PATH: [u8; 300] = [0; 300];              // the Hitman.ini this game started with
 type FnWriteFile = unsafe extern "system" fn(isize, *const u8, u32, *mut u32, usize) -> i32;
@@ -579,14 +594,98 @@ unsafe fn game_window(u: usize) -> usize {
     (core::mem::transmute::<usize, FnEnumWindows>(ew))(find_game_cb, 0);
     FOUND_WIN.load(SeqCst)
 }
+/// Test export: make the game window topmost like a fullscreen game (from inside the process); returns its ex style.
+#[no_mangle]
+pub extern "system" fn c47gfx_test_topmost() -> usize {
+    unsafe {
+        let u = module(b"user32.dll");
+        let (sp, gl) = (export(u, b"SetWindowPos"), export(u, b"GetWindowLongA"));
+        let w = game_window(u);
+        if w == 0 || sp == 0 || gl == 0 { return 0; }
+        (core::mem::transmute::<usize, FnSetWindowPos>(sp))(w, -1, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x4000);   // async: the game thread is busy
+        (core::mem::transmute::<usize, FnGetWindowLongA>(gl))(w, -20) as u32 as usize
+    }
+}
 /// Test export: the owner window of the last "Restart now?" box (0 = none).
 #[no_mangle]
 pub extern "system" fn c47gfx_box_owner() -> usize { OWNER.load(SeqCst) }
 
-unsafe fn ask_restart() {
+type FnSetWindowPos = unsafe extern "system" fn(usize, isize, i32, i32, i32, i32, u32) -> i32;
+type FnShowWindow = unsafe extern "system" fn(usize, i32) -> i32;
+type FnGetWindowLongA = unsafe extern "system" fn(usize, i32) -> i32;
+type FnChangeDisplay = unsafe extern "system" fn(*const u8, u32) -> i32;
+type FnEnumDisp = unsafe extern "system" fn(*const u8, u32, *mut u8) -> i32;
+type FnSetFg = unsafe extern "system" fn(usize) -> i32;
+
+/// What leaving fullscreen for the box changed, to put back after a "No".
+struct FsState { win: usize, mode: [u8; 160], mode_changed: bool, w: i32, h: i32 }
+
+/// Playtest 005: in real fullscreen even the owned, topmost box stayed behind the game until the Windows key was
+/// pressed (the exclusive display mode / the game's topmost window beats it). So for the box the game steps aside:
+/// the window becomes non-topmost and minimised, and a display mode that differs from the desktop's (the game
+/// switched it) is set back. The box then has no owner (MB_TOPMOST + MB_SETFOREGROUND + MB_TASKMODAL). Windowed games
+/// (not topmost) keep the owned box. `leave_fullscreen` returns None when the game is windowed.
+unsafe fn leave_fullscreen(u: usize, win: usize) -> Option<FsState> {
+    let (gl, sp, sw, cd, ed) = (export(u, b"GetWindowLongA"), export(u, b"SetWindowPos"), export(u, b"ShowWindow"),
+                                export(u, b"ChangeDisplaySettingsA"), export(u, b"EnumDisplaySettingsA"));
+    if win == 0 || gl == 0 || sp == 0 || sw == 0 || cd == 0 || ed == 0 { return None; }
+    if (core::mem::transmute::<usize, FnGetWindowLongA>(gl))(win, -20) & 0x8 == 0 { return None; }   // GWL_EXSTYLE, WS_EX_TOPMOST
+    let mut st = FsState { win, mode: [0; 160], mode_changed: false, w: 0, h: 0 };
+    let enum_disp = core::mem::transmute::<usize, FnEnumDisp>(ed);
+    let mut reg = [0u8; 160];
+    st.mode[36] = 156; reg[36] = 156;                                    // dmSize
+    enum_disp(core::ptr::null(), 0xFFFF_FFFF, st.mode.as_mut_ptr());     // ENUM_CURRENT_SETTINGS
+    enum_disp(core::ptr::null(), 0xFFFF_FFFE, reg.as_mut_ptr());         // ENUM_REGISTRY_SETTINGS (the desktop's)
+    let f = |m: &[u8; 160], o: usize| u32::from_le_bytes([m[o], m[o + 1], m[o + 2], m[o + 3]]);
+    st.w = f(&st.mode, 108) as i32; st.h = f(&st.mode, 112) as i32;      // dmPelsWidth, dmPelsHeight
+    // HWND_NOTOPMOST (-2), no move / size / activation; then minimise (SW_MINIMIZE 6)
+    (core::mem::transmute::<usize, FnSetWindowPos>(sp))(win, -2, 0, 0, 0, 0, 0x1 | 0x2 | 0x10);
+    (core::mem::transmute::<usize, FnShowWindow>(sw))(win, 6);
+    if f(&st.mode, 104) != f(&reg, 104) || st.w != f(&reg, 108) as i32 || st.h != f(&reg, 112) as i32 {
+        st.mode_changed = true;
+        (core::mem::transmute::<usize, FnChangeDisplay>(cd))(core::ptr::null(), 0);   // back to the desktop's mode
+    }
+    Some(st)
+}
+/// After "No": the game's display mode, its window restored, topmost and in front again.
+unsafe fn back_to_fullscreen(u: usize, st: &FsState) {
+    let (sp, sw, cd, fg) = (export(u, b"SetWindowPos"), export(u, b"ShowWindow"), export(u, b"ChangeDisplaySettingsA"),
+                            export(u, b"SetForegroundWindow"));
+    if st.mode_changed && cd != 0 { (core::mem::transmute::<usize, FnChangeDisplay>(cd))(st.mode.as_ptr(), 4); }   // CDS_FULLSCREEN
+    if sw != 0 { (core::mem::transmute::<usize, FnShowWindow>(sw))(st.win, 9); }                  // SW_RESTORE
+    // HWND_TOPMOST (-1) at the top left in the game's mode, SWP_SHOWWINDOW
+    if sp != 0 { (core::mem::transmute::<usize, FnSetWindowPos>(sp))(st.win, -1, 0, 0, st.w, st.h, 0x40); }
+    if fg != 0 { (core::mem::transmute::<usize, FnSetFg>(fg))(st.win); }
+    // test record: 16 = the window is topmost and not minimised again
+    let (gl, ic) = (export(u, b"GetWindowLongA"), export(u, b"IsIconic"));
+    if gl != 0 && ic != 0 && (core::mem::transmute::<usize, FnGetWindowLongA>(gl))(st.win, -20) & 8 != 0
+        && (core::mem::transmute::<usize, FnSetFg>(ic))(st.win) == 0 { RESTART_ASKED.fetch_or(16, SeqCst); }
+}
+
+/// Writes Hitman.ini like the Ok button does (EngineData's writer, through the config object the options screen uses:
+/// ZSysInterface +0x59 -> slot 0x2c). For a Yes on Apply, whose settings were never saved. False = not found.
+unsafe fn write_ini_now() -> bool {
+    let si = sysi();
+    if si == 0 || O_WRITER == 0 { return false; }
+    let o = u32at(si + 0x59);
+    if o == 0 || !ok(o, 4) { return false; }
+    let vt = u32at(o);
+    if vt == 0 || !ok(vt + 0x2c, 4) { return false; }
+    let get: extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(vt + 0x2c));
+    let cfg = get(o);
+    if cfg == 0 || !ok(cfg, 4) { return false; }
+    let cvt = u32at(cfg);
+    let slot = rl(ED_WRITER_SLOT, ED_PREF, module(b"enginedata.dll"));
+    if cvt == 0 || slot < cvt || slot - cvt > 0x400 { return false; }
+    let w: extern "thiscall" fn(usize) -> u32 = core::mem::transmute(u32at(slot));
+    w(cfg);                                                  // = writer_hook: the original writer, no second box
+    true
+}
+
+unsafe fn ask_restart(from_writer: bool) {
     let why = RESTART_WHY.swap(0, SeqCst);
     if why == 0 { return; }
-    if why & 1 != 0 { save_drawdll(); }
+    if why & 1 != 0 { save_drawdll(); PICK_SAVED.store(1, SeqCst); }
     let k = module(b"kernel32.dll");
     let ll = export(k, b"LoadLibraryA");
     if ll == 0 { return; }
@@ -602,17 +701,33 @@ unsafe fn ask_restart() {
     // (RenderOpenGL window setup 0xfb9bb..: ex style 0x208 when sysinterface+0x12) and stayed in front. Owned by the
     // game window it is always above it (Windows keeps owned windows over their owner, topmost owners included).
     // MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST (+ MB_TASKMODAL only without an owner)
-    let owner = game_window(u);
+    let win = game_window(u);
+    let fs = leave_fullscreen(u, win);                               // fullscreen: step aside, box without an owner
+    let owner = if fs.is_some() { 0 } else { win };
     OWNER.store(owner, SeqCst);
+    if fs.is_some() { RESTART_ASKED.fetch_or(8, SeqCst); }
     let r = (core::mem::transmute::<usize, FnMessageBoxA>(mb))(owner, text.as_ptr(), b"Hitman: Codename 47\0".as_ptr(),
         0x4 | 0x20 | 0x10000 | 0x40000 | if owner == 0 { 0x2000 } else { 0 });
-    if r != 6 { RESTART_ASKED.fetch_or(1, SeqCst); return; }        // IDYES = 6
+    if r != 6 {
+        RESTART_ASKED.fetch_or(1, SeqCst);
+        if let Some(st) = fs { back_to_fullscreen(u, &st); }         // No: the game goes on, fullscreen again
+        return;
+    }                                                                // IDYES = 6
     let ge = export(k, b"GetEnvironmentVariableA");
     let mut b = [0u8; 8];
     if ge != 0 && (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_RELAUNCH_DRY\0".as_ptr(), b.as_mut_ptr(), 8) > 0 {
-        RESTART_ASKED.fetch_or(2, SeqCst); return;
+        RESTART_ASKED.fetch_or(2, SeqCst);
+        if let Some(st) = fs { back_to_fullscreen(u, &st); }
+        return;
     }
     RESTART_ASKED.fetch_or(4, SeqCst);
+    if !from_writer { write_ini_now(); if why & 1 != 0 { save_drawdll(); } }   // Apply: save the other settings too
+    relaunch_now(k);                                                 // does not return when the new copy started
+    if let Some(st) = fs { back_to_fullscreen(u, &st); }             // it failed: the game goes on
+}
+
+/// Start the helper that restarts the game after this process ends, then end this process.
+unsafe fn relaunch_now(k: usize) {
     // "<SysWOW64>\rundll32.exe" "<this plugin>",c47gfx_relaunch <pid> <our command line>
     let (wow, sysd, gcl, cp, pid) = (export(k, b"GetSystemWow64DirectoryA"), export(k, b"GetSystemDirectoryA"),
         export(k, b"GetCommandLineA"), export(k, b"CreateProcessA"), export(k, b"GetCurrentProcessId"));
@@ -715,7 +830,8 @@ unsafe extern "thiscall" fn writer_hook(this: usize) -> u32 {
     let r = f(this);
     put32(si + 0x19, s19); put32(si + 0x1d, s1d);
     if dep != 0 && i32at(si + 0x29) == dep { put32(si + 0x29, s29); }
-    ask_restart();                                           // Hitman.ini is written: "Restart now?" if needed
+    if PICK_SAVED.load(SeqCst) != 0 { save_drawdll(); }      // the writer saved the RUNNING driver: put the pick back
+    ask_restart(true);                                       // Hitman.ini is written: "Restart now?" if needed
     r
 }
 

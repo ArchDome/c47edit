@@ -69,8 +69,14 @@ pub(crate) unsafe fn sq_draw(g: &Gl, hdc: usize) {
     if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 64 || r[3] < 48 { return; }
     let (cw, ch) = (r[2] as f32, r[3] as f32);
     let (kx, ky) = (cw / SQ_W, ch / SQ_H);
-    let rh = SQ[0].2 * ky;                                        // row height in pixels
-    let side = (rh * 0.9).max(8.0);
+    // playtest 005: 0.9 x the row's height was too large and the squares overlapped (rows are taller than their
+    // spacing). Size from the smallest gap between row tops instead, at 55 %, and never above 4 % of the screen.
+    let mut pitch = SQ[0].2 * ky;                                 // row height in pixels
+    for i in 0..n.min(MAXSQ) { for j in 0..i {
+        let d = (SQ[i].1 - SQ[j].1).abs() * ky;
+        if d > 2.0 && d < pitch { pitch = d; }
+    } }
+    let side = (pitch * 0.55).min(ch * 0.04).max(8.0);
     let fh = (side * 0.85) as i32;
     let ctx = (g.get_ctx)();
     if ctx == 0 { return; }

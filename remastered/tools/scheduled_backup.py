@@ -9,8 +9,9 @@ LOCK = os.path.join(HERE, "test-results", "ship.lock")
 LOG = os.path.join(HERE, "test-results", "scheduled_backup.log")
 
 def alive(pid):
-    r = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"], capture_output=True, text=True)
-    return str(pid) in r.stdout
+    r = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH", "/FO", "CSV"], capture_output=True, text=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return any(l.split('","')[1:2] == [str(pid)] for l in r.stdout.splitlines())
 
 def log(s):
     os.makedirs(os.path.dirname(LOG), exist_ok=True)

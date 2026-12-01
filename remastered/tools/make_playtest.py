@@ -30,7 +30,10 @@ PKG = os.path.join(C47, "build", "nexus", "C47 Remastered and Restored")
 EXE = os.path.join(PKG, "C47 Remastered and Restored.exe")
 CHECKLIST = os.path.join(C47, "tasks", "PLAYTEST CHECKLIST.txt")
 CONTRACTS = os.path.join(C47, "other hitman titles", "Hitman Contracts")
-LATEST_LNK = os.path.join(C47, "Play latest playtest.lnk")
+LATEST_LNK = os.path.join(C47, "Play latest playtest.lnk")   # only migrate() still uses it
+NEXT = os.path.join(C47, "tasks", "PLAYTEST NEXT.txt")     # curated per build: needs your eye / pending your OK
+def latest_lnk(num): return os.path.join(C47, "Play playtest %03d.lnk" % num)
+def side_notes(num): return os.path.join(C47, "Playtest %03d - what to test.txt" % num)
 KEEP = ("Hitman.sav", "Hitman.cfg", "c47_checkpoint.bin",   # player state that carries over
         os.path.join("scripts", "h47.ini"))                 # + the screen size picked in Options > Graphics (widescreen fix)
 KEEP_AS_YOURS = ("Hitman.ini",)                      # rewritten by the installer: the old one is kept as <name>.yours
@@ -81,12 +84,18 @@ def highlights(section):
 def write_notes(dest, num, date, title, section, changes, base_note=""):
     lines = ["PLAYTEST %03d - %s - %s" % (num, date, title), "=" * 60, ""]
     if base_note: lines += [base_note, ""]
+    if os.path.exists(NEXT): lines += [open(NEXT, encoding="utf-8", errors="replace").read().strip(), ""]
     lines += [section or "(no check list for this build)", ""]
     if changes:
         lines += ["CHANGES SINCE THE PREVIOUS PLAYTEST (from the build history)", "-" * 60] + ["  - " + c for c in changes] + [""]
     lines += ["Full list of everything to try: PLAYTEST CHECKLIST.txt in this folder.",
               "Tell me per item: OK / what looked wrong (level + roughly where)."]
     open(os.path.join(dest, "PLAYTEST NOTES.txt"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    # a copy next to the numbered shortcut in the C47 folder; older numbered shortcuts + notes there are removed
+    for f in os.listdir(C47):
+        if re.match(r"(Play playtest \d{3}\.lnk|Playtest \d{3} - what to test\.txt|Play latest playtest\.lnk)$", f):
+            os.remove(os.path.join(C47, f))
+    shutil.copy2(os.path.join(dest, "PLAYTEST NOTES.txt"), side_notes(num))
 
 def update_index():
     rows = []
@@ -154,17 +163,17 @@ def new(title, check):
     prev_commit = ""
     if src_state and os.path.exists(os.path.join(src_state, "BUILD.txt")):
         prev_commit = open(os.path.join(src_state, "BUILD.txt")).read().split()[0]
-    changes = git("log", "--format=%s", "%s..HEAD" % prev_commit).splitlines() if prev_commit else []
+    changes = git("log", "--no-merges", "--format=%s", "%s..HEAD" % prev_commit).splitlines() if prev_commit else []
     open(os.path.join(dest, "BUILD.txt"), "w").write("%s  built %s\n" % (head or "-", time.strftime("%Y-%m-%d %H:%M")))
     write_notes(dest, num, date, safe, check_section(), changes)
     shortcut(os.path.join(dest, "Launch Hitman Codename 47.lnk"), dest)
-    shortcut(LATEST_LNK, dest)
+    shortcut(latest_lnk(num), dest)
     update_index()
     print("playtest %03d ready in %.0f s: %s" % (num, time.time() - t0, dest))
     print("  kept from playtest %s: %s" % (os.path.basename(src_state) if src_state else "-", ", ".join(kept) or "nothing (first one)"))
     for l in crouch: print("  " + l)
     if saved_inis: print("  your edited plugin settings kept as scripts\\" + ", scripts\\".join(saved_inis))
-    print("  start it with: Play latest playtest.lnk")
+    print("  start it with: %s (notes: %s)" % (os.path.basename(latest_lnk(num)), os.path.basename(side_notes(num))))
     if check:
         env = dict(os.environ, C47_GAME=dest)
         r = subprocess.run([sys.executable, os.path.join("re", "smoke.py"), "all", "--secs", "20", "--lock", "--jobs", "4"],

@@ -152,24 +152,47 @@ pub(crate) unsafe fn fp_clamp_ray(ebp: usize) {
 }
 
 pub(crate) unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
-    FP_SCENE_IAT = SYS_IAT - PREF_BASE + dlc;
+    FP_SCENE_IAT = rb(SYS_IAT, PREF_BASE, dlc);
     let d = mem as usize; let code = d + 16;
     for i in 0..4 { *((d + 4 * i) as *mut u32) = 0; }
     *((d + PITCH_AT) as *mut f32) = 1.0; *((d + PITCH_AT + 4) as *mut f32) = 0.0;
-    let site = FP_HOOK - PREF_BASE + dlc;
+    let site = rb(FP_HOOK, PREF_BASE, dlc);
     let mut c = Code { b: [0; 512], n: 0 };
     c.put(&[0x83, 0x3d]); c.u32(d); c.put(&[0x00]);                  // cmp dword [on],0
     c.put(&[0x0f, 0x84]); let j = c.n; c.u32(0);                     // je orig (near)
     // first person: level the stock view first (pushad ; push ebp ; call fp_level ; add esp,4 ; popad)
     c.put(&[0x60, 0x55, 0xb8]); c.u32(fp_level as usize);
     c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
+    // remember the camera position before our offsets (fp_clamp casts a ray from it)
+    let p0 = core::ptr::addr_of_mut!(FP_P0) as usize;
+    for i in 0..3usize {
+        c.put(&[0x8b, 0x45, (0x98 + 4 * i) as u8]);                   // mov eax,[ebp-0x68+4i]
+        c.put(&[0xa3]); c.u32(p0 + 4 * i);                            // mov [p0+4i],eax
+    }
+    // pos[i] += fwd * view[0][i] + side * view[2][i]   (view = 3x3 at [ebp-0x104], row-major)
+    for i in 0..3usize {
+        let (r0, r2) = ((-0x104i32 + 4 * i as i32) as u32, (-0x104i32 + 4 * (6 + i) as i32) as u32);
+        c.put(&[0xd9, 0x85]); c.u32(r0 as usize);                     // fld dword [ebp+row0]
+        c.put(&[0xd8, 0x0d]); c.u32(d + 8);                           // fmul dword [fwd]
+        c.put(&[0xd9, 0x85]); c.u32(r2 as usize);                     // fld dword [ebp+row2]
+        c.put(&[0xd8, 0x0d]); c.u32(d + 12);                          // fmul dword [side]
+        c.put(&[0xde, 0xc1]);                                         // faddp st(1)
+        c.put(&[0xd8, 0x45, (0x98 + 4 * i) as u8]);                   // fadd dword [ebp-0x68+4i]
+        c.put(&[0xd9, 0x5d, (0x98 + 4 * i) as u8]);                   // fstp dword [ebp-0x68+4i]
+    }
+    c.put(&[0xd9, 0x45, 0x9c, 0xd8, 0x25]); c.u32(d + 4);            // fld [ebp-0x64] ; fsub [drop]
+    c.put(&[0xd9, 0x5d, 0x9c]);                                      // fstp [ebp-0x64]
+    // Pitch AFTER the eye offsets (playtest 005: "looking far down the view jumps into 47's chest, the pistol much
+    // too close to the face"): with the pitch first, the 30 cm forward offset swung down with the view - at -50 deg
+    // the eye sank 26 cm, from 140 to 114 cm above his feet (chest height, where his arms hold the gun) and 7 cm
+    // back (tools/scratch/mv_fp_pitch.py). Now the offsets use the levelled view, so the eye stays put and only turns.
     // pitch angle from the live vertical mouse, every frame on the game thread:
     //   a = clamp(-(mouse_y - base) * k_rad, -max, +max) ; cos/sin via fsincos   (identity unless enabled)
     let (cs, sn) = (d + PITCH_AT, d + PITCH_AT + 4);
     let (en, base, kr, mx, nmx) = (d + PITCH_AT + 8, d + PITCH_AT + 12, d + PITCH_AT + 16, d + PITCH_AT + 20, d + PITCH_AT + 24);
     c.put(&[0x83, 0x3d]); c.u32(en); c.put(&[0x00]);                 // cmp dword [enabled],0
     c.put(&[0x74, 0x00]); let jp = c.n;                              // je skip angle (keeps cos 1 / sin 0)
-    c.put(&[0xa1]); c.u32(SYS_IAT - PREF_BASE + dlc);                 // mov eax,[g_pSysInterface import]
+    c.put(&[0xa1]); c.u32(rb(SYS_IAT, PREF_BASE, dlc));                 // mov eax,[g_pSysInterface import]
     c.put(&[0x8b, 0x00]);                                            // mov eax,[eax]
     c.put(&[0xd9, 0x80, 0x99, 0x0a, 0x00, 0x00]);                    // fld dword [eax+0xa99]  (mouse y)
     c.put(&[0xd8, 0x25]); c.u32(base);                               // fsub dword [base]
@@ -193,25 +216,6 @@ pub(crate) unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, 
         c.put(&[0xd9, 0x9d]); c.u32(u);                                     // fstp [u]
         c.put(&[0xd9, 0x9d]); c.u32(f);                                     // fstp [f]
     }
-    // remember the camera position before our offsets (fp_clamp casts a ray from it)
-    let p0 = core::ptr::addr_of_mut!(FP_P0) as usize;
-    for i in 0..3usize {
-        c.put(&[0x8b, 0x45, (0x98 + 4 * i) as u8]);                   // mov eax,[ebp-0x68+4i]
-        c.put(&[0xa3]); c.u32(p0 + 4 * i);                            // mov [p0+4i],eax
-    }
-    // pos[i] += fwd * view[0][i] + side * view[2][i]   (view = 3x3 at [ebp-0x104], row-major)
-    for i in 0..3usize {
-        let (r0, r2) = ((-0x104i32 + 4 * i as i32) as u32, (-0x104i32 + 4 * (6 + i) as i32) as u32);
-        c.put(&[0xd9, 0x85]); c.u32(r0 as usize);                     // fld dword [ebp+row0]
-        c.put(&[0xd8, 0x0d]); c.u32(d + 8);                           // fmul dword [fwd]
-        c.put(&[0xd9, 0x85]); c.u32(r2 as usize);                     // fld dword [ebp+row2]
-        c.put(&[0xd8, 0x0d]); c.u32(d + 12);                          // fmul dword [side]
-        c.put(&[0xde, 0xc1]);                                         // faddp st(1)
-        c.put(&[0xd8, 0x45, (0x98 + 4 * i) as u8]);                   // fadd dword [ebp-0x68+4i]
-        c.put(&[0xd9, 0x5d, (0x98 + 4 * i) as u8]);                   // fstp dword [ebp-0x68+4i]
-    }
-    c.put(&[0xd9, 0x45, 0x9c, 0xd8, 0x25]); c.u32(d + 4);            // fld [ebp-0x64] ; fsub [drop]
-    c.put(&[0xd9, 0x5d, 0x9c]);                                      // fstp [ebp-0x64]
     // keep the offset camera out of walls: pushad ; push ebp ; call fp_clamp ; add esp,4 ; popad
     c.put(&[0x60, 0x55, 0xb8]); c.u32(fp_clamp as usize);
     c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
@@ -231,7 +235,7 @@ pub(crate) unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, 
 // reversing reacts at once) and stores cos/sin for the hook. Identity outside first person.
 pub(crate) static mut PITCH_ON: bool = true;
 pub(crate) static mut PITCH_K: f32 = 0.08;
-pub(crate) static mut PITCH_MAX: f32 = 50.0;
+pub(crate) static mut PITCH_MAX: f32 = 75.0;
 pub(crate) static mut PITCH_BASE: f32 = 0.0;
 pub(crate) static mut PITCH_INIT: bool = false;
 
@@ -274,7 +278,7 @@ pub(crate) unsafe fn fp_set(view: usize) {
     }
     let vp = match FP_VPROT { Some(f) => f, None => return };
     for (k, (va, orig)) in FP_SITES.iter().enumerate() {
-        let p = (va - PREF_BASE + FP_DLC) as *mut u8;
+        let p = (rb(*va, PREF_BASE, FP_DLC)) as *mut u8;
         let mut old = 0u32;
         if vp(p, 4, 0x40, &mut old) == 0 { return; }
         // each view its distance (classic: CameraDistance, 150 = the original bytes); the 100 slot scaled alike

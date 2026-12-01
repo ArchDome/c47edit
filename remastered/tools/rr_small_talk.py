@@ -108,6 +108,7 @@ STATE = """	// R&R: guard small talk - stop, look at 47, say the line in-world, 
 		float fRRU = System.GetTime() + fRRT;
 		Com.SetSceneFloat("RR_SpeechUntil", fRRU);
 		sleep(fRRT);
+		sleep(1.5);      // the subtitle stays a moment past the voice line
 		Dialog.RemoveText();
 		TrackLinkObj.LookAt(0);
 		switchAbsDerivedState(Guard);

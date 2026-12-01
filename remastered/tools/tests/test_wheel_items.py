@@ -6,6 +6,8 @@ without a click the menu is still open and 47's hands are unchanged; a left clic
 Silverballer. One notch up + click: the loud Silverballer (GunHardBaller). The item in hand is read from memory only
 (hero +0x4c -> held Item -> +0x70 mesh name; no plugin_call between inputs - it loses posted input in lockstep).
 After each click the menu must be closed and no menu picture left on screen.
+Playtest 005: a number key still works with the menu open after a scroll (one notch, then 3 + click = the Uzi) and
+with the menu opened by PageDown (2 + click = a pistol, not the Uzi in hand).
 `--stock`: without the plugin (expected to FAIL: the game ignores the wheel).
 """
 import os, sys, time
@@ -46,11 +48,29 @@ def main():
             return held(), no_auto, (not is_open()) and not pictures_up(g), waited
         out.append(("2 notches down",) + wheel(2))
         out.append(("1 notch up",) + wheel(-1))
+        # playtest 005: a number key after a scroll (the menu still open) / with the menu opened by PageDown
+        def key_then_click(opener, key):
+            before = held(); opener()
+            end = time.time() + 1.0
+            while time.time() < end: g.step(1); time.sleep(0.01)
+            g.press(key)
+            end = time.time() + 1.5
+            while time.time() < end: g.step(1); time.sleep(0.01)
+            u32.PostMessageW(g.hwnd, 0x0201, 1, (240 << 16) | 320); g.step(2)
+            u32.PostMessageW(g.hwnd, 0x0202, 0, (240 << 16) | 320)
+            g.advance(2.5)
+            return held(), before
+        def notch():
+            u32.PostMessageW(g.hwnd, 0x020A, (120 & 0xffff) << 16, (240 << 16) | 320); g.step(2)
+        def pgdn(): g.press("pagedown")
+        keys = [("wheel, then 3",) + key_then_click(notch, "3"), ("PageDown, then 2",) + key_then_click(pgdn, "2")]
+        for t, n, b in keys: print("%-17s -> %s (was %s)" % (t, n, b))
         for t, n, na, c, w in out:
             print("%-15s -> after 2 s: %s, menu %s (%s) | after click: %s (%s)" % (
                 t, w[0], "open" if w[1] else "closed", "no auto-take" if na else "TOOK BY ITSELF / NOT OPEN",
                 n, "menu closed" if c else "MENU OPEN or picture left"))
         ok = (out[0][1] == "Beretta92Silenced" and out[1][1].startswith("Hardballer")
+              and keys[0][1] == "Uzi" and keys[1][1] not in ("Uzi", "-")     # the key's item, not the wheel's row
               and all(o[2] and o[3] for o in out))
     finally:
         g.close()

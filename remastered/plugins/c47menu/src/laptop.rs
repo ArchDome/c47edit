@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 ///   mov ecx,[esi+0x16] ; mov eax,[ecx] ; push "StateExit" ; call [eax+0x49c] ; = the power button
 /// skip: mov eax,[esi+0x3e] ; jmp LAP_FUNC+6
 pub(crate) unsafe fn build_laptop(mem: *mut u8, dlc: usize) -> usize {
-    let r = |va: usize| va - PREF_BASE + dlc;
+    let r = |va: usize| rb(va, PREF_BASE, dlc);
     let d = mem as usize;
     let code_at = d + 16;
     let mut c = Code { b: [0; 512], n: 0 };
@@ -157,15 +157,18 @@ pub(crate) const VT_LOCATION: usize = 0x0feb_7798;
 pub(crate) const LOC_UPDATE: usize = 0x0fd3_7320;
 pub(crate) const LOC_ZOOM: usize = 0x0fd3_7d40;
 pub(crate) const MAP_STEP: f64 = 600.0;
+// zooming out one notch is the exact inverse of zooming in one (factor 1 + 600 * 0.00025 = 0.85 in, 1 / 0.85 out), so
+// one notch back and one forward at the same mouse spot returns to the start view (playtest 005)
+pub(crate) const MAP_STEP_OUT: f64 = (1.0 / 0.85 - 1.0) / 0.00025;
 // [0] last map frame (GetTickCount), [1] queued notches (i32, + = out), [2] &GetTickCount, [3] LOC_ZOOM,
-// [4..8] pan (0.0, 0.0), [8..10] MAP_STEP, [10] the StateLocation (last map frame)
+// [4..8] pan (0.0, 0.0), [8..10] MAP_STEP, [10] the StateLocation (last map frame), [12..14] MAP_STEP_OUT
 pub(crate) static mut MAP_DATA: *mut u32 = core::ptr::null_mut();
 /// For tests: the map hook's data block (0 = not hooked).
 #[no_mangle]
 pub extern "system" fn c47menu_map() -> usize { unsafe { MAP_DATA as usize } }
 
 pub(crate) unsafe fn build_map_zoom(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, gtc: usize) -> bool {
-    let r = |va: usize| va - PREF_BASE + dlc;
+    let r = |va: usize| rb(va, PREF_BASE, dlc);
     let slot = (r(VT_LOCATION) + 0x8c) as *mut u8;
     let orig = r(LOC_UPDATE);
     if (slot as *const u32).read_unaligned() as usize != orig { return false; }
@@ -175,7 +178,8 @@ pub(crate) unsafe fn build_map_zoom(mem: *mut u8, dlc: usize, vprot: FnVirtualPr
     (mem.add(16) as *mut f64).write_unaligned(0.0);
     (mem.add(24) as *mut f64).write_unaligned(0.0);
     (mem.add(32) as *mut f64).write_unaligned(MAP_STEP);
-    let code_at = m + 48;
+    (mem.add(48) as *mut f64).write_unaligned(MAP_STEP_OUT);
+    let code_at = m + 64;
     let mut c = Code { b: [0; 512], n: 0 };
     c.put(&[0x56, 0x8b, 0xf1]);                                         // push esi ; mov esi, ecx
     c.put(&[0x89, 0x35]); c.u32(m + 40);                                // mov [m+40], esi (the StateLocation)
@@ -184,7 +188,9 @@ pub(crate) unsafe fn build_map_zoom(mem: *mut u8, dlc: usize, vprot: FnVirtualPr
     c.put(&[0x31, 0xc0, 0x87, 0x05]); c.u32(m + 4);                     // xor eax, eax ; xchg eax, [m+4]
     c.put(&[0x85, 0xc0, 0x74, 0x00]); let j_skip = c.n;                 // test eax, eax ; je skip
     c.put(&[0x50, 0xdb, 0x04, 0x24]);                                   // push eax ; fild dword [esp]
-    c.put(&[0xdc, 0x0d]); c.u32(m + 32);                                // fmul qword [MAP_STEP]
+    c.put(&[0xba]); c.u32(m + 32);                                      // mov edx, &MAP_STEP (in)
+    c.put(&[0x85, 0xc0, 0x7e, 0x05, 0xba]); c.u32(m + 48);              // test eax, eax ; jle +5 ; mov edx, &MAP_STEP_OUT
+    c.put(&[0xdc, 0x0a]);                                               // fmul qword [edx]
     c.put(&[0x83, 0xec, 0x04, 0xdd, 0x1c, 0x24]);                       // sub esp, 4 ; fstp qword [esp]
     c.put(&[0x68]); c.u32(m + 16);                                      // push &pan
     c.put(&[0x8b, 0xce, 0xff, 0x15]); c.u32(m + 12);                    // mov ecx, esi ; call [LOC_ZOOM]
@@ -193,7 +199,7 @@ pub(crate) unsafe fn build_map_zoom(mem: *mut u8, dlc: usize, vprot: FnVirtualPr
     let at = code_at + c.n; c.u32(0);
     let rel = orig as i32 - (at + 4) as i32;
     c.b[c.n - 4..c.n].copy_from_slice(&rel.to_le_bytes());
-    for i in 0..c.n { *mem.add(48 + i) = c.b[i]; }
+    for i in 0..c.n { *mem.add(64 + i) = c.b[i]; }
     MAP_DATA = d;
     write(slot, &(code_at as u32).to_le_bytes(), vprot, 0)
 }
@@ -217,7 +223,7 @@ pub(crate) unsafe fn map_up() -> bool {
 // Playtest 004: "zooming in follows the mouse, zooming out goes the opposite way" - a still point under the cursor
 // makes the view move TOWARDS the cursor when zooming in but AWAY from it when zooming out. Zooming out now holds
 // the point mirrored through the viewport centre still, so the view moves towards the cursor both ways.
-pub(crate) unsafe fn map_anchor(out: bool) {
+pub(crate) unsafe fn map_anchor(_out: bool) {
     let this = *MAP_DATA.add(10) as usize;
     let nv = match &NAV { Some(n) => n, None => return };
     let si = u32at(nv.sysi_var);
@@ -229,7 +235,6 @@ pub(crate) unsafe fn map_anchor(out: bool) {
     if let Some((_, x, y, _)) = pointer(nv) { px = x as f64; py = y as f64; }
     let cl = |v: f64, a: f64, b: f64| if v < a { a } else if v > b { b } else { v };
     px = cl(px, x0, x0 + 458.0); py = cl(py, y0, y0 + 277.0);
-    if out { px = 2.0 * (x0 + 229.0) - px; py = 2.0 * (y0 + 138.5) - py; }
     ((this + 0xaf) as *mut f64).write_unaligned(px);
     ((this + 0xb7) as *mut f64).write_unaligned(h - py);
     MAP_ANCHOR.store(((px as usize & 0xffff) << 16) | (py as usize & 0xffff), SeqCst);
@@ -238,6 +243,40 @@ pub(crate) unsafe fn map_anchor(out: bool) {
 pub(crate) static MAP_ANCHOR: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 #[no_mangle]
 pub extern "system" fn c47menu_map_anchor() -> usize { MAP_ANCHOR.load(SeqCst) }
+
+// The map's two tools: hand (button id 0x65, input mode [this+0x46] = 1: drag pans) and zoom (id 0x66, mode 2); a fresh
+// page has neither (mode 0) so a drag does nothing until one is clicked (playtest 005: "select the hand by default").
+// FUN_0fd38550(this, button) is the buttons' handler (HitmanDlc 0xfd38550): it highlights the button and sets the mode.
+// Game thread, every frame (overlay swap): once per map page, call it for the hand button if no tool is picked.
+static MAP_HAND_DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static MAP_HAND_TRIES: AtomicUsize = AtomicUsize::new(0);
+/// For tests: 1 = the hand was picked for this page, 2 = the page had a tool already, 3 = no hand button found.
+pub(crate) static MAP_HAND_DBG: AtomicUsize = AtomicUsize::new(0);
+#[no_mangle]
+pub extern "system" fn c47menu_map_hand() -> usize { MAP_HAND_DBG.load(SeqCst) }
+pub(crate) unsafe fn map_hand_tick() {
+    if !map_up() { MAP_HAND_DONE.store(false, SeqCst); MAP_HAND_TRIES.store(0, SeqCst); return; }
+    if MAP_HAND_DONE.load(SeqCst) { return; }
+    let nv = match &NAV { Some(n) => n, None => return };
+    let this = *MAP_DATA.add(10) as usize;
+    if !ok(this, 0xd0) { return; }
+    if *((this + 0x46) as *const u8) != 0 { MAP_HAND_DONE.store(true, SeqCst); MAP_HAND_DBG.store(2, SeqCst); return; }
+    let mut hit = 0usize;
+    let vt = rl(nv, VT_BUTTON);
+    for_objects(nv, &mut |p| {
+        if hit != 0 || u32at(p) != vt || u32at(p + 0x3c) & SHOWN == 0 { return; }
+        let id: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(u32at(p) + 0x4c4));
+        if id(p) == 0x65 { hit = p; }
+    });
+    if hit == 0 {
+        if MAP_HAND_TRIES.fetch_add(1, SeqCst) > 120 { MAP_HAND_DONE.store(true, SeqCst); MAP_HAND_DBG.store(3, SeqCst); }
+        return;
+    }
+    let dlc = rl(nv, 0x0fd3_8550);
+    let f: unsafe extern "thiscall" fn(usize, usize) = core::mem::transmute(dlc);
+    f(this, hit);
+    MAP_HAND_DONE.store(true, SeqCst); MAP_HAND_DBG.store(1, SeqCst);
+}
 
 /// Queue map zoom steps (+ = out, - = in; applied on the map's next frame). false = the map is not up.
 pub(crate) unsafe fn map_zoom_step(steps: i32) -> bool {

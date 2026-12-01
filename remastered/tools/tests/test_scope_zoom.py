@@ -67,6 +67,7 @@ def run(level_cmds, stock, body):
             b = Bin(ASI); mc = g.p.modules()["c47menu.asi"] + b.exports["c47menu_cam"] - b.base
         def cam():
             return struct.unpack("<12I", g.p.read(mc, 48))[8] if mc else 0
+        g.stops = lambda: struct.unpack("<I", g.p.read(mc + 48, 4))[0] if mc else 0
         def zoom():
             c = cam()
             try: return struct.unpack("<d", g.p.read(g.p.u32(c + 8) + 0x16e, 8))[0], g.p.u32(c + 0xd4)
@@ -89,11 +90,16 @@ def binoculars(g, zoom, wheel, walk):
     wheel(1); g.advance(0.7); z2 = zoom()[0]
     wheel(1); g.step(2); z3 = zoom()[0]; g.advance(0.7); z4 = zoom()[0]
     wheel(-1); g.advance(0.7); z5 = zoom()[0]
+    g.advance(8.0); z6 = zoom()[0]; s6 = g.stops()          # zooming out runs into the limit: the wheel zoom ends there
+    g.advance(1.0); z7 = zoom()[0]
+    wheel(1); g.advance(8.0); s8 = g.stops()                # and in to the other limit
+    print("limit: zoom out %.3f -> %.3f (stops %d); zoom in to the limit stops %d" % (z6, z7, s6, s8))
+    limit_ok = abs(z7 - z6) < 0.0005 and s6 >= 1 and s8 >= 2
     g.shot(os.path.join(TOOLS, "test-results", "scope_binoculars.png"))
     print("binoculars: zoom %.3f; W 1 s -> walked %.0f cm, zoom %.3f; notch up -> %.3f; notch again -> %.3f, 0.7 s later "
           "%.3f; notch down -> %.3f" % (z0, moved, z1, z2, z3, z4, z5))
     return (z0 == z0 and moved > 50 and abs(z1 - z0) < 0.002 and z2 < z1 - 0.05 and abs(z4 - z3) < 0.002
-            and z5 > z4 + 0.05)
+            and z5 > z4 + 0.05 and limit_ok)
 
 
 def sniper(g, zoom, wheel, walk):

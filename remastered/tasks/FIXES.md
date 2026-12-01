@@ -5,6 +5,64 @@ Started 2026-11-28 from playtesting with Claude. The older task lists are `Level
 Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a level in ~20 s).
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
+## Playtest 005 feedback 2026-12-01 evening (your notes; playtest 006 due 19:45)
+For 006 (sessions commit by 18:30):
+- **ui**: number icons too large, overlap; number keys stop working once the inventory is open or after a scroll;
+  tap E = default action (hold = menu); context menu scrolls with the wheel only (no W/S); no right-click body drop
+  (B only); T = take disguise; action menu shows key hints "Drag (B)", "Take clothes (T)" from the current binds;
+  hide the first-person mode text.
+  -> done on `menus-gfx` (49a5b90, 0f87eb1, 94717ec, 0e07f69; tests wheel_items, key_squares, messages, hold_context,
+  action_keys, take_clothes). Key hints: hints.rs rewrites the level locale's "Take clothes" / "Drag" in place once
+  per level ("Take clothes (T)", "Drag (B)" from FastForwardKey / DragKey; ini KeyHints). Limits: English texts
+  only; a body already dead in the first ~0.3 s of a level keeps the plain text; other entries (Pick up, Drop)
+  have no hint yet.
+- **levels-2**: guard warning subtitles stay to the end of the voice line (+1-2 s); option to turn subtitles off;
+  binocular zoom sound stops at max/min zoom; laptop map: scroll back once then forward once at the same mouse spot =
+  exact start view (now drifts); pan hand selected by default; restore the cut death music when 47 dies; shop
+  Silverballer SD: use the owner's silenced Silverballer model (`source-art/HiRes/Hardballer/Silenced Hardballer/`)
+  instead of the Beretta SD hires one, plus its sounds there (reload, shoot, hammer).
+- **movement-2**: first person: looking far down jumps into 47's chest and the FOV pops in (gun too close); smooth
+  it, allow lower and higher pitch, see 47's body when looking down (keep the full gun + arm when firing).
+  - [x] Jump into the chest (session movement, `tests/test_first_person_pitch.py`): the first-person eye sits 30 cm
+        ahead of the stock eye point (FirstPersonForward) and that offset was rotated with the pitch, so looking down
+        sank the eye with it: at -50 deg it was 26 cm lower (114 cm above his feet = chest height, where his arms hold
+        the gun) and 7 cm back - the "zoomed-in" gun. Now the offsets use the levelled view and the pitch only turns
+        it: down to -75 deg the eye stays at 140-142 cm. The FOV itself was not measured (no change of it found in
+        our code; the "pop" fits the eye sinking onto the gun).
+  - [x] Pitch range: PitchMax 50 -> 75 deg up and down (c47menu.ini [Menu] PitchMax).
+  - [?] 47's body when looking down: headless at -75 deg only the ground shows - his feet / legs are not in view
+        from 27 cm ahead of him at 140 cm (and may not be drawn in first person); not changed. Gun + arm when
+        firing: untouched (same view at level pitch).
+- **graphics**: the fullscreen "Restart the game now?" box only shows after pressing the Windows key; it must come up
+  in front by itself (players may not be computer-savvy), on Apply AND on OK.
+- **saves / checkpoint (playtest 005, F9 load)**: the curtain showed (black, "Loading the checkpoint"), only the
+  restart's audio leaked through (fine for now). Real bugs after the load: (a) the bodies of the guards killed
+  before the checkpoint are gone; (b) the guards are alerted and shoot 47. Likely cause (not confirmed): the
+  replay re-kills those guards with the scripts' Die native (checkpoint.rs ck_message 1) in the fresh level, so
+  live guards see fresh deaths / bodies; then phase 2 moves the bodies, which may drop them out of the world.
+  Not fixed for 006 (no safe fix without a repro). Goes into the full save/load plan: restore dead characters as
+  already dead (H2SA-style serialized state) instead of killing them again, and restore the alert / alarm state.
+- [x] **graphics**: the fullscreen "Restart the game now?" box only shows after pressing the Windows key; it must come up
+  in front by itself (players may not be computer-savvy), on Apply AND on OK.
+  Fixed 2026-12-01 (branch graphics, c47gfx lib.rs ask_restart): in fullscreen (game window WS_EX_TOPMOST) the game
+  steps aside for the box - window non-topmost + minimised, a switched display mode set back to the desktop's, box
+  without owner (MB_TOPMOST | SETFOREGROUND | TASKMODAL); after No the mode, window and topmost are restored. Windowed
+  keeps the owned box. The box now also comes on Apply (it was asked only after Ok's ini write): apply_hook asks;
+  Yes on Apply saves via the config writer first; a Cancel after an Apply-saved driver pick puts DrawDll back.
+  test_graphics_restart: Apply case + fullscreen-like case (window made topmost in-process). NOT verified in real
+  fullscreen / a real display-mode switch (headless can't): the owner should check it.
+- **saves**: after the review fixes: the screen goes blank but 47's death sequence and the move back to the laptop
+  still play.
+Later (bigger):
+- **Full save system** like Hitman 2 onwards: save from the menu at any time, load any earlier save (replaces
+  checkpoints). Blueprint: H2SA's ZSaveGame serializer (tasks/OTHER_TITLES.md).
+- **Options menu reflects the mod**: rebind the inventory number keys in Mouse & Keyboard; HUD size in Graphics;
+  subtitles on/off; HUD auto-hide (nothing on screen by default except the centre dot, which can be turned off too;
+  health stays up while in combat); key hints update with rebinds; controller glyphs.
+- **Vary repeating textures** on large flat surfaces (dirt, walls).
+- **Destructible environments** pushed further, Kane & Lynch style. Wider goal: take the best of each IOI game.
+- Theme: player customizability above all.
+
 ## Patdowns (session patdowns, branch `patdowns`, 2026-12-01)
 - [x] C1_4 brothel door patdown (switch `brothel_patdown`; `tools/rr_patdown.py` + `tools/rr_frisk_anim.py`;
       `tests/test_patdown.py` PASS, `--stock` FAIL). Owner's design: with the invitation the pimp asks to search 47;
@@ -399,6 +457,9 @@ Levels / AI / saves (session levels)
       track-link +0x8c4 matrix bodies use is garbage on the living (NaN positions; scratch/npc_matrix_probe.py).
       Dead ends: opening the game's pause menu under the screen (an Esc via the window procedure) - no menu pointer
       came up in the mission and the next Esc made the game quit ("Execute Pop Scene", "At Exit").
+    - Review fixes (Antigravity, tasks/REVIEWS.md): the screen now freezes any running time scale (bullet time 0.1
+      was left running behind it) and gives the same value back on close; the Autosave row offers Load / Delete
+      only; load phases 2 (restart) and 4 (placing) time out after 60 s / 5 s (SV_ERR 7 / 8) instead of blocking F6.
 - [?] CRASH loading a checkpoint. NOT REPRODUCED; question for you in the checklist. Your playtest folder's
       c47_checkpoint.bin (C1_4, fingerprint 0x8ceb25a8, 47 + 8 items, no dead NPCs; copied, never touched there) loads
       fine headless on this branch's build: real route menu -> C1_4 -> F8 from the file, crash catcher attached
@@ -2190,3 +2251,13 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
 
 ## Sneak is already a toggle (2026-11-30)
 hero+0x3034 bit 0x40000 = sneak. Measured: press sneak -> 0x40100, stays set 60 frames after key-up, a second press clears it. Stock behaviour is press-to-toggle, so no SneakToggle option is needed.
+
+## Death music (levels-2 item 5): findings, not done (2026-12-01)
+- Music = DirectMusic segments in `Music/<region>/*.sgt`. HitmanDlc 0xfd07950 (`FUN_0fd07950(this, level)`) registers each
+  level's segments on the music object (`[[sysi+0x38f5]+0x1c]` vfunc 0x10c(dir, file, level, mood id); vfunc 0x110(0) clears):
+  China: Stealth 1, Fight 2, Scary 3, InsideHQ 6, Movie1 7, Movie2 8; Holland: Main 1, InsideShip 9, StripClub 10; Hungary:
+  Main 1, Fight 2, Scary 3, Pool 0xc, Elevator 0xb; Columbia: Main 1, DarkJungle 3, Village 0xd; Romania: Main 1, Discovery 0xe,
+  Fighting 2, Basement 3, Movie1 0xf, Movie2 0x10.
+- Never referenced by name anywhere in HitmanDlc: `Romania/Mellow Fighting.sgt` (and `Main/Main.sgt` for the menu). It is the
+  prime candidate for the cut track; not confirmed. Next: find where the mood id is switched (callers of the music object's
+  mood setter) and what 47's death does there; then register the unused segment under a new id and set it on death.

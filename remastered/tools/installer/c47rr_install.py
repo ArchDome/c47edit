@@ -63,10 +63,32 @@ def read_added(game):
 
 def is_game(p): return p and os.path.isfile(os.path.join(p, "hitman.exe")) and os.path.isdir(os.path.join(p, "C1_HongKong"))
 
+def steam_libs():
+    """Every Steam library folder (the Steam install itself + libraryfolders.vdf entries)."""
+    libs = []
+    for steam in (os.path.join(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)"), "Steam"),
+                  os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "Steam")):
+        libs.append(steam)
+        try:
+            vdf = open(os.path.join(steam, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace").read()
+            libs += [p.replace("\\\\", "\\") for p in re.findall(r'"path"\s+"([^"]+)"', vdf)]
+        except OSError: pass
+    return libs
+
+def game_build(game):
+    """'steam' / 'gog' / 'unknown' from HitmanDlc.dlc's PE date (Steam 2000-12-18, GOG 2000-12-01; the plugins pick
+    their address shifts the same way, plugins/common/build_map.rs)."""
+    try:
+        d = open(os.path.join(game, "HitmanDlc.dlc"), "rb").read(0x400)
+        ts = int.from_bytes(d[int.from_bytes(d[0x3c:0x40], "little") + 8:][:4], "little")
+    except (OSError, ValueError): return "unknown"
+    return {0x3a3e13d1: "steam", 0x3a27b1fa: "gog"}.get(ts, "unknown")
+
 def find_game():
     if len(sys.argv) > 1 and not sys.argv[1].startswith("--") and is_game(sys.argv[1]): return sys.argv[1]
     for c in (os.path.dirname(ROOT), ROOT, os.path.join(ROOT, ".."), r"C:\GOG Games\Hitman Codename 47",
-              r"C:\Program Files (x86)\GOG Galaxy\Games\Hitman Codename 47"):
+              r"C:\Program Files (x86)\GOG Galaxy\Games\Hitman Codename 47",
+              *[os.path.join(l, "steamapps", "common", "Hitman Codename 47") for l in steam_libs()]):
         if is_game(c): return os.path.abspath(c)
     while True:
         p = input("Path to your Hitman Codename 47 folder (contains hitman.exe): ").strip().strip('"')
@@ -127,14 +149,7 @@ def find_contracts(game):
     if "--contracts" in sys.argv and sys.argv.index("--contracts") + 1 < len(sys.argv):
         cands.append(sys.argv[sys.argv.index("--contracts") + 1])
     if os.environ.get("C47RR_CONTRACTS"): cands.append(os.environ["C47RR_CONTRACTS"])
-    for steam in (os.path.join(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)"), "Steam"),
-                  os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "Steam")):
-        libs = [steam]
-        try:
-            vdf = open(os.path.join(steam, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace").read()
-            libs += [p.replace("\\\\", "\\") for p in re.findall(r'"path"\s+"([^"]+)"', vdf)]
-        except OSError: pass
-        cands += [os.path.join(l, "steamapps", "common", "Hitman Contracts") for l in libs]
+    cands += [os.path.join(l, "steamapps", "common", "Hitman Contracts") for l in steam_libs()]
     parent = os.path.dirname(os.path.abspath(game))
     cands += ["C:\\GOG Games\\Hitman Contracts", "C:\\Program Files (x86)\\GOG Galaxy\\Games\\Hitman Contracts",
               os.path.join(parent, "Hitman Contracts"), os.path.join(parent, "other hitman titles", "Hitman Contracts")]
@@ -176,7 +191,7 @@ def main():
 
 def install(game, uninstall=False):
     """Back up originals, then build + install with features.ini (or restore the originals)."""
-    print("Game folder:", game)
+    print("Game folder:", game, "(%s version)" % {"steam": "Steam", "gog": "GOG"}.get(game_build(game), "unknown"))
     backup = os.path.join(game, BACKUP_NAME)
     os.makedirs(backup, exist_ok=True)
     # every mission level + menu + locale + the hand-made files

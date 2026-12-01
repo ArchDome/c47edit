@@ -62,13 +62,22 @@ def main():
             return np.asarray(Image.open(path).convert("L"), dtype=np.int16)
         p = find_location(g)
         assert p is not None, "StateLocation not found (map page not up?)"
+        g.advance(1.0); mode = g.p.read(p + 0x46, 1)[0]      # the pan hand is the selected tool by default (mode 1)
+        hand = 0 if stock else g.plugin_call(ASI, "c47menu_map_hand")
+        print("map tool mode:", mode, "hand state:", hand)
         s0 = shot("start"); z0 = zoom(g, p)
         g.advance(0.5); quiet = float(np.abs(shot("start2") - s0).mean())
         wheel(g, 3); z_in = zoom(g, p); d_in = float(np.abs(shot("wheel_up") - s0).mean())
+        s_in = shot("in3")
+        wheel(g, -1); wheel(g, 1)                    # one notch out, one back in, mouse not moved: the same view
+        z_rt = zoom(g, p); d_rt = float(np.abs(shot("roundtrip") - s_in).mean())
         wheel(g, -3); z_out = zoom(g, p)
+        print("round trip: distance %.6f -> %.6f, screen change %.2f (idle %.1f); fully out again %.6f vs start %.6f"
+              % (z_in, z_rt, d_rt, quiet, z_out, z0))
+        rt_ok = abs(z_rt - z_in) < z_in * 1e-6 and d_rt < quiet + 0.5 and abs(z_out - z0) < z0 * 1e-6
         print("map distance: start %.0f -> wheel up x3 %.0f -> wheel down x3 %.0f; screen change %.1f (idle %.1f)"
               % (z0, z_in, z_out, d_in, quiet))
-        ok = z_in < z0 * 0.8 and z_out > z_in * 1.2 and d_in > quiet + 2.0 and g.alive()
+        ok = z_in < z0 * 0.8 and z_out > z_in * 1.2 and d_in > quiet + 2.0 and g.alive() and rt_ok and (stock or mode == 1)
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

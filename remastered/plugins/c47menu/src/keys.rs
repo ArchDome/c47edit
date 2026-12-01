@@ -27,6 +27,7 @@ pub static mut c47menu_keys: [u32; 4] = [0; 4];
 
 /// Window hook: Some(result) = the message was handled here.
 pub(crate) unsafe fn keys_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
+    if msg == 0x0204 || msg == 0x0205 { return drag_rmb(msg); }
     if msg != 0x0100 && msg != 0x0101 { return None; }
     if CONSOLE.load(SeqCst) != 0 || wp == 0 { return None; }
     let (dk, bk, wk) = (DRAG_KEY.load(SeqCst), BT_KEY.load(SeqCst), DUAL_KEY.load(SeqCst));
@@ -48,3 +49,22 @@ pub(crate) unsafe fn keys_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Optio
     if msg == 0x0100 && lp & (1 << 30) == 0 { *k.add(1) = (*k.add(1)).wrapping_add(1); }
     Some(pass(0x91, 0x46))                                              // bullet time = Scroll Lock
 }
+
+// Playtest 005 "no body drop with right click; B only": while 47 drags a body (hero +0x3034 & 0x600000, the state
+// c47turn's drag toggle tests) the right mouse button (the stock ActivateContext: its menu offers the drop) does not
+// reach the game; its up is eaten too when its down was. DragKey set (0 = stock right click).
+static RMB_EATEN: AtomicUsize = AtomicUsize::new(0);
+static RMB_COUNT: AtomicUsize = AtomicUsize::new(0);           // test export: right-button downs eaten while dragging
+unsafe fn drag_rmb(msg: u32) -> Option<isize> {
+    if msg == 0x0205 { return if RMB_EATEN.swap(0, SeqCst) != 0 { Some(0) } else { None }; }
+    if DRAG_KEY.load(SeqCst) == 0 || CONSOLE.load(SeqCst) != 0 { return None; }
+    let Some(nv) = &NAV else { return None };
+    if pointer(nv).is_some() || laptop_up() { return None; }
+    let hp = hero(nv);
+    if hp == 0 || !ok(hp, 0x3040) || u32at(hp + 0x3034) & 0x60_0000 == 0 { return None; }
+    RMB_EATEN.store(1, SeqCst); RMB_COUNT.fetch_add(1, SeqCst);
+    Some(0)
+}
+/// Test export: right-button downs kept from the game while 47 dragged a body.
+#[no_mangle]
+pub extern "system" fn c47menu_drag_rmb() -> usize { RMB_COUNT.load(SeqCst) }

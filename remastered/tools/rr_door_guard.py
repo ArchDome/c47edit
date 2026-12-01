@@ -81,6 +81,11 @@ FUNCS = """	// R&R: where is 47 relative to the door this guard keeps? 2 = at th
 		Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
 		Com.SetSceneInt("RR_SubOwner", iRefThis);         // cut short = taken off by RRStopSaying (rr_trespass.py)
 		sleep(fRRTime);
+		float fRRHold1 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
+		while (fRRHold1 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+			sleep(0.25);
+			fRRHold1 = fRRHold1 + 0.25;
+		}
 		RRStopSaying();
 	}
 

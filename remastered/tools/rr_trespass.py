@@ -201,6 +201,11 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 				Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
 				Com.SetSceneInt("RR_SubOwner", iRefThis);
 				sleep(fRRTime);
+				float fRRHold1 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
+				while (fRRHold1 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+					sleep(0.25);
+					fRRHold1 = fRRHold1 + 0.25;
+				}
 				RRStopSaying();
 			}
 		}
@@ -270,6 +275,11 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 		Com.SetSceneFloat("RR_SpeechUntil", fUntil);
 		Com.SetSceneInt("RR_SubOwner", iRefThis);
 		sleep(fTime);
+		float fRRHold2 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
+		while (fRRHold2 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+			sleep(0.25);
+			fRRHold2 = fRRHold2 + 0.25;
+		}
 		RRStopSaying();
 		SwitchState(RREscortFollow);
 	}

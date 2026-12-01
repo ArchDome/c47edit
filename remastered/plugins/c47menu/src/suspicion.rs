@@ -37,6 +37,7 @@ static mut SUS_HERO: usize = 0;
 static mut SUS_LAST_POS: [f32; 3] = [0.0; 3];
 static mut SUS_LAST_POS_T: f32 = -1.0;
 static mut SUS_SPEED: f32 = 0.0;
+static mut LAST_DECAY: f32 = -1.0;
 
 // reasons (the icon): the biggest factor of the top watcher
 pub(crate) const R_NONE: u8 = 0;
@@ -155,7 +156,9 @@ unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32) -> (f32,
         }
     }
     // stance: crouch (crouch.rs) 0.5
-    let fs = if CROUCH_ON.load(SeqCst) != 0 { 0.5 } else { 1.0 };
+    // stance: crouch 0.5; the sneak walk (hero+0x3034 bit 0x40000) 0.7
+    let sneak = ok(hero, 0x3040) && u32at(hero + 0x3034) & 0x40000 != 0;
+    let fs = if CROUCH_ON.load(SeqCst) != 0 { 0.5 } else if sneak { 0.7 } else { 1.0 };
     // action: from the record's flags and 47's speed
     if SUS_LAST_POS_T >= 0.0 && now > SUS_LAST_POS_T + 0.05 {
         let (ax, az) = (hp[0] - SUS_LAST_POS[0], hp[2] - SUS_LAST_POS[2]);
@@ -218,16 +221,20 @@ pub(crate) unsafe extern "stdcall" fn sus_seen(tlo: usize, rec: usize) -> u32 {
 pub(crate) unsafe fn sus_decay(now: f32) {
     let w = &mut *core::ptr::addr_of_mut!(WATCH);
     let (mut top, mut top_i, mut n) = (0.0f32, N, 0u32);
+    // decay by the game time since the last call (called per frame and per watcher: not a per-call amount)
+    let step = if LAST_DECAY >= 0.0 && now >= LAST_DECAY { (now - LAST_DECAY).min(0.1) } else { 0.0 };
+    LAST_DECAY = now;
     for i in 0..N {
         let x = &mut w[i];
         if x.tlo == 0 { continue; }
         if now < x.last_rise - 1.0 || now < x.last_seen - 1.0 { *x = EMPTY; continue; }   // a new level / mission
+        // a dead watcher: his suspicion goes with him (IsDeadBody tests [obj+0x76e] == 1)
+        if ok(x.tlo, 0x780) && u32at(x.tlo + 0x76e) == 1 { *x = EMPTY; continue; }
         n += 1;
         if x.full {
             if now - x.last_seen > FULL_HOLD { x.full = false; x.last_rise = now; }
         } else if now - x.last_rise > DECAY_AFTER {
-            let d = DECAY * (now - x.last_rise - DECAY_AFTER).min(0.1);
-            x.s = (x.s - d).max(0.0);
+            x.s = (x.s - DECAY * step).max(0.0);
             if x.s <= 0.0 && now - x.last_seen > 30.0 { *x = EMPTY; n -= 1; continue; }
         }
         if x.s > top { top = x.s; top_i = i; }
@@ -248,7 +255,7 @@ pub(crate) unsafe fn sus_top() -> Option<(f32, [f32; 3], u8, bool)> {
 
 /// Worker, at start: the hook (a stub in fresh memory). The site is checked byte for byte first.
 pub(crate) unsafe fn sus_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) -> bool {
-    let at = |va: usize| va - PREF_BASE + dlc;
+    let at = |va: usize| rb(va, PREF_BASE, dlc);
     if !same(at(SITE) as *const u8, &SITE_ORIG) { return false; }
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
     if mem.is_null() { return false; }

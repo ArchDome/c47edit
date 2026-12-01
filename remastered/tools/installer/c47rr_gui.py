@@ -31,8 +31,9 @@ def save_ini(path, values):
     open(path, "w", encoding="utf-8").write(text)
 
 def detect_game(inst):
+    steam = [os.path.join(l, "steamapps", "common", "Hitman Codename 47") for l in inst.steam_libs()] if hasattr(inst, "steam_libs") else []
     for c in (os.path.dirname(inst.ROOT), inst.ROOT, os.path.join(inst.ROOT, ".."), r"C:\GOG Games\Hitman Codename 47",
-              r"C:\Program Files (x86)\GOG Galaxy\Games\Hitman Codename 47"):
+              r"C:\Program Files (x86)\GOG Galaxy\Games\Hitman Codename 47", *steam):
         if inst.is_game(c): return os.path.abspath(c)
     return ""
 

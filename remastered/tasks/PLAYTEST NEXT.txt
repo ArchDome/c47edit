@@ -1,0 +1,46 @@
+WHAT'S NEW IN THIS BUILD (short)
+--------------------------------
+- Number keys: smaller squares that don't overlap; the keys work with the item menu open and after scrolling.
+- E: tap = the default action (like the original game), hold = the context menu.
+- Context menu: mouse wheel only (W/S walk again). A dragged body only drops with B, not right click.
+- T at a body = take clothes. Menu hints show the keys: "Take clothes (T)", "Drag (B)".
+- First person: no more jump into 47's chest when looking down; you can look 75 degrees up and down (was 50).
+  The mode text is hidden.
+- Subtitles: guard lines stay up 1.5 s past the voice line. Subtitles=0 in scripts\c47menu.ini turns them off.
+- Binoculars: the zoom sound stops at max/min zoom.
+- Laptop map: one scroll back + one forward at the same spot returns exactly to the start; pan hand selected first.
+- Graphics options: the "Restart the game now?" box comes up in front in fullscreen, on Apply and on OK.
+- Saves: F6 during bullet time pauses properly; the Autosave slot can't be overwritten; loading can't hang.
+- Suspicion meter (still OFF by default): decay no longer depends on frame rate; fixes for dead watchers and sneak.
+- Installer: finds Steam installs too (Steam support is built but has never been run on Steam).
+
+NEEDS YOUR EYE AND FEEL (the tests can't judge these)
+-----------------------------------------------------
+1. Fullscreen: Options > Graphics, change the resolution, press Apply. The restart box must appear WITHOUT the
+   Windows key. Try OK too. Answer No once: the game should come back as it was.
+2. First person (V): look all the way down and up. Smooth? Any jump or zoom left? Can you see 47's body when
+   looking down? (Probably not yet: tell me what you see.)
+3. Tap E vs hold E: does the tap feel instant, and is the hold timing right for the menu?
+4. Number keys: open the item menu, scroll, press numbers. Do the squares look right now (size, spacing)?
+5. Take clothes with T, drag with B, drop with B. Do the "(T)" / "(B)" hints read well in the menu and ACTION panel?
+6. Subtitles: does 1.5 s after the voice line feel right?
+7. Laptop map: zoom in and out with the mouse still. Any drift left?
+8. F6 save screen during bullet time: does the game behind it stay frozen?
+
+KNOWN PROBLEMS (don't spend time on these)
+------------------------------------------
+- F9 checkpoint load after kills: bodies vanish and guards come back alerted. The fix is the full save system.
+- Pick up / Drop have no key hint yet. Key hints are English only.
+- Lee Hong's dinner: a guard's reply can start while Tzun is still warning you (voices overlap briefly).
+- Not in this build yet: the restored death music and your silenced Silverballer in the shop (next build).
+
+PENDING YOUR OK (built, but you haven't approved them yet)
+----------------------------------------------------------
+- Brothel door patdown at Lee Hong's restaurant (ON). OK with the guard voice? Search every time, or only once?
+- Saves v1 (F6 screen, thumbnails, per-difficulty limits). The full "save anywhere, load any" system comes next.
+- Suspicion meter (OFF: Suspicion=1 in c47menu.ini to try it).
+- Respawns by difficulty (OFF: engine bug, no death handled after a respawn).
+- Difficulty rules panel + Permadeath toggle (the toggle has no effect yet).
+- Post effects: bloom, FXAA, SSAO, colour grade, film grain (all OFF: scripts\c47gfx.ini [Post]).
+- Water: invisible walls by rivers and the sea removed, 47 drowns in deep water (ON).
+- Steam version support (needs one try on your Steam copy: tasks/STEAM_SUPPORT.md, section 5).

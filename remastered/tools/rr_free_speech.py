@@ -101,6 +101,11 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 					Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
 					Com.SetSceneInt("RR_SubOwner", iRefThis);
 			sleep(fRRTime);
+			float fRRHold1 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
+			while (fRRHold1 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+				sleep(0.25);
+				fRRHold1 = fRRHold1 + 0.25;
+			}
 		}
 		else
 		{
@@ -110,21 +115,39 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 				if (Dialog.ResourceExists(sRRText)) {
 					bRRMore = true;
 					System.print("RRSAY " # sRRText);
+					// a reply also waits for another conversation's line (Zun's warning, a second guard pair)
+					while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil")) {
+						sleep(0.25);
+					}
 					fRRTime = Dialog.ShowText(sRRText);
 					fRRUntil = System.GetTime() + fRRTime;
 					Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
 					Com.SetSceneInt("RR_SubOwner", iRefThis);
 					sleep(fRRTime);
+					float fRRHold2 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
+					while (fRRHold2 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+						sleep(0.25);
+						fRRHold2 = fRRHold2 + 0.25;
+					}
 				}
 				sRRText = DialogPrefix # iRRLine # DialogPostfixB;
 				if (Dialog.ResourceExists(sRRText)) {
 					bRRMore = true;
 					System.print("RRSAY " # sRRText);
+					// a reply also waits for another conversation's line (Zun's warning, a second guard pair)
+					while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil")) {
+						sleep(0.25);
+					}
 					fRRTime = Dialog.ShowText(sRRText);
 					fRRUntil = System.GetTime() + fRRTime;
 					Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
 					Com.SetSceneInt("RR_SubOwner", iRefThis);
 					sleep(fRRTime);
+					float fRRHold3 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
+					while (fRRHold3 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+						sleep(0.25);
+						fRRHold3 = fRRHold3 + 0.25;
+					}
 				}
 				iRRLine++;
 			}

@@ -24,6 +24,8 @@
 use core::arch::asm;
 use core::panic::PanicInfo;
 
+#[path = "../../common/build_map.rs"] mod build_map;          // per-build address shifts (GOG / Steam), generated
+pub(crate) use build_map::rb;
 mod camera;
 
 #[panic_handler]
@@ -263,7 +265,7 @@ unsafe fn build(mem: *mut u8, dlc: usize) -> usize {
     let frozen = mem as usize; let fx = frozen + 4; let fz = frozen + 8;
     let code_at = frozen + 16;
     let mut c = Code { b: [0; 384], n: 0 };
-    c.put(&[0x8b, 0x06, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
+    c.put(&[0x8b, 0x06, 0x3d]); c.u32(rb(HERO_VTABLE, PREF_BASE, dlc));
     c.put(&[0x0f, 0x85]); let j_orig1 = c.n; c.u32(0);
     c.put(&[0x60, 0x56, 0xb8]); c.u32(head_fix as usize);                 // pushad ; push esi ; mov eax,head_fix
     c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);                         // call eax ; add esp,4 ; popad
@@ -284,7 +286,7 @@ unsafe fn build(mem: *mut u8, dlc: usize) -> usize {
     c.put(&ORIG);
     c.put(&[0xe9]); let j_back = c.n; c.u32(0);
     c.rel(j_orig1, orig); c.rel(j_moving, moving); c.rel(j_apply, apply); c.rel(j_orig2, orig);
-    let back = BACK - PREF_BASE + dlc;
+    let back = rb(BACK, PREF_BASE, dlc);
     let v = back as i32 - (code_at + j_back + 4) as i32;
     c.b[j_back..j_back + 4].copy_from_slice(&v.to_le_bytes());
     for i in 0..16 { *mem.add(i) = 0; }
@@ -392,7 +394,7 @@ unsafe fn nearest_body(hero: usize) -> (usize, f32) {
     if !readable(sm, 0x11) { return (0, 0.0); }
     let table = rd32((sm + 0xd) as *const u8) as usize;
     if !readable(table, 0x40000 * 4) { return (0, 0.0); }
-    let vt = TLO_VTABLE - PREF_BASE + GC_DLC;
+    let vt = rb(TLO_VTABLE, PREF_BASE, GC_DLC);
     let hp = (hero + 0x8e8) as *const f32;
     let (hx, hz) = (hp.read_unaligned(), hp.add(2).read_unaligned());
     let (mut best, mut best_d, mut seen) = (0usize, DRAG_REACH, 0u32);
@@ -489,14 +491,14 @@ unsafe fn run_clips(hero: usize, st: u32) {
 unsafe fn build_input(mem: *mut u8, dlc: usize) -> usize {
     let code_at = mem as usize;
     let mut c = Code { b: [0; 384], n: 0 };
-    c.put(&[0x8b, 0x06, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
+    c.put(&[0x8b, 0x06, 0x3d]); c.u32(rb(HERO_VTABLE, PREF_BASE, dlc));
     c.put(&[0x75, 0x00]); let j = c.n;
     c.put(&[0x60, 0x56, 0xb8]); c.u32(sprint_fix as usize);
     c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
     c.b[j - 1] = (c.n - j) as u8;
     c.put(&IN_ORIG);
     c.put(&[0xe9]); let jb = c.n; c.u32(0);
-    let v = (IN_SITE + 6 - PREF_BASE + dlc) as i32 - (code_at + jb + 4) as i32;
+    let v = (rb(IN_SITE + 6, PREF_BASE, dlc)) as i32 - (code_at + jb + 4) as i32;
     c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
     for i in 0..c.n { *mem.add(i) = c.b[i]; }
     code_at
@@ -511,7 +513,7 @@ unsafe fn build_rundir(mem: *mut u8, dlc: usize) -> usize {
     let mut c = Code { b: [0; 384], n: 0 };
     c.put(&[0x83, 0x3d]); c.u32(core::ptr::addr_of!(RUN_SIDE) as usize); c.put(&[0x00]);
     c.put(&[0x74, 0x00]); let j1 = c.n;
-    c.put(&[0x8b, 0x06, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
+    c.put(&[0x8b, 0x06, 0x3d]); c.u32(rb(HERO_VTABLE, PREF_BASE, dlc));
     c.put(&[0x75, 0x00]); let j2 = c.n;
     c.put(&[0xf6, 0x86, 0x34, 0x30, 0x00, 0x00, 0x18]);
     c.put(&[0x74, 0x00]); let j3 = c.n;
@@ -520,9 +522,9 @@ unsafe fn build_rundir(mem: *mut u8, dlc: usize) -> usize {
     for j in [j1, j2, j3] { c.b[j - 1] = (orig - j) as u8; }
     c.put(&RUNDIR_ORIG);
     c.put(&[0xe9]); let jb = c.n; c.u32(0);
-    let v = (RUNDIR_SKIP - PREF_BASE + dlc) as i32 - (code_at + js + 4) as i32;
+    let v = (rb(RUNDIR_SKIP, PREF_BASE, dlc)) as i32 - (code_at + js + 4) as i32;
     c.b[js..js + 4].copy_from_slice(&v.to_le_bytes());
-    let v = (RUNDIR_SITE + 6 - PREF_BASE + dlc) as i32 - (code_at + jb + 4) as i32;
+    let v = (rb(RUNDIR_SITE + 6, PREF_BASE, dlc)) as i32 - (code_at + jb + 4) as i32;
     c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
     for i in 0..c.n { *mem.add(i) = c.b[i]; }
     code_at
@@ -531,7 +533,7 @@ unsafe fn build_rundir(mem: *mut u8, dlc: usize) -> usize {
 /// `push imm32` whose immediate is an address in HitmanDlc (written at the preferred base): the bytes as they are in
 /// memory when the DLL loaded at `dlc` (the loader's relocation added the difference).
 fn reloc5(orig: &[u8; 5], dlc: usize) -> [u8; 5] {
-    let a = u32::from_le_bytes([orig[1], orig[2], orig[3], orig[4]]) as usize - PREF_BASE + dlc;
+    let a = rb(u32::from_le_bytes([orig[1], orig[2], orig[3], orig[4]]) as usize, PREF_BASE, dlc);
     let b = (a as u32).to_le_bytes();
     [orig[0], b[0], b[1], b[2], b[3]]
 }
@@ -555,7 +557,7 @@ static mut SPRINT_STATE: i32 = 0;
 pub extern "system" fn c47turn_sprint_state() -> i32 { unsafe { SPRINT_STATE } }
 
 unsafe fn sprint_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) {
-    let a = (IN_SITE - PREF_BASE + dlc) as *mut u8; let b = (RUNDIR_SITE - PREF_BASE + dlc) as *mut u8;
+    let a = (rb(IN_SITE, PREF_BASE, dlc)) as *mut u8; let b = (rb(RUNDIR_SITE, PREF_BASE, dlc)) as *mut u8;
     for i in 0..6 { if *a.add(i) != IN_ORIG[i] || *b.add(i) != RUNDIR_ORIG[i] { SPRINT_STATE = -1; return; } }
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
     if mem.is_null() { return; }
@@ -590,7 +592,7 @@ static mut CL_LEN: f64 = 9.52;                                  // Change_Clothe
 
 unsafe fn game_time() -> f64 {
     if GC_DLC == 0 { return 0.0; }
-    let si = rd32(rd32((SYS_IAT - PREF_BASE + GC_DLC) as *const u8) as *const u8) as usize;
+    let si = rd32(rd32((rb(SYS_IAT, PREF_BASE, GC_DLC)) as *const u8) as *const u8) as usize;
     if si < 0x10000 { 0.0 } else { ((si + 0x37c5) as *const f64).read_unaligned() }
 }
 
@@ -631,7 +633,7 @@ unsafe extern "C" fn cl_block(_hero: usize) -> u32 {
 pub extern "system" fn c47turn_disguise_state() -> i32 { unsafe { CL_STATE + if CL_SWAPPED != 0 && CL_STATE == 1 { 2 } else { 0 } } }
 
 unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) {
-    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    let at = |va: usize| (rb(va, PREF_BASE, dlc)) as *mut u8;
     let same = |p: *mut u8, o: &[u8]| (0..o.len()).all(|i| *p.add(i) == o[i]);
     let thunk_ok = |va: usize, disp: u32| { let p = at(va); same(p, &[0x8b, 0x01, 0xff, 0xa0]) && (p.add(4) as *const u32).read_unaligned() == disp };
     // `push "Change_Clothes"` holds an absolute address: relocated when HitmanDlc doesn't load at its preferred base
@@ -656,7 +658,7 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
         c.put(&[0x60, *push_this, 0xb8]); c.u32(cl_start as usize);
         c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
         c.put(&[0xff, 0x34, 0x24]);
-        c.put(&[0xc7, 0x44, 0x24, 0x04]); c.u32(CL_STRING - PREF_BASE + dlc);
+        c.put(&[0xc7, 0x44, 0x24, 0x04]); c.u32(rb(CL_STRING, PREF_BASE, dlc));
         c.put(&[0xc3]);
         s_start[k] = emit(0x200 + 0x40 * k, &c);
     }
@@ -686,9 +688,9 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
     c.put(&[0xe9]); let r1 = c.n; c.u32(0);
     let cancel = c.n; c.b[j_cancel - 1] = (cancel - j_cancel) as u8;
     c.put(&[0x8b, 0x06, 0xe9]); let r2 = c.n; c.u32(0);
-    let v = rel(base + r1 + 4, CL_CANCEL + 0x27 - PREF_BASE + dlc);       // 0xfdf1364
+    let v = rel(base + r1 + 4, rb(CL_CANCEL + 0x27, PREF_BASE, dlc));       // 0xfdf1364
     c.b[r1..r1 + 4].copy_from_slice(&v);
-    let v = rel(base + r2 + 4, CL_CANCEL + 6 - PREF_BASE + dlc);          // 0xfdf1343 (after mov eax,[esi])
+    let v = rel(base + r2 + 4, rb(CL_CANCEL + 6, PREF_BASE, dlc));          // 0xfdf1343 (after mov eax,[esi])
     c.b[r2..r2 + 4].copy_from_slice(&v);
     let s_cancel = emit(0x100, &c);
     // patch: the cancel check and the thunks with jumps, the start sites with calls
@@ -807,8 +809,8 @@ fn sin_cos(a: f32) -> (f32, f32) {                       // |a| <= pi: series on
 unsafe extern "C" fn garrote_cam(target: usize, ebp: usize) {
     let dbg = core::ptr::addr_of_mut!(c47turn_garrote) as *mut u32;
     *dbg.add(5) = (*dbg.add(5)).wrapping_add(1);
-    if target < 0x10000 || rd32(target as *const u8) as usize != HERO_VTABLE - PREF_BASE + GC_DLC { return; }
-    let si = rd32(rd32((SYS_IAT - PREF_BASE + GC_DLC) as *const u8) as *const u8) as usize;
+    if target < 0x10000 || rd32(target as *const u8) as usize != rb(HERO_VTABLE, PREF_BASE, GC_DLC) { return; }
+    let si = rd32(rd32((rb(SYS_IAT, PREF_BASE, GC_DLC)) as *const u8) as *const u8) as usize;
     if si < 0x10000 { return; }
     let cur = ((si + 0xa95) as *const f32).read_unaligned();
     let speed = ((si + 0x37dd) as *const f64).read_unaligned() as f32;
@@ -837,7 +839,7 @@ unsafe extern "C" fn garrote_cam(target: usize, ebp: usize) {
 }
 
 unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) {
-    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    let at = |va: usize| (rb(va, PREF_BASE, dlc)) as *mut u8;
     let same = |p: *mut u8, o: &[u8]| (0..o.len()).all(|i| *p.add(i) == o[i]);
     let dbg = core::ptr::addr_of_mut!(c47turn_garrote) as *mut u32;
     GC_DLC = dlc;
@@ -853,7 +855,7 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
             c.put(&[0x60, 0x55, 0xff, 0x75, 0xe0, 0xb8]); c.u32(garrote_cam as usize);
             c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x08, 0x61]);
             c.put(&GC_ORIG);
-            jrel(&mut c, base, GC_SITE + 6 - PREF_BASE + dlc);
+            jrel(&mut c, base, rb(GC_SITE + 6, PREF_BASE, dlc));
             for i in 0..c.n { *mem.add(i) = c.b[i]; }
             if put_jmp(at(GC_SITE), 6, base, vprot, fic) { *dbg = 1; }
         }
@@ -869,7 +871,7 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
                 let base = mem as usize + 0x400 + 0x20 * k;
                 let mut c = Code { b: [0; 384], n: 0 };
                 c.put(&[0xff, 0x35]); c.u32(core::ptr::addr_of!(GE_END) as usize + 4 * k);
-                jrel(&mut c, base, next - PREF_BASE + dlc);
+                jrel(&mut c, base, rb(next, PREF_BASE, dlc));
                 for i in 0..c.n { *mem.add(0x400 + 0x20 * k + i) = c.b[i]; }
                 ok &= put_jmp(at(s), 5, base, vprot, fic);
             }
@@ -886,12 +888,12 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
             c.put(&[0x75, 0x00]); let j_next = c.n;
             c.put(&[0xf7, 0x86, 0x34, 0x30, 0x00, 0x00]); c.u32(STRANGLE as usize);
             c.put(&[0x75, 0x00]); let j_drop = c.n;
-            jrel(&mut c, base, GA_DO - PREF_BASE + dlc);
+            jrel(&mut c, base, rb(GA_DO, PREF_BASE, dlc));
             c.b[j_drop - 1] = (c.n - j_drop) as u8;
             c.put(&[0xff, 0x05]); c.u32(dbg.add(2) as usize);
-            jrel(&mut c, base, GA_SKIP - PREF_BASE + dlc);
+            jrel(&mut c, base, rb(GA_SKIP, PREF_BASE, dlc));
             c.b[j_next - 1] = (c.n - j_next) as u8;
-            jrel(&mut c, base, GA_NEXT - PREF_BASE + dlc);
+            jrel(&mut c, base, rb(GA_NEXT, PREF_BASE, dlc));
             for i in 0..c.n { *mem.add(0x200 + i) = c.b[i]; }
             if !put_jmp(at(GA_SITE), 12, base, vprot, fic) { return; }
         }
@@ -903,15 +905,15 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
         // orig: push -1 ; push 0xfead02b (relocated) ; jmp site+7
         let base = mem as usize + 0x300;
         let mut c = Code { b: [0; 384], n: 0 };
-        c.put(&[0x8b, 0x01, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
+        c.put(&[0x8b, 0x01, 0x3d]); c.u32(rb(HERO_VTABLE, PREF_BASE, dlc));
         c.put(&[0x75, 0x00]); let j1 = c.n;
         c.put(&[0xf7, 0x81, 0x34, 0x30, 0x00, 0x00]); c.u32(STRANGLE as usize);
         c.put(&[0x74, 0x00]); let j2 = c.n;
         c.put(&[0xff, 0x05]); c.u32(dbg.add(6) as usize);
         c.put(&[0xc2, 0x08, 0x00]);
         c.b[j1 - 1] = (c.n - j1) as u8; c.b[j2 - 1] = (c.n - j2) as u8;
-        c.put(&[0x6a, 0xff, 0x68]); c.u32(0x0fea_d02b - PREF_BASE + dlc);
-        jrel(&mut c, base, GP_SITE + 7 - PREF_BASE + dlc);
+        c.put(&[0x6a, 0xff, 0x68]); c.u32(rb(0x0fea_d02b, PREF_BASE, dlc));
+        jrel(&mut c, base, rb(GP_SITE + 7, PREF_BASE, dlc));
         for i in 0..c.n { *mem.add(0x300 + i) = c.b[i]; }
         if put_jmp(at(GP_SITE), 7, base, vprot, fic) { *dbg.add(1) = 1; }
     }
@@ -1042,10 +1044,10 @@ unsafe extern "C" fn rd_tail(body: usize) {
 }
 
 unsafe fn ragdoll_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) {
-    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    let at = |va: usize| (rb(va, PREF_BASE, dlc)) as *mut u8;
     let same = |p: *mut u8, o: &[u8]| (0..o.len()).all(|i| *p.add(i) == o[i]);
     let dbg = core::ptr::addr_of_mut!(c47turn_ragdoll) as *mut u32;
-    let k = (0x0feb_0558 - PREF_BASE + dlc as usize) as u32;                       // the 0.9 constant (relocated)
+    let k = (rb(0x0feb_0558, PREF_BASE, dlc as usize)) as u32;                       // the 0.9 constant (relocated)
     let tail = [0xd9, 0x46, 0x4c, 0xdc, 0x0d, k as u8, (k >> 8) as u8, (k >> 16) as u8, (k >> 24) as u8];
     let set = [0xc7u8, 0x46, 0x44, 0xe8, 0x03, 0x00, 0x00];
     let call_ok = *at(RD_CALL) == 0xe8
@@ -1116,7 +1118,7 @@ unsafe fn ragdoll_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
     c.put(&[0x60, 0x56, 0xb8]); c.u32(rd_tail as usize);                        // done: pushad; push esi; call rd_tail
     c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);                               //       add esp,4; popad
     c.put(&[0xe9]); let jb = c.n; c.u32(0);                                     // jmp back (pop edi)
-    let v = (RD_BACK - PREF_BASE + dlc) as i32 - (base + jb + 4) as i32;
+    let v = (rb(RD_BACK, PREF_BASE, dlc)) as i32 - (base + jb + 4) as i32;
     c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
     for i in 0..c.n { *mem.add(i) = c.b[i]; }
     // dt stub: sub esp,4 ; fstp dword [esp] ; push esi ; mov eax,rd_dt ; call eax ; add esp,8 ; (st0 = dt to step)
@@ -1126,7 +1128,7 @@ unsafe fn ragdoll_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
     c.put(&[0x83, 0xec, 0x04, 0xd9, 0x1c, 0x24, 0x56, 0xb8]); c.u32(rd_dt as usize);
     c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x08, 0xd9, 0x55, 0xe0, 0x33, 0xff, 0xe9]);
     let jb = c.n; c.u32(0);
-    let v = (RD_DT_SITE + 5 - PREF_BASE + dlc) as i32 - (dbase + jb + 4) as i32;
+    let v = (rb(RD_DT_SITE + 5, PREF_BASE, dlc)) as i32 - (dbase + jb + 4) as i32;
     c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
     for i in 0..c.n { *mem.add(0x200 + i) = c.b[i]; }
     // the call of the body update (0xfe54ae0, call 0xfe59660) -> wrapper: push ecx; push ecx; call rd_restore;
@@ -1136,7 +1138,7 @@ unsafe fn ragdoll_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
     c.put(&[0x51, 0x51, 0xb8]); c.u32(rd_restore as usize);
     c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x59, 0xe9]);
     let jb = c.n; c.u32(0);
-    let v = (RD_UPDATE - PREF_BASE + dlc) as i32 - (wbase + jb + 4) as i32;
+    let v = (rb(RD_UPDATE, PREF_BASE, dlc)) as i32 - (wbase + jb + 4) as i32;
     c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
     for i in 0..c.n { *mem.add(0x280 + i) = c.b[i]; }
     // the counts x256 first, then the jumps in
@@ -1184,8 +1186,8 @@ unsafe fn decal_install(vprot: FnVirtualProtect, fic: usize) {
     let mut ed = 0usize;
     for _ in 0..30_000 { ed = module(b"enginedata.dll") as usize; if ed != 0 { break; } }
     if ed == 0 { return; }
-    let at = |va: usize| (va - ED_BASE + ed) as *mut u8;
-    let ok = DC_SITES.iter().all(|&(s, t, _)| (at(s) as *const u32).read_unaligned() as usize == t - ED_BASE + ed)
+    let at = |va: usize| (rb(va, ED_BASE, ed)) as *mut u8;
+    let ok = DC_SITES.iter().all(|&(s, t, _)| (at(s) as *const u32).read_unaligned() as usize == rb(t, ED_BASE, ed))
         && *at(DC_CAP - 2) == 0x83 && *at(DC_CAP - 1) == 0xf8 && *at(DC_CAP) == 0x32
         && (at(0x0ff9_0480) as *const f64).read_unaligned() == 5.0 && (at(0x0ff9_0490) as *const f64).read_unaligned() == 10.0;
     if !ok { *d = -1i32 as u32; return; }
@@ -1243,7 +1245,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     garrote_install(dlc, valloc, vprot, fic);
     if RD_ON { ragdoll_install(dlc, valloc, vprot, fic); }
     if DC_ON { decal_install(vprot, fic); }
-    let site = (SITE - PREF_BASE + dlc) as *mut u8;
+    let site = (rb(SITE, PREF_BASE, dlc)) as *mut u8;
     for i in 0..ORIG.len() { if *site.add(i) != ORIG[i] { STATE = -1; return 1; } }
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
     if mem.is_null() { return 1; }

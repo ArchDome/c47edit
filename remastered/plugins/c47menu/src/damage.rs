@@ -14,7 +14,7 @@ pub(crate) const DM_SITE: usize = 0x0fda_fa0f;
 pub(crate) const DM_ORIG: [u8; 6] = [0xff, 0x92, 0xac, 0x04, 0x00, 0x00];
 
 pub(crate) unsafe fn dm_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
-    let site = (DM_SITE - PREF_BASE + dlc) as *mut u8;
+    let site = (rb(DM_SITE, PREF_BASE, dlc)) as *mut u8;
     if !same(site, &DM_ORIG) { return false; }
     let stub: [u8; 13] = [0xff, 0x92, 0xac, 0x04, 0x00, 0x00,       // call [edx+0x4ac]  (ammo NearDamage)
                           0xd8, 0x8f, 0x4c, 0x01, 0x00, 0x00,       // fmul dword [edi+0x14c]  (weapon DamageMul)
