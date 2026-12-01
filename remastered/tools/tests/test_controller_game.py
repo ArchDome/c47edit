@@ -5,8 +5,9 @@ c47menu_fake_pad2 (right stick, triggers) through the plugin's own poll path. Ch
 (the plugin polls the pad every ~10 ms on its own thread):
   1. left stick forward 1.2 s -> 47 walks > 100 cm, mostly straight ahead
   2. right stick right 1.0 s -> 47's heading turns > 20 deg
-  3. D-pad up (quick key 4) -> a pistol in hand (read through the item menu at the end)
-  4. RT held 0.3 s -> the gun fires (c47menu's first-shot counter grows) and one short rumble starts
+  3. D-pad up (quick key 2: the item menu opens on a pistol) + RT (the click takes it) -> a pistol in hand (read through the item menu at the end)
+  4. RT held 0.3 s -> the gun fires (c47menu's first-shot counter grows); one short rumble per RT press (2: the take
+     click of step 3 buzzes too - the plugin rumbles on RT, not on the shot)
 `--stock`: without the plugin (expected to FAIL).
 """
 import os, sys, time, struct, math
@@ -39,7 +40,8 @@ def main():
         p1 = np.array(g.hero_pos()); walked = float(np.linalg.norm((p1 - p0)[[0, 2]]))
         pad(rx=26000); run(1.0); pad(); run(0.3)
         turned = abs((g.hero_yaw() - y0 + 180) % 360 - 180)
-        pad(buttons=0x1); run(0.15); pad(); run(2.0, 90)                  # D-pad up = quick key 4 (pistols)
+        pad(buttons=0x1); run(0.15); pad(); run(2.0, 90)                  # D-pad up = quick key 2 (pistols): menu on it
+        pad(rt=255); run(0.15, 6); pad(); run(2.0, 90)                    # RT = the click: takes the highlighted pistol
         pad(rt=255); run(0.3, 12); pad(); run(0.8, 30)                    # RT = fire
         shots = 0 if stock else g.plugin_call(ASI, "c47menu_firstshots")
         rumbles = 0 if stock else g.plugin_call(ASI, "c47menu_rumbles")
@@ -48,7 +50,7 @@ def main():
         held = Q.held(g)[0]
         print("left stick: walked %.0f cm; right stick: turned %.1f deg; D-pad up -> holding %s; RT -> shots %d -> %d, rumbles %d"
               % (walked, turned, held, shots0, shots, rumbles))
-        ok = walked > 100 and turned > 60 and held and held.startswith("Gun") and shots > shots0 and rumbles == 1
+        ok = walked > 100 and turned > 60 and held and held.startswith("Gun") and shots > shots0 and rumbles == 2
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

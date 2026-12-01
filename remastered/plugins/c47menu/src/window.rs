@@ -6,6 +6,7 @@ use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
     if msg == WM_PAD { pad_message(h, wp); return 0; }          // controller actions (input.rs, posted by the worker)
     if msg == WM_CK { ck_message(wp); return 0; }               // checkpoint replay (checkpoint.rs, from the worker)
+    if let Some(r) = dh_msg(h, msg, wp, lp) { return r; }       // mission failed: waiting for Accept (death.rs)
     if (msg == 0x020B || msg == 0x020C) && mouse_turn(h, msg, wp) { return 1; }   // Mouse 4 / 5 turn (mouse_turn.rs)
     if msg == 0x0008 || (msg == 0x001C && wp == 0) { mouse_turn_release(h); hc_reset(); }
     // checkpoint keys (F5 save / F9 load) - in a mission only (no menu pointer, laptop down, console closed)

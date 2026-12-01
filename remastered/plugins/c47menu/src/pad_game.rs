@@ -5,7 +5,8 @@
 //!   +0xa95 x / +0xa99 y - where the renderer puts mouse movement - so turning, the cameras and first-person pitch
 //!   all follow), RT = fire (left mouse button at the window centre = no cursor move), LT = Sneak (held),
 //!   A = DoAction, X = ReloadWeapon, Y = EmptyHands, B = DropItemInHand, LB / RB = previous / next item (the
-//!   mouse-wheel item stepping), D-pad left / up / right = quick keys 3 / 4 / 6, D-pad down = ShowMap,
+//!   mouse-wheel item stepping), D-pad left / up / right = quick keys 1 / 2 / 5 (melee, pistols, assault rifles:
+//!   the item menu opens on that item, RT / the click takes it), D-pad down = ShowMap,
 //!   R3 = camera view (V), Start = Esc, Back = ShowLaptop.
 //! Keys go to the game as key messages with the scan codes of the PLAYER'S OWN Hitman.cfg (first key of each
 //! action), so custom controls keep working; posted from the worker, they pass through the window hook first
@@ -145,8 +146,8 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
     }
     // taps: press on the button's edge, release right after
     let taps: [(u32, u16, usize); 10] = [(PG_ACT, SCAN[ACT], 0x45), (PG_RELOAD, SCAN[RELOAD], 0x52),
-        (PG_HOLSTER, SCAN[HOLSTER], 0x51), (PG_DROP, SCAN[DROP], 0x47), (PG_Q3, 0x04, 0x33), (PG_Q4, 0x05, 0x34),
-        (PG_Q6, 0x07, 0x36), (PG_MAP, SCAN[MAP], 0x09), (PG_VIEW, 0x2f, 0x56), (PG_LAPTOP, SCAN[LAPTOP], 0x42)];
+        (PG_HOLSTER, SCAN[HOLSTER], 0x51), (PG_DROP, SCAN[DROP], 0x47), (PG_Q3, 0x02, 0x31), (PG_Q4, 0x03, 0x32),
+        (PG_Q6, 0x06, 0x35), (PG_MAP, SCAN[MAP], 0x09), (PG_VIEW, 0x2f, 0x56), (PG_LAPTOP, SCAN[LAPTOP], 0x42)];
     for (bit, scan, vk) in taps.iter() {
         if c & bit != 0 && prev & bit == 0 { key(*scan, *vk, true); key(*scan, *vk, false); }
     }

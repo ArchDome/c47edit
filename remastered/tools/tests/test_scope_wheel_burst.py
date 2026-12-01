@@ -1,7 +1,7 @@
 """Automated headless test: a long fast wheel scroll is ONE scope input (playtest 004: "a long fast wheel scroll gives
 jittery zoom sounds / camera"; c47menu camera.rs scope_wheel, session movement).
 
-Set-up of test_scope_zoom (C1_2, c47menu, binoculars on key 5 / the R93's scope).
+Set-up of test_scope_zoom (C1_2, c47menu, the game's Binoculars key (scan 6) / the R93's scope).
   binoculars: 8 notches up, one every frame (a fast flick): the zoom must keep going in afterwards (before: every
     notch toggled start / stop - 8 notches = stopped again, with 8 zoom sounds). Then 4 messages of delta -30 (a
     fine-step wheel = one notch down, before: 4 toggles): the zoom stops (one notch = stop while zooming).
@@ -20,7 +20,7 @@ def post(g, delta, n, frames=1):
         headless.u32.PostMessageW(g.hwnd, 0x020A, (delta & 0xffff) << 16, 0); g.step(frames)
 
 def binoculars(g, zoom, wheel, walk):
-    g.press("five"); g.advance(1.0)
+    g.press("binoculars"); g.advance(1.0)
     z0 = zoom()[0]
     post(g, 120, 8); z1 = zoom()[0]; g.advance(0.5); z2 = zoom()[0]
     post(g, -30, 4); g.step(2); z3 = zoom()[0]; g.advance(0.5); z4 = zoom()[0]

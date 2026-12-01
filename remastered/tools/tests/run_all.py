@@ -39,7 +39,7 @@ class Dispatch:
     (named mutexes shared by every session here). PC slots: headless.py's, peeked with remote.local_free_slots();
     a job started here holds back one free slot for 10 s, until its game has taken a real one."""
     def __init__(self, remote):
-        self.remote = remote; self.lock = threading.Lock(); self.recent = []; self.paused = False
+        self.remote = remote; self.lock = threading.Lock(); self.recent = []; self.paused = False; self.busy_until = 0
 
     def run(self, cmd, may_go_remote):
         while True:
@@ -51,7 +51,7 @@ class Dispatch:
                     self.recent.append(now); go_local = True
                 else: go_local = False
             if go_local: return run_local(cmd)
-            i = self.remote.Slots.try_take()
+            i = self.remote.Slots.try_take() if time.time() >= self.busy_until else None
             if i is not None:
                 try:
                     t0 = time.time()
@@ -59,6 +59,10 @@ class Dispatch:
                     except self.remote.Paused as e:
                         if not self.paused: print("%s: the rest runs on this PC" % e, flush=True)
                         self.paused = True; continue
+                    except self.remote.Skip:
+                        may_go_remote = False; continue                  # failed there lately: this PC only
+                    except self.remote.Busy:
+                        self.busy_until = time.time() + 30; continue      # laptop full with a stray run: PC for now
                     except Exception as e: rc, text = 125, "laptop run failed: %s" % e
                     return cmd, rc, time.time() - t0, text.strip().splitlines(), "laptop"
                 finally: self.remote.Slots.give(i)

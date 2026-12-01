@@ -15,6 +15,7 @@ Only the Python standard library: it runs before anything is synced.
 import json, os, shutil, subprocess, sys, tarfile, time
 
 RECENT = 20                                   # finished tests kept in status.json
+BAD_FOR = float(os.environ.get("C47_REMOTE_BAD_FOR", 6 * 3600))   # a test that failed here stays on the PC this long
 VIEWER = ("laptop_viewer.ps1", "Laptop tests.bat")    # tools/laptop_viewer/* -> C47-slots\viewer (owner's launcher)
 
 def walk(root, parts, skip):
@@ -123,13 +124,29 @@ def seed(root, base, parts, skip):
             shutil.copytree(s, t, dirs_exist_ok=True,
                             ignore=lambda d, names: [n for n in names if n in skip or n.startswith("_tmp")])
 
+SHARED = "@shared/"           # tar / manifest names for files that live in C47-slots itself, next to the checkouts
+
+def _target(root, rel):
+    """Where a synced name lives: in the checkout folder, or (SHARED prefix) in C47-slots - e.g. 'mind palace/tools/
+    c47_to_glb.py', which re/testcopy.py imports from three folders above tools/re."""
+    if rel.startswith(SHARED): return _inside(os.path.dirname(os.path.normpath(root)), rel[len(SHARED):])
+    return _inside(root, rel)
+
+def walk_shared(root, shared):
+    sdir = os.path.dirname(os.path.normpath(root)); m = {}
+    for rel in shared:
+        try: st = os.stat(os.path.join(sdir, rel))
+        except OSError: continue
+        m[SHARED + rel] = [st.st_size, int(st.st_mtime)]
+    return m
+
 def extract(root, stream, delete):
     n, errors = 0, []
     with tarfile.open(fileobj=stream, mode="r|") as tf:
         for m in tf:
             if not m.isfile(): continue
             try:
-                t = _inside(root, m.name)
+                t = _target(root, m.name)
                 os.makedirs(os.path.dirname(t), exist_ok=True)
                 src = tf.extractfile(m); tmp = t + ".c47sync"
                 with open(tmp, "wb") as f: shutil.copyfileobj(src, f, 1 << 20)
@@ -140,22 +157,48 @@ def extract(root, stream, delete):
                 try: os.remove(tmp)
                 except (OSError, UnboundLocalError): pass
     for rel in delete:
-        try: os.remove(_inside(root, rel))
+        try: os.remove(_target(root, rel))
         except FileNotFoundError: pass
         except (OSError, ValueError) as e: errors.append("delete %s: %s" % (rel, e))
     return {"written": n, "deleted": len(delete), "errors": errors}
 
 # ---- one test -------------------------------------------------------------------------------------------------------
+def headless_free(n=4):
+    """Free headless.py game slots on THIS machine right now (Local\\C47HeadlessPlace%d, a take-and-give-back of each),
+    0 while an exclusive (RUN_ALONE) run waits at the gate Local\\C47HeadlessGate2. Something run on the laptop
+    directly (not through remote.py, e.g. a full run_all there) holds these without showing in status.json."""
+    if os.environ.get("C47_AGENT_FREE"): return int(os.environ["C47_AGENT_FREE"])    # tests/test_remote_agent.py
+    import ctypes
+    k = ctypes.windll.kernel32; k.CreateMutexW.restype = ctypes.c_void_p
+    def peek(name):
+        h = ctypes.c_void_p(k.CreateMutexW(None, False, name))
+        try:
+            if k.WaitForSingleObject(h, 0) in (0, 0x80): k.ReleaseMutex(h); return True
+            return False
+        finally: k.CloseHandle(h)
+    if not peek("Local\\C47HeadlessGate2"): return 0
+    return sum(peek("Local\\C47HeadlessPlace%d" % i) for i in range(n))
+
 def run(root, argv, env, timeout, out, slot="?", checkout="?", session="?"):
     sdir = os.path.dirname(os.path.normpath(root)); test = os.path.basename(argv[0]) if argv else "?"
     def claim(st):
-        if is_paused(sdir): return False                     # checked under the lock: no test starts after a pause
+        if is_paused(sdir): return "PAUSED"                  # checked under the lock: no test starts after a pause
+        # laptop games busy with something remote.py didn't send (a stray run): say so at once - the PC runs it
+        # instead of this test waiting 600 s for a slot here (2026-12-01: three 870 s timeouts in one ship)
+        if headless_free() < 1: return "BUSY"
         now = time.time()
+        # failed or hung HERE lately (passed on the PC after, as a rule): the PC runs it for the next BAD_FOR seconds
+        # (2026-12-01 after waking from sleep: lockstep games never reached frame 1 on the laptop, 270-870 s each)
+        if now - st.setdefault("bad", {}).get(test, 0) < BAD_FOR: return "SKIP"
         st["slots"][str(slot)] = {"test": test, "checkout": checkout, "session": session, "start": now,
                                   "deadline": now + timeout + 60, "expect": st["durations"].get(test)}
-        return True
-    if not update_status(sdir, claim, sent=True):
-        out.write(b"C47AGENT-PAUSED\n"); out.flush(); return
+        return None
+    # a test that passed here before gets 3x that time (at least 120 s), never more than the PC asked for
+    known = load_status(sdir)["durations"].get(test)
+    if known: timeout = int(min(timeout, max(120, 3 * known)))
+    why = update_status(sdir, claim, sent=True)
+    if why:
+        out.write(b"C47AGENT-" + why.encode() + b"\n"); out.flush(); return
     tools = os.path.join(root, "tools"); results = os.path.join(tools, "test-results")
     e = dict(os.environ); e.update(env)
     t0 = time.time(); rc = 125; so = b""
@@ -174,7 +217,8 @@ def run(root, argv, env, timeout, out, slot="?", checkout="?", session="?"):
             st["slots"].pop(str(slot), None)
             st["recent"].append({"test": test, "checkout": checkout, "session": session, "end": time.time(),
                                  "secs": round(secs, 1), "result": "PASS" if rc == 0 else ("TIMEOUT" if rc == 124 else "FAIL")})
-            st["durations"][test] = round(secs, 1)
+            if rc == 0: st["durations"][test] = round(secs, 1); st.setdefault("bad", {}).pop(test, None)
+            else: st.setdefault("bad", {})[test] = time.time()
         update_status(sdir, done)
     so = so or b""
     out.write(b"C47AGENT %d %d\n" % (rc, len(so))); out.write(so)
@@ -203,7 +247,7 @@ def main():
         seeded = False
         if not os.path.isdir(os.path.join(root, "tools")) and os.path.isdir(a.get("base", "")):
             seed(root, a["base"], a["parts"], set(a["skip"])); seeded = True
-        files = walk(root, a["parts"], set(a["skip"]))
+        files = walk(root, a["parts"], set(a["skip"])); files.update(walk_shared(root, a.get("shared", [])))
         share_with_owner(sdir, os.path.join(root, "tools")); update_status(sdir, sent=True)
         out.write(json.dumps({"seeded": seeded, "files": files}).encode())
     elif a["mode"] == "extract":
@@ -213,6 +257,12 @@ def main():
         out.write(json.dumps(r).encode())
     elif a["mode"] == "run":
         run(root, a["argv"], a["env"], a["timeout"], out, a.get("slot", "?"), a.get("checkout", "?"), a.get("session", "?"))
+    elif a["mode"] == "forget":
+        def forget(st):
+            bad = st.setdefault("bad", {}); names = [t if t.endswith(".py") else t + ".py" for t in a.get("tests") or []]
+            gone = [t for t in (names or list(bad)) if bad.pop(t, None)]
+            return gone
+        out.write(json.dumps({"forgotten": update_status(sdir, forget)}).encode())
     elif a["mode"] == "list":
         r = {}
         if os.path.isdir(root):

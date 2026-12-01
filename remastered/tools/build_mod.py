@@ -196,6 +196,10 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("skip_lei_cutscenes"):      # Esc skips Lei Ling's ladder + goodbye sequences
         import rr_skip_cutscene
         if rr_skip_cutscene.apply(lv, rr_skip_cutscene.LEI) + rr_skip_cutscene.add_lei_refs(lv): notes.append("skippable Lei cutscenes")
+    if on("water_walls"):                               # invisible walls by water gone (47 drowns: c47menu Drown)
+        import rr_water_walls
+        nw = rr_water_walls.apply(lv, tag)
+        if nw: notes.append("water walls x%d" % nw)
     if lv.dirty: lv.save(dst)
     else: shutil.copy2(src, dst)
     # scripts: the game runs precompiled scripts (PSCR); a script missing from PSCR is compiled from the zip's .sdl
@@ -519,13 +523,19 @@ def main():
                         "; ColorGrade=1: a film-like colour grade (GradeStrength 0-100). LutFile: your own grade as a .bmp\n"
                         ";   LUT strip next to this file (e.g. LutFile=mylut.bmp; 1024x32 or 256x16, ReShade's LUT layout).\n"
                         "; FilmGrain=1: fine film grain (GrainStrength 0-100).\n"
-                        "[Post]\nColorGrade=0\nGradeStrength=100\nLutFile=\nFilmGrain=0\nGrainStrength=30\n")
+                        "; Bloom=1: bright lights glow (BloomStrength 0-100; BloomThreshold 0-95 = how bright, in %).\n"
+                        "; Antialias=1: smooths jagged edges (FXAA).\n"
+                        "; AmbientOcclusion=1: soft shadows in corners and where things meet (AOStrength 0-100;\n"
+                        ";   AORadius 10-400, bigger = wider shadows). The HUD and menus are never changed by [Post].\n"
+                        "[Post]\nColorGrade=0\nGradeStrength=100\nLutFile=\nFilmGrain=0\nGrainStrength=30\n"
+                        "Bloom=0\nBloomStrength=60\nBloomThreshold=50\nAntialias=0\n"
+                        "AmbientOcclusion=0\nAOStrength=70\nAORadius=100\n")
             log("scripts/c47gfx.asi + c47gfx.ini (graphics menu: all screen sizes, honest checkboxes, max-quality default,"
                 " OpenGL recommended, restart question on top, DPI aware; no focus grab, run in background,"
                 " bigger console text, camera sway half size + frame-rate independent (or off: camera_sway))")
         else:
             log("  graphics_menu: mod/assets/plugins/c47gfx.asi missing (run tools/build_plugins.py)")
-    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy") or on("debris_gravity"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
+    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy") or on("debris_gravity") or on("water_walls") or on("suspicion"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
         asi = os.path.join(ASSETS, "plugins", "c47menu.asi")
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
@@ -584,6 +594,8 @@ def main():
                         ";   code, 121 = F10; 0 = off). Needs LaptopKeys=1.\n"
                         "; MouseTurn=1: mouse button 4 / 5 (the side buttons) turn 47 left / right like the TurnLeft /\n"
                         ";   TurnRight keys of your Hitman.cfg (so 1 / 2 can go to weapons). 0 = off.\n"
+                        "; WaitAfterDeath=1: when 47 dies the game waits for you (Enter, Space, E, a click or the pad's A)\n"
+                        ";   instead of going to the mission-failed laptop by itself after ~20 s. 0 = the game's own timer.\n"
                         "; HoldContext=1: hold the action key (E) HoldContextMs (200) to open the context menu (the right\n"
                         ";   mouse button still does); W / S scroll it without moving 47, letting go of E chooses. A short\n"
                         ";   E tap does the default action as before.\n"
@@ -591,6 +603,12 @@ def main():
                         ";   applied them beyond a weapon's NearRange - why the sniper / knife buffs did nothing).\n"
                         "; DebrisGravity=1: broken glass / bottles / vases keep falling at high frame rates (the engine\n"
                         ";   counted their settle time in frames: at 60+ fps pieces froze in mid-air).\n"
+                        "; Drown=1: 47 drowns in deep water (the walls along quays, rivers and the sea are gone; the game\n"
+                        ";   had no water, he fell through the world). 0 = he keeps falling.\n"
+                        "; Suspicion=1: guards don't spot you in one frame - each one's suspicion fills while he sees you\n"
+                        ";   do something suspicious, and he reacts when it is full (a yellow meter at the top of the screen).\n"
+                        ";   Difficulty: 0 Easy (slower) / 1 Normal / 2 Professional (faster, no meter). SuspicionMeter=0 hides\n"
+                        ";   the meter on any difficulty.\n"
                         "; MaxAnisotropy: texture sharpness at low angles when Options > Graphics > Anisotropic\n"
                         ";   filtering is ticked (the game itself only used 2; 16 = most cards' maximum; 0 = game's own).\n"
                         "; [Controller] Enabled=1: an Xbox-style (XInput) controller drives the menus and the laptop\n"
@@ -602,7 +620,7 @@ def main():
                         ";   a held direction repeats / between repeats.\n"
                         ";   Gameplay=1: in missions the controller plays too - left stick walk (pushed fully = run),\n"
                         ";   right stick look, RT fire, LT sneak, A action, X reload, Y holster, B drop, LB/RB previous /\n"
-                        ";   next item, D-pad left/up/right = quick keys 3/4/6, D-pad down = map, RS click = camera view,\n"
+                        ";   next item, D-pad left/up/right = quick keys 1/2/5 (melee/pistols/rifles; RT takes), D-pad down = map, RS click = camera view,\n"
                         ";   Start = Esc, View = laptop. Keys follow your Hitman.cfg. LookSpeed (50) = turn speed,\n"
                         ";   RunAt (29000) = how far the stick must go to run. Rumble=1: a short buzz on every shot.\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
@@ -617,12 +635,12 @@ def main():
                         "Quick5Key=53\nQuick5=RifleM16*,RifleKala*,RifleM60*,RifleMinigun*,-RifleFranchi*,-RiflePersuader*,-RifleR93*,-RifleWalther*,-RifleBlowgun*,Rifle*\n"
                         "Quick6Key=54\nQuick6=RifleR93*,RifleWalther*,RifleBlowgun*,SuitcaseSniper*\n"
                         "Quick7Key=48\nQuick7=?\nWheelItems=1\nWheelTakeMs=0\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\nDragKey=66\nBulletTimeKey=70\nDualKey=9\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nHoldContext=1\nHoldContextMs=200\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\n"
+                        "FastForwardKey=%d\nFastForwardSpeed=4\nDragKey=66\nBulletTimeKey=70\nDualKey=9\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nHoldContext=1\nHoldContextMs=200\nWaitAfterDeath=1\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\nDrown=%d\nSuspicion=%d\nDifficulty=1\nSuspicionMeter=1\n"
                         "[Controller]\nEnabled=1\nStick=1\nDeadZone=8000\nRepeatDelay=400\nRepeatRate=120\nGameplay=1\nLookSpeed=50\nRunAt=29000\nRumble=1\n"
                         "Up=DpadUp\nDown=DpadDown\nLeft=DpadLeft\nRight=DpadRight\nAccept=A\nBack=B\nMenu=Start\n"
                         "PageNext=RB\nPagePrev=LB\n"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items"),
-                           84 if on("fast_forward") else 0, on("first_shot_accuracy"), on("debris_gravity")))
+                           84 if on("fast_forward") else 0, on("first_shot_accuracy"), on("debris_gravity"), on("water_walls"), on("suspicion")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
                 n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys"), ("first person", "first_person"), ("quick items", "quick_items"), ("fast forward", "fast_forward")) if on(k)))
         else:

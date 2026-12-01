@@ -39,11 +39,23 @@ SESSION = os.environ.get("C47_SESSION", NAME)            # who sent a test, as t
 BOOT = PY + " -c \"import sys;b=sys.stdin.buffer;n=int(b.readline());exec(compile(b.read(n),'c47agent','exec'))\""
 # environment a test may depend on (headless / plugin switches); paths of this PC (C47_GAME) are left out
 ENV_PREFIXES = ("C47_", "RR_", "C47GFX_")
-ENV_SKIP = {"C47_GAME", "C47_REMOTE", "C47_REMOTE_HOST", "C47_REMOTE_SLOTS", "C47_SESSION"}
+ENV_SKIP = {"C47_GAME", "C47_REMOTE", "C47_REMOTE_HOST", "C47_REMOTE_SLOTS", "C47_SESSION", "C47_REMOTE_CRASHLOG"}
+# synced on top of the runner bundle's parts: tests read build/release (test_dinner, re/place_near_post.py copies a
+# release level into the TEST install) - the first ship over the laptop, 2026-12-01, failed 3 tests without it
+SYNC_PARTS = PARTS + [os.path.join("build", "release")]
+# files from beside the checkout, synced into C47-slots itself at the same relative place: re/testcopy.py imports
+# c47_to_glb from <checkout>/../mind palace/tools (5 tests failed without it on the laptop, 2026-11-30)
+SHARED = ["mind palace/tools/c47_to_glb.py"]
+# a laptop test gets at most this long (the laptop agent shortens it further to 3x the test's last passing time
+# there); a hung laptop test then costs minutes, not run_all's 15 (three 870 s timeouts in the 2026-12-01 ship)
+REMOTE_TIMEOUT = int(os.environ.get("C47_REMOTE_TIMEOUT", "300"))
 # tests that stay on this PC whatever their RUN_ALONE says (with the reason)
 LOCAL_ONLY = {
     "test_remote_agent.py": "tests this PC's link to the laptop (with a fake laptop)",
 }
+# ... and every test that takes screenshots: over ssh the laptop's games run in a non-interactive window station and
+# their captures come out empty (973-byte PNGs on 2026-11-30, test_anisotropy's shot missing on 2026-12-01)
+SHOT_MARKS = (".shot(", "screenshot(", "menu_px(", "menu_cursor(", "PrintWindow")
 k32 = ctypes.windll.kernel32
 k32.CreateMutexW.restype = wintypes.HANDLE
 k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
@@ -98,14 +110,18 @@ def enabled():
     return _avail
 
 def local_only(test_rel):
-    """Why a test must run on this PC (None = the laptop may run it): RUN_ALONE tests and the LOCAL_ONLY list."""
+    """Why a test must run on this PC (None = the laptop may run it): RUN_ALONE tests, the LOCAL_ONLY list and tests
+    that take screenshots (SHOT_MARKS in their source)."""
     base = os.path.basename(test_rel)
     if base in LOCAL_ONLY: return LOCAL_ONLY[base]
-    try:
-        if any(l.startswith("RUN_ALONE = True") for l in open(os.path.join(HERE, test_rel), encoding="utf-8").read().splitlines()):
-            return "RUN_ALONE"
+    try: src = open(os.path.join(HERE, test_rel), encoding="utf-8").read()
     except OSError: return "not a file"
+    if any(l.startswith("RUN_ALONE = True") for l in src.splitlines()): return "RUN_ALONE"
+    if any(m in src for m in SHOT_MARKS): return "takes screenshots (empty over ssh)"
     return None
+
+def _shared_local(rel):
+    return os.path.join(os.path.dirname(C47), *rel.split("/"))
 
 def _named_mutex(name):
     return k32.CreateMutexW(None, False, name)
@@ -118,8 +134,13 @@ def sync(verbose=True):
     try:
         t0 = time.time()
         skip = sorted(SKIP_DIRS)
-        mine = remote_agent.walk(C47, PARTS, set(skip))
-        raw, _ = _call({"mode": "manifest", "base": BASE, "parts": PARTS, "skip": skip}, timeout=600)
+        mine = remote_agent.walk(C47, SYNC_PARTS, set(skip)); src = {}
+        for rel in SHARED:
+            p = _shared_local(rel)
+            if os.path.isfile(p):
+                st = os.stat(p); k = remote_agent.SHARED + rel
+                mine[k] = [st.st_size, int(st.st_mtime)]; src[k] = p
+        raw, _ = _call({"mode": "manifest", "base": BASE, "parts": SYNC_PARTS, "skip": skip, "shared": SHARED}, timeout=600)
         r = json.loads(raw)
         if r.get("paused"): raise Paused("laptop paused by its owner (lid closing): this PC only")
         theirs = r["files"]
@@ -129,7 +150,7 @@ def sync(verbose=True):
         if send or delete:
             def payload(w):
                 with tarfile.open(fileobj=w, mode="w|") as tf:
-                    for k in send: tf.add(os.path.join(C47, k), k, recursive=False)
+                    for k in send: tf.add(src.get(k) or os.path.join(C47, k), k, recursive=False)
             raw, _ = _call({"mode": "extract", "delete": delete}, payload, timeout=900)
             res = json.loads(raw)
             if res["errors"]:
@@ -143,20 +164,39 @@ def sync(verbose=True):
 
 def remote_env():
     e = {k: v for k, v in os.environ.items() if k.startswith(ENV_PREFIXES) and k not in ENV_SKIP}
-    e.setdefault("C47_CRASHLOG", "1")
+    # NO crash catcher on the laptop (C47_REMOTE_CRASHLOG=1 to force it): with headless.py's debugger thread
+    # (watch.catch_crash) attached, laptop games sometimes never open their window - a lockstep game then waits for
+    # frame 1 until the test times out. Found 2026-12-01 with tools/scratch/laptop_diag_lock.py: a normal game then a
+    # lockstep game in one process, C47_CRASHLOG=1 -> the 2nd stalled (45 s "granting a frame", no window);
+    # C47_CRASHLOG=0 -> both started in 5 s. Every "stall since ~22:00" run had it on. A laptop failure is re-run on
+    # this PC, with the crash catcher, so crash reports aren't lost.
+    e["C47_CRASHLOG"] = "1" if os.environ.get("C47_REMOTE_CRASHLOG") == "1" else "0"
     return e
 
 class Paused(RuntimeError):
     """The owner pressed "Pause, I'm closing the laptop" in the laptop window: no new syncs or tests go there."""
 
+class Busy(RuntimeError):
+    """The laptop's own game slots are all taken by something remote.py didn't send (e.g. a run_all started there):
+    nothing ran; try this PC."""
+
+class Skip(RuntimeError):
+    """This test failed or hung on the laptop within the last C47_REMOTE_BAD_FOR seconds (6 h; status.json "bad"):
+    nothing ran; it belongs on this PC for now. A pass on the laptop clears it."""
+
 def run_test(argv, timeout=900, slot="?"):
     """Run one test (argv relative to tools/, e.g. ["tests/test_lockstep.py"]) in this checkout's laptop folder.
     Returns (exit code, output text). Its new files under tools/test-results are copied back here. `slot` (the
-    Slots index) is what the laptop window shows it under. Raises Paused when the laptop is paused (nothing ran)."""
+    Slots index) is what the laptop window shows it under. Raises Paused when the laptop is paused, Busy when its
+    game slots are held by something else (nothing ran in both cases). The test gets at most REMOTE_TIMEOUT there."""
     argv = [a.replace("/", "\\") for a in argv]
-    raw, ssh_rc = _call({"mode": "run", "argv": argv, "env": remote_env(), "timeout": max(60, timeout - 30),
-                         "slot": slot, "checkout": NAME, "session": SESSION}, timeout=timeout + 60)
+    t = max(60, min(timeout, REMOTE_TIMEOUT) - 30)
+    env = remote_env(); env.setdefault("C47_SLOT_WAIT", "60")    # never sit 600 s on a laptop slot
+    raw, ssh_rc = _call({"mode": "run", "argv": argv, "env": env, "timeout": t,
+                         "slot": slot, "checkout": NAME, "session": SESSION}, timeout=t + 90)
     if raw.startswith(b"C47AGENT-PAUSED"): raise Paused("laptop paused by its owner (lid closing)")
+    if raw.startswith(b"C47AGENT-BUSY"): raise Busy("laptop game slots held by another run there")
+    if raw.startswith(b"C47AGENT-SKIP"): raise Skip("failed on the laptop lately: runs on this PC")
     nl = raw.find(b"\n")
     if not raw.startswith(b"C47AGENT ") or nl < 0:
         return 125, "laptop run gave no result (ssh exit %d): %s" % (ssh_rc, raw[:400].decode("utf-8", "replace"))
@@ -213,7 +253,9 @@ def main():
             try: rc, text = run_test(a[1:], slot=i)
             finally: Slots.give(i)
             print(text); sys.exit(rc)
-    except Paused as e: sys.exit(str(e))
+    except (Paused, Busy, Skip) as e: sys.exit(str(e))
+    if a[0] == "forget":                    # clear the "failed on the laptop lately" marks (after fixing the cause)
+        raw, _ = _call({"mode": "forget", "tests": a[1:]}); print(raw.decode()); return
     if a[0] == "list":
         raw, _ = _call({"mode": "list", "root": SLOTS_DIR})
         for n, t in sorted(json.loads(raw).items()): print("%-30s %s" % (n, time.strftime("%Y-%m-%d %H:%M", time.localtime(t))))

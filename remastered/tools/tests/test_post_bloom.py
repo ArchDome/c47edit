@@ -1,0 +1,56 @@
+"""Automated headless test: c47gfx bloom (post.rs, c47gfx.ini [Post] Bloom=1) - bright parts glow, nothing else changes.
+
+Lockstep C1_1 (640x480, the street with the car's tail lights), c47gfx patched with every effect off (env
+C47GFX_POST=0). Screenshots (post_common's g.shot()) of one frozen frame: off -> Bloom at the shipped defaults
+(BloomStrength 60, BloomThreshold 50: the before/after pair) -> strong Bloom (strength 100, threshold 30: the
+measurements) -> off again.
+pass = the plumbing works (patched, programs built, BeginView hooked, FBOs, pass before the HUD);
+       the two "off" shots agree (mean |diff| < 1);
+       defaults: brightness not down; strong bloom only adds light: mean brightness up 0.1..15 %, under 0.5 % of
+       pixels darker by > 3;
+       it glows around the bright parts: the mean gain in a 2..12 px ring around the brightest pixels is >= 4x the
+       gain far from them;
+       the HUD (drawn after the pass) is unchanged (mean |diff| over its ink < 2).
+Shots: test-results/post_fx/bloom_off.png vs bloom_on.png (bloom_strong.png exaggerated).
+`--stock`: no plugin (expected to FAIL).
+"""
+import sys
+import numpy as np
+from post_common import shots, lum, hud_change, plumbing_ok
+
+RUN_ALONE = False
+LEVEL = "C1_HongKong/C1_1.zip"
+
+def dilate(m, r):
+    out = m.copy()
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            out |= np.roll(np.roll(m, dy, 0), dx, 1)
+    return out
+
+def main():
+    stock = "--stock" in sys.argv
+    s, st = shots(LEVEL, [("off", 0, None), ("on", 4, None), ("strong", 4, [(2, 100), (3, 30)]), ("off2", 0, None)],
+                  "bloom", stock)
+    off, dflt, on, off2 = s["off"], s["on"], s["strong"], s["off2"]
+    br_dflt = lum(dflt).mean() / max(lum(off).mean(), 1e-3)
+    base = float(np.abs(off - off2).mean())
+    lo, ln = lum(off), lum(on)
+    br = ln.mean() / max(lo.mean(), 1e-3)
+    darker = float((ln < lo - 3).mean())
+    bright = lo > np.percentile(lo, 99.5)
+    ring = dilate(bright, 12) & ~dilate(bright, 2)
+    far = ~dilate(bright, 40)
+    gain = ln - lo
+    g_ring, g_far = float(gain[ring].mean()), float(gain[far].mean())
+    hud = max(hud_change(on, off), hud_change(dflt, off))
+    print("defaults: brightness x%.4f" % br_dflt)
+    print("off vs off again %.2f; strong bloom: brightness x%.4f, darker pixels %.3f %%, gain ring %.2f / far %.2f, HUD %.2f"
+          % (base, br, 100 * darker, g_ring, g_far, hud))
+    ok = (plumbing_ok(st) and base < 1.0 and br_dflt >= 1.0 and 1.001 <= br <= 1.15 and darker < 0.005
+          and g_ring >= 4 * max(g_far, 0.05) and hud < 2.0)
+    print("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__":
+    main()

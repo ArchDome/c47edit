@@ -147,7 +147,22 @@ Tools built on it:
 - **Placement** (`run_all.Dispatch`): a job goes to whichever machine has a free slot first - this PC's slots are
   peeked (`remote.local_free_slots`, a take-and-give-back of each `Local\C47HeadlessPlace%d`), and a job started here
   holds back one slot for 10 s until its game has taken a real one. RUN_ALONE tests, `--compile`, `--smoke` and
-  `remote.LOCAL_ONLY` (tests that need this PC) stay here; with the laptop up the RUN_ALONE chain starts AT ONCE
+  `remote.LOCAL_ONLY` (tests that need this PC) stay here, and so does every test whose source takes screenshots
+  (`remote.SHOT_MARKS`: `.shot(`, `menu_px(` ...): over ssh the laptop's captures come out empty (973-byte PNGs,
+  test_anisotropy's shot missing in the 2026-12-01 ship). A laptop test gets at most `C47_REMOTE_TIMEOUT` (300 s; the
+  agent cuts it to 3x the test's last PASSING time there, at least 120 s) and `C47_SLOT_WAIT=60`, so a hung one costs
+  minutes before its re-run here. If the laptop's own headless slots are all held by something remote.py didn't send
+  (a run_all started on the laptop: three 870 s timeouts in that ship), the agent answers BUSY at once and the test
+  runs here (the laptop is retried 30 s later). A test that failed or hung ON THE LAPTOP is sent to this PC for the
+  next 6 h (`C47_REMOTE_BAD_FOR`; status.json "bad", cleared by a laptop pass or `python remote.py forget [test ...]`).
+  **Laptop games run WITHOUT the crash catcher** (`C47_CRASHLOG=0`; `C47_REMOTE_CRASHLOG=1` forces it): with
+  watch.catch_crash's debugger attached, laptop games sometimes never opened their window, and a lockstep game then
+  waited for frame 1 until the test timed out (every laptop stall from 2026-11-30 22:00 on). Isolated 2026-12-01 with
+  `tools/scratch/laptop_diag_lock.py` (a normal game, then a lockstep game, in one process): CRASHLOG=1 -> the 2nd
+  stalled (45 s "granting a frame", no window); CRASHLOG=0 -> both started in ~5 s. Not seen on this PC. A laptop
+  failure is re-run here with the crash catcher, so no crash report is lost. The sync also carries `build/release` (test_dinner,
+  re/place_near_post.py) and `remote.SHARED` files from beside the checkout into C47-slots at the same place
+  (`mind palace/tools/c47_to_glb.py`, imported by re/testcopy.py). With the laptop up the RUN_ALONE chain starts AT ONCE
   here instead of after the parallel batch, while the laptop runs the rest. The summary's 3rd column says where.
 - By hand: `python remote.py sync`, `python remote.py run tests/test_lockstep.py`, `python remote.py list`,
   `python remote.py drop <name>` (delete a removed worktree's laptop folder; ~0.8 GB each, the laptop has ~78 GB free).

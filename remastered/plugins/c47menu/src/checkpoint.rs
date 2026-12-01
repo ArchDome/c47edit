@@ -419,6 +419,7 @@ pub(crate) unsafe fn ck_tick(now: u32) {
 /// Game thread: WM_CK from the worker. 1 = 47 + kills, 2 = put the bodies back.
 pub(crate) unsafe fn ck_message(wp: usize) {
     if wp == 3 { sub_hide(); return; }                          // subtitles.rs: a stale line
+    if wp == 5 { drown_now(); return; }                         // drown.rs: 47 in a fall out of the world
     let nv = match &NAV { Some(n) => n, None => return };
     let ck = &*core::ptr::addr_of!(CK);
     if !ck.valid { CK_PHASE.store(0, SeqCst); return; }           // (phase 4 would otherwise stay set)

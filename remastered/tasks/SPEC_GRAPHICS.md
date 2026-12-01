@@ -67,11 +67,11 @@ break levels, other renderers or the test harness.
 
 | # | Upgrade | Payoff | Effort | Risk | How |
 |---|---|---|---|---|---|
-| 1 | **Post-processing layer in c47gfx** (LUT grading, film grain: prototype DONE) | High | S | Low | `post.rs`: the present function's `call [glFinish]` -> our pass (copy back buffer, GLSL 1.10 full-screen quad), then glFinish. Default OFF. Next: bloom, vignette, sharpen (K&L2 has one), FXAA/SMAA. |
-| 2 | **Antialiasing: FXAA/SMAA in the post layer** | High (the GL path has no AA) | S | Low | Shader pass on the copied frame. SMAA needs 3 passes and two lookup textures (can be generated). |
-| 3 | **Bloom** | High (neon Hong Kong, sky, lamps) | S | Low | Downsample the frame copy (bright-pass), 2-pass blur at 1/4 size into textures (needs FBOs: GL 3.0 / ARB_framebuffer_object via `wglGetProcAddress`), add back. |
-| 4 | **Grade only the 3D scene, not the HUD** | Medium | S-M | Low | Find where HitmanDlc starts the 2D/HUD drawing (device ortho setup / text calls) and run the pass there instead of at present. K&L does post filters before UI. |
-| 5 | **Depth-based effects (AO, DOF, depth fog)** | High (AO is the biggest "modern" change) | M | Medium | Copy depth with `glCopyTexSubImage2D(GL_DEPTH_COMPONENT)` at the same point (#4), linearise with the projection's near/far (device; RE needed), SSAO (MXAO-like) at half resolution. Ask the pixel format for 24-bit depth in 0xfb71ff0 (16-bit depth bands). Try ReShade first (`tasks/GRAPHICS_RESHADE.md`). |
+| 1 | **Post-processing layer in c47gfx** (LUT grading, film grain: DONE) | High | S | Low | `post.rs`: the present function's `call [glFinish]` -> our pass (copy back buffer, GLSL 1.10 full-screen quad), then glFinish. Default OFF. Next: bloom, vignette, sharpen (K&L2 has one), FXAA/SMAA. |
+| 2 | **Antialiasing: FXAA/SMAA in the post layer** (FXAA DONE 2026-12-01) | High (the GL path has no AA) | S | Low | Shader pass on the copied frame. SMAA needs 3 passes and two lookup textures (can be generated). |
+| 3 | **Bloom** (DONE 2026-12-01) | High (neon Hong Kong, sky, lamps) | S | Low | Downsample the frame copy (bright-pass), 2-pass blur at 1/4 size into textures (needs FBOs: GL 3.0 / ARB_framebuffer_object via `wglGetProcAddress`), add back. |
+| 4 | **Grade only the 3D scene, not the HUD** (DONE 2026-12-01: BeginView hook, see section 3) | Medium | S-M | Low | Find where HitmanDlc starts the 2D/HUD drawing (device ortho setup / text calls) and run the pass there instead of at present. K&L does post filters before UI. |
+| 5 | **Depth-based effects (AO, DOF, depth fog)** (SSAO DONE 2026-12-01; DOF / depth fog next) | High (AO is the biggest "modern" change) | M | Medium | Copy depth with `glCopyTexSubImage2D(GL_DEPTH_COMPONENT)` at the same point (#4), linearise with the projection's near/far (device; RE needed), SSAO (MXAO-like) at half resolution. Ask the pixel format for 24-bit depth in 0xfb71ff0 (16-bit depth bands). Try ReShade first (`tasks/GRAPHICS_RESHADE.md`). |
 | 6 | **MSAA** | Medium | M | Medium | Either (a) WGL_ARB_pixel_format + multisample in 0xfb71ff0 (needs a dummy context first to get `wglChoosePixelFormatARB`; the window is recreated on size switches, so hook there), or (b) render into a multisampled FBO and resolve at present. (a) is simpler. Note that alpha-tested foliage needs alpha-to-coverage. FXAA (#2) is the cheap substitute. |
 | 7 | **Higher-resolution textures / AI upscales** | High for close-ups | M (code) + L (art) | Medium | Lift the 256 px cap (0xfb83700 compare constants 0x100 / 0x200) and check every texture path (PAL, DXT, LGT) and memory budgets. Then a texture-replacement hook keyed by a hash of the original pixels, loading DDS/PNG from a mod folder at upload (`glTexImage2D` in the share context). Licensing: upscales of game textures are game data (rule 2: local / release only, never online). |
 | 8 | **Anisotropy / trilinear** | Low (exists) | - | - | Done: c47menu 16x anisotropy, c47gfx trilinear. |
@@ -104,11 +104,41 @@ Test: `tools/tests/test_post_fx.py`:
 - effects toggled at run time on one frozen frame, compared with the effect off;
 - `--stock` FAILS.
 
-Known limits:
-- The HUD and menus are graded too (see #4).
-- One copy of the frame per pass. That's fine at 1080p/1440p on any GPU from the last 10 years.
+Known limits (prototype): the HUD and menus were graded too (fixed in step 2).
 
-Next steps in the same module: bloom (needs FBOs), FXAA, vignette, then the option on the Graphics screen.
+## 3b. Step 2 (done 2026-12-01): before the HUD, bloom, FXAA, SSAO
+
+Settings added to `[Post]`: `Bloom` (`BloomStrength` 60, `BloomThreshold` 50), `Antialias` (FXAA),
+`AmbientOcclusion` (`AOStrength` 70, `AORadius` 100 = 64 units). All off by default.
+
+Before the HUD:
+- Device vtable slot 0x30 is BeginView(camera, clear) (0xfb98a40); slot 0x38 is EndView (0xfb98ff0). Views nest:
+  device +0xa7 counts the depth, and the renderer throws "Fatal Lock error" if it goes below 0.
+- A frame (trace of C1_2) runs BeginScene, then:
+  - the 3D view (camera +0xbd = 0, clear 3, glFrustum through slot 0x118);
+  - a nested view with no projection change;
+  - the 3D view's draws and its sorted alpha flush at EndView;
+  - the HUD view: camera +0xbd != 0 makes BeginView call slot 0x124(0), which is glDepthFunc(GL_ALWAYS); no clear;
+  - text (slot 0xd0), then present.
+- The pass runs at the first top-level no-depth view after a 3D view. The depth buffer and GL_PROJECTION_MATRIX /
+  GL_VIEWPORT still belong to the 3D view at that point, which is what SSAO needs.
+
+Pipeline (one FBO, GL 3.0 entry points; without them only grade + grain run):
+AO (1/2 size) -> blur -> bloom (1/4 size) -> composite (AO x, bloom screen blend, LUT, grain) -> FXAA (+ grain).
+- The projection gives near 5 and far 6000-12000, so world units are presumably centimetres.
+- The depth buffer copies straight into a DEPTH_COMPONENT24 texture with glCopyTexSubImage2D.
+
+Tests (one frozen frame each, effect on vs off, all `--stock` FAIL; shots in `tools/test-results/post_fx/`):
+- `test_post_fx`: grade + grain; the HUD's ink stays unchanged when graded before the HUD.
+- `test_post_bloom`: only adds light; glows around bright pixels.
+- `test_post_fxaa`: edge steps x0.70, not a blur.
+- `test_post_ssao`: local darkening (AO buffer about half white, 16 % occluded), brightness x0.92.
+
+Known limits:
+- AO uses depth-only normals, which show faint vertical banding on some flat walls.
+- AO uses the main 3D view only. Picture-in-picture views (scope) get no AO.
+
+Next: the Graphics-screen option, sharpen (K&L2), SMAA (better edges than FXAA), DOF, depth fog, vignette.
 
 ## 4. Settings plan ("Original" everywhere)
 

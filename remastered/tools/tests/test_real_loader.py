@@ -3,7 +3,7 @@
 The loader is the widescreen fix's dsound.dll, pulled in by the game's Sound.dll - headless runs normally leave Sound.dll
 out (so every other plugin test injects the .asi files itself). Here: sound on, nothing injected. Pass = the loader
 brought in c47hud, c47menu, c47turn (and h1w) from scripts\\, V switches the camera to first person (camera within
-40 cm of 47 horizontally), and quick key 4 puts a pistol in 47's hand (held Item object hero +0x4c -> +0x70 mesh name;
+40 cm of 47 horizontally), and quick key 2 + a click puts a pistol in 47's hand (held Item object hero +0x4c -> +0x70 mesh name;
 read from memory only - plugin exports are not called, a remote call between key presses disturbs lockstep input).
 """
 import os, struct, sys, time
@@ -11,6 +11,8 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 import numpy as np
+
+headless.Game.KEYS.setdefault("two", (0x32, 0x03))
 
 RUN_ALONE = True      # Sound.dll: 3+ instances with sound crash
 
@@ -38,13 +40,18 @@ def main():
         first = gap()
         g.press("v"); g.advance(1.5)                       # back to the classic view
         hero = g.hero()
-        g.press("4")
+        g.press("two")                                     # quick key 2 = pistols: the item menu opens on one
         end = time.time() + 2.0
+        while time.time() < end: g.step(1); time.sleep(0.01)
+        g.advance(1.0)
+        headless.u32.PostMessageW(g.hwnd, 0x0201, 1, (240 << 16) | 320); g.step(2)      # the click takes it
+        headless.u32.PostMessageW(g.hwnd, 0x0202, 0, (240 << 16) | 320)
+        end = time.time() + 1.0
         while time.time() < end: g.step(1); time.sleep(0.01)
         g.advance(2.5)
         it = g.p.u32(hero + 0x4c)
         held = g.p.cstr(g.p.u32(g.p.u32(it + 0x70) + 0x34), 40) if it else "-"
-        print("camera to 47: classic %.0f cm, after V V %.0f cm; quick key 4 -> %s" % (stock, first, held))
+        print("camera to 47: classic %.0f cm, after V V %.0f cm; quick key 2 + click -> %s" % (stock, first, held))
         ok = all(loaded.values()) and stock > 100 and first < 40 and ("Beretta" in held or "Hardballer" in held)
     finally:
         g.close()

@@ -74,6 +74,12 @@ mod checkpoint;
 pub(crate) use checkpoint::*;
 mod subtitles;
 pub(crate) use subtitles::*;
+mod drown;
+pub(crate) use drown::*;
+mod suspicion;
+pub(crate) use suspicion::*;
+mod meter;
+pub(crate) use meter::*;
 mod crouch;
 pub(crate) use crouch::*;
 mod camera;
@@ -86,6 +92,8 @@ mod inv_squares;
 pub(crate) use inv_squares::*;
 mod ctx_hold;
 pub(crate) use ctx_hold::*;
+mod death;
+pub(crate) use death::*;
 
 #[panic_handler]
 pub(crate) fn panic(_: &PanicInfo) -> ! { loop {} }
@@ -307,6 +315,16 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if ini_int(b"ScopeMove\0", 1) != 0.0 && scope_move_install(dlc, vprot, fic) { state |= 0x2_0000; }
         FP_READY.store(1, SeqCst); state |= 16;
     }
+    DROWN_ON.store(on(b"Drown\0") as usize, SeqCst);          // drown.rs: deep water is fatal
+    if gpi != 0 {                                                 // suspicion.rs: off unless the ini says so
+        let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        let ini = core::ptr::addr_of!(INI) as *const u8;
+        if f(b"Menu\0".as_ptr(), b"Suspicion\0".as_ptr(), 0, ini) != 0 {
+            SUS_DIFF.store(f(b"Menu\0".as_ptr(), b"Difficulty\0".as_ptr(), 1, ini).min(2) as usize, SeqCst);
+            SUS_METER.store(f(b"Menu\0".as_ptr(), b"SuspicionMeter\0".as_ptr(), 1, ini) as usize, SeqCst);
+            if sus_install(dlc, valloc, vprot, fic as usize) { SUS_ON.store(1, SeqCst); }
+        }
+    }
     let gps = export(k, b"GetPrivateProfileStringA");
     // (both vtables must look like vtables of this game version: first entries point into HitmanDlc)
     if on(b"QuickItems\0") && gps != 0 && gpi != 0 && gtc != 0
@@ -412,6 +430,9 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         // hold E = context menu, W/S scroll it (ctx_hold.rs; needs the CUI stub of the quick items)
         hc_init(f(b"Menu\0".as_ptr(), b"HoldContext\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0,
                 f(b"Menu\0".as_ptr(), b"HoldContextMs\0".as_ptr(), 200, core::ptr::addr_of!(INI) as *const u8) as i32);
+        // mission failed waits for the player (death.rs; needs the restart route's NAV for its own restart check)
+        dh_init(f(b"Menu\0".as_ptr(), b"WaitAfterDeath\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0,
+                dlc, vprot, fic);
     }
     STATE = state;
     if state & (2 | 8 | 16 | 32) == 0 { return 0; }
@@ -423,7 +444,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if msgs && n % 50 == 25 && STATE & 1024 == 0 && ov_install(vprot) { STATE |= 1024; }
         if af > 1 && n % 5 == 2 && STATE & 4096 == 0 && af_install(vprot) { STATE |= 4096; }
-        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); sq_tick(t()); hc_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); sub_tick(hooked, t()); }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); sq_tick(t()); hc_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); sub_tick(hooked, t()); drown_tick(hooked, t()); }
         if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
             if menu || laptop_up() || CONSOLE.load(SeqCst) != 0 { ff_set(false); }

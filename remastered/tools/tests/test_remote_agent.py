@@ -40,7 +40,8 @@ SL = os.path.join(FAKE, "C47-slots"); BASE = os.path.join(FAKE, "base")
 os.makedirs(os.path.join(BASE, "tools")); open(os.path.join(BASE, "AGENTS.md"), "w").write("old base\n")
 boot = remote.BOOT.split(' -c "', 1)[1][:-1]
 remote._ssh = lambda *extra, timeout_connect=5: [sys.executable, "-c", boot]
-remote.PARTS = ["AGENTS.md", os.path.join("tools", "laptop_viewer"), os.path.join("tools", "remote.py")]
+remote.SYNC_PARTS = ["AGENTS.md", os.path.join("tools", "laptop_viewer"), os.path.join("tools", "remote.py")]
+os.environ["C47_AGENT_FREE"] = "4"              # the fake laptop's game slots: free (this PC's may be busy)
 remote.BASE = BASE; remote.SLOTS_DIR = SL; remote.ROOT = os.path.join(SL, remote.NAME)
 ok = True
 def check(name, cond, extra=""):
@@ -74,7 +75,7 @@ os.remove(os.path.join(TOOLS, "test-results", "fake_a.png"))
 st = lv.read_status(SL)
 check("slots free, 2 recent", not st["slots"] and [r["result"] for r in st["recent"]] == ["FAIL", "PASS"] or
       [r["result"] for r in st["recent"]] == ["PASS", "FAIL"], str(st["recent"]))
-check("durations learned", set(st["durations"]) == {"test_fake_a.py", "test_fake_b.py"})
+check("durations learned from passes only", set(st["durations"]) == {"test_fake_a.py"}, str(st["durations"]))
 
 # pause: a running test finishes, new tests and syncs are refused
 th = threading.Thread(target=go, args=("test_fake_a.py", 1)); th.start(); time.sleep(1.5)
@@ -95,6 +96,21 @@ v = lv.view(lv.read_status(SL), False, time.time() + 120); check("lost slot igno
 
 # run_all's dispatcher falls back to this PC when the laptop pauses mid-run
 sys.path.insert(0, os.path.join(TOOLS, "tests")); import run_all
+shared = remote._shared_local(remote.SHARED[0])
+if os.path.isfile(shared):
+    check("shared file synced next to the checkouts", os.path.isfile(os.path.join(SL, *remote.SHARED[0].split("/"))))
+check("screenshot tests stay here", remote.local_only("tests/test_anisotropy.py") is not None and
+      remote.local_only("tests/test_lockstep.py") is None, str(remote.local_only("tests/test_anisotropy.py")))
+os.environ["C47_AGENT_FREE"] = "0"              # a stray run holds the laptop's game slots
+try: remote.run_test(["tests/test_fake_a.py"], timeout=120, slot=0); check("busy laptop refuses", False)
+except remote.Busy: check("busy laptop refuses", True)
+os.environ["C47_AGENT_FREE"] = "4"
+st = lv.read_status(SL); check("busy refusal left no slot", not st["slots"], str(st["slots"]))
+try: remote.run_test(["tests/test_fake_b.py"], timeout=120, slot=0); check("failed-here test skipped", False)
+except remote.Skip: check("failed-here test skipped", True)
+raw, _ = remote._call({"mode": "forget", "tests": ["test_fake_b"]})
+check("forget clears the mark", json.loads(raw)["forgotten"] == ["test_fake_b.py"] and not lv.read_status(SL).get("bad"), raw)
+check("laptop games run without the crash catcher", remote.remote_env()["C47_CRASHLOG"] == "0")
 lv.set_pause(SL, True)
 run_all.run_local = lambda cmd: (cmd, 0, 0.0, ["PASS"], "pc")
 remote.local_free_slots = lambda: 0

@@ -20,10 +20,13 @@ LEVELS / AI / SOUND (your playtest 004 list):
       who see him shoot at him, he can't be hurt, and the last one shouts "Damn you!" when he is gone (the game
       has no "not again" line - closest one I found).
    e) Sound: up to 16 sounds at once now (was 8) - the busy VIP room by the fountain shouldn't cut out.
-   f) QUESTION (invisible walls): the walls that stop bodies (C1_4 fountain catwalk, Rotterdam quays) are the same
-      boxes that stop 47 walking off - I found no way to keep one and drop the other. Removing them means 47 can
-      also step off the catwalk (7 m into the fountain) and off the quays into the water. OK like that (the drop /
-      water is the limit), or keep them? And which river do you mean (C4 Colombia?)
+   f) Invisible walls by water are gone (C1_4 fountain catwalk, Lee Hong's garden stream, the seafront below the HQ;
+      Rotterdam C2_1 / C2_2 quays; the C4 river). Shoot a guard standing at a quay edge / on the catwalk / by the
+      garden stream: the body should go over and into the water (not stop on thin air). 47 himself still can't
+      walk off a quay or the catwalk - the game never lets him walk off a ledge. Where the ground slopes into deep
+      water (the garden stream, the sea below the HQ, the C4 river) walk in: 47 sinks and drowns (death screen) -
+      the game has no water at all, he used to fall through the world for good. Tell me if you'd rather have the
+      walls back somewhere (e.g. the garden stream, which is 3 m deep with banks too steep to walk back up).
 
 WINDOW / MENUS (your playtest 004 list):
    a) Alt-tab to your browser while playing (windowed and fullscreen), click around in it, move the mouse across
@@ -46,10 +49,14 @@ WINDOW / MENUS (your playtest 004 list):
    l) Number keys in a mission: 1 melee / fibre wire, 2 pistols, 3 SMGs, 4 shotguns, 5 assault rifles, 6 sniper
       rifles, 0 everything else. A key opens the item menu on that kind of item (press again = the next one); click
       to take it. Every row has its number in a small square on the left. (Keys 1 / 2 no longer turn 47: use the
-      mouse side buttons.)
+      mouse side buttons.) NOTE: 5 was the game's own Binoculars key; it is assault rifles now, so take the
+      binoculars with 0 + click, or give Binoculars another key in Options > Controls. Want it different?
    m) Stand by a body (or anything with several options), aim at it and HOLD E: the context menu opens; W / S move
       through it (47 stays put); let go of E to do the highlighted one. A quick E tap still does the default action,
       and the right mouse button still opens the menu.
+   n) Get 47 killed: the game no longer jumps to the mission-failed laptop by itself after ~20 s. The screen says
+      "Mission failed - press Enter (or click) to continue" and waits as long as you like; Enter, Space, E, a click
+      or the pad's A goes on. (F10 restart and F9 checkpoint load still go straight through.)
 
 MOVEMENT / ACTIONS (your playtest 004 list; branch movement, not in a playtest yet):
    a) Fibre wire: the strangle now plays to its very end (about 1.8 s longer than before) - try to pick up the
@@ -192,7 +199,8 @@ NEW IN THE PREVIOUS BUILD - still worth a look (2026-11-29 evening)
   M. Controller (Xbox-style pad): in the menus and on the laptop - D-pad / left stick move, A clicks, B goes back,
      Start = the laptop's power button, LB/RB = page up/down.
      NEW: in missions too - left stick walk (push fully = run), right stick look, RT fire, LT sneak, A action,
-     X reload, Y holster, B drop, LB/RB step through items, D-pad left/up/right = wire / pistol / SMG-rifle,
+     X reload, Y holster, B drop, LB/RB step through items, D-pad left/up/right = melee / pistol / assault
+     rifle (like keys 1 / 2 / 5: the item menu opens on it, RT takes it),
      D-pad down = map, right-stick click = camera view, Start = Esc, View = laptop. Turn speed: LookSpeed in
      scripts\c47menu.ini [Controller]. Tell me which buttons feel wrong.
   O. CROUCH WALK (the "PLAYTEST NEW" copy only - built from your own Hitman: Contracts): HOLD Ctrl = 47 crouches

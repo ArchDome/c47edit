@@ -1,10 +1,10 @@
 """Automated headless test: binoculars / sniper scope - the wheel zooms, WASD keeps walking (playtest 003; c47menu
 camera.rs ScopeWheel / ScopeMove).
 
-C1_2 with c47menu loaded (no ini = defaults). The binoculars and the rifle scope are one camera (ScopeCamera); its zoom
+C1_2 with c47menu loaded (own ini: QuickTake=1; the rest defaults). The binoculars and the rifle scope are one camera (ScopeCamera); its zoom
 is the render camera's double at [[cam+8]+0x16e] (smaller = closer), the sniper's zoom level [cam+0xd4]. The camera
 object is the `this` the scope's zoom checks run with (c47menu_cam[8], recorded by the stubs).
-  binoculars (giveall, key 5): W held 1 s must walk 47 (> 50 cm) and leave the zoom alone (stock: W zooms in, 47 stands);
+  binoculars (giveall, the game's Binoculars key: scan code 6, virtual key 0): W held 1 s must walk 47 (> 50 cm) and leave the zoom alone (stock: W zooms in, 47 stands);
     one wheel notch up = zooming in until the next notch (zoom falls, then holds), a notch down = zooming out.
   sniper rifle (an R93 added to 47's inventory the way the level start does, quick key 6, X, click = the scope):
     a notch up = one level closer, a notch down = back; W held 1 s walks 47.
@@ -12,14 +12,27 @@ object is the `this` the scope's zoom checks run with (c47menu_cam[8], recorded 
 """
 import os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(TOOLS, "re"))
+sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 from pe_util import Bin
 import numpy as np
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
-headless.Game.KEYS.setdefault("five", (0x35, 0x06)); headless.Game.KEYS.setdefault("six", (0x36, 0x07))
+# "five" = the game's own Binoculars action (stock Hitman.cfg: scan code 6 = the 5 key), posted with virtual key 0:
+# c47menu's quick key 5 (assault rifles since playtest 004) matches the virtual key, the game binds the scan code
+headless.Game.KEYS["binoculars"] = (0, 0x06); headless.Game.KEYS.setdefault("six", (0x36, 0x07))
 headless.Game.KEYS.setdefault("x", (0x58, 0x2D))
+
+# its own copy + ini: the quick keys take at once (QuickTake=1, the way these scope tests were written; the default
+# quick keys only highlight and the player clicks). Key 6 = sniper rifles (the default).
+PLUG = os.path.join(TOOLS, "test-results", "scope_plugin_%d" % os.getpid())   # per process: the two scope tests run side by side
+INI = "[Menu]\nQuickTake=1\n"
+
+def plugin():
+    import shutil
+    os.makedirs(PLUG, exist_ok=True); shutil.copy2(ASI, os.path.join(PLUG, "c47menu.asi"))
+    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write(INI)
+    return os.path.join(PLUG, "c47menu.asi")
 
 
 def give(g, item):
@@ -46,7 +59,7 @@ def give(g, item):
 
 
 def run(level_cmds, stock, body):
-    g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=level_cmds, plugins=[] if stock else [ASI])
+    g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=level_cmds, plugins=[] if stock else [plugin()])
     try:
         g.advance(2)
         mc = None
@@ -70,7 +83,7 @@ def run(level_cmds, stock, body):
 
 
 def binoculars(g, zoom, wheel, walk):
-    g.press("five"); g.advance(1.0)
+    g.press("binoculars"); g.advance(1.0)
     z0 = zoom()[0]
     moved = walk(1.0); z1 = zoom()[0]
     wheel(1); g.advance(0.7); z2 = zoom()[0]

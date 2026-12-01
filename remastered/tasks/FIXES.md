@@ -360,21 +360,33 @@ Levels / AI / saves (session levels)
       (AllLevels/GuardsChinese/Action/12G), is used. GSC lessons: in event code (handleEvent) a state switch must sit in
       a `Handler { }` block and plain assignments aren't allowed ("Cannot recognize valid eventcode statement"); a NIF
       call's result can't be passed straight into another NIF call ("Signature mismatch").
-- [?] Remove invisible walls that stop bodies (keep the play area limited): catwalk above the fountain (C1_4), rivers,
-      the sides of the Rotterdam port. Use your hand-made maps as reference. Later: splash. NOT DONE - found the
-      walls, question for you in the checklist. The invisible walls are ZSTDOBJ boxes with NoWalk 1, Invisible 1, Shot
-      0, Background 1 (`scratch/list_invisible.py <level> [filter]` prints them with world boxes). Your hand-made C1_1
-      moved its 29 NoWalk boxes 10 km down (switch no_invisible_walls); your hand-made C1_4 / C2 have none removed.
-      C1_4 fountain: NoWalk_02_Balcony fills the whole space beside the catwalk (x -4600..-3730, y 800..1247,
-      z 1330..2200) and NoWalk_01 sits over the fountain basin (y 100..547): a body knocked off the catwalk lands on an
-      invisible box 5 m up. Rotterdam: C2_1 NoWalkBox_01..19 along both harbour sections (y 20 = quay level), C2_2
-      NoWalkBox_03..35 along the harbour and the pier (y 770). Rivers: C4_1 / C4_2 have no NoWalk-named objects; C4_2
-      has C4-2__ColiBoxes (NoWalk 1 boxes 6 m high) - which river do you mean? The catch: nothing found separates
-      "blocks bodies" from "blocks 47" - the same boxes do both (no other flag differs; the property names aren't in
-      the decompiled code), so removing them also lets 47 walk off the catwalk (7 m drop into the fountain) and off
-      the quays into the water. Probe (`scratch/nowalk_probe.py stock|nobg|nonowalk|moved`): a body put there by
-      script doesn't simulate and the character position doesn't follow the ragdoll, so stock and "moved" read the
-      same - a real test needs a body knocked over the edge by a shot.
+- [x] Remove invisible walls that stop bodies (keep the play area limited): catwalk above the fountain (C1_4), rivers,
+      the sides of the Rotterdam port. Use your hand-made maps as reference. Later: splash. Owner 2026-12-01: remove
+      them for 47 too; "river" = water in general (C4_1, Lee Hong's garden); water should do what the game does;
+      47 mustn't get stuck or fall out of the world. DONE 2026-12-01 (switch water_walls, `tools/rr_water_walls.py`;
+      c47menu Drown=1, `plugins/c47menu/src/drown.rs`; `tests/test_water_walls.py`). The walls are ZSTDOBJ boxes with
+      NoWalk 1 + Invisible 1 (`scratch/water_walls_scan.py <level>` lists them next to the water surfaces); moved 10 km
+      down like the hand-made C1_1: C1_4 22 (fountain catwalk + basin, garden stream, seafront NoWalk_01-21 except 13
+      at the escape boat and 19/20 at the upper-floor balcony), C2_1 59 quay boxes, C2_2 78 harbour / pier boxes (the
+      ship's deck edges stay), the C4 river tiles' ColiBox_01 / NoDraw_DeathBox_01 in C4_1, C4_2 and C4_3 (the same
+      river; the level-edge C4-1__ColiBoxes stay). C3_1's roof-pool NoHero_01 stays (the glass roof over the pool:
+      47 falls 14 m into it and can't move there).
+      Found (`scratch/water_probe.py`, `walkoff_probe.py`, `stream_probe.py`): Background 1 is the solid part (what
+      stops 47 at a wall and holds him on a floor; NoWalk 1 changes nothing for him), so the same box stops bodies and
+      47 - no way to keep one. But the engine never lets 47 walk off a ledge anyway: at the quays and on the catwalk he
+      stops at the edge with or without walls, so there only bodies go over. Where the ground slopes into the water
+      he walks in. The game has no water: a water plane is either a floor (C2_2's harbour, Background 1 - bodies float
+      there, left as it is) or nothing - C1_4's sea, C2_1's harbour and the C4 river have no floor, he fell through the
+      world for good (constant 16 m/s, health untouched). Lee Hong's garden stream does have a bed, 2.5-3.3 m under the
+      water with banks too steep to walk back up: 47 walked the whole 36 m channel and never got out - so its bed
+      lost its floor too (Background 0; c47spk shares property blocks between objects - the bed's with 4296 others -
+      so it gets its own copy first, `own_dbl`). The VIP fountain is a shallow pool at floor level (47 walks in and out).
+      Drown: c47menu ends any fall out of the world - 20 m of descent averaging > 9 m/s in game time (free fall is
+      16 m/s; elevators, stairs and slopes are far slower; the deepest drop inside a level is C3_1's 14 m pool roof;
+      a checkpoint load's jump is ignored) -> 47 dies the way QuickRestart ends him (death screen). Test: in C1_4's
+      garden stream, C1_4's sea and the C4_1 river 47 walks from the bank into the water and drowns (stock: the walls
+      stop him, alive); data check of all 6 levels. Not tested: a shot body actually flying over a quay (a body put
+      there by script doesn't simulate) - in the playtest checklist.
 - [x] Audio cut out when the VIP room by the fountain got busy: find the sound-channel limit. FOUND + FIXED (new switch
       `sound_channels`, `tests/test_sound_channels.py`, --stock FAILs): the limit is Hitman.cfg
       <Sound NumBuffers="8"/> (GOG default, and yours). EngineData's config reader 0xff61f30 clamps it to 3..16 and
@@ -386,7 +398,15 @@ Levels / AI / saves (session levels)
       and Sound.dll checked for fixed-size arrays - not done.
 
 Later additions (owner, 2026-11-30 evening)
-- [ ] Mission failed: remove the countdown timer that auto-restarts the mission (wait for the player).
+- [x] Mission failed: remove the countdown timer that auto-restarts the mission (wait for the player). (2026-12-01;
+      c47menu death.rs, ini WaitAfterDeath=1; `tests/test_death_wait.py`, --stock = WaitAfterDeath=0 FAIL.) The
+      "countdown" is the death cut-sequence (~19 s on the body, `scratch/death_watch.py`), at whose end LevelControl's
+      TerminateLevel (HitmanDlc 0xfd07030, slot +0x230 of vtable 0xfeb2010; 10 slots in all) pops the mission and pushes
+      the briefing laptop. Every slot now points at a hook that holds a FAILED end ([+0x1d0] == 0, [+0x144] < 4; not
+      the plugin's own restart / checkpoint load) with "Mission failed - press Enter (or click) to continue" on screen;
+      the Accept action (Enter / Space / E / click; pad A / RT) runs it on the game thread. Measured (real route, C1_2):
+      still held 30 s after the death, message drawn, Enter -> laptop pushed within 0.5 s; WaitAfterDeath=0 -> laptop by
+      itself at 20 s. test_quick_restart and test_checkpoint still pass (they go the death route).
 - Difficulty, saves/respawns, permadeath, challenges, trophies, free play, mercers, campaign history, cheats,
   Badass Assassin rating, Lee Hong poison path, Kim Bo Kastekniv bonus mission: all in
   `tasks/SPEC_DIFFICULTY_AND_PROGRESSION.md` (with the suspicion meter).
@@ -396,6 +416,50 @@ Wishlist / design (big, later; not started)
   Professional replaces Hard. Trespass zones (what we built) vs hostile zones (shoot at full suspicion).
 - Suspicion meter (Absolution and later): a pointed semicircle that fills white -> yellow and points at the nearest
   person spotting you; visible on Easy, hidden on Professional; a whistle that rises in pitch as you're spotted.
+  IN PROGRESS (session levels, 2026-12-01; spec sections 1-7). Engine findings (HitmanDlc, Ghidra export + capstone):
+  - Who "sees" 47 is decided in three layers. (1) A visibility checker (EventsBase, ctor 0fe0e190) does the range /
+    line-of-sight tests round-robin and sends ObjectVisibleInternal / ObjectNotVisibleInternal to each actor's
+    track-link object, which keeps a list of records for the objects it can see (tlo[0x280], iterated with vfuncs
+    0x3c / 0x48). The script's TrackLinkObj.SetVisRange(range, speed) (native 0fe02850) only forwards range x100 and
+    speed x100 to it (Msg_SetVisRange via vfunc 0x270): Guard.sdl uses 30 m / 2.0 relaxed, 50 m / 50 alert.
+    (2) Each frame the track-link object's update 0fdfcf00 walks the records: visible = inside the view cone (cosine
+    thresholds as floats at tlo+0x281*4 horizontal, +0x282*4 vertical) or closer than 200 cm (0feb0c48) unless
+    47 has hero flag 0x40000 (the `invisible 1` cheat - suspicion tests must not use it). It refreshes the
+    record's flags: +7 = dragging (hero state 0x200000), +8 = hero flag 0x8000000 or vfunc 0x77c, +9 = armed
+    (FUN_0fe01330 is the IsObjectArmed native), and two ints at
+    tlo+0xa12 (hero vfuncs 0x788 / 0x78c, the items in his hands); a change of any of them re-sends the event.
+    Record: +0 object ref, +4 in-range/LOS (from layer 1), +5 visible-sent flag, +0xe last-seen game time.
+    (3) The script gets ObjectVisible (sent at 0fdfd58d: `mov byte [edi+5],1` then sysi+0x38fd vfunc 0x64 with
+    "ObjectVisible", the record as event data; edi = record, [ebp-8] = the watcher) when visible turns on or a flag
+    changes, and ObjectNotVisible 1.0 s (0feb0e98) after it turns off. being.sdl sets bHitmanVisible; Guard.sdl's
+    ObjectVisible runs ValidateAttack: 47 armed (not in a priority outfit), changing clothes / dragging a body, or
+    recognised (IsTarget: same suit as when he was made the target) -> AttackTarget at once. There is no
+    accumulation anywhere: the stock "meter" is 0 -> spotted in one frame.
+  - Plan (spec 5.2 "don't change the engine's own alert state until s is full"): c47menu hooks the ObjectVisible
+    send at 0fdfd58d. For 47's record, while the watcher's s < 1 and he has grounds (rate > 0) the send is held
+    ([edi+5] stays 0, so the loop retries next frame = one rise sample per frame 47 is in that guard's sight);
+    when s reaches 1 the stock event goes through and the stock reactions run. No grounds (rate 0, e.g. walking
+    in public) -> the event passes at once, as today (bHitmanVisible, LookAt and the benign scripts unchanged).
+    Factors from the record and the hero (armed +8, dragging +7, running / sneak / crouch from the hero state and
+    crouch.rs), distance and the angle off the guard's facing from positions, disguise from the guard's suit vs
+    47's (GetSuit), zone from a per-level table (trespass areas from rr_trespass, hostile areas new).
+  - More found while building: scene ints are readable from a plugin - gsc's Com is an object in gsc.dll (vtable
+    0fc323dc; GetSceneInt vfunc 0x14 = 0fbf1343, SetSceneInt 0x30 = 0fbf14c1) that forwards to the engine's scene
+    store ([sysi+0x59] vfunc 0x30), read with store vfunc 0x9c(name, &int) - so the zone is the scene int
+    HitmanNotAllowedHere (C1_4's NoGo boxes) or a new RR_HostileZone. A guard's world view direction = its local
+    forward tlo[1] through tlo vfunc 0x1a0. A guard's records are not visited every frame (samples 0.05-0.35 s apart).
+    47 starting INSIDE a guard's view is seen during the level load, before c47menu's hook is in (tests put him there
+    after 3 s; in a real game the hook is in from the main menu).
+  - DONE so far (switch `suspicion`, default no; c47menu.ini Suspicion=1, Difficulty 0/1/2, SuspicionMeter;
+    `plugins/c47menu/src/suspicion.rs` + `meter.rs`; `tests/test_suspicion.py`): the hold, per-watcher s with the
+    spec's factors and decay, trespass zone from the scene int, the meter (half disc + point aimed at the top watcher,
+    white -> yellow, 1 s flash when full, reason glyph), hidden on Professional. Test (C1_4 trespass spot, 1.5 m from
+    the guard): first rise 0.3-0.5 s, warning 4.1 s Normal / 6.8 s Easy / 4.0 s Professional after the meter fills
+    (stock 0.5-0.8 s); needle = the top watcher's bearing within 1 degree at 4 facings.
+  - NOT DONE yet: hostile zones (no area marked; the guards' reaction to a full meter there needs a Guard.sdl
+    ValidateAttack change, every level), the Easy / Professional reaction differences (spec 4), the whistle, sneak
+    (only c47menu's crouch counts), the "standing next to a found body" reason, tests for crouched-at-20-m and the
+    disguise case (spec 6 items 2-3).
 - Lean: shooting through walls is overpowered. You must peek and expose yourself to shoot: the gun can't poke
   through the wall, with some slack. Less restrictive than Hitman 2/Contracts' lean; use their code as reference.
 - Body bags (Blood Money): when the alert cools down, a guard bags the body and drags it somewhere hidden.
@@ -431,6 +495,22 @@ Wishlist / design (big, later; not started)
         Built-in grade first used S-curve 0.5: brightness x0.84 on C1_2, 47's suit crushed -> 0.3.
         Test: test_post_fx (defaults unpatched; grade + grain toggled on one frozen frame; --stock FAIL).
         Open: HUD is graded too (run the pass before the 2D layer); bloom/FXAA next; option on the Graphics screen.
+  - [x] Step 2 (branch `graphics`, 2026-12-01): the pass runs BEFORE the HUD (HUD + menus never graded), plus
+        Bloom, Antialias (FXAA) and AmbientOcclusion (SSAO from the depth buffer), each a [Post] switch, default 0.
+        Before the HUD: the device vtable's BeginView (slot 0x30, 0xfb98a40) is hooked. Views nest (device +0xa7);
+        a frame is the 3D view (camera +0xbd = 0) with nested views inside, then the HUD view (camera +0xbd != 0:
+        glDepthFunc(GL_ALWAYS), no clear), then text. The pass runs at the first top-level no-depth view after a 3D
+        view; frames with no 3D view (menus) get none; present stays the fallback. Found with trace.rs (env
+        C47GFX_TRACE=1: logs every device call of a frame).
+        Pipeline (one FBO, GL 3.0): AO at half size (normal from depth neighbours, 12 spiral samples, depth-aware
+        blur) -> bloom (1/4 size bright pass, 2x separable gaussian) -> composite (AO multiply, bloom screen blend,
+        LUT grade, grain) -> FXAA (+ grain). AO reads GL_PROJECTION_MATRIX + GL_VIEWPORT at the hook (glFrustum:
+        near 5, far 6000-12000 => units ~cm; letterboxed scenes handled). Defaults: BloomStrength 60,
+        BloomThreshold 50 (C47's textures rarely pass 0.6), AOStrength 70, AORadius 100 (= 64 units).
+        Tests: test_post_fx (+ HUD ink unchanged when graded before the HUD vs at present), test_post_bloom,
+        test_post_fxaa, test_post_ssao (all --stock FAIL). Before/after shots: tools/test-results/post_fx/.
+        Open: option on the Graphics screen; AO shows faint vertical banding on some flat walls (depth-only normals);
+        SMAA / sharpen / DOF next.
 - Multiplayer (owner, 2026-11-30), in order of realism:
   1. Ghost runs + leaderboards: record a run as per-frame inputs (the harness's lockstep already replays runs
      exactly) and play it back as a see-through 47 alongside you; challenge/rating/time leaderboards.

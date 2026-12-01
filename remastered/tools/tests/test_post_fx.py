@@ -54,12 +54,14 @@ def run_fx(stock):
         st = 0
         if not stock:
             st = g.plugin_call(GFX, "c47gfx_post")
-        for name, mask in (("off", 0), ("grade", 1), ("grain", 2), ("off2", 0)):
+        for name, mask in (("off", 0), ("grade", 1), ("grain", 2), ("off2", 0), ("grade_at_present", 0x81)):
             if not stock: g.plugin_call(GFX, "c47gfx_post_set", (mask,))
             p = os.path.join(OUT, tag + name + ".png"); g.shot(p); shots[name] = load(p)
-        if not stock: st = g.plugin_call(GFX, "c47gfx_post")
+        if not stock:
+            st = g.plugin_call(GFX, "c47gfx_post")
+            st |= min(g.plugin_call(GFX, "c47gfx_post_count", (2,)), 0xff) << 32     # frames graded before the HUD
         print("c47gfx_post = 0x%x: patched %d, program %s, frames drawn %d" % (
-            st, st & 1, "built" if st & 2 else ("FAILED" if st & 4 else "not built"), st >> 8))
+            st, st & 1, "built" if st & 2 else ("FAILED" if st & 4 else "not built"), (st >> 8) & 0xffffff))
         return st, shots
     finally:
         g.close()
@@ -78,9 +80,24 @@ def main():
     print("off vs off again: mean |diff| %.2f" % base)
     print("grade: mean |diff| %.2f, saturation x%.3f, brightness x%.3f" % (d_grade, sat_r, br_grade))
     print("grain: fine detail x%.3f, brightness x%.3f" % (det_r, br_grain))
-    ok = (ok_default and (st & 3) == 3 and base < 1.0
+    ok = (ok_default and (st & 3) == 3 and (stock or st & 16) and base < 1.0
           and d_grade > 4 and sat_r <= 0.95 and 0.8 <= br_grade <= 1.2
           and det_r >= 1.3 and 0.97 <= br_grain <= 1.03)
+    # the HUD (health panel top left, weapon panel top right) is drawn after the pass: graded before the HUD it
+    # stays (nearly) as it was, graded at present (the prototype) it changes like the scene
+    gp = s["grade_at_present"]
+    # (the panels are see-through, so only their green "ink" - text, frames, icons - is measured)
+    def region(a, rects): return np.concatenate([a[y0:y1, x0:x1].reshape(-1, 3) for x0, y0, x1, y1 in rects])
+    hud = [(10, 10, 112, 54), (464, 8, 632, 44)]; scene = [(140, 120, 500, 300)]
+    o = region(off, hud); ink = (o[:, 1] > 110) & (o[:, 1] > o[:, 0] + 30)
+    hud_pre = float(np.abs(region(gr, hud) - o)[ink].mean()) if ink.any() else 99.0
+    hud_present = float(np.abs(region(gp, hud) - o)[ink].mean()) if ink.any() else 0.0
+    sc_pre = float(np.abs(region(gr, scene) - region(off, scene)).mean())
+    sc_present = float(np.abs(region(gp, scene) - region(off, scene)).mean())
+    pre_frames = st >> 32
+    print("HUD ink pixels %d: mean |diff| graded before the HUD %.2f, at present %.2f; scene %.2f / %.2f; frames before the HUD %d"
+          % (int(ink.sum()), hud_pre, hud_present, sc_pre, sc_present, pre_frames))
+    ok = ok and pre_frames > 0 and hud_pre < 0.35 * hud_present and abs(sc_pre - sc_present) < 0.5
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

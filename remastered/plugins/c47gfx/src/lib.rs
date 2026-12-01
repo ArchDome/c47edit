@@ -37,6 +37,7 @@ use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 mod focus;
 mod sway;
 mod post;
+mod trace;                                           // dev aid for post.rs (env C47GFX_TRACE)
 static mut INI: [u8; 300] = [0; 300];                // c47gfx.ini next to this plugin (focus.rs settings)
 
 #[panic_handler]
