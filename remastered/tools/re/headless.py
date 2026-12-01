@@ -185,12 +185,25 @@ def load_strings():
 
 TEST_DESKTOP = "C47Tests"
 _desk_handle = None
+def _interactive_winsta():
+    """True when this process runs in the interactive window station (WinSta0, someone's screen)."""
+    u32.GetProcessWindowStation.restype = wintypes.HANDLE
+    h = u32.GetProcessWindowStation(); buf = ctypes.create_unicode_buffer(256); n = wintypes.DWORD()
+    if not h or not u32.GetUserObjectInformationW(wintypes.HANDLE(h), 2, buf, ctypes.sizeof(buf), ctypes.byref(n)):
+        return True                                      # unknown: keep the hidden desktop (the safe side here)
+    return buf.value.lower() == "winsta0"
+
 def test_desktop():
     """Handle of the hidden desktop the test games run on (created once per Python process; None = env C47_DESKTOP=0).
     Windows on another desktop can never take the owner's foreground, keystrokes or mouse - a game started from the
     app the owner is typing in may otherwise grab focus when its window first shows (2026-11-30)."""
     global _desk_handle
     if os.environ.get("C47_DESKTOP", "1") == "0": return None
+    if _desk_handle is None and not _interactive_winsta():
+        # over SSH (the laptop runner, 2026-11-30) we already run in a non-interactive window station nobody sees, and
+        # a desktop created there gets the small non-interactive desktop heap (SharedSection 3rd value, 768 KB): the
+        # 2nd game of test_lockstep exited during startup every time. The station's own desktop runs both fine.
+        _desk_handle = 0
     if _desk_handle is None:
         u32.OpenDesktopW.restype = wintypes.HANDLE; u32.CreateDesktopW.restype = wintypes.HANDLE
         h = u32.OpenDesktopW(TEST_DESKTOP, 0, False, 0x10000000) or u32.CreateDesktopW(TEST_DESKTOP, None, None, 0, 0x10000000, None)

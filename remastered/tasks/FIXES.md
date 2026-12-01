@@ -5,6 +5,87 @@ Started 2026-11-28 from playtesting with Claude. The older task lists are `Level
 Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a level in ~20 s).
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
+## Playtest 004 feedback 2026-11-30 evening (your list, grouped by session)
+Praise: Agent Smith's escape ("incredible ... first try"), the pause as he steps out of the restaurant; map zoom-in.
+
+UI / window / menus (session ui, worktree menus-gfx)
+- [ ] FOCUS GRAB (top priority): the game pulls focus back, you can't click your browser. Known cause (HEADLESS.md):
+      RenderOpenGL imports SetForegroundWindow / SetFocus / SetCapture / ClipCursor / SetCursorPos; the harness stubs
+      them. Do the same for players in c47gfx: only when the game is already the foreground window; release the
+      cursor clip on deactivate.
+- [ ] Keep running and drawing when the game window loses focus (now it shows an old frame): System.dll frame loop
+      0xffae110 waits while sysinterface+0x3991 (focus flag) is 0, `jne` 0xffae12e -> `jmp` (the harness patch).
+      Option RunInBackground=1; keyboard/mouse must not reach the game while unfocused.
+- [ ] Map zoom: zooming in follows the mouse, zooming out goes the opposite way. Both should follow the mouse.
+- [ ] "Restart now?" box after a graphics change is hidden behind the game: it must open on top (topmost) and be
+      visible in fullscreen. The flags already include MB_TOPMOST | MB_SETFOREGROUND, so check the owner window
+      and fullscreen mode.
+- [ ] Buy menu shows the stock high-res Hardballer for the Silverballer; in game it's the new Silverballer model, and
+      they must match. Rename "Loud Silverballer" -> "Silverballer".
+- [ ] Weapon inventory: a small square to the left of each weapon row showing its number hotkey, Half-Life 2 style:
+      the hotkey highlights/scrolls to the weapon, and you still pick it with a click. Use the numbering from the later
+      Hitman games (Hitman 2's hotkey code is a starting point); misc items = 0.
+- [ ] Mouse 5 = turn right, Mouse 4 = turn left, which frees 1 and 2 for weapon hotkeys.
+- [ ] Mouse-wheel input feels delayed: slightly off in weapon selection, broken in the context menu.
+- [ ] Hold E opens the context menu; W/S scroll it, and while it's open W/S don't move 47.
+- [ ] Console text bigger at high resolutions.
+- [ ] Options menu in game: screen shake on/off/strength (and not tied to high fps).
+- [ ] F9 = quick load, F10 = restart. Look into shift+tab fast restart (it doesn't need 47 to die).
+
+Camera (session camera)
+- [ ] First person still completely broken, as described before (mouse left/right, walking direction).
+- [ ] Mouse always moves the camera: never wait for 47's body/animation. Free 360 camera during animations, like the
+      later games.
+- [ ] Bullet time (Scroll Lock): up/down look is fine but left/right is much slower.
+
+Movement / actions (session movement)
+- [ ] All 3 sprint-backwards animations (back, back-left, back-right) play too slowly.
+- [ ] Garrote must play through: mid-strangle you could pick up the victim's pistol and skip the rest.
+- [ ] Putting on a disguise still finishes instantly if you move during the animation.
+- [ ] B = drag a nearby body (new shortcut).
+- [ ] Dual wield: the modifier moves from Ctrl to Tab (away from crouch).
+- [ ] Scopes: a long fast wheel scroll gives jittery zoom sounds/camera. Accept more wheel input per notch.
+- [ ] Bullet time also on F; expand it (see wishlist: meter that charges with kills).
+- [ ] Bodies shot in slow-mo freeze in mid-air: gravity must always apply. Investigate physics active 24/7 (report the
+      performance cost) or a longer physics-active timer.
+- [ ] Bullet decals and all damage last much longer (bodies and 47).
+- [ ] Tie clips into the shirt on death.
+- [ ] High-fps bugs (physics?): check.
+
+Levels / AI / saves (session levels)
+- [ ] CRASH loading a checkpoint. Also: loading a checkpoint must skip the death screen (confusing).
+- [ ] Trespass subtitle "leave immediately" never went away.
+- [ ] A guard heard a commotion, found the bodies, saw 47 next to them unarmed, and walked away. He should blame 47.
+      The danger alert cools down over time.
+- [ ] Agent Smith escape: he keeps running the whole way to where he vanishes, then slows to a quick stop (no early
+      stop, no awkward stops at/after the barricade; keep the pause outside the restaurant). Guards who see him shoot
+      on sight, the last one mutters "not again!"; Smith is invincible.
+- [ ] Remove invisible walls that stop bodies (keep the play area limited): catwalk above the fountain (C1_4), rivers,
+      the sides of the Rotterdam port. Use your hand-made maps as reference. Later: splash.
+- [ ] Audio cut out when the VIP room by the fountain got busy: find the sound-channel limit.
+
+Wishlist / design (big, later; not started)
+- Difficulty modes: Easy = constant autosaves + today's forgiving trespass AI (guards walk up slowly);
+  Professional replaces Hard. Trespass zones (what we built) vs hostile zones (shoot at full suspicion).
+- Suspicion meter (Absolution and later): a pointed semicircle that fills white -> yellow and points at the nearest
+  person spotting you; visible on Easy, hidden on Professional; a whistle that rises in pitch as you're spotted.
+- Lean: shooting through walls is overpowered. You must peek and expose yourself to shoot: the gun can't poke
+  through the wall, with some slack. Less restrictive than Hitman 2/Contracts' lean; use their code as reference.
+- Body bags (Blood Money): when the alert cools down, a guard bags the body and drags it somewhere hidden.
+- Persistent damage; maybe 47's injuries cost money.
+- Canned dialogues play out in real time (47 can move while they continue); check mouth/hand animations still play.
+- Graphics: keep "original" as an option; what can be upgraded (reflection maps, real-time shadows, rain,
+  roughness/specular maps, ambient occlusion, tasteful texture upscales). Several mod variants: bug fixes only /
+  mechanics / full.
+- Ambient soundscapes improved.
+- Bullet-time meter (Scroll Lock / F): a HUD bar that drains and recharges with kills.
+- Notoriety (Blood Money): messy missions build a reputation, so civilians recognise you even in the suit; bribes
+  after the mission make people forget, for a price.
+- Playstyle rating that builds towards Professional or Psychotic (GTA-style); end-of-game stats (level time,
+  restarts, ...) and a final grade, MGS-style. (Joins the stats/ratings/economy design further down.)
+- Better guard AI in general: use the later games (Hitman 2, Contracts, Blood Money, and World of Assassination's
+  scripting) as reference. Question: how much would decompiling the other Glacier titles help (AI, graphics)?
+
 ## Playtest 003 feedback 2026-11-30 afternoon (your list, grouped)
 Praise: crouch "looks seamless"; Agent Smith skip + longer run works; map mouse zoom works.
 

@@ -33,7 +33,7 @@ def run(dll, export_only=False):
         cmd = [head, PROJ_DIR, PROJ, "-import", src, "-overwrite", "-scriptPath", SCRIPTS,
                "-postScript", "ExportDecomp.java", OUT]
     t0 = time.time()
-    log = os.path.join(PROJ_DIR, "log_%s.txt" % dll)
+    log = os.path.join(PROJ_DIR, "log_%s.txt" % os.path.basename(dll))   # dll may be a full path (other titles' dumps)
     with open(log, "w", encoding="utf-8", errors="replace") as f:
         r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env=env)
     tail = [l.strip() for l in open(log, encoding="utf-8", errors="replace") if "ExportDecomp:" in l or "ERROR" in l][-3:]
