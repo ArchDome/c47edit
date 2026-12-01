@@ -12,9 +12,9 @@
 use crate::*;
 use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 
-const VT_TLO: usize = 0x0fec_a998;                     // characters' track-link objects (headless TLO_VTABLE)
+pub(crate) const VT_TLO: usize = 0x0fec_a998;                     // characters' track-link objects (headless TLO_VTABLE)
 const DIE_NATIVE: usize = 0x0fe0_09c0;                 // thiscall, no args (scripts' Die)
-const MAX_DEAD: usize = 64;
+pub(crate) const MAX_DEAD: usize = 64;
 const DRESS_PATH: usize = 0x0fee_4f04;                 // "AllLevels/HitmanDress.zip\HitmanDress"
 const MSG_CHANGED_CLOTHES: usize = 0x0fee_4eec;        // "Hitman_ChangedClothes"
 const MSG_SRC_FILE: usize = 0x0fee_543c;               // the source-file string the level start passes with it
@@ -30,7 +30,7 @@ pub(crate) const WM_CK: u32 = 0x8000 + 0x0c48;          // WM_APP + x: wParam 1 
 // A wrapper's first child (+0x70) is the item's model ("Uzi"); its template is the Items_Group child that has a child
 // of that name ("SubUzi"). Reserve ammo per wrapper: hero vfunc 0x7d8(w) / 0x7dc(w, n). Clip ammo is not kept.
 const LIST_INIT: usize = 0x0fe7_e8f0;
-const MAX_ITEMS: usize = 24;
+pub(crate) const MAX_ITEMS: usize = 24;
 pub(crate) struct Item { pub(crate) tmpl: [u8; 48], pub(crate) ammo: i32 }
 pub(crate) struct Dead { pub(crate) name: [u8; 48], pub(crate) pos: [f32; 3], pub(crate) mtx: [u8; 36] }
 pub(crate) struct Ck {
@@ -67,7 +67,7 @@ type FnCreateFileA = unsafe extern "system" fn(*const u8, u32, u32, usize, u32, 
 type FnRWFile = unsafe extern "system" fn(isize, *mut u8, u32, *mut u32, usize) -> i32;
 type FnCloseHandle = unsafe extern "system" fn(isize) -> i32;
 
-unsafe fn level_print(nv: &Nav) -> usize {
+pub(crate) unsafe fn level_print(nv: &Nav) -> usize {
     let vt = rl(nv, VT_TLO);
     let mut acc: u32 = 0;
     for_objects(nv, &mut |t| {
@@ -121,8 +121,8 @@ unsafe fn ck_file(write: bool) -> bool {
     ok_
 }
 
-unsafe fn group_name(tlo: usize) -> usize { let p = u32at(tlo + 0x44); if ok(p, 0x40) { u32at(p + 0x34) } else { 0 } }
-unsafe fn same_name(a: usize, b: &[u8; 48]) -> bool {
+pub(crate) unsafe fn group_name(tlo: usize) -> usize { let p = u32at(tlo + 0x44); if ok(p, 0x40) { u32at(p + 0x34) } else { 0 } }
+pub(crate) unsafe fn same_name(a: usize, b: &[u8; 48]) -> bool {
     if !ok(a, 1) { return false; }
     for i in 0..48 { let c = *((a + i) as *const u8); if c != b[i] { return false; } if c == 0 { return true; } }
     false
@@ -261,9 +261,17 @@ unsafe fn ck_ammo(nv: &Nav, h: usize, ck: &Ck) {
 /// Game thread (window hook): F5 in a mission.
 pub(crate) unsafe fn ck_save() -> bool {
     let nv = match &NAV { Some(n) => n, None => return false };
+    if !ck_capture(nv, &mut *core::ptr::addr_of_mut!(CK)) { return false; }
+    CK_LEVEL.store(level_print(nv), SeqCst);
+    ck_file(true);                                    // also on disk: survives quitting the game
+    CK_DBG.fetch_add(1, SeqCst);
+    true
+}
+
+/// The checkpoint record of the mission now into `ck` (no file, no counters; saves.rs uses it for its slots).
+pub(crate) unsafe fn ck_capture(nv: &Nav, ck: &mut Ck) -> bool {
     let h = hero(nv);
     if h == 0 || !ok(h, 0x3030) || ((h + 0x3024) as *const i32).read_unaligned() <= 0 { return false; }
-    let ck = &mut *core::ptr::addr_of_mut!(CK);
     for i in 0..3 { ck.pos[i] = f32at(h + 0x8e8 + 4 * i); }
     for i in 0..36 { ck.mtx[i] = *((h + 0x8c4 + i) as *const u8); }
     ck.hp = ((h + 0x3024) as *const i32).read_unaligned(); ck.ar = ((h + 0x3028) as *const i32).read_unaligned();
@@ -303,9 +311,6 @@ pub(crate) unsafe fn ck_save() -> bool {
         ck.n += 1;
     });
     ck.valid = true;
-    CK_LEVEL.store(level_print(nv), SeqCst);
-    ck_file(true);                                    // also on disk: survives quitting the game
-    CK_DBG.fetch_add(1, SeqCst);
     true
 }
 
@@ -325,7 +330,7 @@ pub(crate) unsafe fn ck_available() -> bool {
 }
 
 /// vfunc 0x5a0(&matrix3x3 (+16 spare bytes), &pos (+4 spare)) - the scripts' SetAbsolutePosition / MoveHitman call.
-unsafe fn place(obj: usize, mtx: &[u8; 36], pos: &[f32; 3]) {
+pub(crate) unsafe fn place(obj: usize, mtx: &[u8; 36], pos: &[f32; 3]) {
     let mut m = [0u8; 52]; m[..36].copy_from_slice(mtx);
     let p = [pos[0], pos[1], pos[2], 0.0f32];
     let f: unsafe extern "thiscall" fn(usize, *const u8, *const f32) = core::mem::transmute(u32at(u32at(obj) + 0x5a0));

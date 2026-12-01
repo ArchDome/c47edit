@@ -32,6 +32,8 @@ checks = [
     ("c47menu ck hero 0x508()", dlc, dlc.u32(HERO_VT + 0x508), 0),
     ("c47menu ck hero 0x504(name, path)", dlc, dlc.u32(HERO_VT + 0x504), 2),
     ("c47menu ck hero 0x5a0(mtx, pos)", dlc, dlc.u32(HERO_VT + 0x5a0), 2),
+    ("c47menu ck/saves character (TLO) 0x5a0(mtx, pos) bodies + living", dlc, dlc.u32(0x0feca998 + 0x5a0), 2),
+    ("c47menu saves character (TLO) 0x190(&mtx, &pos) get", dlc, dlc.u32(0x0feca998 + 0x190), 2),
     ("c47menu ck hero 0x7d8(w)", dlc, dlc.u32(HERO_VT + 0x7d8), 1),
     ("c47menu ck hero 0x7dc(w, n)", dlc, dlc.u32(HERO_VT + 0x7dc), 2),
     ("c47menu ck hero 0x268(id, p, p2)", dlc, dlc.u32(HERO_VT + 0x268), 3),

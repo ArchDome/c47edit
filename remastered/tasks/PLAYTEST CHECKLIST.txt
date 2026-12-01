@@ -6,6 +6,25 @@ Tell me what feels wrong, with the level and roughly where.)
 === CHECK THIS BUILD FIRST (2026-11-30 afternoon) - launch "Play latest playtest.lnk" ===
 About 15 minutes. C1_2 (Wang Fou restaurant) is a good level for 1-3; any level works.
 
+BODIES / PHYSICS (your playtest 004 list, session movement):
+   a) Bullet time (F or Scroll Lock), then shoot a guard: his body falls all the way to the ground and lies there -
+      no more freezing in mid-air. Same without bullet time at your 165 fps (bodies used to stop before settling).
+      The fall should look smooth in slow motion. Bodies also fall a little faster than before at 30 fps (the old
+      game slowed them there). Off: scripts\c47turn.ini [Physics] RagdollTime=0.
+
+SAVES (new, first version):
+   s1) In a mission press F6: the save / load screen opens and the game stands still behind it. Enter on
+       "+ New save" saves (a picture of the moment is shown on the right). Esc (or F6) closes it and play goes on.
+   s2) Kill someone, move on, then F6 -> Down to your save -> Enter: the screen goes black, then you are back where
+       you saved - same health, items, disguise, the dead still dead, and the guards standing where they stood
+       (patrols carry on walking from there). Left / Right on a save picks Overwrite or Delete (press Enter twice).
+   s3) Saves per mission: Normal (the default for now) allows 5 - the "+ New save" row goes away after 5 (overwriting
+       counts too). Easy / Professional come with the difficulty screen; until then you can try them with
+       scripts\c47menu.ini [Saves] Difficulty=0 (Easy: unlimited + an autosave every 5 minutes) or 2 (no saves).
+   Known limits: doors, alarms in progress and what guards were doing (their routine) are not saved yet; loading
+   another mission's save is not possible (only this mission's saves are listed). Keyboard only for opening the
+   screen (F6); a controller can move around in it once it is open. Files: the game folder, C47Saves\.
+
 LEVELS / AI / SOUND (your playtest 004 list):
    a) Checkpoint load (F9): the screen goes black with "Loading the checkpoint" until you are back where you saved -
       no death screen any more. QUESTION: the crash when loading - I could not make it happen (your saved C1_4

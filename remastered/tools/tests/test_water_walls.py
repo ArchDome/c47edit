@@ -26,6 +26,7 @@ import numpy as np
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 STOCK = "--stock" in sys.argv
+FRESH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "Hitman Codename 47 GOG FRESH")
 CHAPTER = {"C1_4": "C1_HongKong", "C2_1": "C2_RotterdamHarbor", "C2_2": "C2_RotterdamHarbor",
            "C4_1": "C4_ColombianRainForest", "C4_2": "C4_ColombianRainForest", "C4_3": "C4_ColombianRainForest"}
 WALKS = {   # walk: (level, wait s, start, facing deg in x/z: 0 = +x, 90 = +z)
@@ -40,7 +41,8 @@ RUNS = [a for a in ARGS if a in WALKS] or ([] if ARGS else list(WALKS))
 def data():
     ok = True
     for tag, ch in CHAPTER.items():
-        lv = S.Level(os.path.join(headless.GAME, ch, tag + ".zip"))
+        # the clean GOG levels: the test install already has the walls moved (the build ran rr_water_walls on it)
+        lv = S.Level(os.path.join(FRESH, ch, tag + ".zip"))
         pos = lambda o: struct.unpack_from("<3f", lv.root.find("SOPP").maindata, lv.header(o.hoff)[4])
         objs = [o for o in lv.objects if o.classname == "ZSTDOBJ"]
         before = [pos(o) for o in objs]

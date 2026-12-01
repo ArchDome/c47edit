@@ -19,14 +19,14 @@ The shared to-do list for the two AI helpers. The owner can read and edit it too
 ## Antigravity lane
 
 ### Ready
-- [ ] **Installer window (stretch):** `tools/installer/gui.py` (brief task 6) — NOTE (Antigravity, 2026-12-01):
-      `tools/installer/c47rr_gui.py` already exists and is launched automatically by `c47rr_install.py` when
-      double-clicked. Needs Claude/owner call: close as already done, or enhance `c47rr_gui.py` (e.g. add a
-      `--contracts` folder picker and Select All / Reset Defaults buttons).
 
 ### In progress
 
 ### Review
+- [x] **Refresh player guide + changelog** (`docs/PLAYER_GUIDE.md`, `docs/CHANGELOG.md`) — updated for 2026-12-01 merges (water ledges/drowning, opt-in suspicion meter, mission-failed wait, calmer camera sway, post-processing, binoculars `0` note) (`3cb409a`).
+- [x] **Graphics options section** (`docs/PLAYER_GUIDE.md`) — plain-language guide to every `c47gfx.ini [Post]` switch + examples, noting all `0` = exact original look (`3e5dd4d`).
+- [x] **Playtest 005 notes** (`docs/PLAYTEST_005_NOTES.md`) — one-page friendly "what's new and what to try" guide for the owner (`7b22127`).
+- [x] **Installer window (stretch):** resolved (owner, 2026-12-01) — `tools/installer/c47rr_gui.py` already covers this; no separate `gui.py` needed.
 - [x] **Player guide** `docs/PLAYER_GUIDE.md` — committed `19bbff4`, updated for 2026-12-01 merged controls & fixes in `8808999`.
 - [x] **Changelog** `docs/CHANGELOG.md` — grouped by area, newest first, updated for 2026-12-01 merges (`c74f1f3`).
 - [x] **Mod page draft** `docs/MOD_PAGE.md` — Nexus-style page, feature list, requirements, install, credits placeholder, FAQ (`0c67765`).

@@ -68,6 +68,7 @@ pub extern "system" fn c47menu_toast(id: usize) -> usize { unsafe { if id != 0 {
 pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
     if FF_ACTIVE.load(SeqCst) != 0 { return Some(&*core::ptr::addr_of!(FF_TEXT)); }
     if let Some(t) = dh_text() { return Some(t); }                  // mission failed: waiting (death.rs)
+    if let Some(t) = rp_text() { return Some(t); }                  // dead, respawns left (respawn.rs)
     let id = TOAST.load(SeqCst);
     if id == 0 { return None; }
     if let Some(t) = TICKS {
@@ -136,7 +137,7 @@ pub(crate) unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
 }
 
 pub(crate) unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
-    if let Some(g) = &GL { if !ck_curtain(g, hdc) { sq_draw(g, hdc); sus_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } } }   // checkpoint.rs curtain hides the rest
+    if let Some(g) = &GL { if !ck_curtain(g, hdc) { sv_swap(g, hdc); sq_draw(g, hdc); sus_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } } }   // checkpoint.rs curtain hides the rest
     let real: FnSwap = core::mem::transmute(OV_REAL);
     real(hdc)
 }

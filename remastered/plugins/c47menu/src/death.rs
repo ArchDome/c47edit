@@ -54,6 +54,11 @@ pub(crate) unsafe fn dh_init(on: bool, dlc: usize, vprot: FnVirtualProtect, fic:
     if n > 0 { DH_ON.store(1, SeqCst); }
 }
 
+/// Hold a failed end that the engine never started (respawn.rs: a death the engine ignored after a respawn).
+pub(crate) unsafe fn dh_hold(lc: usize) {
+    if DH_HELD.swap(lc, SeqCst) == 0 { DH_HOLDS.fetch_add(1, SeqCst); }
+}
+
 /// Game thread: the player chose to go on - the held end runs now. true = there was one.
 pub(crate) unsafe fn dh_release() -> bool {
     let this = DH_HELD.swap(0, SeqCst);
@@ -80,6 +85,7 @@ pub(crate) unsafe fn dh_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<
 /// The message drawn while it waits.
 pub(crate) fn dh_text() -> Option<&'static [u8]> {
     if DH_HELD.load(SeqCst) == 0 { return None; }
+    if unsafe { rp_left() } == Some(0) { return Some(b"No respawns left - mission failed. Press Enter (or click) to continue\0"); }
     Some(b"Mission failed - press Enter (or click) to continue\0")
 }
 
@@ -89,3 +95,7 @@ pub extern "system" fn c47menu_death() -> usize {
     DH_SLOTS.load(SeqCst) & 0xff | ((DH_HELD.load(SeqCst) != 0) as usize) << 8
         | (DH_HOLDS.load(SeqCst) & 0xff) << 16 | (DH_RELEASES.load(SeqCst) & 0xff) << 24
 }
+
+/// Test export: the object whose failed end is held (0 = none).
+#[no_mangle]
+pub extern "system" fn c47menu_death_this() -> usize { DH_HELD.load(SeqCst) }

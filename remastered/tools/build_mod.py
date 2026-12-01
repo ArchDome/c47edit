@@ -497,8 +497,11 @@ def main():
                         "; [Camera] FreeLook=1: in the CLASSIC mode and in first person the mouse always turns the camera at\n"
                         ";   once - during animations, falls, actions and bullet time too - and 47 turns to face that way as\n"
                         ";   soon as he can (0 = the original: the camera only follows 47's body).\n"
+                        "; [Physics] RagdollTime=1: falling bodies are simulated in game time - they fall the same at any frame\n"
+                        ";   rate and in bullet time and come to rest on the ground, never frozen in mid-air (0 = the original:\n"
+                        ";   tied to the frame rate). RagdollSmooth=1: they are drawn smoothly between simulation steps.\n"
                         "[Turn]\nSteadyHead=1\nStayDown=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\nDisguiseFull=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\nPlayThrough=1\n"
-                        "[Camera]\nUnlocked=1\nFreeLook=1\n")
+                        "[Camera]\nUnlocked=1\nFreeLook=1\n[Physics]\nRagdollTime=1\nRagdollSmooth=1\n")
             log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped, fibre-wire camera + no break-out, unlocked camera orbit)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
@@ -596,6 +599,8 @@ def main():
                         ";   TurnRight keys of your Hitman.cfg (so 1 / 2 can go to weapons). 0 = off.\n"
                         "; WaitAfterDeath=1: when 47 dies the game waits for you (Enter, Space, E, a click or the pad's A)\n"
                         ";   instead of going to the mission-failed laptop by itself after ~20 s. 0 = the game's own timer.\n"
+                        "; Respawns=0: respawns per mission by difficulty (RespawnsEasy 10 / RespawnsNormal 3 / RespawnsPro 0;\n"
+                        ";   Space on the death screen = 47 stands up again). Off: unfinished (a death after a respawn).\n"
                         "; HoldContext=1: hold the action key (E) HoldContextMs (200) to open the context menu (the right\n"
                         ";   mouse button still does); W / S scroll it without moving 47, letting go of E chooses. A short\n"
                         ";   E tap does the default action as before.\n"
@@ -635,12 +640,19 @@ def main():
                         "Quick5Key=53\nQuick5=RifleM16*,RifleKala*,RifleM60*,RifleMinigun*,-RifleFranchi*,-RiflePersuader*,-RifleR93*,-RifleWalther*,-RifleBlowgun*,Rifle*\n"
                         "Quick6Key=54\nQuick6=RifleR93*,RifleWalther*,RifleBlowgun*,SuitcaseSniper*\n"
                         "Quick7Key=48\nQuick7=?\nWheelItems=1\nWheelTakeMs=0\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\nDragKey=66\nBulletTimeKey=70\nDualKey=9\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nHoldContext=1\nHoldContextMs=200\nWaitAfterDeath=1\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\nDrown=%d\nSuspicion=%d\nDifficulty=1\nSuspicionMeter=1\n"
+                        "FastForwardKey=%d\nFastForwardSpeed=4\nDragKey=66\nBulletTimeKey=70\nDualKey=9\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nHoldContext=1\nHoldContextMs=200\nWaitAfterDeath=1\nRespawns=0\nRespawnsEasy=10\nRespawnsNormal=3\nRespawnsPro=0\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\nDrown=%d\nSuspicion=%d\nDifficulty=1\nSuspicionMeter=1\n"
+                        "; [Saves] Enabled=1: save / load screen (SaveMenuKey, 117 = F6) in a mission (the game stands still\n"
+                        ";   while it is up) - save the mission now, load any of its saves (the mission restarts behind a black\n"
+                        ";   screen, then 47, his items, the dead and the living are put back). Saves per mission:\n"
+                        ";   Difficulty 0 = Easy unlimited + an autosave every AutosaveMinutes, 1 = Normal 5, 2 =\n"
+                        ";   Professional none. Files in the game folder, C47Saves\\ (with a thumbnail .bmp each).\n"
+                        "[Saves]\nEnabled=%d\nSaveMenuKey=117\nDifficulty=1\nAutosaveMinutes=5\nThumbEveryMs=2000\n"
                         "[Controller]\nEnabled=1\nStick=1\nDeadZone=8000\nRepeatDelay=400\nRepeatRate=120\nGameplay=1\nLookSpeed=50\nRunAt=29000\nRumble=1\n"
                         "Up=DpadUp\nDown=DpadDown\nLeft=DpadLeft\nRight=DpadRight\nAccept=A\nBack=B\nMenu=Start\n"
                         "PageNext=RB\nPagePrev=LB\n"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items"),
-                           84 if on("fast_forward") else 0, on("first_shot_accuracy"), on("debris_gravity"), on("water_walls"), on("suspicion")))
+                           84 if on("fast_forward") else 0, on("first_shot_accuracy"), on("debris_gravity"), on("water_walls"), on("suspicion"),
+                           on("saves")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
                 n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys"), ("first person", "first_person"), ("quick items", "quick_items"), ("fast forward", "fast_forward")) if on(k)))
         else:

@@ -33,6 +33,7 @@ def states(rebase):
         b = Bin(turn)
         rd = lambda e, n: struct.unpack("<%di" % n, g.p.read(m["c47turn.asi"] + b.exports[e] - b.base, 4 * n))
         out["garrote cam/action"] = rd("c47turn_garrote", 2); out["garrote end"] = rd("c47turn_garrote_end", 1)[0]
+        out["ragdoll"] = rd("c47turn_ragdoll", 1)[0]
         out["c47menu_state"] = g.plugin_call(os.path.join(PL, "c47menu.asi"), "c47menu_state")
         out["c47gfx_state"] = g.plugin_call(os.path.join(PL, "c47gfx.asi"), "c47gfx_state")
         return out
@@ -46,7 +47,7 @@ def main():
         a, r = states(False), states(True)
         for k in a: print("%-22s normal %-12s rebased %s" % (k, hex(a[k]) if k == "dlc" else a[k], hex(r[k]) if k == "dlc" else r[k]))
         turn_in = lambda s: (s["c47turn_state"] == 1 and s["c47turn_sprint_state"] == 1 and s["c47turn_disguise_state"] in (1, 3)
-                             and s["garrote cam/action"] == (1, 1) and s["garrote end"] == 1)
+                             and s["garrote cam/action"] == (1, 1) and s["garrote end"] == 1 and s["ragdoll"] == 1)
         ok = (r["dlc"] != 0x0fcc0000 and turn_in(a) and turn_in(r) and a["c47menu_state"] == r["c47menu_state"]
               and a["c47gfx_state"] == r["c47gfx_state"])
         print("A: rebased to %#x; c47turn hooks in both runs %s; c47menu / c47gfx states equal %s" % (

@@ -45,6 +45,7 @@ pub(crate) unsafe fn game_key(h: usize, vk: usize, scan: isize, down: bool, repe
 
 /// Press (or auto-repeat) an action. true = used.
 pub(crate) unsafe fn do_action(h: usize, a: Action, repeat: bool) -> bool {
+    if sv_action(h, a, repeat) { return true; }                 // saves.rs: the save / load screen is up
     if a == Action::Accept && !repeat && dh_release() { return true; }   // mission failed: go on (death.rs)
     if laptop_action(h, a, repeat) { return true; }             // laptop.rs: back / power buttons
     if let Some((dx, dy)) = a.dir() {
@@ -65,6 +66,7 @@ pub(crate) unsafe fn do_action(h: usize, a: Action, repeat: bool) -> bool {
 
 /// Release an action. true = used.
 pub(crate) unsafe fn end_action(h: usize, a: Action) -> bool {
+    if sv_end_action(h, a) { return true; }
     if laptop_end_action(h, a) { return true; }
     if a.dir().is_some() {
         if !menu_keys_on() { return false; }
@@ -249,7 +251,7 @@ pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
     let (b, lx, ly) = match pad_read(now) { Some(v) => v, None => { padg_release(h); (0, 0, 0) } };
     // no menu pointer and no laptop = a mission: the gameplay stage drives the game (pad_game.rs); the menu
     // actions below only run with a menu up (their presses were only ever sent then)
-    let in_menu = laptop_up() || menu_up_worker(now);
+    let in_menu = laptop_up() || sv_up() || menu_up_worker(now);    // sv_up: the save screen (saves.rs)
     if !in_menu && PADG_ON.load(SeqCst) != 0 && PAD_POSTED == 0 {
         padg_tick(h, b, lx, ly);
         // buttons held now must not count as menu presses when a menu comes up (e.g. Start = Esc opens the options);
@@ -310,7 +312,7 @@ pub(crate) unsafe fn pad_message(h: usize, wp: usize) {
         return;
     }
     // presses only while a menu is up (the worker checked when it sent; check again, a frame may have passed)
-    let menu = laptop_up() || match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
+    let menu = laptop_up() || sv_up() || match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
     if !menu { return; }
     let repeat = wp & 0x100 != 0;
     if !do_action(h, a, repeat) && a == Action::Accept && !repeat {

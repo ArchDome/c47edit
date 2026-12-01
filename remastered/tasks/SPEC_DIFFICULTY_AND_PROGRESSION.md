@@ -353,7 +353,7 @@ SMGs/rifles 600–2,700, WA2000 9,525, Minigun 10,750):
   250 + 500 + 1,000 = 1,750 M).
 - **SASO stacking:** earning Silent Assassin, Suit Only on a mission also checks off Silent Assassin and Suit Only if
   not already earned.
-- **Cheats:** using cheats disables challenge and trophy progress for that run (pending owner confirmation).
+- **Cheats:** using cheats disables challenge and trophy progress for that run (confirmed by owner, 2026-12-01).
 
 | Challenge type | Permanent Mercers | Notes |
 |---|---:|---|
@@ -497,7 +497,7 @@ SMGs/rifles 600–2,700, WA2000 9,525, Minigun 10,750):
 | Challenge | Category | Requirement | Mercers | Trophy |
 |---|---|---|---:|---|
 | Contract Complete (Easy / Normal / Professional) | Difficulty | Complete `C5_2` on Easy (250) / Normal (500) / Professional (1,000) | 250 / 500 / 1,000 | — |
-| Silent Assassin | Mastery | Earn Silent Assassin on `C5_2` *(TBD: confirm whether Agent 48 clones count as mandatory targets for SA)* | 1,000 | — |
+| Silent Assassin | Mastery | Earn Silent Assassin on `C5_2` *(owner 2026-12-01: Agent 48 clones are not mandatory targets, count as witnesses if they see you and are left alive, and killing a 48 does not penalize SA)* | 1,000 | — |
 | Suit Only | Mastery | Complete `C5_2` without changing out of 47's suit | 1,000 | — |
 | Silent Assassin, Suit Only | Mastery | Earn Silent Assassin in 47's suit on `C5_2` | 1,500 | — |
 | Badass Assassin | Mastery | Earn Badass Assassin rating on `C5_2` | 600 | — |
@@ -559,7 +559,7 @@ ladder Silent Assassin ... Mass Murderer from the stats/economy design in FIXES.
   short UI sound.
 - The phrases are hidden in the levels as scrawled text (graffiti decals/textures) for players to discover organically.
 - Phrases are quotes, aliases, or references from *Hitman: Codename 47*.
-- Cheats used = no trophies/challenges for that run (to confirm with the owner; never awards Permanent Mercers).
+- **Cheats used = no trophies or challenges for that run** (confirmed by owner, 2026-12-01; never awards Permanent Mercers).
 
 #### Cheat list (first set + optional stretch set)
 **Core set (backed directly by existing engine console commands from `tools/CONSOLE.md`):**

@@ -100,7 +100,7 @@ static mut STATE: i32 = 0;
 #[no_mangle]
 pub extern "system" fn c47turn_state() -> i32 { unsafe { STATE } }
 
-struct Code { b: [u8; 256], n: usize }
+struct Code { b: [u8; 384], n: usize }
 impl Code {
     fn put(&mut self, x: &[u8]) { for &c in x { self.b[self.n] = c; self.n += 1; } }
     fn u32(&mut self, v: usize) { self.put(&(v as u32).to_le_bytes()); }
@@ -262,7 +262,7 @@ unsafe extern "C" fn head_fix(hero: usize) {
 unsafe fn build(mem: *mut u8, dlc: usize) -> usize {
     let frozen = mem as usize; let fx = frozen + 4; let fz = frozen + 8;
     let code_at = frozen + 16;
-    let mut c = Code { b: [0; 256], n: 0 };
+    let mut c = Code { b: [0; 384], n: 0 };
     c.put(&[0x8b, 0x06, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
     c.put(&[0x0f, 0x85]); let j_orig1 = c.n; c.u32(0);
     c.put(&[0x60, 0x56, 0xb8]); c.u32(head_fix as usize);                 // pushad ; push esi ; mov eax,head_fix
@@ -488,7 +488,7 @@ unsafe fn run_clips(hero: usize, st: u32) {
 /// orig: mov eax,[esi+0x3034] ; jmp back
 unsafe fn build_input(mem: *mut u8, dlc: usize) -> usize {
     let code_at = mem as usize;
-    let mut c = Code { b: [0; 256], n: 0 };
+    let mut c = Code { b: [0; 384], n: 0 };
     c.put(&[0x8b, 0x06, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
     c.put(&[0x75, 0x00]); let j = c.n;
     c.put(&[0x60, 0x56, 0xb8]); c.u32(sprint_fix as usize);
@@ -508,7 +508,7 @@ unsafe fn build_input(mem: *mut u8, dlc: usize) -> usize {
 /// orig: (6 original bytes) ; jmp site+6
 unsafe fn build_rundir(mem: *mut u8, dlc: usize) -> usize {
     let code_at = mem as usize;
-    let mut c = Code { b: [0; 256], n: 0 };
+    let mut c = Code { b: [0; 384], n: 0 };
     c.put(&[0x83, 0x3d]); c.u32(core::ptr::addr_of!(RUN_SIDE) as usize); c.put(&[0x00]);
     c.put(&[0x74, 0x00]); let j1 = c.n;
     c.put(&[0x8b, 0x06, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
@@ -651,7 +651,7 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
     //   push dword [esp] ; mov dword [esp+4],str ; ret
     let mut s_start = [0usize; 2];
     for (k, push_this) in [0x53u8, 0x56].iter().enumerate() {
-        let mut c = Code { b: [0; 256], n: 0 };
+        let mut c = Code { b: [0; 384], n: 0 };
         c.put(&[0xc6, 0x05]); c.u32(flag); c.put(&[0x00]);
         c.put(&[0x60, *push_this, 0xb8]); c.u32(cl_start as usize);
         c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
@@ -663,7 +663,7 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
     // frame-60 thunk stubs: mov byte [flag],1 ; mov eax,[ecx] ; jmp [eax+X]
     let mut s_thunk = [0usize; 2];
     for (k, &(_, disp)) in CL_THUNK.iter().enumerate() {
-        let mut c = Code { b: [0; 256], n: 0 };
+        let mut c = Code { b: [0; 384], n: 0 };
         c.put(&[0xc6, 0x05]); c.u32(flag); c.put(&[0x01]);
         c.put(&[0xff, 0x05]); c.u32(dbg + 4);
         c.put(&[0x8b, 0x01, 0xff, 0xa0]); c.u32(disp as usize);
@@ -675,7 +675,7 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
     // skip: jmp site_after_cancel ; cancel: mov eax,[esi] ; jmp cancel_path
     let base = mem as usize + 0x100;
     let tmp = mem as usize + 0x3f0;
-    let mut c = Code { b: [0; 256], n: 0 };
+    let mut c = Code { b: [0; 384], n: 0 };
     c.put(&[0x84, 0xc0, 0x74, 0x00]); let j_skip = c.n;
     c.put(&[0x60, 0x56, 0xb8]); c.u32(cl_block as usize);
     c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0xa3]); c.u32(tmp);
@@ -849,7 +849,7 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
         if !same(at(GC_SITE), &GC_ORIG) { *dbg = -1i32 as u32; } else {
             // pushad ; push ebp ; push dword [ebp-0x20] ; call garrote_cam ; add esp,8 ; popad ; (orig) ; jmp back
             let base = mem as usize;
-            let mut c = Code { b: [0; 256], n: 0 };
+            let mut c = Code { b: [0; 384], n: 0 };
             c.put(&[0x60, 0x55, 0xff, 0x75, 0xe0, 0xb8]); c.u32(garrote_cam as usize);
             c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x08, 0x61]);
             c.put(&GC_ORIG);
@@ -867,7 +867,7 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
             let mut ok = true;
             for (k, &(s, _, _, next)) in GE_SITES.iter().enumerate() {
                 let base = mem as usize + 0x400 + 0x20 * k;
-                let mut c = Code { b: [0; 256], n: 0 };
+                let mut c = Code { b: [0; 384], n: 0 };
                 c.put(&[0xff, 0x35]); c.u32(core::ptr::addr_of!(GE_END) as usize + 4 * k);
                 jrel(&mut c, base, next - PREF_BASE + dlc);
                 for i in 0..c.n { *mem.add(0x400 + 0x20 * k + i) = c.b[i]; }
@@ -881,7 +881,7 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
             // cmp ebx,[esi+0x96d] ; jne next ; test dword [esi+0x3034],STRANGLE ; jnz drop ; jmp do
             // drop: inc dword [count] ; jmp skip ; next: jmp NEXT
             let base = mem as usize + 0x200;
-            let mut c = Code { b: [0; 256], n: 0 };
+            let mut c = Code { b: [0; 384], n: 0 };
             c.put(&[0x3b, 0x9e, 0x6d, 0x09, 0x00, 0x00]);
             c.put(&[0x75, 0x00]); let j_next = c.n;
             c.put(&[0xf7, 0x86, 0x34, 0x30, 0x00, 0x00]); c.u32(STRANGLE as usize);
@@ -902,7 +902,7 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
         // mov eax,[ecx] ; cmp eax,HERO ; jne orig ; test dword [ecx+0x3034],STRANGLE ; jz orig ; inc [count] ; ret 8
         // orig: push -1 ; push 0xfead02b (relocated) ; jmp site+7
         let base = mem as usize + 0x300;
-        let mut c = Code { b: [0; 256], n: 0 };
+        let mut c = Code { b: [0; 384], n: 0 };
         c.put(&[0x8b, 0x01, 0x3d]); c.u32(HERO_VTABLE - PREF_BASE + dlc);
         c.put(&[0x75, 0x00]); let j1 = c.n;
         c.put(&[0xf7, 0x81, 0x34, 0x30, 0x00, 0x00]); c.u32(STRANGLE as usize);
@@ -915,6 +915,246 @@ unsafe fn garrote_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
         for i in 0..c.n { *mem.add(0x300 + i) = c.b[i]; }
         if put_jmp(at(GP_SITE), 7, base, vprot, fic) { *dbg.add(1) = 1; }
     }
+}
+
+// ---------------------------------------------------------------- Ragdoll: bodies sleep by game time, not frames
+// (playtest 004: "bodies shot in slow-mo freeze in mid-air", "high-fps bugs"). The body simulation (HitmanDlc
+// 0xfe59660, the Verlet particle body of Engine\Dynamics: ragdolls and dragged bodies) ends each frame with (block
+// 0xfe59f19..0xfe59f75, esi = the body, ebx = 0, the FPU stack empty, [ebp-0x30] = the frame's motion energy E =
+// the step's motion / its dt, a speed):
+//     a13 [+0x4c] = a13 * 0.9 + E;   if a13 < 10 * a12 [+0x48]: still [+0x1b4] += 1 else still = 0;   a12 *= 1.002
+//     sleep (+0x43 = 1, actor +0x75e bit 0x2000000 off = frozen where it is) if still > 20 or steps [+0x44] == 0
+// and the step count +0x44 (1000 when woken: 0xfe549db, 0xfe56eba, 0xfe5719a, 0xfe59ddc, 0xfe59e63; -1 = never)
+// loses 1 per sub-step - one per frame from 40 fps up. All per FRAME: at 165 fps in bullet time (0.1) 1000 frames are
+// 0.6 s of game time - measured (tests/test_ragdoll_slowmo.py): a body thrown up froze 400 cm in the air; at 300 fps
+// the growing threshold stopped it 48 cm up.
+// The step itself is tuned for 0.025 s (0xfe63ff0: a Verlet step of the frame's game dt, at most 0.025 s - longer
+// frames step 0.025 and drop the rest; velocity = (pos - old) * (1 - [0xfef7b9c] = 0.01) PER STEP, and constraint
+// corrections become velocity / step time). Smaller steps are a different simulation: measured (an upward push, see
+// the test; scratch/mv_rd_minstep.py) peak 342 cm at 30 fps, but with 0.0125 / 0.0167 / 0.02 s steps 890 / 548 / 434
+// cm, and with the stock damping per tiny step bodies floated down at 1 m/s in bullet time.
+// Now, per body (rd_dt, hook at 0xfe59e7e where the frame's dt is stored):
+//   - game time is gathered and the body is stepped only in whole 0.025 s steps, the rest carried to the next frame
+//     (m steps when m * 0.025 has gathered; the engine's own loop splits them) - the 30-fps simulation at any frame
+//     rate or time scale; the damping stays the stock 0.01;
+//   - between steps the body is DRAWN interpolated between its last two step states (rd_tail writes the blend into
+//     the particle positions after the update; rd_restore, a wrapper on the update's call at 0xfe54ae0, puts the true
+//     positions back first) - else bodies would move in 40 Hz jumps at 165 fps, 4 Hz in bullet time;
+//   - the sleep test (tail stub), with n = the frame's simulated time in 30-fps frames (m * 0.75; 0 without a step):
+//     a13 = a13 * 0.9^n + E * 10 * (1 - 0.9^n);  still += round(256 n), sleep above 20 * 256;  a12 *= 1.002^n;
+//     the five 1000s become 256000 and after the steps' own -m the stub takes off round(256 n) - m more.
+const RD_TAIL: usize = 0x0fe5_9f19;                          // fld dword [esi+0x4c] ; fmul qword [0xfeb0558]
+const RD_BACK: usize = 0x0fe5_9f75;                          // pop edi ; pop esi ; xor eax,eax
+const RD_SETS: [usize; 5] = [0x0fe5_49db, 0x0fe5_6eba, 0x0fe5_719a, 0x0fe5_9ddc, 0x0fe5_9e63];   // mov [esi+0x44],1000
+const RD_DT_SITE: usize = 0x0fe5_9e7e;                      // fst dword [ebp-0x20] ; xor edi,edi   (st0 = the frame's dt)
+const RD_CALL: usize = 0x0fe5_4ae0;                          // call 0xfe59660 (the only call of the body update)
+const RD_UPDATE: usize = 0x0fe5_9660;
+const RD_STEP: f32 = 0.025;
+const RD_K: u32 = 256;
+const RD_MAXP: usize = 32;
+static mut RD_ON: bool = true;
+static mut RD_INTERP: bool = true;                          // [Physics] RagdollSmooth
+/// Exported for tests: [0] 1 = hooks in (-1 unknown version), [1] frames run through the tail stub, [2] steps,
+/// [3] frames drawn interpolated.
+#[no_mangle]
+pub static mut c47turn_ragdoll: [u32; 4] = [0; 4];
+// constants and scratch for the tail stub: [0..6] constants, [6] T_N (f32), [7] T_P, [8] T_R (i32), [9] T_M (i32)
+static mut RD_DATA: [f32; 16] = [0.05, 30.0, -0.152_003_09, 0.002_882_433, 10.0, RD_K as f32, 0.0, 0.0,
+                                 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+static mut RD_BODY: usize = 0;                              // the body rd_dt last ran for (the tail checks it)
+struct RdSlot { body: usize, acc: f32, have_prev: bool, interp: bool, np: usize, prev: [[f32; 3]; RD_MAXP], sim: [[f32; 3]; RD_MAXP] }
+const RD_EMPTY: RdSlot = RdSlot { body: 0, acc: 0.0, have_prev: false, interp: false, np: 0, prev: [[0.0; 3]; RD_MAXP], sim: [[0.0; 3]; RD_MAXP] };
+static mut RD_T: [RdSlot; 64] = [RD_EMPTY; 64];
+
+unsafe fn rd_slot(body: usize, claim: bool) -> Option<&'static mut RdSlot> {
+    let t = &mut *core::ptr::addr_of_mut!(RD_T);
+    let h = (body >> 4) % 64;
+    for k in 0..64 { let j = (h + k) % 64; if t[j].body == body { return Some(&mut t[j]); } if t[j].body == 0 { break; } }
+    if !claim { return None; }
+    let mut j = h;
+    for k in 0..64 { let i = (h + k) % 64; if t[i].body == 0 { j = i; break; } }
+    t[j] = RD_EMPTY; t[j].body = body;                                   // (table full: the hashed slot is reused)
+    Some(&mut t[j])
+}
+
+/// The body's particles: (array, count) - position of particle i at array + 0x39 i + 0xc.
+unsafe fn rd_particles(body: usize) -> Option<(usize, usize)> {
+    let ps = rd32((body + 0x14) as *const u8) as usize;
+    if !readable(ps, 0x2c) { return None; }
+    let (arr, n) = (rd32((ps + 0xf) as *const u8) as usize, rd32((ps + 0x28) as *const u8) as usize);
+    if n == 0 || n > RD_MAXP || !readable(arr, n * 0x39) { return None; }
+    Some((arr, n))
+}
+unsafe fn rd_pos(arr: usize, i: usize) -> *mut f32 { (arr + 0x39 * i + 0xc) as *mut f32 }
+
+/// Game thread, before each body update: the true (simulated) positions back in place of the drawn blend.
+unsafe extern "C" fn rd_restore(body: usize) {
+    let s = match rd_slot(body, false) { Some(s) => s, None => return };
+    if !s.interp { return; }
+    s.interp = false;
+    if let Some((arr, n)) = rd_particles(body) {
+        if n == s.np { for i in 0..n { let p = rd_pos(arr, i); for k in 0..3 { p.add(k).write_unaligned(s.sim[i][k]); } } }
+    }
+}
+
+/// Game thread, each body update with its frame's game dt: the time to step now (m x 0.025, or 0.0 = no step).
+unsafe extern "C" fn rd_dt(body: usize, dt: f32) -> f32 {
+    RD_BODY = body;
+    let d = core::ptr::addr_of_mut!(RD_DATA) as *mut f32;
+    let (tn, tm) = (d.add(6), d.add(9) as *mut i32);
+    *tn = 0.0; *tm = 0;
+    if !(dt > 0.0) { return dt; }
+    let s = match rd_slot(body, true) { Some(s) => s, None => return dt };
+    let acc = s.acc + if dt > 0.25 { 0.25 } else { dt };                 // a hitch never runs more than 10 steps
+    let mut m = 0;
+    while (m as f32 + 1.0) * RD_STEP <= acc + 1e-6 && m < 10 { m += 1; }
+    if m == 0 { s.acc = acc; return 0.0; }
+    s.acc = acc - m as f32 * RD_STEP;
+    if s.acc < 0.0 { s.acc = 0.0; }
+    if let Some((arr, n)) = rd_particles(body) {                         // the state before these steps
+        for i in 0..n { let p = rd_pos(arr, i); for k in 0..3 { s.prev[i][k] = p.add(k).read_unaligned(); } }
+        s.np = n; s.have_prev = true;
+    }
+    *tn = m as f32 * RD_STEP * 30.0; *tm = m;
+    let dbg = core::ptr::addr_of_mut!(c47turn_ragdoll) as *mut u32; *dbg.add(2) = (*dbg.add(2)).wrapping_add(m as u32);
+    m as f32 * RD_STEP
+}
+
+/// Game thread, end of each body update (after the sleep test): draw the body between its last two step states.
+unsafe extern "C" fn rd_tail(body: usize) {
+    if !RD_INTERP { return; }
+    let s = match rd_slot(body, false) { Some(s) => s, None => return };
+    if !s.have_prev || *((body + 0x43) as *const u8) != 0 { return; }  // asleep: stays where the simulation left it
+    let (arr, n) = match rd_particles(body) { Some(x) => x, None => return };
+    if n != s.np { return; }
+    let f = s.acc / RD_STEP;
+    let f = if f < 0.0 { 0.0 } else if f > 1.0 { 1.0 } else { f };
+    for i in 0..n {
+        let p = rd_pos(arr, i);
+        for k in 0..3 {
+            let cur = p.add(k).read_unaligned();
+            s.sim[i][k] = cur;
+            p.add(k).write_unaligned(s.prev[i][k] + (cur - s.prev[i][k]) * f);
+        }
+    }
+    s.interp = true;
+    let dbg = core::ptr::addr_of_mut!(c47turn_ragdoll) as *mut u32; *dbg.add(3) = (*dbg.add(3)).wrapping_add(1);
+}
+
+unsafe fn ragdoll_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) {
+    let at = |va: usize| (va - PREF_BASE + dlc) as *mut u8;
+    let same = |p: *mut u8, o: &[u8]| (0..o.len()).all(|i| *p.add(i) == o[i]);
+    let dbg = core::ptr::addr_of_mut!(c47turn_ragdoll) as *mut u32;
+    let k = (0x0feb_0558 - PREF_BASE + dlc as usize) as u32;                       // the 0.9 constant (relocated)
+    let tail = [0xd9, 0x46, 0x4c, 0xdc, 0x0d, k as u8, (k >> 8) as u8, (k >> 16) as u8, (k >> 24) as u8];
+    let set = [0xc7u8, 0x46, 0x44, 0xe8, 0x03, 0x00, 0x00];
+    let call_ok = *at(RD_CALL) == 0xe8
+        && ((at(RD_CALL).add(1) as *const i32).read_unaligned() as isize + at(RD_CALL) as isize + 5) as usize == at(RD_UPDATE) as usize;
+    if !same(at(RD_TAIL), &tail) || !same(at(RD_BACK), &[0x5f, 0x5e, 0x33]) || !RD_SETS.iter().all(|&s| same(at(s), &set))
+        || !same(at(RD_DT_SITE), &[0xd9, 0x55, 0xe0, 0x33, 0xff, 0xdc, 0x1d]) || !call_ok {
+        *dbg = -1i32 as u32; return;
+    }
+    let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+    if mem.is_null() { return; }
+    let d = core::ptr::addr_of_mut!(RD_DATA) as usize;
+    let (l09, l1002, c10, ck, t_n, t_p, t_r, t_m) = (d + 8, d + 12, d + 16, d + 20, d + 24, d + 28, d + 32, d + 36);
+    let base = mem as usize;
+    let mut c = Code { b: [0; 384], n: 0 };
+    let a = |c: &mut Code, x: usize| c.u32(x);
+    c.put(&[0xff, 0x05]); a(&mut c, dbg as usize + 4);                          // inc dword [frames]
+    // n = this body's step this frame in 30-fps frames (rd_dt set it; 0 = no step this frame, or not this body's)
+    c.put(&[0xa1]); a(&mut c, core::ptr::addr_of!(RD_BODY) as usize);          // mov eax,[RD_BODY]
+    c.put(&[0x39, 0xf0, 0x74, 0x0a]);                                           // cmp eax,esi ; je +10
+    c.put(&[0xc7, 0x05]); a(&mut c, t_n); c.u32(0);                             // mov dword [T_N],0
+    c.put(&[0xc7, 0x05]); a(&mut c, core::ptr::addr_of!(RD_BODY) as usize); c.u32(0);   // mov dword [RD_BODY],0
+    c.put(&[0xd9, 0x05]); a(&mut c, t_n);                                       // fld [T_N]  (n)
+    c.put(&[0xd8, 0x0d]); a(&mut c, l09);                                       // fmul log2(0.9)
+    c.put(&[0xd9, 0xf0, 0xd9, 0xe8, 0xde, 0xc1]);                               // f2xm1; fld1; faddp -> p = 0.9^n
+    c.put(&[0xd9, 0x15]); a(&mut c, t_p);                                       // fst [T_P]           (p)
+    c.put(&[0xd9, 0xe8]);                                                       // fld1                (1, p)
+    c.put(&[0xd8, 0x25]); a(&mut c, t_p);                                       // fsub [T_P]          (1-p, p)
+    c.put(&[0xd8, 0x0d]); a(&mut c, c10);                                       // fmul 10
+    c.put(&[0xd8, 0x4d, 0xd0]);                                                 // fmul dword [ebp-0x30] = E
+    c.put(&[0xd9, 0xc9, 0xd8, 0x4e, 0x4c, 0xde, 0xc1]);                         // fxch; fmul [esi+0x4c]; faddp -> a13'
+    c.put(&[0xd9, 0x56, 0x4c]);                                                 // fst [esi+0x4c]      (a13')
+    c.put(&[0xd9, 0x46, 0x48]);                                                 // fld [esi+0x48]      (a12, a13')
+    c.put(&[0xd8, 0x0d]); a(&mut c, c10);                                       // fmul 10
+    c.put(&[0xdf, 0xf1, 0xdd, 0xd8]);                                           // fcomip st,st1; fstp st0   (empty)
+    c.put(&[0x76, 0x00]); let j_moving = c.n;                                   // jbe moving (10*a12 <= a13')
+    c.put(&[0xd9, 0x05]); a(&mut c, t_n);                                       // fld [T_N]
+    c.put(&[0xd8, 0x0d]); a(&mut c, ck);                                        // fmul K
+    c.put(&[0xdb, 0x1d]); a(&mut c, t_r);                                       // fistp [T_R]
+    c.put(&[0xa1]); a(&mut c, t_r);                                             // mov eax,[T_R]
+    c.put(&[0x01, 0x86, 0xb4, 0x01, 0x00, 0x00]);                               // add [esi+0x1b4],eax
+    c.put(&[0xeb, 0x00]); let j_after = c.n;                                    // jmp after
+    c.b[j_moving - 1] = (c.n - j_moving) as u8;
+    c.put(&[0xc7, 0x86, 0xb4, 0x01, 0x00, 0x00, 0, 0, 0, 0]);                  // moving: mov [esi+0x1b4],0
+    c.b[j_after - 1] = (c.n - j_after) as u8;
+    c.put(&[0xd9, 0x05]); a(&mut c, t_n);                                       // after: fld [T_N]
+    c.put(&[0xd8, 0x0d]); a(&mut c, l1002);                                     // fmul log2(1.002)
+    c.put(&[0xd9, 0xf0, 0xd9, 0xe8, 0xde, 0xc1]);                               // f2xm1; fld1; faddp = 1.002^n
+    c.put(&[0xd8, 0x4e, 0x48, 0xd9, 0x5e, 0x48]);                               // fmul [esi+0x48]; fstp [esi+0x48]
+    // steps: the frame's loop took 1 (when it stepped, n > 0); take round(K n) - 1 more
+    c.put(&[0x8b, 0x46, 0x44, 0x85, 0xc0, 0x7e, 0x00]); let j_check1 = c.n;    // mov eax,[esi+0x44]; test; jle check
+    c.put(&[0x8b, 0x0d]); a(&mut c, t_n);                                       // mov ecx,[T_N]  (float bits)
+    c.put(&[0x85, 0xc9, 0x7e, 0x00]); let j_check2 = c.n;                       // test ecx,ecx; jle check  (n == 0)
+    c.put(&[0xd9, 0x05]); a(&mut c, t_n);                                       // fld [T_N]
+    c.put(&[0xd8, 0x0d]); a(&mut c, ck);                                        // fmul K
+    c.put(&[0xdb, 0x1d]); a(&mut c, t_r);                                       // fistp [T_R]
+    c.put(&[0x03, 0x05]); a(&mut c, t_m);                                       // add eax,[T_M]  (the steps' own -1s)
+    c.put(&[0x2b, 0x05]); a(&mut c, t_r);                                       // sub eax,[T_R]
+    c.put(&[0x7f, 0x02, 0x31, 0xc0]);                                           // jg +2; xor eax,eax
+    c.put(&[0x89, 0x46, 0x44]);                                                 // mov [esi+0x44],eax
+    c.b[j_check1 - 1] = (c.n - j_check1) as u8; c.b[j_check2 - 1] = (c.n - j_check2) as u8;
+    c.put(&[0x81, 0xbe, 0xb4, 0x01, 0x00, 0x00]); a(&mut c, (20 * RD_K) as usize);   // check: cmp [esi+0x1b4],20K
+    c.put(&[0x7f, 0x00]); let j_sleep = c.n;                                    // jg sleep
+    c.put(&[0x83, 0x7e, 0x44, 0x00, 0x75, 0x00]); let j_done = c.n;            // cmp [esi+0x44],0; jne done
+    c.b[j_sleep - 1] = (c.n - j_sleep) as u8;
+    c.put(&[0xc6, 0x46, 0x43, 0x01, 0x8b, 0x46, 0x08]);                         // sleep: mov byte [esi+0x43],1; mov eax,[esi+8]
+    c.put(&[0x81, 0xa0, 0x5e, 0x07, 0x00, 0x00, 0xff, 0xff, 0xff, 0xfd]);       // and dword [eax+0x75e],~0x2000000
+    c.b[j_done - 1] = (c.n - j_done) as u8;
+    c.put(&[0x60, 0x56, 0xb8]); c.u32(rd_tail as usize);                        // done: pushad; push esi; call rd_tail
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);                               //       add esp,4; popad
+    c.put(&[0xe9]); let jb = c.n; c.u32(0);                                     // jmp back (pop edi)
+    let v = (RD_BACK - PREF_BASE + dlc) as i32 - (base + jb + 4) as i32;
+    c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
+    for i in 0..c.n { *mem.add(i) = c.b[i]; }
+    // dt stub: sub esp,4 ; fstp dword [esp] ; push esi ; mov eax,rd_dt ; call eax ; add esp,8 ; (st0 = dt to step)
+    //          fst dword [ebp-0x20] ; xor edi,edi ; jmp 0xfe59e83   (eax / ecx / edx are dead here)
+    let dbase = base + 0x200;
+    let mut c = Code { b: [0; 384], n: 0 };
+    c.put(&[0x83, 0xec, 0x04, 0xd9, 0x1c, 0x24, 0x56, 0xb8]); c.u32(rd_dt as usize);
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x08, 0xd9, 0x55, 0xe0, 0x33, 0xff, 0xe9]);
+    let jb = c.n; c.u32(0);
+    let v = (RD_DT_SITE + 5 - PREF_BASE + dlc) as i32 - (dbase + jb + 4) as i32;
+    c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
+    for i in 0..c.n { *mem.add(0x200 + i) = c.b[i]; }
+    // the call of the body update (0xfe54ae0, call 0xfe59660) -> wrapper: push ecx; push ecx; call rd_restore;
+    // add esp,4; pop ecx; jmp 0xfe59660 (the true positions back before the update, see rd_restore)
+    let wbase = base + 0x280;
+    let mut c = Code { b: [0; 384], n: 0 };
+    c.put(&[0x51, 0x51, 0xb8]); c.u32(rd_restore as usize);
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x59, 0xe9]);
+    let jb = c.n; c.u32(0);
+    let v = (RD_UPDATE - PREF_BASE + dlc) as i32 - (wbase + jb + 4) as i32;
+    c.b[jb..jb + 4].copy_from_slice(&v.to_le_bytes());
+    for i in 0..c.n { *mem.add(0x280 + i) = c.b[i]; }
+    // the counts x256 first, then the jumps in
+    if !put_jmp(at(RD_DT_SITE), 5, dbase, vprot, fic) { return; }
+    {
+        let p = at(RD_CALL); let mut old = 0u32;
+        if vprot(p, 5, 0x40, &mut old) == 0 { return; }
+        ((p as usize + 1) as *mut i32).write_unaligned(wbase as i32 - (p as usize + 5) as i32);
+        vprot(p, 5, old, &mut old);
+        if fic != 0 { let f: FnFlushIC = core::mem::transmute(fic); f(-1, p, 5); }
+    }
+    for &s in RD_SETS.iter() {
+        let p = at(s).add(3); let mut old = 0u32;
+        if vprot(p, 4, 0x40, &mut old) == 0 { return; }
+        (p as *mut u32).write_unaligned(1000 * RD_K);
+        vprot(p, 4, old, &mut old);
+    }
+    if put_jmp(at(RD_TAIL), 9, base, vprot, fic) { *dbg = 1; }
 }
 
 unsafe extern "system" fn worker(_: *mut u8) -> u32 {
@@ -937,6 +1177,8 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         GE_ON = f(b"Garrote\0".as_ptr(), b"PlayThrough\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         camera::ORB_ON = f(b"Camera\0".as_ptr(), b"Unlocked\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         camera::FREE_LOOK = f(b"Camera\0".as_ptr(), b"FreeLook\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        RD_ON = f(b"Physics\0".as_ptr(), b"RagdollTime\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        RD_INTERP = f(b"Physics\0".as_ptr(), b"RagdollSmooth\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
     }
     VQ = export(k, b"VirtualQuery");
     let valloc: FnVirtualAlloc = core::mem::transmute(va);
@@ -950,6 +1192,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     sprint_install(dlc, valloc, vprot, fic);
     if CL_ON { disguise_install(dlc, valloc, vprot, fic); }
     garrote_install(dlc, valloc, vprot, fic);
+    if RD_ON { ragdoll_install(dlc, valloc, vprot, fic); }
     let site = (SITE - PREF_BASE + dlc) as *mut u8;
     for i in 0..ORIG.len() { if *site.add(i) != ORIG[i] { STATE = -1; return 1; } }
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);

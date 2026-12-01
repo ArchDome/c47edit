@@ -94,6 +94,10 @@ mod ctx_hold;
 pub(crate) use ctx_hold::*;
 mod death;
 pub(crate) use death::*;
+mod respawn;
+pub(crate) use respawn::*;
+mod saves;
+pub(crate) use saves::*;
 
 #[panic_handler]
 pub(crate) fn panic(_: &PanicInfo) -> ! { loop {} }
@@ -433,6 +437,13 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         // mission failed waits for the player (death.rs; needs the restart route's NAV for its own restart check)
         dh_init(f(b"Menu\0".as_ptr(), b"WaitAfterDeath\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0,
                 dlc, vprot, fic);
+        // respawns per mission by difficulty (respawn.rs)
+        rp_init(f(b"Menu\0".as_ptr(), b"Respawns\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0,   // off: known bug
+                [f(b"Menu\0".as_ptr(), b"RespawnsEasy\0".as_ptr(), 10, core::ptr::addr_of!(INI) as *const u8) as i32,
+                 f(b"Menu\0".as_ptr(), b"RespawnsNormal\0".as_ptr(), 3, core::ptr::addr_of!(INI) as *const u8) as i32,
+                 f(b"Menu\0".as_ptr(), b"RespawnsPro\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) as i32],
+                dlc, vprot, fic);
+        sv_init(f);                                                 // discrete saves (saves.rs; load = the checkpoint route)
     }
     STATE = state;
     if state & (2 | 8 | 16 | 32) == 0 { return 0; }
@@ -444,7 +455,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if msgs && n % 50 == 25 && STATE & 1024 == 0 && ov_install(vprot) { STATE |= 1024; }
         if af > 1 && n % 5 == 2 && STATE & 4096 == 0 && af_install(vprot) { STATE |= 4096; }
-        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); sq_tick(t()); hc_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); sub_tick(hooked, t()); drown_tick(hooked, t()); }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); sq_tick(t()); hc_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); rp_tick(t()); sv_tick(t()); sub_tick(hooked, t()); drown_tick(hooked, t()); }
         if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
             if menu || laptop_up() || CONSOLE.load(SeqCst) != 0 { ff_set(false); }

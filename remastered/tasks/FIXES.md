@@ -251,32 +251,33 @@ Movement / actions (session movement)
       scan 0x46) = the engine's own "SlowMotion" action (default key table: SlowMotion = VK_SCROLL; handler 0xfd06e3e
       toggles ZSysInterface +0x398d between 1.0 and 0.1). Test: F -> 0.10, F again -> 1.00. F's own default action is
       the cheat-only "BackToLife". The meter (wishlist) is not started.
-- [ ] Bodies shot in slow-mo freeze in mid-air: gravity must always apply. Investigate physics active 24/7 (report the
-      performance cost) or a longer physics-active timer. CAUSE FOUND 2026-11-30 (branch movement), fix designed, NOT
-      shipped (no headless ragdoll yet to prove it). The character body simulation is HitmanDlc 0xfe59660 (the Verlet
-      particle body, Engine\Dynamics "partic": "Bad skeleton", 16 particles at [[rd+0x14]+0xf], 0x39 bytes each,
-      position +0xc; the same code holds a dragged body by 47's LHand / RHand). Its sleep test (tail block
-      0xfe59f19..0xfe59f75; ebx = 0, esi = the body) counts FRAMES, like the glass did (DebrisGravity):
-        energy  a13 [+0x4c] = a13 * 0.9 + E   (E = the step's motion / its dt from 0xfe63ff0 - a speed, frame-rate free)
-        if a13 < 10 * a12 [+0x48]: still [+0x1b4] += 1 else 0;   a12 *= 1.002;   sleep if still > 20
-        steps [+0x44]: 1000 when woken (0xfe549db, 0xfe56eba, 0xfe5719a, 0xfe59ddc, 0xfe59e63; -1 = never), -1 per
-        sub-step (one per frame from 20 fps up; 0.025 s sub-steps below); sleep at 0 -> +0x43 = 1, actor +0x75e
-        bit 0x2000000 cleared = frozen where it is, also in mid-air.
-      At 30 fps x1: 33 s of simulation, threshold x1.06 per second. At the owner's 165 fps in bullet time (0.1): 1000
-      frames = 0.6 s of GAME time, and the threshold grows x27 per game second (1.002^1650) while the body barely
-      moves per frame - so it sleeps in mid-flight. (Also a plain high-fps bug, see below.)
-      Fix design (same as DebrisGravity, exact at 30 fps): n = clamp(game dt, 0, 0.05) * 30 per frame;
-      a13 = a13 * 0.9^n + E * 10 * (1 - 0.9^n); still += round(256 n) (sleep above 20 * 256); a12 *= 1.002^n; the five
-      1000s become 256000 and the stub subtracts round(256 n) - k (k = the frame's sub-steps). On "24/7": the counter
-      value -1 already means "never sleep by count" (checked at 0xfe549d5 / 0xfe57194), so always-on would be a one-byte
-      change per site - but every body would then be simulated for the rest of the level; the time-based fix keeps
-      bodies awake exactly as long (in game time) as at 30 fps, so the cost is unchanged from stock at 30 fps.
-      Cost NOT measured yet (needs the same ragdoll set-up).
-      Blocker: a headless ragdoll. The scripts' Die native plays a death animation (no particle body: a test-only stub at
-      0xfe59660's entry never fired, also not while dragging such a body - `scratch/mv_ragdoll_slowmo.py`); shooting
-      from a test put the view at the sky (`scratch/mv_slowmo_body.py`, `mv_ragdoll_find.py`). Next: kill with a
-      projectile hit message (the strangle sends "ProjectileHit" to its victim, 0xfde81c1) or fix the aim, then the
-      stub above + the WIP probe measure stock vs fixed and the frame cost.
+- [x] Bodies shot in slow-mo freeze in mid-air: gravity must always apply. Investigate physics active 24/7 (report the
+      performance cost) or a longer physics-active timer. FIXED 2026-12-01 (branch movement, c47turn Ragdoll section,
+      c47turn.ini [Physics] RagdollTime=1 RagdollSmooth=1, `tests/test_ragdoll_slowmo.py`).
+      Headless ragdoll found: the scripts' native BecomeRagDoll(px, py, pz, dx, dy, dz, force) (HitmanDlc 0xfe009f0,
+      thiscall on the NPC, one pointer to the 7 floats; force x 0.1 clamped to 1..7) enables his "ZIKLNKOBJ_RagDoll"
+      and sends "RagDollHit" - the test pushes an NPC up with it. (The Die native only plays a death animation.)
+      The body simulation (0xfe59660, Verlet particle body; 16 particles at [[obj+0x14]+0xf], 0x39 bytes, pos +0xc)
+      was frame-bound twice:
+      1. the sleep test counted FRAMES (energy a13 = a13*0.9 + E, threshold a12 *= 1.002, sleep after 20 still frames
+         or when the 1000-step count [+0x44] runs out; tail block 0xfe59f19..0xfe59f75): at 165 fps x 0.1, 1000 frames
+         = 0.6 s of game time. Measured stock: the pushed body froze 400 cm up in bullet time, 49 cm up at 300 fps.
+      2. the step (0xfe63ff0) is tuned for 0.025 s: velocity = (pos - old) * (1 - 0.01 at 0xfef7b9c) PER STEP and
+         constraint corrections become velocity / step time. Smaller steps are another simulation (push peak 342 cm at
+         30 fps; with 0.0125 / 0.0167 / 0.02 s steps 890 / 548 / 434 cm, `scratch/mv_rd_minstep.py`); with the stock
+         damping at 1650 steps per game second bodies only floated down.
+      Now each body gathers game time and is stepped in whole 0.025 s steps (rest carried over; hook at 0xfe59e7e where
+      the frame's dt is stored), the sleep test counts game time (n = the frame's simulated time in 30-fps frames:
+      a13*0.9^n + 10E(1-0.9^n), still += round(256n) vs 20*256, a12*1.002^n; the five 1000s are 256000), and between
+      steps the body is DRAWN blended between its last two step states (rd_tail writes the blend into the particles at
+      the end of the update; a wrapper on the update's only call, 0xfe54ae0, puts the true positions back before it).
+      Test, pushed body: 30 fps peak 342 cm, 165 fps x0.1 361, 300 fps 359; all lie on the ground (-5 cm) and sleep
+      there; bullet time drawn moving on 98 % of frames (it steps every ~41 frames). Stock: 400 / 49 cm up, frozen.
+      Note: at 30 fps stock simulated only 0.025 s of each 0.033 s frame (75 % speed); bodies now fall at full game
+      speed at every frame rate (a third faster than stock at 30 fps, the same as stock at 165 fps).
+      Cost: at most one 0.025 s step per 0.025 s of game time per awake body - never more than stock at 40+ fps, fewer
+      steps at high fps / in bullet time (the blend is 16 particles x 3 floats per frame). Bodies still go to sleep when
+      at rest, so not "24/7" (the count value -1 would do that; not needed now).
 - [ ] Bullet decals and all damage last much longer (bodies and 47). NOT DONE (2026-11-30, first look only): a hit on
       level geometry creates a "BulletHole" object (HitmanDlc 0xfdd76d0, ~0xfdd7a20: created through [sysinterface
       +0x59]+0x10a vfunc 0x444("BulletHole", "ZSTDOBJ"), placed with vfunc 0x450, then registered with
@@ -287,14 +288,42 @@ Movement / actions (session movement)
       the ragdoll (particle body above) bends the torso past what the skin weights cover. A mesh / weights fix in your
       c47edit-Blender pipeline, or limiting the ragdoll's spine bend (its constraints) - which body did you see it on
       (47 or a guard; screenshot)?
-- [ ] High-fps bugs (physics?): check. ONE FOUND 2026-11-30 (branch movement), not fixed yet: bodies (ragdolls and
-      dragged bodies) go to sleep by FRAME counts - see "Bodies shot in slow-mo" above: at 165 fps a body gets 1000
-      frames = 6 s of simulation (33 s at 30 fps) and its rest threshold grows 0.2 % per frame (x27 per second at 165
-      fps, x1.06 at 30), so bodies stop earlier and can freeze before they have settled, even without bullet time.
-      Same fix. Already fixed earlier: glass / debris (DebrisGravity), the C1_4 skylight; camera / turn speeds are per
-      mouse count, not per frame. Anything else you saw at high fps (what, where)?
+- [x] High-fps bugs (physics?): check. FIXED 2026-12-01 (branch movement): bodies (ragdolls, dragged bodies) slept by
+      FRAME counts and stepped with frame-sized steps - see "Bodies shot in slow-mo" above (same fix, same test, its 300 fps
+      run). Already fixed earlier: glass / debris (DebrisGravity), the C1_4 skylight; camera / turn speeds are per mouse
+      count, not per frame. Anything else you saw at high fps (what, where)?
 
 Levels / AI / saves (session levels)
+- [ ] **Discrete saves (spec: tasks/SPEC_DIFFICULTY_AND_PROGRESSION.md section 8; branch saves, c47menu saves.rs)**.
+      Research 2026-12-01: the engine has NO mid-mission save of its own (see "In-mission save / load" below: raw
+      memory snapshots are a dead end - NT heap fail-fast). The only working restore is our checkpoint route
+      (checkpoint.rs): save = a structured record (47 pos/matrix/health/armour/outfit, items + reserve ammo, dead NPCs
+      by group name + body pos/matrix), load = the game's own restart (47 dies -> death screen -> briefing laptop ->
+      OK, under the black curtain) and a replay on the game thread. A direct scene switch ends the process, so a
+      discrete save CAN'T avoid the restart either - it reuses the mechanism: a save = that record copied into a
+      numbered slot file (+ what checkpoints don't keep yet), a load = the slot copied into CK, then ck_load.
+      Split in checkpoint.rs: ck_capture(nv, &mut Ck) (the record only - no checkpoint file, no counters), so a save
+      never overwrites the respawn checkpoint. A loaded save becomes the in-memory checkpoint (a later respawn goes
+      back to it; c47_checkpoint.bin is not touched).
+      Extra state in a save v1: every LIVING character's position + matrix (placed with vfunc 0x5a0 after the
+      checkpoint replay; they then walk their routine from there - their script state is not restored).
+      Not in v1 (research left): scene ints/floats (store found, see below - no path from a global yet), doors,
+      alarms / escorts in progress, script states, clip ammo, mission money (only changes at mission end: the
+      restart keeps it). Only this mission's saves (of the current difficulty) are listed: a load from another
+      level would need a level switch - same wall as above.
+      v1 BUILT 2026-12-01 (saves.rs, feature saves, `tests/test_saves.py`): F6 screen over the mission with time
+      frozen (engine time scale ZSysInterface +0x398d = 0.0001, like FastForward's) and the game's key polling muted
+      (system.dll's GetAsyncKeyState import wrapped: it polls keys too, eating window messages is not enough; drawn in
+      the SwapBuffers hook, input through actions), slots <game>\C47Saves\m<fingerprint>_NN.sav + 160x90 .bmp
+      (glReadPixels of the back buffer, one sampled row at a time, every 2 s while no menu is up), limits Easy
+      unlimited + autosave / Normal 5 / Professional none. Measured: game time 32.400 -> 32.400 over 1 s with the
+      screen up; 47 4 cm from the save, health 90, the NPC dead at the save dead again, the one killed after it
+      alive, 22 living characters placed, 9 of 9 that had walked > 3 m back at their saved spot (1-18 cm standing,
+      90-160 cm for walkers that move on at once). Living characters: matrix + pos from their own vfunc 0x190
+      (&mtx, &pos), ret 8 - what SetAbsolutePosition 0xfdff020 reads from its reference and hands to 0x5a0; the
+      track-link +0x8c4 matrix bodies use is garbage on the living (NaN positions; scratch/npc_matrix_probe.py).
+      Dead ends: opening the game's pause menu under the screen (an Esc via the window procedure) - no menu pointer
+      came up in the mission and the next Esc made the game quit ("Execute Pop Scene", "At Exit").
 - [?] CRASH loading a checkpoint. NOT REPRODUCED; question for you in the checklist. Your playtest folder's
       c47_checkpoint.bin (C1_4, fingerprint 0x8ceb25a8, 47 + 8 items, no dead NPCs; copied, never touched there) loads
       fine headless on this branch's build: real route menu -> C1_4 -> F8 from the file, crash catcher attached
@@ -407,6 +436,24 @@ Later additions (owner, 2026-11-30 evening)
       the Accept action (Enter / Space / E / click; pad A / RT) runs it on the game thread. Measured (real route, C1_2):
       still held 30 s after the death, message drawn, Enter -> laptop pushed within 0.5 s; WaitAfterDeath=0 -> laptop by
       itself at 20 s. test_quick_restart and test_checkpoint still pass (they go the death route).
+- [?] Respawns per mission by difficulty (spec section 8: Easy 10, Normal 3, Professional 0). PLUMBING DONE, OFF BY
+      DEFAULT (c47menu respawn.rs, ini Respawns=0 / RespawnsEasy / RespawnsNormal / RespawnsPro; `tests/test_respawns.py`,
+      `--full` FAILS = the bug below). The engine has the respawn already, unused: LevelControl (vtable 0xfeb2f38) keeps
+      total / left at +0x3d0 / +0x3d4 (level property lNumberRestarts; -1 on a direct load, 0 on the menu route); with
+      left != 0 its death handling offers "Press space to continue this mission (n/m)" and the LevelControl action
+      "Continue" (its own action table 0xfee5120: VK_SPACE) decrements left and respawns 47 (full health, at the level
+      start). The plugin writes the counts on the LevelControl's first event, from the profile's current savegame
+      difficulty (read the game's way: profile ctor 0xfd246b0, vfunc 0x58 load, vfunc 0x40 current record, +0x14), draws
+      "Press Space to continue - N respawns left" (the engine's own line is not shown on the menu route) and maps Accept
+      (Enter / E / click; pad A / RT) to Space. Measured (menu route, C1_2, harness profile = difficulty 2, test counts
+      3/2/1): 1 left at the first death, Enter -> 47 back at health 100, 0 left.
+      BUG (why it is off): on the menu route the engine handles NO death after a respawn - "Hitman died" is logged but
+      no death cut-sequence starts (LevelControl +0x408 / +0x318 stay 0; hero reference and message ids unchanged;
+      `scratch/respawn_diff.py --route`); on a direct test load it respawns again fine. 47 would lie dead for good, and
+      ending the mission ourselves (TerminateLevel on its real `this`, the mission object with vtable 0xfeb22cc,
+      `scratch/term_this.py`) from outside the death sequence ends the process. Next: find what the menu route's
+      respawn reloads ("Loaded ... textures", "Alloc Sequence ok" right after it) and what the death message then
+      misses. Checkpoints feeding the respawn point: not started.
 - Difficulty, saves/respawns, permadeath, challenges, trophies, free play, mercers, campaign history, cheats,
   Badass Assassin rating, Lee Hong poison path, Kim Bo Kastekniv bonus mission: all in
   `tasks/SPEC_DIFFICULTY_AND_PROGRESSION.md` (with the suspicion meter).
