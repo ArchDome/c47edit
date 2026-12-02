@@ -69,6 +69,7 @@ pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
     if FF_ACTIVE.load(SeqCst) != 0 { return Some(&*core::ptr::addr_of!(FF_TEXT)); }
     if let Some(t) = dh_text() { return Some(t); }                  // mission failed: waiting (death.rs)
     if let Some(t) = rp_text() { return Some(t); }                  // dead, respawns left (respawn.rs)
+    if let Some(t) = cs_text() { return Some(t); }                  // a cutscene plays and a key was pressed (skip_hint.rs)
     let id = TOAST.load(SeqCst);
     if id == 0 { return None; }
     if let Some(t) = TICKS {
@@ -76,7 +77,8 @@ pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
     }
     match id { TOAST_NOTHING => Some(b"Nothing of that kind\0"), 2 => Some(b"Classic camera\0"),
                3 => Some(b"Over the shoulder\0"), 4 => Some(b"First person\0"),
-               TOAST_RS_ARM => Some(match RS_KEY.load(SeqCst) { 0x79 => &b"Press F10 again to restart the mission\0"[..],
+               TOAST_RS_ARM if pad_name_for(C_RESTART).is_some() => Some(press_text_for(3, C_RESTART, b"\0", b"Press ", b" again to restart the mission")),
+               TOAST_RS_ARM => Some(match RS_KEY.load(SeqCst) { 0x7a => &b"Press F11 again to restart the mission\0"[..], 0x79 => b"Press F10 again to restart the mission\0",
                    0x78 => b"Press F9 again to restart the mission\0", _ => b"Press the key again to restart the mission\0" }), TOAST_RS_GO => Some(b"Restarting the mission\0"),
                TOAST_CK_SAVED => Some(b"Checkpoint saved\0"), TOAST_CK_LOADING => Some(b"Loading the checkpoint\0"),
                TOAST_CK_LOADED => Some(b"Checkpoint loaded\0"), TOAST_CK_NONE => Some(b"No checkpoint saved yet (F5)\0"),
@@ -84,17 +86,52 @@ pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
                TOAST_CAM_FREE => Some(b"Camera: unlocked (the mouse orbits 47)\0"),
                22 => Some(b"Camera distance: near\0"), 23 => Some(b"Camera distance: medium\0"),
                24 => Some(b"Camera distance: far\0"),
+               25 => Some(b"Camera: over the shoulder\0"), 26 => Some(b"Camera: classic centred\0"),
+               27 => Some(b"Camera: cinematic (A / D turn 47)\0"),
+               TOAST_SYR_EMPTY => Some(b"The syringe is empty\0"), TOAST_SYR_LAST => Some(b"One dose left in the syringe\0"),
+               TOAST_SYR_TARGET => Some(b"A target must be eliminated, not put to sleep\0"),
                _ => None }
 }
 
 pub(crate) unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
+    if text.contains(&b'|') { ov_draw_prompt(g, hdc, text); return; }
+    ov_draw_pos(g, hdc, text, None, None, (0.92, 0.92, 0.88), 1.0);
+}
+
+/// Playtest 006 (owner: the death screen's prompts were tiny white text on a white screen): a message whose lines are
+/// separated by '|' is drawn big (1.35x), white with a thick black outline (the same text drawn black at the eight
+/// neighbours first), one line under the other, so it reads on any background. death.rs / saves.rs make such lines.
+pub(crate) static mut OV_OFF: (f32, f32) = (0.0, 0.0);                       // pixel offset added by ov_draw_pos (the outline pass)
+pub(crate) unsafe fn ov_draw_prompt(g: &Gl, hdc: usize, text: &[u8]) {
+    let n = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    let mut r = [0i32; 4];
+    let w = (g.win_from_dc)(hdc);
+    if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 64 || r[3] < 48 { return; }
+    let line_h = (if r[3] / 24 < 14 { 14 } else { r[3] / 24 }) as f32 * 1.35;
+    let d = (line_h / 14.0 + 1.0) as i32 as f32;                                   // outline width in pixels
+    for (i, line) in text[..n].split(|&c| c == b'|').enumerate() {
+        let mut buf = [0u8; 128]; let m = line.len().min(127); buf[..m].copy_from_slice(&line[..m]);
+        let y = r[3] as f32 / 6.0 + i as f32 * line_h * 1.25;                // from the top, like ov_draw
+        for (dx, dy) in [(-d, -d), (d, -d), (-d, d), (d, d), (-d, 0.0), (d, 0.0), (0.0, -d), (0.0, d)] {
+            OV_OFF = (dx, -dy);
+            ov_draw_pos(g, hdc, &buf, None, Some(y), (0.0, 0.0, 0.0), 1.35);
+        }
+        OV_OFF = (0.0, 0.0);
+        ov_draw_pos(g, hdc, &buf, None, Some(y), (1.0, 1.0, 1.0), 1.35);
+    }
+}
+
+/// The same line of text anywhere: x = left edge in pixels (None = centred), y = baseline from the TOP in pixels
+/// (None = the usual 1/6 down), colour, and a size factor (1.0 = the usual font; the font lists are made per size).
+pub(crate) unsafe fn ov_draw_pos(g: &Gl, hdc: usize, text: &[u8], x: Option<f32>, y: Option<f32>, rgb: (f32, f32, f32), scale: f32) {
     let n = text.iter().position(|&c| c == 0).unwrap_or(text.len());
     if n == 0 { return; }
     let mut r = [0i32; 4];
     let w = (g.win_from_dc)(hdc);
     if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 64 || r[3] < 48 { return; }
     let (cw, ch) = (r[2], r[3]);
-    let fh = if ch / 24 < 14 { 14 } else { ch / 24 };
+    let fh = (if ch / 24 < 14 { 14 } else { ch / 24 }) as f32;
+    let fh = (fh * scale) as i32;
     let ctx = (g.get_ctx)();
     if ctx == 0 { return; }
     if ctx != OV_CTX || fh != OV_FH || OV_LISTS == 0 {             // new context or size: (re)make the font lists
@@ -116,8 +153,8 @@ pub(crate) unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
     let old = (g.select)(hdc, OV_FONT);
     (g.extent)(hdc, text.as_ptr(), n as i32, &mut ext);
     (g.select)(hdc, old);
-    let x = ((cw - ext[0]) / 2) as f32;
-    let y = (ch - ch / 6) as f32;                                   // baseline 1/6 down from the top
+    let x = match x { Some(v) => v, None => ((cw - ext[0]) / 2) as f32 } + OV_OFF.0;
+    let y = match y { Some(v) => ch as f32 - v, None => (ch - ch / 6) as f32 } + OV_OFF.1;                                   // baseline 1/6 down from the top
     (g.push_attrib)(0x000f_ffff);                                   // GL_ALL_ATTRIB_BITS
     (g.push_cattrib)(1);
     (g.matrix_mode)(0x1701); (g.push_matrix)(); (g.load_identity)();
@@ -128,7 +165,7 @@ pub(crate) unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
     (g.list_base)(OV_LISTS - 32);
     let sh = (fh / 12 + 1) as f32;
     (g.color)(0.0, 0.0, 0.0, 1.0); (g.raster)(x + sh, y - sh); (g.call_lists)(n as i32, 0x1401, text.as_ptr());
-    (g.color)(0.92, 0.92, 0.88, 1.0); (g.raster)(x, y); (g.call_lists)(n as i32, 0x1401, text.as_ptr());
+    (g.color)(rgb.0, rgb.1, rgb.2, 1.0); (g.raster)(x, y); (g.call_lists)(n as i32, 0x1401, text.as_ptr());
     (g.matrix_mode)(0x1700); (g.pop_matrix)();
     (g.matrix_mode)(0x1701); (g.pop_matrix)();
     (g.pop_cattrib)();
@@ -137,7 +174,9 @@ pub(crate) unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
 }
 
 pub(crate) unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
-    if let Some(g) = &GL { if !ck_curtain(g, hdc) { sv_swap(g, hdc); sq_draw(g, hdc); sus_draw(g, hdc); map_hand_tick(); ng_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } } }   // checkpoint.rs curtain hides the rest
+    hud_frame();                                                    // HUD auto-hide: game thread, mission frames only (hud_hide.rs)
+    if let Some(t) = TICKS { tt_frame(t()); }                       // training tips: seen list + input device (training_tips.rs)
+    if let Some(g) = &GL { pt_swap(g, hdc); if !ck_curtain(g, hdc) { sv_swap(g, hdc); sq_draw(g, hdc); sus_draw(g, hdc); ww_draw(g, hdc); ww_arrows(g, hdc); lp_frame(); fm_draw(g, hdc); rt_draw(g, hdc); ng_draw(g, hdc); op_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } pt_draw(g, hdc); } }   // checkpoint.rs curtain hides the rest
     let real: FnSwap = core::mem::transmute(OV_REAL);
     real(hdc)
 }

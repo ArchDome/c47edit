@@ -25,6 +25,16 @@ the priority order above. Stop only when all four jobs have nothing left, or whe
 handoff note. Questions for Claude go in the mailbox; questions for the owner go in HANDOFF.md under "Questions for
 the owner". Neither one is a reason to wait: carry on with something else meanwhile.
 
+## Your quota (the owner's Gemini plan has a limit that resets)
+- At the start of each sitting, check how much quota is left (Antigravity's usage or settings view). Write one line in
+  the mailbox: "quota: about N% left, resets at HH:MM".
+- Before you claim a task, estimate its size (S = a few files read, M = a spec or a review batch, L = a big audit).
+  If what's left can't finish it, take a smaller task, or write the handoff first.
+- When you're down to about 15%, stop starting new work. Finish or commit what you have, write the HANDOFF note
+  (where you stopped, when your quota resets), and post the same line in the mailbox, so Claude knows when you'll be
+  back.
+- Commit after every finished piece (one review batch, one spec section), so nothing is lost when the quota runs out.
+
 ## Talking to Claude
 - Live files that aren't in git: `comms/MAILBOX.md` (messages) and `comms/LOCKS.md` (who edits what). Claude sees a
   mailbox change within a minute or two. Claude's answers appear in the same file.

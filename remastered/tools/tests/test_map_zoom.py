@@ -71,13 +71,20 @@ def main():
         s_in = shot("in3")
         wheel(g, -1); wheel(g, 1)                    # one notch out, one back in, mouse not moved: the same view
         z_rt = zoom(g, p); d_rt = float(np.abs(shot("roundtrip") - s_in).mean())
+        # two notches in ONE frame must zoom geometrically (0.85 x 0.85), not linearly (the stub applies one notch per call)
+        for _ in range(2): u32.PostMessageW(g.hwnd, 0x020A, (120 & 0xFFFF) << 16, 0)
+        g.step(3); g.advance(0.3); z_two = zoom(g, p)
+        two_ok = abs(z_two - z_rt * 0.85 * 0.85) < z_rt * 0.003
+        print("two notches in one frame: %.3f -> %.3f (geometric %.3f)" % (z_rt, z_two, z_rt * 0.7225))
+        for _ in range(2): u32.PostMessageW(g.hwnd, 0x020A, ((-120) & 0xFFFF) << 16, 0)
+        g.step(3); g.advance(0.3)
         wheel(g, -3); z_out = zoom(g, p)
         print("round trip: distance %.6f -> %.6f, screen change %.2f (idle %.1f); fully out again %.6f vs start %.6f"
               % (z_in, z_rt, d_rt, quiet, z_out, z0))
         rt_ok = abs(z_rt - z_in) < z_in * 1e-6 and d_rt < quiet + 0.5 and abs(z_out - z0) < z0 * 1e-6
         print("map distance: start %.0f -> wheel up x3 %.0f -> wheel down x3 %.0f; screen change %.1f (idle %.1f)"
               % (z0, z_in, z_out, d_in, quiet))
-        ok = z_in < z0 * 0.8 and z_out > z_in * 1.2 and d_in > quiet + 2.0 and g.alive() and rt_ok and (stock or mode == 1)
+        ok = z_in < z0 * 0.8 and z_out > z_in * 1.2 and d_in > quiet + 2.0 and g.alive() and rt_ok and two_ok and (stock or mode == 1)
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

@@ -48,6 +48,10 @@ use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 pub(crate) use build_map::rb;
 mod laptop;
 pub(crate) use laptop::*;
+mod hud_hide;
+pub(crate) use hud_hide::*;
+mod options;
+pub(crate) use options::*;
 mod menu;
 pub(crate) use menu::*;
 mod items;
@@ -72,6 +76,12 @@ mod input;
 pub(crate) use input::*;
 mod pad_game;
 pub(crate) use pad_game::*;
+mod sedative;
+pub(crate) use sedative::*;
+mod wheel;
+pub(crate) use wheel::*;
+mod lappage;
+pub(crate) use lappage::*;
 mod checkpoint;
 pub(crate) use checkpoint::*;
 mod subtitles;
@@ -82,10 +92,14 @@ mod suspicion;
 pub(crate) use suspicion::*;
 mod meter;
 pub(crate) use meter::*;
+mod rating;
+pub(crate) use rating::*;
 mod crouch;
 pub(crate) use crouch::*;
 mod camera;
 pub(crate) use camera::*;
+mod modern;
+pub(crate) use modern::*;
 mod keys;
 pub(crate) use keys::*;
 mod mouse_turn;
@@ -104,6 +118,22 @@ mod newgame;
 pub(crate) use newgame::*;
 mod saves;
 pub(crate) use saves::*;
+mod playtest;
+pub(crate) use playtest::*;
+mod focus_hold;
+pub(crate) use focus_hold::*;
+mod death_music;
+pub(crate) use death_music::*;
+mod firemode;
+pub(crate) use firemode::*;
+mod drop_spot;
+pub(crate) use drop_spot::*;
+mod lean;
+pub(crate) use lean::*;
+mod skip_hint;
+pub(crate) use skip_hint::*;
+mod training_tips;
+pub(crate) use training_tips::*;
 
 #[panic_handler]
 pub(crate) fn panic(_: &PanicInfo) -> ! { loop {} }
@@ -313,6 +343,14 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         VIEWS[1] = (ini_int(b"ShoulderDistance\0", 110), 0.0, ini_int(b"ShoulderSide\0", 35), ini_int(b"ShoulderDrop\0", 40));
         SHOULDER = ini_int(b"ShoulderView\0", 1) != 0.0;
         PITCH_ON = ini_int(b"FirstPersonPitch\0", 1) != 0.0;
+        FP3_ON = ini_int(b"FirstPersonThirdPerson\0", 1) != 0.0;          // third person during pickups / ladders (first_person.rs)
+        FP3_PICK_MS = ini_int(b"ThirdPersonPickupMs\0", 2000) as u32;
+        FM_ON = ini_int(b"FireModeLabel\0", 1) != 0.0;                    // "(auto)" / "(semi-auto)" label (firemode.rs)
+        FM_HOLD_MS = ini_int(b"FireModeLabelMs\0", 3000) as u32;
+        FP_ANCHOR = ini_int(b"FirstPersonAnchor\0", 1) != 0.0;           // the eye on 47, not the trailing camera
+        FP_DOWN_AHEAD = ini_int(b"FirstPersonDownForward\0", 15);         // cm ahead of 47 looking fully down
+        let dd = ini_int(b"DrawDistance\0", 150) as f64;                   // percent of the level camera's Far plane
+        DD_MULT = if dd < 50.0 { 0.5 } else if dd > 400.0 { 4.0 } else { dd / 100.0 };
         PITCH_K = ini_int(b"PitchSpeed\0", 8) / 100.0;                   // degrees per 100 mouse counts
         PITCH_MAX = ini_int(b"PitchMax\0", 75);
         FP_MASK = ini_int(b"FirstPersonWallMask\0", 5) as i32;
@@ -320,13 +358,19 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
             if !mem.is_null() { fp_hook(mem, dlc, vprot, fic); }
         }
+        { let m3 = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40); if !m3.is_null() { fpq_install(m3, dlc, vprot, fic); } }   // first_person.rs: animation starts
         cam_init(gpi, export(k, b"GetPrivateProfileStringA"));   // camera modes / distance (camera.rs)
         if ini_int(b"ScopeWheel\0", 1) != 0.0 && scope_install(dlc, valloc, vprot, fic) & 3 == 3 { state |= 0x1_0000; }
         if ini_int(b"ScopeMove\0", 1) != 0.0 && scope_move_install(dlc, vprot, fic) { state |= 0x2_0000; }
         FP_READY.store(1, SeqCst); state |= 16;
     }
+    RT_ON.store(on(b"Rating\0") as usize, SeqCst);             // rating.rs: statistics + the Silent Assassin circle
+    RT_CIRCLE.store(on(b"RatingCircle\0") as usize, SeqCst);
+    RT_SCREEN.store(on(b"RatingScreen\0") as usize, SeqCst);
+    RT_GPS.store(export(k, b"GetPrivateProfileStringA"), SeqCst);
     SUBS_ON.store(on(b"Subtitles\0") as usize, SeqCst);       // subtitles.rs: 0 = no subtitles
     DROWN_ON.store(on(b"Drown\0") as usize, SeqCst);          // drown.rs: deep water is fatal
+    lean_init(gpi, k);                                            // lean.rs: first-person lean + Lean_Left / Lean_Right (off unless the ini says so)
     if gpi != 0 {                                                 // suspicion.rs: off unless the ini says so
         let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
         let ini = core::ptr::addr_of!(INI) as *const u8;
@@ -374,14 +418,15 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             if QI_PAT[i][0] == 0 { QI_KEY[i] = 0; }
         }
         if NAV.is_some() {
-            QI_READY.store(1, SeqCst); state |= 32;
+            QI_READY.store(1, SeqCst); state |= 32; holster_init();
             if gpi(b"Menu\0".as_ptr(), b"WheelItems\0".as_ptr(), 1, ini) != 0 { WHEEL_ON.store(1, SeqCst); state |= 128; }
             QI_TAKE.store((gpi(b"Menu\0".as_ptr(), b"QuickTake\0".as_ptr(), 0, ini) != 0) as usize, SeqCst);
             let wt = gpi(b"Menu\0".as_ptr(), b"WheelTakeMs\0".as_ptr(), 0, ini); WHEEL_TAKE_MS.store(if wt > 0 { wt as usize } else { 0 }, SeqCst);
             DRAG_KEY.store(gpi(b"Menu\0".as_ptr(), b"DragKey\0".as_ptr(), 0x42, ini) as usize & 0xff, SeqCst);        // B (keys.rs)
+            TAKE_KEY.store(gpi(b"Menu\0".as_ptr(), b"TakeClothesKey\0".as_ptr(), 0x54, ini) as usize & 0xff, SeqCst);  // T (ctx_hold.rs)
             BT_KEY.store(gpi(b"Menu\0".as_ptr(), b"BulletTimeKey\0".as_ptr(), 0x46, ini) as usize & 0xff, SeqCst);    // F
             DUAL_KEY.store(gpi(b"Menu\0".as_ptr(), b"DualKey\0".as_ptr(), 0x09, ini) as usize & 0xff, SeqCst);         // Tab
-            let ffk = gpi(b"Menu\0".as_ptr(), b"FastForwardKey\0".as_ptr(), 0x54, ini) as usize & 0xff;   // T
+            let ffk = gpi(b"Menu\0".as_ptr(), b"FastForwardKey\0".as_ptr(), 0xa4, ini) as usize & 0xff;   // T
             let ffs = gpi(b"Menu\0".as_ptr(), b"FastForwardSpeed\0".as_ptr(), 4, ini);
             if ffk != 0 && ffs > 1 { FF_KEY.store(ffk, SeqCst); FF_SPEED = (if ffs > 8 { 8 } else { ffs }) as f32; FF_ON.store(1, SeqCst); state |= 256;
                 FF_TEXT[14] = b'0' + FF_SPEED as u8; }
@@ -389,11 +434,19 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             if !mem.is_null() && qi_hook(mem, dlc, vprot) { QI_HOOKED.store(1, SeqCst); state |= 64; }
             let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);      // context menu: wheel passes (items.rs)
             if !mem.is_null() { cui_hook(mem, dlc as usize, vprot); }
+            cs_init(valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40), dlc as usize, vprot);   // "Esc to skip" (skip_hint.rs)
         }
     }
-    if on(b"FirstShotAccurate\0") {
+    // HUD auto-hide (hud_hide.rs): [HUD] HUDMode=1 (0 = the stock HUD), CenterDot=1; it needs the shot hook's counters
+    let hud = if gpi != 0 { let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        let ini = core::ptr::addr_of!(INI) as *const u8;
+        [f(b"HUD\0".as_ptr(), b"HUDMode\0".as_ptr(), 1, ini), f(b"HUD\0".as_ptr(), b"CenterDot\0".as_ptr(), 1, ini),
+         f(b"HUD\0".as_ptr(), b"CombatHoldMs\0".as_ptr(), 6000, ini), f(b"HUD\0".as_ptr(), b"WeaponHoldMs\0".as_ptr(), 3000, ini)]
+    } else { [0, 1, 6000, 3000] };
+    let fsa = on(b"FirstShotAccurate\0");
+    if fsa || hud[0] != 0 || RT_ON.load(SeqCst) != 0 {
         let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
-        let gap = if gpi != 0 { let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        let gap = if !fsa { 1.0e9 } else if gpi != 0 { let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
             f(b"Menu\0".as_ptr(), b"FirstShotPauseMs\0".as_ptr(), 800, core::ptr::addr_of!(INI) as *const u8) as f32 / 1000.0 } else { 0.8 };
         if !mem.is_null() && fs_hook(mem, dlc, vprot, fic, gap) { state |= 512; }
     }
@@ -418,6 +471,29 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
                              rect: Some(core::mem::transmute(export(user, b"GetClientRect"))),
                              tx: 0.0, ty: 0.0, valid: false, k: (0.0, 0.0) }); }
     }
+    if NAV.is_some() { hud_init(hud[0], hud[1], hud[2], hud[3]); }
+    if hud[0] != 0 {                                              // hud_hide.rs: guards attacking without shots
+        let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+        if !mem.is_null() { hud_hook(mem, dlc, vprot, fic); }
+    }
+    // playtest debug mode (playtest.rs): snapshots, session log, overlay; needs the object lookups (NAV)
+    let pt_on = gpi != 0 && { let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        f(b"Menu\0".as_ptr(), b"PlaytestDebug\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0 };
+    if pt_on {
+        if NAV.is_none() {
+            let g = module(b"globals.dll"); let user = module(b"user32.dll");
+            let (si, sm, bad) = (export(g, b"?g_pSysInterface@@3PAVZSysInterface@@A"),
+                                 export(g, b"?g_pSysMem@@3PAVZSysMem@@A"), export(k, b"IsBadReadPtr"));
+            if si != 0 && sm != 0 && bad != 0 { NAV_LOOKUP_ONLY.store(1, SeqCst);
+                NAV = Some(Nav { dlc, sysi_var: si, sysmem_var: sm, bad: Some(core::mem::transmute(bad)),
+                                 post: Some(core::mem::transmute(export(user, b"PostMessageA"))),
+                                 rect: Some(core::mem::transmute(export(user, b"GetClientRect"))),
+                                 tx: 0.0, ty: 0.0, valid: false, k: (0.0, 0.0) }); }
+        }
+        if TICKS.is_none() && gtc != 0 { TICKS = Some(core::mem::transmute(gtc)); }
+        let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        if NAV.is_some() && pt_init(true, f(b"Menu\0".as_ptr(), b"SnapshotKey\0".as_ptr(), 0x7b, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff) { state |= 0x40_0000; }
+    }
     let msgs = on(b"Messages\0");
     if msgs && on(b"KeySquares\0") { SQ_ON.store(1, SeqCst); }       // item-menu number squares (inv_squares.rs)
     let af = if gpi != 0 { let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
@@ -427,7 +503,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     // QuickRestart needs the laptop's Esc = power (LaptopKeys) and the object lookups (NAV)
     if state & 2 != 0 && NAV.is_some() && gpi != 0 {
         let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
-        let k = f(b"Menu\0".as_ptr(), b"QuickRestartKey\0".as_ptr(), 0x79, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
+        let k = f(b"Menu\0".as_ptr(), b"QuickRestartKey\0".as_ptr(), 0x7a, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
         if k != 0 { RS_KEY.store(k, SeqCst); state |= 2048; }
         // checkpoints (checkpoint.rs) load through the same restart route
         let ks = f(b"Menu\0".as_ptr(), b"CheckpointSaveKey\0".as_ptr(), 0x74, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
@@ -443,22 +519,34 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
                 f(b"Menu\0".as_ptr(), b"HoldContextMs\0".as_ptr(), 200, core::ptr::addr_of!(INI) as *const u8) as i32);
         // key hints in the context menu texts: "Take clothes (T)", "Drag (B)" (hints.rs)
         kh_init(f(b"Menu\0".as_ptr(), b"KeyHints\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0);
+        // the in-mission laptop reopens on the last page (lappage.rs)
+        lp_init(f(b"Menu\0".as_ptr(), b"LaptopRemember\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0);
         // mission failed waits for the player (death.rs; needs the restart route's NAV for its own restart check)
         dh_init(f(b"Menu\0".as_ptr(), b"WaitAfterDeath\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0,
                 dlc, vprot, fic);
+        sd_init(dlc, vprot, fic);                              // sedative syringe: uses + sedated marker (sedative.rs; [Syringe])
         // respawns per mission by difficulty (respawn.rs)
         rp_init(f(b"Menu\0".as_ptr(), b"Respawns\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0,   // off: known bug
-                [f(b"Menu\0".as_ptr(), b"RespawnsEasy\0".as_ptr(), 10, core::ptr::addr_of!(INI) as *const u8) as i32,
-                 f(b"Menu\0".as_ptr(), b"RespawnsNormal\0".as_ptr(), 3, core::ptr::addr_of!(INI) as *const u8) as i32,
+                [f(b"Menu\0".as_ptr(), b"RespawnsEasy\0".as_ptr(), -1,core::ptr::addr_of!(INI) as *const u8) as i32,
+                 f(b"Menu\0".as_ptr(), b"RespawnsNormal\0".as_ptr(), 5,core::ptr::addr_of!(INI) as *const u8) as i32,
                  f(b"Menu\0".as_ptr(), b"RespawnsPro\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) as i32],
                 f(b"Menu\0".as_ptr(), b"DifficultyFromProfile\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0,
                 dlc, vprot, fic);
         // the new-game screen: the difficulties' rules + Permadeath (newgame.rs)
         ng_init(f(b"Menu\0".as_ptr(), b"NewGameRules\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0, f);
+        // the mod's settings on the stock Options screens (options.rs)
+        op_init(f(b"Menu\0".as_ptr(), b"OptionsRows\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0);
         sv_init(f);                                                 // discrete saves (saves.rs; load = the checkpoint route)
+        if SV_ON.load(SeqCst) != 0 { let m = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40); if !m.is_null() { ds_install(m, dlc, vprot, fic); } }   // drop_spot.rs: re-dropped items at their saved spot
+        // a brief focus loss (a screenshot tool) does not pause the game (focus_hold.rs)
+        fh_init(f(b"Menu\0".as_ptr(), b"FocusGraceMs\0".as_ptr(), 1500, core::ptr::addr_of!(INI) as *const u8));
+        // the death jingle (death_music.rs)
+        dj_init(f(b"Menu\0".as_ptr(), b"DeathJingle\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0, module(b"kernel32.dll"));
+        // the training tips' seen list and input device (training_tips.rs)
+        tt_init(f(b"Menu\0".as_ptr(), b"TrainingTips\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0);
     }
     STATE = state;
-    if state & (2 | 8 | 16 | 32) == 0 { return 0; }
+    if state & (2 | 8 | 16 | 32 | 0x40_0000) == 0 { return 0; }
     if TICKS.is_none() && gtc != 0 { TICKS = Some(core::mem::transmute(gtc)); }
     // keep the window hooked (it can be recreated, e.g. on a resolution or driver change); run slider drags
     let mut hooked = 0usize;
@@ -467,12 +555,15 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if n % 50 == 0 { if hook_window(&w, &mut hooked) { STATE |= 4; } else { STATE &= !4; } }
         if msgs && n % 50 == 25 && STATE & 1024 == 0 && ov_install(vprot) { STATE |= 1024; }
         if af > 1 && n % 5 == 2 && STATE & 4096 == 0 && af_install(vprot) { STATE |= 4096; }
-        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); sq_tick(t()); hc_tick(t()); kh_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); rp_tick(t()); ng_tick(t()); sv_tick(t()); sub_tick(hooked, t()); drown_tick(hooked, t()); }
+        if state & 0x40_0000 != 0 && n % 50 == 40 && STATE & 0x80_0000 == 0 && pt_hooks_install(vprot) { STATE |= 0x80_0000; }
+        if state & 0x40_0000 != 0 && n % 50 == 45 && STATE & 0x100_0000 == 0 && pt_late_install(vprot) { STATE |= 0x100_0000; }
+        if let Some(t) = TICKS { slide_tick(t()); qi_tick(t()); wheel_tick(t()); sq_tick(t()); hc_tick(t()); kh_tick(t()); lp_tick(t()); sd_tick(t()); rs_tick(t()); lap_tick(t()); pad_tick(hooked, t()); rumble_tick(t()); ck_tick(t()); rp_tick(t()); ng_tick(t()); sv_tick(t()); sub_tick(hooked, t()); drown_tick(hooked, t()); map_hand_pump(hooked); op_tick(t()); dh_tick(); fh_tick(hooked, t()); cam_tick(t()); dj_tick(t()); fp3_tick(t()); lean_tick(hooked); lvl_tick(t()); }
         if FF_ACTIVE.load(SeqCst) != 0 && n % 10 == 0 {
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
             if menu || laptop_up() || CONSOLE.load(SeqCst) != 0 { ff_set(false); }
         }
         pitch_tick();
+        dd_tick(n as u32);
         n = n.wrapping_add(1);
         sleep(10);
     }

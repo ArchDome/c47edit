@@ -284,6 +284,14 @@ class Level:
             for k in order: one(k, new, k.name)
             return new
         return one(src, parent or parent_of(src), name or src.name)
+    def unshare(self, o):
+        """Give `o` its own copy of a DBL it shares with other objects (the stock levels share one property list
+        among e.g. every gun's _Empty state), so a change to `o` leaves the others alone. Returns True if it copied."""
+        if sum(1 for x in self.objects if x.dbloff == o.dbloff) < 2: return False
+        buf = bytearray(self.pdbl.maindata); off = len(buf); buf += o.dbl.serialize()
+        self.pdbl.maindata = self.dblbuf = bytes(buf)
+        o.dbloff = off; o.dbl = DBL.parse(self.dblbuf, off); self.dirty.add(o)
+        return True
     def insert_object(self, parent, name, header, dbl, pos, mtx16, keep_exc=False, index=None):
         """Insert a new object as the LAST child of `parent` (or at child position `index`) (anywhere in the clip or main tree). Object ids are
         depth-first, so every later object's id shifts by one: all object references (T_REF / T_REFTAB, also inside

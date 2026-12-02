@@ -147,6 +147,10 @@ def new(title, check):
     if "Installed" not in out: sys.exit("install failed:\n" + out[-2000:])
     crouch = [l for l in out.splitlines() if l.startswith("Crouch walk:")]
     for name, data in kept.items(): open(os.path.join(dest, name), "wb").write(data)
+    ini_p = os.path.join(dest, "scripts", "c47menu.ini")        # playtest builds: the debug mode is ON (F12 snapshot, Ctrl+F12 overlay)
+    if os.path.exists(ini_p):
+        t = open(ini_p, "rb").read()
+        open(ini_p, "wb").write(t.replace(b"PlaytestDebug=0", b"PlaytestDebug=1"))
     saved_inis = []
     for name, data in old_inis.items():
         newp = os.path.join(dest, "scripts", name)

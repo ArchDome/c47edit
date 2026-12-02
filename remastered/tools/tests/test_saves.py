@@ -5,7 +5,7 @@ Real route (menu -> level list -> C1_2 -> laptop -> power), one game, difficulty
      start - a restart alone would put them back; NPCs are not teleported: vfunc 0x5a0 from Python NaNs them).
      Then F6 -> the save /
      load screen opens (game time frozen) -> Enter on "+ New save" -> Esc (time runs again).
-     Expected: C47Saves\\m<level>_01.sav + .bmp (160x90, not black), 1 save used.
+     Expected: C47Saves\\m<level>_01.sav + .bmp (384x216, not black), 1 save used.
   2. state B: 47 moved 6 m away, a second NPC killed.
   3. F6 -> Down (the save) -> Enter (Load): the plugin loads it the checkpoint's way
      (restart under the curtain; the test presses the briefing laptop's power button like test_checkpoint).
@@ -68,7 +68,7 @@ def main():
         if bmp:
             im = Image.open(bmp[0]); m = float(np.asarray(im.convert("L")).mean())
             print("thumbnail %s %dx%d, mean brightness %.1f" % (os.path.basename(bmp[0]), im.size[0], im.size[1], m))
-            checks["thumbnail"] = im.size == (160, 90) and m > 15
+            checks["thumbnail"] = im.size == (384, 216) and m > 15
         else: checks["thumbnail"] = False
         g.press("esc"); tc.run(g, 1.0)
         gt0 = g.time(); tc.run(g, 1.0); gt1 = g.time()

@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless, mem
 from gfx_common import GFX
 
-RUN_ALONE = True                    # the plugin reads frame time on a 10 ms tick: drifts under parallel load
+RUN_ALONE = "timing"              # the plugin reads frame time on a 10 ms tick: drifts under parallel load
 VT = 0x0feb1748 - 0x0fcc0000
 
 def cams(g):

@@ -148,11 +148,18 @@ unsafe extern "system" fn find_cb(h: usize, _: isize) -> i32 {
     1
 }
 
+/// Is the real Ctrl held while c47menu keeps it from the game (its DualKey set: c47menu_keys[3], Antigravity review)?
+/// c47menu's window hook may run before this one and eat the Ctrl message, so ours never sees it.
+unsafe fn menu_ctrl() -> bool {
+    let a = export(module(b"c47menu.asi"), b"c47menu_keys");
+    a != 0 && ((a + 12) as *const u32).read_volatile() != 0
+}
+
 unsafe extern "system" fn hud_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
         0x0100 | 0x0104 => {                                         // WM_KEYDOWN / WM_SYSKEYDOWN
             if wp == 0x11 { CTRL.store(1, SeqCst); }
-            else if (wp == 0xBB || wp == 0xBD) && CTRL.load(SeqCst) != 0 {   // Ctrl + '=' / '-' (main row)
+            else if (wp == 0xBB || wp == 0xBD) && (CTRL.load(SeqCst) != 0 || menu_ctrl()) {   // Ctrl + '=' / '-' (main row)
                 if lp & (1 << 30) == 0 { STEP.fetch_add(if wp == 0xBB { 1 } else { -1 }, SeqCst); }
                 return 0;                                            // the game never sees the hotkey
             }
@@ -242,6 +249,13 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             let mut s = [0u8; 8]; fmt_scale(nv, &mut s);
             (a.wpps)(b"HUD\0".as_ptr(), b"Scale\0".as_ptr(), s.as_ptr(), core::ptr::addr_of!(INI) as *const u8);
         }
+        let req = SET_REQ.swap(-1, SeqCst);                        // c47hud_set_scale (c47menu's options page)
+        if req >= 0 {
+            user_scale = req as f32 / 100.0;
+            let mut s = [0u8; 8]; fmt_scale(user_scale, &mut s);
+            (a.wpps)(b"HUD\0".as_ptr(), b"Scale\0".as_ptr(), if req == 0 { b"auto\0".as_ptr() } else { s.as_ptr() },
+                     core::ptr::addr_of!(INI) as *const u8);
+        }
         let mut scale = if user_scale > 0.0 { user_scale } else { auto };
         if scale > auto { scale = auto; }                        // keep 640x480 screens (laptop) on screen
         if scale < 1.0 { scale = 1.0; }
@@ -255,6 +269,15 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     }
 }
 
+static SET_REQ: AtomicI32 = AtomicI32::new(-1);
+/// Set the HUD scale (x100; 0 = auto = height / 480; 100..300) - saved to c47hud.ini, laid out from the next level
+/// load like Ctrl+= / Ctrl+-. Used by c47menu's Options > Graphics rows. Returns the value taken (-1 = refused).
+#[no_mangle]
+pub extern "system" fn c47hud_set_scale(x100: i32) -> i32 {
+    if x100 != 0 && !(100..=300).contains(&x100) { return -1; }
+    SET_REQ.store(x100, SeqCst);
+    x100
+}
 /// Test/diagnostic export: the scale the plugin would use right now (x100), or -1 if the game is not ready.
 #[no_mangle]
 pub extern "system" fn c47hud_scale_x100() -> i32 {

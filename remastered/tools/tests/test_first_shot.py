@@ -32,7 +32,7 @@ def run(plugin, ini=None):
         r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)
         for _ in range(3): g.press("pagedown"); g.step(3)                 # giveall list: Silverballer (silenced)
         u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, c); g.advance(2)
-        if plugin: g.press("v"); g.advance(1); g.press("v"); g.advance(2)
+        if plugin: g.press("f1"); g.advance(2)
         si = g.sysinterface(); scene = g.p.u32(g.p.u32(si + 0x59) + 0x10a); fn = g.p.u32(g.p.u32(scene) + 0x3c0)
         shot_ret = g.p.modules()["hitmandlc.dlc"] + (0xfdd7123 - 0xfcc0000)
         dirs = []

@@ -43,11 +43,11 @@ def main():
             view = lambda: struct.unpack("<16f", g.p.read(va, 64))
             vyaw = lambda: (lambda v: math.degrees(math.atan2(v[2], v[0])))(view())
             vpitch = lambda: (lambda v: math.degrees(math.asin(max(-1.0, min(1.0, v[1])))))(view())
-            g.press("v"); g.advance(1.0); g.press("v"); g.advance(2.0)
+            g.press("f1"); g.advance(2.0)
             v0, h0 = vyaw(), g.hero_yaw(); mouse(40, 0, 25)
             fp_yaw, fp_hero = wrap(vyaw() - v0), wrap(g.hero_yaw() - h0)
             p0 = vpitch(); mouse(0, 10, 25); fp_pitch = vpitch() - p0
-            g.press("v"); g.advance(1.0)
+            g.press("f1"); g.advance(1.0)
         print("classic: mouse control switched off -> %s 3 frames later; +600 px turned 47 %+.1f deg" % (
             "on again" if ctl else "still off", c_turn))
         print("first person: +1000 counts across -> view %+.1f deg, 47 %+.1f deg; +250 counts down -> view pitch %+.1f deg"

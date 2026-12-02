@@ -8,14 +8,15 @@ body first (hero vfunc 0x934(0) = the engine's drag toggle, MSG_DRAGEND) and Dis
 
 Set-up: the real fibre-wire kill of test_garrote_real (drag patched in for the test), 47 dragging the victim. Action key,
 forward held from then on. Pass = within 10 frames 47 no longer drags, the plugin reports one body let go and the suit
-swap not before frame 50, 47 moves < 20 cm in the first 8 s (the 9.5 s clip) and walks off afterwards (> 100 cm at 13 s).
+swap not before frame 50, 47 moves < 20 cm in the first 4 s (DisguiseHold=50: a move ends the 9.5 s clip from its half on, c3bc873)
+and walks off afterwards (> 100 cm at 13 s).
 `--stock`: without c47turn (expected FAIL: he keeps dragging and walks off with the body).  exit 0 = pass"""
 import os, re, shutil, struct, sys
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless, test_garrote_real as T
-RUN_ALONE = True      # timing-sensitive under the full suite's load (2026-11-30): runs after the parallel batch
+RUN_ALONE = "timing"  # timing-sensitive under the full suite's load (2026-11-30): runs after the parallel batch
 os.environ["C47_CRASHLOG"] = "0"   # with the crash-catching debugger attached c47turn's counters stay 0 (2026-11-30, cause open: HEADLESS.md)
 from pe_util import Bin
 
@@ -64,12 +65,12 @@ def main():
         for f in range(10, 120):
             g.step(1)
             if swap_frame is None and counters()[1] >= 1: swap_frame = f
-        g.advance(8.0 - 120 / 30.0); mid = dist()
-        g.advance(5.0); late = dist()
+        mid = dist()                                    # ~4 s: before the clip's half (c47turn DisguiseHold=50, c3bc873)
+        g.advance(9.0); late = dist()
         g.key_up("forward"); g.step(2)
         c = counters()
         print("after the action key: dragging at frame 10 %s; plugin: changes %d, swaps %d (first at frame %s), bodies let go %d,"
-              " clip %.2f s; forward held: %.0f cm at 8 s, %.0f cm at 13 s" % (dragging10, c[0], c[1], swap_frame, c[3],
+              " clip %.2f s; forward held: %.0f cm at 4 s, %.0f cm at 13 s" % (dragging10, c[0], c[1], swap_frame, c[3],
               c[5] / 1000.0, mid, late))
         ok = (dragging0 and not dragging10 and c[0] == 1 and c[3] == 1 and swap_frame is not None and swap_frame >= 50
               and mid < 20 and late > 100)

@@ -30,6 +30,10 @@ package -> the packaged installer on a fresh GOG copy (`installer/test_install_c
 uninstall = fresh) -> `backup_local.py` (zip snapshot of `../mod` into `../backups`, newest 10 kept, skipped when
 unchanged; game data never goes to GitHub) -> backup to ArchDome/c47edit, stopping at the first failure (~3 min in
 all). `--no-package`, `--no-install-check`, `--no-backup` for quicker iterations.
+Shortcuts (2026-12-02, `--full` turns both off): tests whose inputs are unchanged since they passed are skipped
+(`tests/testdeps.py`, listed in the output), and a re-run on the same git tree resumes at the step that failed
+(`test-results/ship_state.json`). A 15 s `re/sanity.py` step after the build fails a plugin that faults every frame.
+Live progress for a dashboard: `test-results/status.json` (`shipstatus.py`). Details: `tasks/notes/ship-speed.md`.
 
 ## Playtest copy
 `python make_playtest.py new "<title>" [--check]`: fresh GOG copy + `../mod/setup` (widescreen fix, your ini/cfg) +

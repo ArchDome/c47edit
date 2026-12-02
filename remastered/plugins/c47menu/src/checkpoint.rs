@@ -48,6 +48,10 @@ pub(crate) static CK_PHASE: AtomicUsize = AtomicUsize::new(0);  // 0 idle, 1 res
                                                                 // 3 replayed 47 + kills (bodies due), 4 done
 pub(crate) static CK_AT: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static CK_OLD_HERO: AtomicUsize = AtomicUsize::new(0);
+static CK_STEP1: AtomicUsize = AtomicUsize::new(0);             // this load's step 1 (WM_CK 1) is done
+pub(crate) static CK_DEFER: AtomicUsize = AtomicUsize::new(0);  // for tests: replay steps put off (hero_ids_ok)
+#[no_mangle]
+pub extern "system" fn c47menu_ck_defer() -> usize { CK_DEFER.load(SeqCst) }
 pub(crate) static CK_RUN_SINCE: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static CK_DBG: AtomicUsize = AtomicUsize::new(0);    // for tests: saves | loads << 8 | dead restored << 16
 
@@ -133,18 +137,18 @@ unsafe fn cstr_eq(a: usize, b: usize) -> bool {
     for i in 0..64 { let (x, y) = (*((a + i) as *const u8), *((b + i) as *const u8)); if x != y { return false; } if x == 0 { return true; } }
     false
 }
-unsafe fn obj_name(o: usize) -> usize { if ok(o, 0x74) { u32at(o + 0x34) } else { 0 } }
+pub(crate) unsafe fn obj_name(o: usize) -> usize { if ok(o, 0x74) { u32at(o + 0x34) } else { 0 } }
 /// Object pointer for a ref (index in the low 18 bits, generation above; headless.obj), 0 if stale.
-unsafe fn obj_of(nv: &Nav, r: usize) -> usize {
+pub(crate) unsafe fn obj_of(nv: &Nav, r: usize) -> usize {
     let sm = u32at(nv.sysmem_var);
     if r == 0 || !ok(sm, 0x20) { return 0; }
     let (gen, tab, i) = (u32at(sm + 0x9), u32at(sm + 0xd), r & 0x3ffff);
     if !ok(gen, 0x40000 * 4) || !ok(tab, 0x40000 * 4) || u32at(gen + 4 * i) != r >> 18 { return 0; }
     u32at(tab + 4 * i)
 }
-unsafe fn msg_mgr(nv: &Nav) -> usize { let si = u32at(nv.sysi_var); if ok(si, 0x60) { let m = u32at(si + 0x59); if ok(m, 4) { return m; } } 0 }
+pub(crate) unsafe fn msg_mgr(nv: &Nav) -> usize { let si = u32at(nv.sysi_var); if ok(si, 0x60) { let m = u32at(si + 0x59); if ok(m, 4) { return m; } } 0 }
 /// Message id for a NUL-terminated name (message manager vfunc 0xf8(name, file, line), ret 0xc).
-unsafe fn msg_id(nv: &Nav, name: &[u8]) -> usize {
+pub(crate) unsafe fn msg_id(nv: &Nav, name: &[u8]) -> usize {
     let mgr = msg_mgr(nv);
     if mgr == 0 { return 0; }
     let f: unsafe extern "thiscall" fn(usize, *const u8, usize, u32) -> usize = core::mem::transmute(u32at(u32at(mgr) + 0xf8));
@@ -152,13 +156,23 @@ unsafe fn msg_id(nv: &Nav, name: &[u8]) -> usize {
 }
 /// Hero vfunc 0x268(id, param, param2) (HitmanDlc 0fd64810, `ret 0xc`): hand 47 a message. The engine's own
 /// callers push the two params before asking 0xf8 for the id (the "0, 0" in the decompile).
-unsafe fn send_hero(h: usize, id: usize, param: usize) {
+/// Is the engine's message table the one 47 was made with? 47 keeps the ids he registered for his item messages
+/// (MSG_PUSHBUTTON at +0x2f8, then MSG_DROPITEM .. MSG_RELOADWEAPON; HitmanDlc 0xfda5e80). While a load's restart
+/// is between scenes (the briefing laptop / the Pre scene coming up, a busy PC) msg_id answers from another table:
+/// the replay's MSG_REMOVEITEMFROMINVENTORY reached 47 as MSG_PUSHBUTTON with a bare ref for its parameter block
+/// and ended the game (HitmanDlc 0xfda5254; test_saves_alert, 3 games at once, 2026-12-02). No message to 47 then.
+pub(crate) unsafe fn hero_ids_ok(nv: &Nav, h: usize) -> bool {
+    if h == 0 || !ok(h, 0x3030) { return false; }
+    let id = msg_id(nv, b"MSG_PUSHBUTTON\0");
+    id != 0 && id == u32at(h + 0x2f8)
+}
+pub(crate) unsafe fn send_hero(h: usize, id: usize, param: usize) {
     if id == 0 { return; }
     let f: unsafe extern "thiscall" fn(usize, usize, usize, usize) = core::mem::transmute(u32at(u32at(h) + 0x268));
     f(h, id, param, 0);
 }
 /// 47's inventory wrappers into `out`; returns how many.
-unsafe fn inventory(nv: &Nav, h: usize, out: &mut [usize; 64]) -> usize {
+pub(crate) unsafe fn inventory(nv: &Nav, h: usize, out: &mut [usize; 64]) -> usize {
     let mut lst = [0u32; 256];                                   // header + the list's inline storage
     let init: unsafe extern "fastcall" fn(*mut u32) = core::mem::transmute(rl(nv, LIST_INIT));
     init(lst.as_mut_ptr());
@@ -176,7 +190,7 @@ unsafe fn inventory(nv: &Nav, h: usize, out: &mut [usize; 64]) -> usize {
     k
 }
 /// The "Items_Group" object (item templates), 0 if the level has none.
-unsafe fn items_group(nv: &Nav) -> usize {
+pub(crate) unsafe fn items_group(nv: &Nav) -> usize {
     let mgr = msg_mgr(nv);
     if mgr == 0 { return 0; }
     let dbf: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(u32at(mgr) + 0x30));
@@ -189,7 +203,7 @@ unsafe fn items_group(nv: &Nav) -> usize {
     if ok(g, 0x74) { g } else { 0 }
 }
 /// The template (Items_Group child) whose children include the wrapper's model (+0x70).
-unsafe fn template_of(grp: usize, w: usize) -> usize {
+pub(crate) unsafe fn template_of(grp: usize, w: usize) -> usize {
     let model = obj_name(u32at(w + 0x70));
     if model == 0 { return 0; }
     let mut t = u32at(grp + 0x70); let mut guard = 0;
@@ -338,16 +352,19 @@ pub(crate) unsafe fn place(obj: usize, mtx: &[u8; 36], pos: &[f32; 3]) {
 }
 
 /// Game thread: F8 - start the restart (QuickRestart's state machine) with a replay pending.
-pub(crate) unsafe fn ck_load(h: usize) -> bool {
+pub(crate) unsafe fn ck_load(h: usize) -> bool { ck_start(h, true) }
+/// `kill` false: 47 is already dead (saves.rs respawn from the death screen; the caller then lets the held failed
+/// end run, which brings up the briefing laptop the restart presses through).
+pub(crate) unsafe fn ck_start(h: usize, kill: bool) -> bool {
     if !(*core::ptr::addr_of!(CK)).valid || RS_STATE.load(SeqCst) != 0 { return false; }
     let nv = match &NAV { Some(n) => n, None => return false };
     let old = hero(nv);
-    if !rs_kill() { return false; }
+    if kill && !rs_kill() { return false; }
     let now = match TICKS { Some(t) => t(), None => return false };
     CK_OLD_HERO.store(old, SeqCst);
     RS_HWND.store(h, SeqCst); RS_AT.store(now.wrapping_add(2500) as usize, SeqCst);
     RS_UNTIL.store(now.wrapping_add(60_000) as usize, SeqCst); RS_STATE.store(1, SeqCst);
-    CK_PHASE.store(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store(now as usize | 1, SeqCst);
+    CK_PHASE.store(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store(now as usize | 1, SeqCst); CK_STEP1.store(0, SeqCst);
     true
 }
 
@@ -387,7 +404,7 @@ pub(crate) unsafe fn ck_curtain(g: &Gl, hdc: usize) -> bool {
     color(0.0, 0.0, 0.0, 1.0);
     clear(0x4000 | 0x100);                                         // colour + depth
     (g.pop_attrib)();
-    ov_draw(g, hdc, b"Loading the checkpoint\0");
+    ov_draw(g, hdc, b"Loading\0");
     CK_CURTAIN_FRAMES.fetch_add(1, SeqCst);
     true
 }
@@ -424,13 +441,23 @@ pub(crate) unsafe fn ck_tick(now: u32) {
 /// Game thread: WM_CK from the worker. 1 = 47 + kills, 2 = put the bodies back.
 pub(crate) unsafe fn ck_message(wp: usize) {
     if wp == 3 { sub_hide(); return; }                          // subtitles.rs: a stale line
-    if wp == 5 { drown_now(); return; }                         // drown.rs: 47 in a fall out of the world
+    if wp == 5 { drown_now(); return; }
+    if wp == 6 { map_hand_click(); return; }                    // laptop.rs: the map's pan hand                         // drown.rs: 47 in a fall out of the world
+    if wp == 7 { hud_dot_hide(); return; }                      // hud_hide.rs: CenterDot=0
+    if wp == 8 { hud_dot_show(); return; }                      // hud_hide.rs: CenterDot back on
     let nv = match &NAV { Some(n) => n, None => return };
     let ck = &*core::ptr::addr_of!(CK);
     if !ck.valid { CK_PHASE.store(0, SeqCst); return; }           // (phase 4 would otherwise stay set)
     let vt = rl(nv, VT_TLO);
     if wp == 1 {
         let h = hero(nv);
+        // not 47's scene yet (hero_ids_ok): back to waiting for the running mission (a minute more at most)
+        if h != 0 && !hero_ids_ok(nv, h) {
+            if let Some(t) = TICKS { CK_AT.store(t().wrapping_add(60_000) as usize, SeqCst); }
+            CK_STEP1.store(0, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_PHASE.store(2, SeqCst); CK_DEFER.fetch_add(1, SeqCst);
+            return;
+        }
+        CK_STEP1.store(1, SeqCst);
         if h != 0 && ok(h, 0x3030) {
             place(h, &ck.mtx, &ck.pos);
             ((h + 0x3024) as *mut i32).write_unaligned(ck.hp); ((h + 0x3028) as *mut i32).write_unaligned(ck.ar);
@@ -457,7 +484,14 @@ pub(crate) unsafe fn ck_message(wp: usize) {
         CK_DBG.fetch_add((1 << 8) | (killed << 16), SeqCst);
         toast(TOAST_CK_LOADED);
     } else if wp == 2 {
+        if CK_STEP1.load(SeqCst) == 0 { return; }                  // a step 2 posted before step 1 was put off
         let h = hero(nv);
+        if h != 0 && !hero_ids_ok(nv, h) {                        // not 47's scene: again in half a second
+            if let Some(t) = TICKS { CK_AT.store(t().wrapping_add(500) as usize, SeqCst); CK_PHASE.store(3, SeqCst); }
+            CK_DEFER.fetch_add(1 << 8, SeqCst);
+            return;
+        }
+        CK_STEP1.store(0, SeqCst);
         if ck.ni != usize::MAX && h != 0 && ok(h, 0x3030) { ck_ammo(nv, h, ck); }
         for_objects(nv, &mut |t| {
             if u32at(t) != vt || !ok(t, 0x900) { return; }

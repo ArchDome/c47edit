@@ -18,7 +18,7 @@ import os, sys, zipfile, re
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, testcopy, shutil, struct
-RUN_ALONE = True      # timing-sensitive under the full suite's load (2026-11-30): runs after the parallel batch
+RUN_ALONE = "timing"  # timing-sensitive under the full suite's load (2026-11-30): runs after the parallel batch
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 MEMBER = "Scripts/C1_HongKong/C1_4_RestaurantGuard.sdl"
@@ -155,7 +155,7 @@ def main():
             for k in range(int(45 / 0.1)):
                 g.advance(0.1); t += 0.1
                 for l in g.take_log():
-                    if "RRGLASS guard" in l or ("rror" in l and "RestaurantGuard" in l): other.append(l)
+                    if any("RRGLASS " + w in l for w in ("guard", "fire", "sky", "shot")) or ("rror" in l and "RestaurantGuard" in l): other.append(l)
                     if "RRGLASS fire" in l and fire is None: fire = t
                 if fire is None: continue
                 if t - fire < 3.0:                          # the glass breaks during the burst: pick up new pieces
@@ -189,6 +189,9 @@ def main():
                 print("%s at %.0f fps: %d skylight pieces, %d fell > 50 cm, %d asleep in the air under the skylight (%s)"
                       % ("stock" if stock else "fixed", fps, n, fell, len(hang), " ".join("%.0f" % y for y in hang)))
                 ok = n >= 3 and not hang
+                if n < 3:                                   # say why (the PC's 007 run found none, with no clue)
+                    print("fired at %.1f s; %d new bodies tracked; script:" % (fire, len(track)))
+                    print("\n".join(l.strip() for l in other[:12]))
         finally:
             g.close()
     finally:

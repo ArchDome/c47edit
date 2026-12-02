@@ -65,7 +65,62 @@ pub(crate) fn sqrt_f(x: f32) -> f32 {                                         //
 #[no_mangle]
 pub static mut c47menu_fpview: [f32; 16] = [0.0; 16];
 
+/// Every camera set call (all views): the view as the game gives it, for the playtest debug overlay's world-to-screen.
+pub(crate) unsafe extern "C" fn fp_record(ebp: usize) {
+    if PT_ON.load(SeqCst) == 0 { return; }
+    let v = core::ptr::addr_of_mut!(c47menu_fpview) as *mut f32;
+    let m = (ebp - 0x104) as *const f32; let pos = (ebp - 0x68) as *const f32;
+    for i in 0..9 { *v.add(i) = *m.add(i); }
+    for i in 0..3 { *v.add(9 + i) = *pos.add(i); }
+    *v.add(12) += 1.0;
+}
+
+// The eye on 47, not on the trailing camera (007 notes: "47's face clips in when sprinting forward and shooting"):
+// the first-person eye is the stock follow camera's point moved forward, and that camera eases after its target -
+// measured (tools/scratch/mv_fp_head.py, along the view's heading): standing the eye is 27 cm ahead of 47's position,
+// walking or running 24-40 cm BEHIND it, i.e. in or behind his head. fp_anchor puts the eye's ground position on
+// 47's own (hero +0x8e8) + FirstPersonForward - FP_ANCHOR_BACK along the levelled heading, every frame; the height
+// stays the camera's (it follows crouching). The wall ray then starts over 47 (FP_P0 x/z). Not when the two are more than
+// FP_ANCHOR_MAX apart (another frame of reference, e.g. a parented camera): the stock point is kept.
+pub(crate) static mut FP_ANCHOR: bool = true;                                // ini FirstPersonAnchor
+pub(crate) const FP_ANCHOR_BACK: f32 = 2.7;                                  // cm: the standing eye was 27.3 ahead with Forward 30
+pub(crate) const FP_ANCHOR_MAX: f32 = 150.0;
+pub(crate) static mut FP_ANCHORED: u32 = 0;                                  // tests: frames anchored
+// FirstPersonDownForward (cm, default 15): tried in scratch/mv_fp_body.py at the 75 deg limit - 27 (no change) shows
+// the ground and his hands at the bottom edge; 15 his arms, gun, shirt and tie below; 5 and less put the eye inside
+// his chest (the shirt from inside). 1000 = off.
+pub(crate) static mut FP_DOWN_AHEAD: f32 = 15.0;
+/// Tests: set FirstPersonDownForward (cm) live.
+#[no_mangle]
+pub extern "system" fn c47menu_fp_down(cm: i32) -> i32 { unsafe { FP_DOWN_AHEAD = cm as f32; } 1 }
+pub(crate) unsafe fn fp_anchor(ebp: usize) {
+    let nv = match &NAV { Some(n) => n, None => return };
+    let h = FP_HERO;
+    if h == 0 || !ok(h, 0x8f4) || u32at(h) != rl(nv, VT_PLAYER) { return; }
+    let (fx, fz) = (FP_LAST[0], FP_LAST[1]);
+    if !(fx * fx + fz * fz > 0.5) { return; }
+    let mut ahead = f32::from_bits(*FP_DATA.add(2)) - FP_FOLLOW - FP_ANCHOR_BACK;
+    // looking down (007: "see 47's body when looking down"): the eye slides back over his body, from 30 deg down
+    // (sin 0.5) to the pitch limit's 75 deg (sin 0.966), towards FirstPersonDownForward cm ahead of his position
+    let down = -*((FP_DATA as usize + PITCH_AT + 4) as *const f32);
+    if FP_DOWN_AHEAD < ahead && down > 0.5 {
+        let t = ((down - 0.5) / 0.466).min(1.0);
+        ahead += (FP_DOWN_AHEAD - ahead) * t;
+    }
+    let (hx, hz) = (f32at(h + 0x8e8), f32at(h + 0x8f0));
+    let pos = (ebp - 0x68) as *mut f32;
+    let (tx, tz) = (hx + fx * ahead, hz + fz * ahead);
+    let (dx, dz) = (tx - *pos, tz - *pos.add(2));
+    if !(dx * dx + dz * dz < FP_ANCHOR_MAX * FP_ANCHOR_MAX) { return; }
+    *pos = tx; *pos.add(2) = tz;
+    FP_P0[0] = hx; FP_P0[2] = hz;                     // the ray from above his head (stock height, ~180 cm) to the eye
+    FP_ANCHORED = FP_ANCHORED.wrapping_add(1);
+}
+
 pub(crate) unsafe extern "C" fn fp_clamp(ebp: usize) {
+    if DD_MULT != 1.0 { dd_apply(); }
+    if FP_ON.load(SeqCst) == 2 && FP_ANCHOR && !FP_DATA.is_null() { fp_mouse_on(); fp_anchor(ebp); }
+    lean_eye(ebp);                                    // lean.rs: before the wall ray, so the leaned eye stays out of walls
     fp_clamp_ray(ebp);
     let v = core::ptr::addr_of_mut!(c47menu_fpview) as *mut f32;
     let m = (ebp - 0x104) as *const f32; let pos = (ebp - 0x68) as *const f32;
@@ -102,13 +157,23 @@ pub(crate) unsafe fn fp_mouse_on() {
 // after the first move). So the view is levelled before our pitch is applied: forward and right projected onto the
 // ground plane, up = world up. Up / down is then only FirstPersonPitch's (PitchSpeed, PitchMax).
 pub(crate) static mut FP_LEVELS: u32 = 0;                                // tests: views levelled
+pub(crate) static mut FP_LAST: [f32; 2] = [0.0; 2];                      // last good levelled forward (x, z)
 pub(crate) unsafe extern "C" fn fp_level(ebp: usize) {
     if FP_ON.load(SeqCst) != 2 { return; }
     let m = (ebp - 0x104) as *mut f32;
     let (fx, fz, rx, rz) = (*m, *m.add(2), *m.add(6), *m.add(8));
     let lf = sqrt_f(fx * fx + fz * fz); let lr = sqrt_f(rx * rx + rz * rz);
-    if !(lf > 0.05) || !(lr > 0.05) { return; }                              // looking straight up / down: leave it
-    *m = fx / lf; *m.add(1) = 0.0; *m.add(2) = fz / lf;
+    // Playtest 006 "looking far down flips the view upside down onto 47": once the stock camera's own tilt passes
+    // straight down, its forward's ground projection points BACK (and its up row's y goes negative), so the
+    // levelled view faced 47; near straight down the old code left the stock matrix as it was (our pitch then
+    // turned it past vertical). Now: up.y < 0 -> the projection is reversed back; too short -> the last good one.
+    let (mut hx, mut hz) = (FP_LAST[0], FP_LAST[1]);
+    if lf > 0.05 {
+        let s = if *m.add(4) < 0.0 { -1.0 / lf } else { 1.0 / lf };
+        hx = fx * s; hz = fz * s; FP_LAST = [hx, hz];
+    }
+    if !(hx * hx + hz * hz > 0.5) || !(lr > 0.05) { return; }                // no good view yet: leave it
+    *m = hx; *m.add(1) = 0.0; *m.add(2) = hz;
     *m.add(3) = 0.0; *m.add(4) = 1.0; *m.add(5) = 0.0;
     *m.add(6) = rx / lr; *m.add(7) = 0.0; *m.add(8) = rz / lr;
     FP_LEVELS = FP_LEVELS.wrapping_add(1);
@@ -158,6 +223,9 @@ pub(crate) unsafe fn fp_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, 
     *((d + PITCH_AT) as *mut f32) = 1.0; *((d + PITCH_AT + 4) as *mut f32) = 0.0;
     let site = rb(FP_HOOK, PREF_BASE, dlc);
     let mut c = Code { b: [0; 512], n: 0 };
+    // every view (also the stock one): the debug mode's (playtest.rs) camera: pushad ; push ebp ; call fp_record ; add esp,4 ; popad
+    c.put(&[0x60, 0x55, 0xb8]); c.u32(fp_record as usize);
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
     c.put(&[0x83, 0x3d]); c.u32(d); c.put(&[0x00]);                  // cmp dword [on],0
     c.put(&[0x0f, 0x84]); let j = c.n; c.u32(0);                     // je orig (near)
     // first person: level the stock view first (pushad ; push ebp ; call fp_level ; add esp,4 ; popad)
@@ -274,7 +342,7 @@ pub(crate) unsafe fn fp_set(view: usize) {
     let (dist, fwd, side, drop) = VIEWS[view];
     if !FP_DATA.is_null() {
         *FP_DATA.add(1) = drop.to_bits(); *FP_DATA.add(2) = fwd.to_bits(); *FP_DATA.add(3) = side.to_bits();
-        *FP_DATA = (view != 0 || KEEP_MOUSE) as u32;     // classic view too: keeps mouse control on (camera.rs)
+        *FP_DATA = (view != 0 || KEEP_MOUSE || DD_MULT != 1.0) as u32;   // classic view too: mouse control (camera.rs), draw distance
     }
     let vp = match FP_VPROT { Some(f) => f, None => return };
     for (k, (va, orig)) in FP_SITES.iter().enumerate() {
@@ -295,3 +363,150 @@ pub(crate) unsafe fn fp_set(view: usize) {
 // none of our keys may act (V, arrows, Enter, Esc). No game flag tracks it outside the renderer's draw state
 // (searched every game DLL's data, ZSysInterface, ZSysCom), so the hook follows it: that key toggles, Esc closes.
 pub(crate) static CONSOLE: AtomicUsize = AtomicUsize::new(0);
+
+// ---------------------------------------------------------------- Draw distance (007 notes: "outside Lee Hong's
+// restaurant, distant grey objects pop in and out down the street")
+// The gameplay camera (the "MouseConCam" ZCAMERA) has the level's Far plane at +0x186 (double; C1_2 / C1_4: 6000 cm)
+// and the renderer derives its distance fog from it: measured (scratch/mv_drawdist.py) Far 1500 fogs the street grey
+// and drops the buildings beyond it, so 60 m is where things fade and pop. DrawDistance (percent, default 150; 100 =
+// the game's) scales it: the worker finds the camera (object table scan, at most every ~0.5 s while none is known),
+// the camera hook writes Far on the game thread whenever it is not the value we set (a new level's camera starts at
+// its own). Exported for tests: c47menu_drawdist [0] camera, [1] its level Far, [2] the Far set (f32 bits), [3] writes.
+pub(crate) static mut DD_MULT: f64 = 1.5;
+pub(crate) static DD_CAM: AtomicUsize = AtomicUsize::new(0);
+static mut DD_SETV: f64 = 0.0;
+#[no_mangle]
+pub static mut c47menu_drawdist: [u32; 4] = [0; 4];
+const DD_FAR: usize = 0x186;
+
+unsafe fn dd_is_cam(p: usize) -> bool {
+    if !ok(p, DD_FAR + 8) { return false; }
+    let nm = u32at(p + 0x34);
+    ok(nm, 12) && core::slice::from_raw_parts(nm as *const u8, 12) == b"MouseConCam\0"
+}
+
+/// Worker: keep DD_CAM pointing at the gameplay camera (n = the worker's tick counter).
+pub(crate) unsafe fn dd_tick(n: u32) {
+    if DD_MULT == 1.0 { return; }
+    let c = DD_CAM.load(SeqCst);
+    if c != 0 && dd_is_cam(c) { return; }
+    if n % 50 != 0 { return; }
+    let nv = match &NAV { Some(n) => n, None => return };
+    let mut found = 0;
+    for_objects(nv, &mut |p| { if found == 0 && dd_is_cam(p) { found = p; } });
+    DD_CAM.store(found, SeqCst);
+}
+
+/// Game thread (camera hook): the camera's Far = its level value x DrawDistance.
+pub(crate) unsafe fn dd_apply() {
+    let c = DD_CAM.load(SeqCst);
+    if c == 0 || !dd_is_cam(c) { return; }
+    let p = (c + DD_FAR) as *mut f64;
+    let far = p.read_unaligned();
+    if far == DD_SETV || !(far > 100.0 && far < 1.0e6) { return; }
+    DD_SETV = far * DD_MULT;
+    p.write_unaligned(DD_SETV);
+    let d = core::ptr::addr_of_mut!(c47menu_drawdist) as *mut u32;
+    *d = c as u32; *d.add(1) = (far as f32).to_bits(); *d.add(2) = (DD_SETV as f32).to_bits(); *d.add(3) = (*d.add(3)).wrapping_add(1);
+}
+
+// ---------------------------------------------------------------- Third person during pickups / ladders (owner, 2026-12-02)
+// Hitman 2 / Contracts: the camera goes third person for the pickup animation and for ladders.
+// The pickup: 47's base message handler (0xfda51c0) queues the item with vfunc 0x5b0 = 0xfd9b030(key 0x2000, item)
+// (c47turn NoActionBreak notes): this=47, arg1 = key. A stub on its entry (the first 7 bytes: push -1 ; push SEH
+// handler, copied from memory because the handler address is rebased) reports every queue call to fpq_note.
+// (A hook on the play-animation function 0xfdb54c0 only showed a burst of track set-up calls, no clip names.)
+pub(crate) const FPQ_SITE: usize = 0x0fd9_b030;
+/// Tests: [0] queue calls, [1] last this, [2] last key, [3] calls with this = the player, [4] calls with key 0x2000.
+#[no_mangle]
+pub static mut c47menu_pq: [u32; 8] = [0; 8];
+pub(crate) unsafe extern "C" fn fpq_note(this: usize, key: usize) {
+    let q = core::ptr::addr_of_mut!(c47menu_pq) as *mut u32;
+    *q += 1; *q.add(1) = this as u32; *q.add(2) = key as u32;
+    if this != 0 && this == FP_HERO { *q.add(3) += 1; }
+    if key == 0x2000 { *q.add(4) += 1; if this != 0 && this == FP_HERO { FP3_REQ = 1; } }
+}
+
+// First person -> third person for the pickup (and ladders): the pickup request (key 0x2000 above) is picked up by the
+// worker (fp3_tick, every 10 ms), which leaves first person (camera.rs cam_apply = the view F2 / V / H have set) and
+// returns (fp_set(2), as the F1 key does) FP3_PICK_MS later. The animation's end has no clean signal (probes: the
+// state word hero+0x3034 bit 0x20000000 stays set for good, hero+0x8a1 / 0x8a6 never change), so it is a timer with
+// the pickup clips' length (Pick_Up_RightHand / LeftHand). Only if the player was in first person; pressing F1 (or
+// anything else that leaves FP_ON != 3rd person) meanwhile cancels the return.
+pub(crate) static mut FP3_ON: bool = true;                         // ini FirstPersonThirdPerson
+pub(crate) static mut FP3_PICK_MS: u32 = 2000;                      // ini ThirdPersonPickupMs
+static mut FP3_REQ: u32 = 0;
+static mut FP3_END: u32 = 0;                                        // GetTickCount of the return (0 = none pending)
+
+// Ladders: 47's state word [hero+0x3034] bit 0x400 is "Climbing Ladder" (the debug state text built at 0xfdefcdb,
+// FUN_0fdefc10, tests exactly that bit; the ladder clips Climb_Ladder_Start / Climb_Ladder / Climb_Ladder_Off are looked up
+// at 0xfdde0ae). Rising edge = third person, falling edge = back to first person. (Not verified on a real ladder
+// headless - no way found to get 47 onto one; the test sets the bit itself. The cutscene ladder does not use it.)
+// Exact span (re-weapons notes, 2026-12-02): [hero+0x2efe] = the ladder guide 47 holds. The grab (hero vfunc 0x8f0 =
+// 0xfdec310, from the level's "T1GuideList") sets it; the per-frame climb (vfunc 0x8f4 = 0xfde8c60) ORs 0x400 in only
+// on the steep part of the guide and clears it on the flat ends, and its exit zeroes +0x2efe. So the ladder is
+// "+0x2efe != 0", with the 0x400 bit kept as a fallback (it can't be set without +0x2efe in the engine).
+const ST_LADDER: u32 = 0x400;
+const HERO_LADDER: usize = 0x2efe;
+static mut FP3_LAD_PREV: bool = false;                              // on a ladder last tick
+static mut FP3_LAD: bool = false;                                   // we left first person for this ladder
+
+unsafe fn fp3_state() -> Option<(u32, usize)> {
+    let nv = match &NAV { Some(n) => n, None => return None };
+    let h = FP_HERO;
+    if h == 0 || !ok(h, 0x3038) || u32at(h) != rl(nv, VT_PLAYER) { return None; }
+    Some((u32at(h + 0x3034) as u32, u32at(h + HERO_LADDER)))
+}
+
+pub(crate) unsafe fn fp3_tick(now: u32) {
+    let q = core::ptr::addr_of_mut!(c47menu_pq) as *mut u32;
+    if let Some((st, guide)) = fp3_state() {
+        let lad = guide != 0 || st & ST_LADDER != 0;
+        if lad && !FP3_LAD_PREV && FP3_ON && !FP_DATA.is_null() {
+            if FP_ON.load(SeqCst) == 2 || FP3_END != 0 {
+                FP3_END = 0; FP3_LAD = true;
+                if FP_ON.load(SeqCst) == 2 { crate::camera::cam_apply(true); }
+                *q.add(5) = 1; *q.add(6) += 1;
+            }
+        }
+        if !lad && FP3_LAD_PREV && FP3_LAD {
+            FP3_LAD = false;
+            if FP_ON.load(SeqCst) != 2 { crate::camera::tank_release(); fp_set(2); *q.add(7) += 1; }
+            *q.add(5) = 0;
+        }
+        if FP3_LAD && FP_ON.load(SeqCst) == 2 { FP3_LAD = false; *q.add(5) = 0; }     // the player went back to first person
+        FP3_LAD_PREV = lad;
+    }
+    if FP3_REQ != 0 {
+        FP3_REQ = 0;
+        if FP3_ON && !FP3_LAD && FP_ON.load(SeqCst) == 2 && !FP_DATA.is_null() {
+            FP3_END = now.wrapping_add(FP3_PICK_MS).max(1);
+            crate::camera::cam_apply(true);
+            *q.add(5) = 1; *q.add(6) += 1;
+        }
+        return;
+    }
+    if FP3_END == 0 || FP3_LAD { return; }
+    if FP_ON.load(SeqCst) == 2 { FP3_END = 0; *q.add(5) = 0; return; }       // the player went back to first person
+    if (now.wrapping_sub(FP3_END) as i32) < 0 { return; }
+    FP3_END = 0;
+    crate::camera::tank_release(); fp_set(2);
+    *q.add(5) = 0; *q.add(7) += 1;
+}
+
+pub(crate) unsafe fn fpq_install(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
+    let site = rb(FPQ_SITE, PREF_BASE, dlc);
+    if !same(site as *const u8, &[0x6a, 0xff, 0x68]) { return false; }
+    let code = mem as usize;
+    let mut c = Code { b: [0; 512], n: 0 };
+    c.put(&[0x60, 0xff, 0x74, 0x24, 0x24, 0x51, 0xb8]); c.u32(fpq_note as usize);   // pushad ; push arg1 ; push ecx ; mov eax,fn
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x08, 0x61]);                       // call eax ; add esp,8 ; popad
+    for i in 0..7 { c.b[c.n] = *(site as *const u8).add(i); c.n += 1; }
+    c.put(&[0xe9]);
+    let at = code + c.n; c.u32(0);
+    let v = (site + 7) as i32 - (at + 4) as i32; c.b[c.n - 4..c.n].copy_from_slice(&v.to_le_bytes());
+    for i in 0..c.n { *mem.add(i) = c.b[i]; }
+    let mut jmp = [0xe9, 0, 0, 0, 0, 0x90, 0x90];
+    jmp[1..5].copy_from_slice(&((code as i32) - (site as i32 + 5)).to_le_bytes());
+    write(site as *mut u8, &jmp, vprot, fic)
+}

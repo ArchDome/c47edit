@@ -581,6 +581,10 @@ const CL_STRING: usize = 0x0fef_0230;                           // "Change_Cloth
 static mut CL_SWAPPED: u8 = 1;
 static mut CL_ON: bool = true;
 static mut CL_FULL: u8 = 1;                                     // [Move] DisguiseFull: the pat-down half can't be skipped either
+// [Move] DisguiseHold (percent of the clip, default 50; 007 notes: "take clothes skippable about halfway with movement"):
+// with DisguiseFull, moving is held off until this share of Change_Clothes has played (100 = the whole clip, as
+// playtest 003 asked; the suit swap is at frame 60 of 238 = 25 %, so it always happens first).
+static mut CL_HOLD: f64 = 0.5;
 static mut CL_STATE: i32 = 0;
 /// Exported for tests (read from memory): [0] changes started, [1] suit swaps (frame-60 thunk), [2] input frames whose
 /// movement was dropped while Change_Clothes played, [3] bodies let go of at the start of a change (was dragging),
@@ -617,13 +621,13 @@ unsafe extern "C" fn cl_start(hero: usize) {
 
 /// Game thread, Change_Clothes playing and a movement key down: 1 = hold 47 still (drop the movement bits), 0 = let the
 /// game cancel the animation as stock. Until the suit swap: always held (DisguiseNoSkip). With DisguiseFull: held until
-/// the clip has played to its end - the engine reports it "playing" for ever after that (it only stops on a move).
+/// DisguiseHold % of the clip has played (100 = its end - the engine reports it "playing" for ever after that).
 unsafe extern "C" fn cl_block(_hero: usize) -> u32 {
     let dbg = core::ptr::addr_of_mut!(c47turn_disguise) as *mut u32;
     let el = game_time() - CL_T0;
     *dbg.add(4) = (el * 1000.0) as u32;
     *dbg.add(5) = (CL_LEN * 1000.0) as u32;
-    let hold = CL_SWAPPED == 0 || (CL_FULL != 0 && el >= 0.0 && el < CL_LEN);
+    let hold = CL_SWAPPED == 0 || (CL_FULL != 0 && el >= 0.0 && el < CL_LEN * CL_HOLD);
     if hold { *dbg.add(2) = (*dbg.add(2)).wrapping_add(1); }
     hold as u32
 }
@@ -968,15 +972,30 @@ struct RdSlot { body: usize, acc: f32, have_prev: bool, interp: bool, np: usize,
 const RD_EMPTY: RdSlot = RdSlot { body: 0, acc: 0.0, have_prev: false, interp: false, np: 0, prev: [[0.0; 3]; RD_MAXP], sim: [[0.0; 3]; RD_MAXP] };
 static mut RD_T: [RdSlot; 64] = [RD_EMPTY; 64];
 
+// Slots are never freed (a body object gives no sign when it goes), so a long session fills the table. Playtest 006
+// "slow motion + shooting: some guards still float": with a full table a new body took its hashed slot, so two live
+// bodies on one slot reset each other every frame - each claim zeroed the gathered time, which in bullet time / at
+// high fps never reached a 0.025 s step: both bodies stopped stepping and hung in the air. Now a full table reuses
+// the slot that went longest without an update (a sleeping or deleted body's), and a slot keeps its body.
+static mut RD_TICK: u32 = 0;
+static mut RD_USED: [u32; 64] = [0; 64];
 unsafe fn rd_slot(body: usize, claim: bool) -> Option<&'static mut RdSlot> {
     let t = &mut *core::ptr::addr_of_mut!(RD_T);
-    let h = (body >> 4) % 64;
-    for k in 0..64 { let j = (h + k) % 64; if t[j].body == body { return Some(&mut t[j]); } if t[j].body == 0 { break; } }
+    let used = &mut *core::ptr::addr_of_mut!(RD_USED);
+    for j in 0..64 { if t[j].body == body { if claim { used[j] = RD_TICK; } return Some(&mut t[j]); } }
     if !claim { return None; }
-    let mut j = h;
-    for k in 0..64 { let i = (h + k) % 64; if t[i].body == 0 { j = i; break; } }
-    t[j] = RD_EMPTY; t[j].body = body;                                   // (table full: the hashed slot is reused)
+    let mut j = 0;
+    for i in 0..64 {
+        if t[i].body == 0 { j = i; break; }
+        if RD_TICK.wrapping_sub(used[i]) > RD_TICK.wrapping_sub(used[j]) { j = i; }
+    }
+    t[j] = RD_EMPTY; t[j].body = body; used[j] = RD_TICK;
     Some(&mut t[j])
+}
+/// Tests: fill the table with 64 stale bodies (as a long session leaves it).
+#[no_mangle]
+pub unsafe extern "C" fn c47turn_ragdoll_fill() {
+    for k in 0..64usize { let _ = rd_slot(0x7fff_0000 + 0x400 * k, true); RD_TICK = RD_TICK.wrapping_add(1); }
 }
 
 /// The body's particles: (array, count) - position of particle i at array + 0x39 i + 0xc.
@@ -1001,7 +1020,7 @@ unsafe extern "C" fn rd_restore(body: usize) {
 
 /// Game thread, each body update with its frame's game dt: the time to step now (m x 0.025, or 0.0 = no step).
 unsafe extern "C" fn rd_dt(body: usize, dt: f32) -> f32 {
-    RD_BODY = body;
+    RD_BODY = body; RD_TICK = RD_TICK.wrapping_add(1);
     let d = core::ptr::addr_of_mut!(RD_DATA) as *mut f32;
     let (tn, tm) = (d.add(6), d.add(9) as *mut i32);
     *tn = 0.0; *tm = 0;
@@ -1221,6 +1240,8 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         RUN_RATE_FIX = f(b"Move\0".as_ptr(), b"RunRateFix\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         CL_ON = f(b"Move\0".as_ptr(), b"DisguiseNoSkip\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         CL_FULL = (f(b"Move\0".as_ptr(), b"DisguiseFull\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0) as u8;
+        let hp = f(b"Move\0".as_ptr(), b"DisguiseHold\0".as_ptr(), 50, core::ptr::addr_of!(INI) as *const u8) as i64;
+        CL_HOLD = (if hp > 100 { 100 } else if hp < 0 { 0 } else { hp }) as f64 / 100.0;
         GC_ON = f(b"Garrote\0".as_ptr(), b"FreeCamera\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         GA_ON = f(b"Garrote\0".as_ptr(), b"NoActionBreak\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         GE_ON = f(b"Garrote\0".as_ptr(), b"PlayThrough\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;

@@ -69,6 +69,15 @@ def main():
                 shutil.copy2(p, os.path.join(data, "handmade", rel))
     if os.path.isdir(os.path.join(ASSETS, "plugins")):                 # built Rust plugins (.asi)
         shutil.copytree(os.path.join(ASSETS, "plugins"), os.path.join(data, "assets", "plugins"))
+    if os.path.isdir(os.path.join(ASSETS, "dsoal")):                   # DSOAL (LGPL) for the eax_reverb switch, with its licences
+        shutil.copytree(os.path.join(ASSETS, "dsoal"), os.path.join(data, "assets", "dsoal"))
+    if os.path.isdir(os.path.join(ASSETS, "voice")):                  # Lee Hong lines + death jingle (rr_voice.py): the owner's own Contracts sounds
+        shutil.copytree(os.path.join(ASSETS, "voice"), os.path.join(data, "assets", "voice"))
+    import rr_sd_sounds                                                # the silenced pistol's sounds (the owner's own samples)
+    for snd in (rr_sd_sounds.SOUNDS, rr_sd_sounds.LOUD_SOUNDS):
+        if rr_sd_sounds.available(snd):
+            os.makedirs(os.path.join(data, "assets", "sounds", "sd"), exist_ok=True)
+            for p in rr_sd_sounds.sources(snd): shutil.copy2(p, os.path.join(data, "assets", "sounds", "sd", os.path.basename(p)))
     os.makedirs(os.path.join(data, "assets", "icons"))
     for f in os.listdir(os.path.join(ASSETS, "icons")):
         shutil.copy2(os.path.join(ASSETS, "icons", f), os.path.join(data, "assets", "icons", f))

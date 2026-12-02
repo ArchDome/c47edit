@@ -31,15 +31,27 @@ def verts(lv, suffix):
     return np.frombuffer(M.mesh_raw(lv, find_by_suffix(lv, suffix))["verts"], "<f4").reshape(-1, 3).astype(np.float64)
 
 
-def make_xform(donor_lv, laptop_lv):
+# the silenced pistol's hi-res (Weapons/Beretta92_Silenced_Hires/Beretta92_Silenced_Hires01/BerettaSilencedHires, one
+# mesh, 1014 verts) is turned differently: long along y, thick x, tall z. SD_SIGN = +1: muzzle at +y.
+SD_FRAME, SD_SLIDE = "Items/GunBeretta92_Silenced/Beretta92Silenced", "Items/GunBeretta92_Silenced/Beretta92Silenced_Slide"
+SD_HIRES = "Beretta92_Silenced_Hires/Beretta92_Silenced_Hires01/BerettaSilencedHires"
+SD_HIRES_SLIDE = "Beretta92_Silenced_Hires/Beretta92_Silenced_Hires01/BerettaSilencedHires_Slide"
+SD_SIGN = 1.0
+
+
+def make_xform(donor_lv, laptop_lv, frame=FRAME, slide=SLIDE, hires=HIRES, kind="loud"):
     """fn(vertex bytes) -> vertex bytes: donor item axes -> the hi-res model's, fitted into its box."""
-    d = np.vstack([verts(donor_lv, FRAME), verts(donor_lv, SLIDE)])
-    h = verts(laptop_lv, HIRES)
-    # donor (x up, y thick, z long, muzzle +z) -> hi-res (x long, muzzle -x; y thick; z up)
-    turn = lambda v: np.stack([-v[:, 2], v[:, 1], v[:, 0]], axis=1)
+    d = np.vstack([verts(donor_lv, frame), verts(donor_lv, slide)])
+    h = verts(laptop_lv, hires)
+    if kind == "loud":      # donor (x up, y thick, z long, muzzle +z) -> hi-res (x long, muzzle -x; y thick; z up)
+        turn = lambda v: np.stack([-v[:, 2], v[:, 1], v[:, 0]], axis=1)
+        long_ax = 0
+    else:                   # -> hi-res (x thick, y long, muzzle +y * SD_SIGN; z up): X = y, Y = z, Z = x (det +1)
+        turn = lambda v: np.stack([SD_SIGN * v[:, 1], SD_SIGN * v[:, 2], v[:, 0]], axis=1)
+        long_ax = 1
     t = turn(d)
     dmin, dmax, hmin, hmax = t.min(0), t.max(0), h.min(0), h.max(0)
-    s = float(min((hmax - hmin)[0] / (dmax - dmin)[0], (hmax - hmin)[2] / (dmax - dmin)[2]))
+    s = float(min((hmax - hmin)[long_ax] / (dmax - dmin)[long_ax], (hmax - hmin)[2] / (dmax - dmin)[2]))
     dc, hc = (dmin + dmax) / 2, (hmin + hmax) / 2
     def fn(b):
         v = np.frombuffer(b, "<f4").reshape(-1, 3).astype(np.float64)
@@ -71,6 +83,27 @@ def apply_zip(laptop_zip, out_zip, donor_zip=DONOR, game_dir=None, log=lambda m:
                vert_xform={FRAME: fn, SLIDE: fn})
     os.replace(out_tmp, out_zip); os.remove(tmp)
     log("  Silverballer preview model (scale %.3f)" % s)
+    apply_silenced(out_zip, donor_zip, log)
+    return True
+
+
+def apply_silenced(zip_path, donor_zip=DONOR, log=lambda m: None):
+    """The same for the silenced pistol's preview (Silverballer SD): its hi-res is the Beretta92_Silenced_Hires clip
+    group (the engine's item table: GunBeretta92_Silenced). Returns True when replaced."""
+    lv = S.Level(zip_path)
+    hits = [o for o in lv.objects if path_key(o, 3) == SD_HIRES]
+    if len(hits) != 1: return False
+    if not any(path_key(o, 3) == SD_HIRES_SLIDE for o in lv.objects):
+        lv.clone_subtree(hits[0], name=SD_HIRES_SLIDE.rsplit("/", 1)[1])
+    tmp = zip_path + ".sd.zip"
+    lv.save(tmp)
+    D = S.Level(donor_zip)
+    fn, s = make_xform(D, S.Level(tmp), SD_FRAME, SD_SLIDE, SD_HIRES, "sd")
+    out_tmp = zip_path + ".sd2.zip"
+    transplant(donor_zip, tmp, out_tmp, [SD_FRAME, SD_SLIDE], log=log, target_of={SD_FRAME: SD_HIRES, SD_SLIDE: SD_HIRES_SLIDE},
+               vert_xform={SD_FRAME: fn, SD_SLIDE: fn})
+    os.replace(out_tmp, zip_path); os.remove(tmp)
+    log("  Silverballer SD preview model (scale %.3f)" % s)
     return True
 
 

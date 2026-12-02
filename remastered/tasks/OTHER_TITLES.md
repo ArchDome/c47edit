@@ -138,3 +138,20 @@ copied from memory; dumps in other ioi games/_dumps, local only). `tools/scratch
 - Contracts: ~101 MSG_ ids C47 lacks; console has r_fog / r_fog_far / r_show_frame_rate / ip_* switches.
 - Blood Money: 1344 RTTI class names (best naming map), a cheat menu (MSG_SHOWCHEATMENU), DebugAnimPack, lockpick /
   keycard / door-lock messages, a text control map (HMControl={...}), crouch transitions (Stand_To_Crouch).
+
+## ReHitman (Blood Money reverse engineering, read 2026-12-01)
+Owner's pointer: github.com/ReGlacier/ReHitman (C++, no licence = reference only, never copy its code into the mod).
+Shallow clone for reading: `J:\Tools\refs\ReHitman` (outside the repo). Target build: blood-build3-20060616-26123.
+It is a hand-written SDK of Glacier 1 classes (field layouts + methods for Blood Money; C47 is an older version of the
+same engine, so names and roles match even where offsets differ). Most useful for us:
+- `Glacier/include/Glacier/Geom/` ZGEOM, ZGROUP, ZSTDOBJ, ZROOM, ZSNDOBJ, lights, ZBOUND: object tree layouts
+  (debug overlay, saves, draw distance / rooms).
+- `Glacier/.../Serializer`, `EventBase` (ZEventBase, ZLnkAction, ZLnkActionQueue), `CDoorBase`, `CInventory`,
+  `Items`, `Fysix` (CRigidBody, COLI, SHitInfo), `IK` (ZIKHAND, ZLNKOBJ): saves v2, doors, items, physics / ragdoll,
+  hand IK for first person.
+- `BloodMoney/.../Engine/ZHM3Camera*` incl. `ZHM3CameraEventCameraClass` (event / cinematic cameras) and
+  `ZHM3CameraConsole`: the F2 cinematic camera mode.
+- `Game/CIngameMap.h`, `SMapGroup.h`, `SIconBase.h`: Blood Money's live in-game map (the owner's map redesign).
+- `Game/ZActor.h` / `ZHM3Actor.h` (442 lines), `ZGuardQuarterController`, `SDifficultySettings`, `ZCheatMenu`,
+  `ZCloth` / `ZClothTracker` / `ZHM3ClothBundle` (disguises), `ZTie` (the tie physics), `ZHM3DialogControl`.
+- `DLL/DebugConsole`, the ImGui backend over the renderer, `Debug/Gizmo`: how they built an in-game debug UI.

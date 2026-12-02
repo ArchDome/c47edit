@@ -22,6 +22,14 @@ About 5 minutes. C1_4 (Lee Hong's restaurant): the pimp at the brothel's street 
 === CHECK THIS BUILD FIRST (2026-11-30 afternoon) - launch "Play latest playtest.lnk" ===
 About 15 minutes. C1_2 (Wang Fou restaurant) is a good level for 1-3; any level works.
 
+PLAYTEST 006 NOTES (session movement):
+   a) First person, gun drawn, look all the way down and keep pushing the mouse down: the view must never flip
+      over onto 47.
+   b) Play a while (kill 10+ guards), then bullet time (F) and shoot guards: every body falls to the ground.
+   c) Knife from the front: 2-3 stabs should kill (a chest stab may kill at once).
+   d) Silverballer slide: not changed yet - question in FIXES (re-import the two .glb in c47edit, or we build an
+      importer?).
+
 FIRST PERSON LOOK DOWN (your playtest 005 note, session movement):
    a) V twice (first person), gun drawn, look slowly all the way down and back up: the view should only turn - no
       jump into 47's chest, the gun no closer than at a level view. You can now look 75 deg down and up (was 50).
@@ -50,9 +58,25 @@ SAVES (new, first version):
    s3) Saves per mission: Normal (the default for now) allows 5 - the "+ New save" row goes away after 5 (overwriting
        counts too). Easy / Professional come with the difficulty screen; until then you can try them with
        scripts\c47menu.ini [Saves] Difficulty=0 (Easy: unlimited + an autosave every 5 minutes) or 2 (no saves).
-   Known limits: doors, alarms in progress and what guards were doing (their routine) are not saved yet; loading
-   another mission's save is not possible (only this mission's saves are listed). Keyboard only for opening the
-   screen (F6); a controller can move around in it once it is open. Files: the game folder, C47Saves\.
+   s4) Playtest 005 follow-up (F5 / F9 checkpoint, and F6 loads): after a load, if the bodies of the guards you killed
+       are gone or the guards are alerted and shoot you, please note: which mission; how you killed them (gun,
+       garrote, knife, other); whether 47 was disguised, had a gun in his hand or was somewhere he isn't allowed when
+       you saved (F5 / F6); and whether the killed guards were ALIVE again after the load or only their bodies were
+       missing. (In our test runs both stay dead and in place, so we need your case to find it.)
+   s5) Saves now also keep (all saves, F5 quicksaves too - see s6): doors you opened stay open and locked doors
+       locked; a guard who was alerted or fighting you is alert again after the load (calm guards stay calm); an
+       item you picked up from the level is not lying there again, and an item you dropped is back in the world.
+   s6) ONE save system now: F5 = quicksave, F9 = load the quicksave - the same full save as F6 (it is the
+       "Quicksave" row in the F6 list). A quicksave counts as one of Normal's 5 saves; on Professional F5 does nothing.
+       When 47 dies: "Enter: respawn at the latest save (N left)" loads the newest save of any kind (manual, quick,
+       autosave), or restarts the mission if you have none; Backspace = give up. Respawns: Easy unlimited,
+       Normal 5, Professional none. A respawn does not use up a save. Check: die after F5 -> Enter -> you are back
+       at the F5 spot with what you had. The save screen's pictures should look sharp now (not grainy).
+   Known limits: a dropped item comes back at 47's feet, not where it lay; a guard's exact task (where he was
+   walking to, who he was searching for) and alarms in progress are not saved; loading another mission's save
+   is not possible (only this mission's saves are listed). Older saves (before this build) are not listed.
+   Keyboard only for opening the screen (F6); a controller can move around in it once it is open. Files: the
+   game folder, C47Saves\.
 
 LEVELS / AI / SOUND (your playtest 004 list):
    a) Checkpoint load (F9): the screen goes black with "Loading the checkpoint" until you are back where you saved -
@@ -321,6 +345,20 @@ NEW IN THE PREVIOUS BUILD - still worth a look (2026-11-29 evening)
    context menu scrolls with the wheel only (W / S walk); a right click no longer drops a dragged body (B does);
    T at a body = take clothes (elsewhere T still holds fast forward); V no longer prints "First person".
    The context menu and the ACTION panel show the keys: "Take clothes (T)", "Drag (B)".
+
+12. HUD auto-hide (new): in a mission only the centre dot is on screen. Get shot at or fire - the health box comes
+   up and stays ~6 s after the fight goes quiet; change weapons, fire, or open the item menu - the weapon box comes
+   up for ~3 s. The ACTION panel still shows when you look at something. scripts\c47menu.ini [HUD]: HUDMode=0 =
+   the old always-on HUD, CenterDot=0 hides the dot too.
+
+13. Options screens (new): Sound & Music has a Subtitles checkbox; Graphics has HUD size, HUD (Auto-hide / Always
+   on) and Centre dot under Texture quality (click = next, right click = back); Mouse & Keyboard has an "Item keys"
+   panel on the right - click a slot, press a key (Esc keeps it). Changes apply at once. Keyboard / controller:
+   RB (or Tab) jumps onto the new rows, LB (or Tab) back; A / Enter = click, Left / Right = change a value.
+   Graphics > "Post FX & camera" (antialiasing, ambient occlusion, bloom, colour grade, grain, camera sway) and
+   Mouse & Keyboard > "More settings" (gameplay switches + controller) open full pages; * = from the next start.
+   Item keys now also has Drag body and Take clothes: rebind them and the action menu hints follow.
+
 
 Still waiting for your call (details in tasks/FIXES.md):
 - Silverballer naming (separate shop item or replacing the Hardballer); Retro mode approach; Tzun's voice;

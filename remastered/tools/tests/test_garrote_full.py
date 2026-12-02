@@ -18,7 +18,7 @@ import os, struct, sys, shutil
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
-RUN_ALONE = True      # lockstep frame counts like the other garrote tests
+RUN_ALONE = "timing"  # lockstep frame counts like the other garrote tests
 os.environ["C47_CRASHLOG"] = "0"   # c47turn's counters stay 0 with the crash catcher attached (HEADLESS.md)
 import test_garrote_camera as C
 import test_garrote_real as T

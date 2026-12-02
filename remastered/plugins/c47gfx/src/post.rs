@@ -28,6 +28,9 @@
 //!   Bloom=0|1, BloomStrength=0..100 (60), BloomThreshold=0..95 (50, brightest channel in %),
 //!   Antialias=0|1 (FXAA),
 //!   AmbientOcclusion=0|1, AOStrength=0..100 (70), AORadius=10..400 (100 = 64 units, about 64 cm).
+//!   Sharpen=0|1 (SharpenStrength 0..100, 40: after FXAA), Vignette=0|1 (VignetteStrength 0..100, 35),
+//!   LevelGrade=0|1 (the built-in grade follows the chapter c47menu reports: modern.rs -> c47gfx_post_level),
+//!   Preset=0|1|2 (1 = Modern: grade + FXAA + sharpen + vignette + LevelGrade; 2 = Custom, written by the options page).
 //!   LutFile: an uncompressed 24/32-bit .bmp in the usual "LUT strip" layout (ReShade LUT.png saved as BMP): N slices
 //!   of N x N side by side (width N*N, height N, N = 2..32), red across a slice, green down, blue across slices.
 //! Test hooks: env C47GFX_POST=<mask> (1 grade, 2 grain, 4 bloom, 8 FXAA, 16 AO, 0x40 show the AO buffer, 0x80 run at
@@ -58,6 +61,14 @@ static mut GRAIN_K: f32 = 0.075;
 static mut BLOOM_K: f32 = 0.60;
 static mut BLOOM_T: f32 = 0.50;
 static mut AO_K: f32 = 0.70;
+static mut SHARP_K: f32 = 0.40;                  // SharpenStrength 40 -> k
+static mut VIG_K: f32 = 0.35;
+static mut HAZE_K: f32 = 0.50;                   // DepthHaze strength (mask 0x200)
+static mut TONE_K: f32 = 0.50;                   // Tonemap strength (mask 0x400)
+static LEVEL_MODE: AtomicUsize = AtomicUsize::new(0);   // LevelGrade: the built-in grade follows the chapter (c47menu reports it)
+static CH_WANT: AtomicUsize = AtomicUsize::new(0);      // chapter 1..5 of the running level, 0 = unknown
+static CH_BUILT: AtomicUsize = AtomicUsize::new(0);     // chapter the built-in LUT was filled for
+static mut AO_CONTACT: f32 = 0.0;                 // AOContact 0..100: extra darkening right where things touch (the nearest AO samples)
 static mut AO_R: f32 = 64.0;                     // view-space units at AORadius=100 (world units ~ cm: near 5, far 12000)
 static AO_RAN: AtomicUsize = AtomicUsize::new(0);    // the last pass drew AO
 static mut FINISH_SLOT: usize = 0;
@@ -152,6 +163,8 @@ uniform float grain;
 uniform float seed;
 uniform vec4 proj;
 uniform vec4 vp;                 /* the 3D view's viewport in uv: x, y, width, height */
+uniform float sharpk;
+uniform float vigk;
 float hash(vec2 p) {
     p = fract(p * vec2(0.1031, 0.1030));
     p += dot(p, p.yx + 33.33);
@@ -164,6 +177,18 @@ vec3 add_grain(vec3 c) {
     vec2 p = floor(gl_FragCoord.xy);
     float r = hash(p + vec2(seed * 7.13, seed * 3.71)) + hash(p.yx + vec2(seed * 1.93, seed * 9.31)) - 1.0;
     return c + r * grain * (0.35 + 2.6 * l * (1.0 - l));
+}
+vec3 sharpen(sampler2D t, vec3 c) {
+    if (sharpk <= 0.0) return c;
+    vec3 b = 0.25 * (texture2D(t, uv + px * vec2(1.0, 0.0)).rgb + texture2D(t, uv - px * vec2(1.0, 0.0)).rgb
+                   + texture2D(t, uv + px * vec2(0.0, 1.0)).rgb + texture2D(t, uv - px * vec2(0.0, 1.0)).rgb);
+    return c + (c - b) * sharpk;
+}
+vec3 vignette(vec3 c) {
+    if (vigk <= 0.0) return c;
+    vec2 q = ((uv - vp.xy) / vp.zw - 0.5) * vec2(1.0, 0.85);
+    float v = smoothstep(0.22, 0.70, length(q));
+    return c * (1.0 - vigk * v * v);
 }
 /* view-space distance from a depth-buffer value: glFrustum's z_ndc = -P10 - P14 / z_eye (proj = P0, P5, P10, P14) */
 float lin(float d) { return proj.w / ((d * 2.0 - 1.0) + proj.z); }
@@ -178,6 +203,27 @@ uniform float n;
 uniform float bloomk;
 uniform float aok;
 uniform float showao;
+uniform sampler2D depth;
+uniform float hazek;
+uniform float tonek;
+/* depth haze: distance fades toward a cool grey-blue (units ~ cm: it starts at 5 m, strength 1 = 50% at about 30 m); the sky (depth 1) is left alone */
+vec3 haze(vec3 c) {
+    if (hazek <= 0.0) return c;
+    float d = texture2D(depth, uv).r;
+    if (d > 0.99995) return c;
+    float z = lin(d);
+    float f = (1.0 - exp(-hazek * max(z - 500.0, 0.0) / 4300.0)) * 0.85;
+    vec3 col = mix(vec3(luma(c)), vec3(0.62, 0.69, 0.79), 0.65) * 0.55 + vec3(0.30, 0.32, 0.36);
+    return mix(c, col, f);
+}
+/* tonemap: a soft highlight shoulder (1 stays 1) and a gentle S-curve for contrast, both scaled by tonek */
+vec3 tonemap(vec3 c) {
+    if (tonek <= 0.0) return c;
+    float k = 1.2 * tonek;
+    c = clamp(c, 0.0, 1.0);
+    vec3 s = c * (1.0 + k) / (1.0 + k * c);
+    return mix(s, s * s * (3.0 - 2.0 * s), 0.45 * tonek);
+}
 vec3 lookup(vec3 c) {
     float b = c.b * (n - 1.0);
     float s0 = floor(b);
@@ -189,14 +235,16 @@ vec3 lookup(vec3 c) {
     return mix(a, d, b - s0);
 }
 void main() {
-    vec3 c = texture2D(scene, uv).rgb;
+    vec3 c = sharpen(scene, texture2D(scene, uv).rgb);
     if (aok > 0.0) {
         float o = texture2D(ao, uv).r;
         if (showao > 0.0) c = vec3(o); else c *= mix(1.0, o, aok);
     }
     if (bloomk > 0.0) c = 1.0 - (1.0 - c) * (1.0 - clamp(texture2D(bloom, uv).rgb * bloomk, 0.0, 1.0));
+    c = haze(c);
+    c = tonemap(c);
     if (grade > 0.0) c = mix(c, lookup(clamp(c, 0.0, 1.0)), grade);
-    gl_FragColor = vec4(clamp(add_grain(c), 0.0, 1.0), 1.0);
+    gl_FragColor = vec4(clamp(add_grain(vignette(c)), 0.0, 1.0), 1.0);
 }
 \0";
 // 1: ambient occlusion (half resolution) from the depth buffer alone: normal from the depth neighbours, then 12
@@ -204,6 +252,7 @@ void main() {
 // above the surface (cosine), fading with distance ("Alchemy" / HBAO-like).
 static FS_AO: &[u8] = b"uniform sampler2D depth;
 uniform float radius;
+uniform float contact;
 vec3 pos(vec2 t) {
     float z = lin(texture2D(depth, t).r);
     return vec3(((t - vp.xy) / vp.zw * 2.0 - 1.0) * z / proj.xy, z);
@@ -222,7 +271,7 @@ void main() {
     float sr = min(radius * proj.x * 0.5 * vp.z / p.z, 0.12);
     if (sr < px.x * 1.5) { gl_FragColor = vec4(1.0); return; }
     float a0 = hash(floor(gl_FragCoord.xy)) * 6.2832;
-    float occ = 0.0;
+    float occ = 0.0, occn = 0.0;
     for (int i = 0; i < 12; i++) {
         float fi = float(i);
         float a = a0 + fi * 2.39996;
@@ -231,9 +280,11 @@ void main() {
         vec3 v = pos(uv + o) - p;
         float vv = dot(v, v);
         float fall = clamp(1.0 - vv / (radius * radius), 0.0, 1.0);
-        occ += max(0.0, dot(nrm, v) * inversesqrt(vv + 1e-6) - 0.15) * fall;
+        float term = max(0.0, dot(nrm, v) * inversesqrt(vv + 1e-6) - 0.15) * fall;
+        occ += term;
+        if (k < 0.34) occn += term;                  /* the nearest samples: contact darkening */
     }
-    float ao = clamp(1.0 - 2.4 * occ / 12.0, 0.0, 1.0);
+    float ao = clamp(1.0 - 2.4 * (occ + contact * 3.0 * occn) / 12.0, 0.0, 1.0);
     gl_FragColor = vec4(ao * ao, 0.0, 0.0, 1.0);
 }
 \0";
@@ -294,6 +345,7 @@ void main() {
         float lb = luma(b);
         c = (lb < lmin || lb > lmax) ? a : b;
     }
+    c = vignette(sharpen(src, c));
     gl_FragColor = vec4(clamp(add_grain(c), 0.0, 1.0), 1.0);
 }
 \0";
@@ -364,23 +416,37 @@ static mut FILE_BUF: [u8; 1024 * 32 * 4 + 2048] = [0; 1024 * 32 * 4 + 2048];
 fn clamp01(v: f32) -> f32 { if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } }
 /// The built-in grade (Kane & Lynch 2-ish, gentle): a little less colour, more contrast (smoothstep S-curve),
 /// teal in the shadows, warm highlights.
-fn builtin(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+/// Per chapter (1 Hong Kong, 2 Rotterdam, 3 Budapest, 4 Colombia, 5 Sanitarium): (saturation, shadow tint, highlight tint);
+/// 0 = the default grade. Used when LevelGrade is on and c47menu reports the chapter.
+fn tones(ch: usize) -> (f32, [f32; 3], [f32; 3]) {
+    match ch {
+        1 => (0.85, [-0.030, 0.015, 0.050], [0.060, 0.020, -0.050]),     // neon night: teal shadows, orange lights
+        2 => (0.72, [-0.020, 0.000, 0.050], [0.000, 0.010, 0.020]),      // cold harbour
+        3 => (0.88, [0.020, 0.000, -0.010], [0.060, 0.035, -0.040]),     // warm gold interiors
+        4 => (0.95, [-0.020, 0.030, -0.010], [0.040, 0.030, -0.040]),    // humid green, warm sun
+        5 => (0.60, [-0.020, 0.020, 0.040], [0.000, 0.020, 0.020]),      // sickly, desaturated
+        _ => (0.80, [-0.025, 0.010, 0.040], [0.045, 0.015, -0.035]),
+    }
+}
+fn builtin(ch: usize, r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let l = 0.299 * r + 0.587 * g + 0.114 * b;
-    let mut c = [l + (r - l) * 0.80, l + (g - l) * 0.80, l + (b - l) * 0.80];
+    let (sat, sh, hi) = tones(ch);
+    let mut c = [l + (r - l) * sat, l + (g - l) * sat, l + (b - l) * sat];
     for v in c.iter_mut() { let x = clamp01(*v); let s = x * x * (3.0 - 2.0 * x); *v = x + (s - x) * 0.3; }
     // (0.5 measured brightness x0.84 on C1_2 and crushed 47's suit; 0.3 keeps the dark detail)
     let (ws, wh) = ((1.0 - l) * (1.0 - l), l * l);
-    let sh = [-0.025, 0.010, 0.040]; let hi = [0.045, 0.015, -0.035];
     for i in 0..3 { c[i] = clamp01(c[i] + ws * sh[i] + wh * hi[i]); }
     (c[0], c[1], c[2])
 }
 
 unsafe fn fill_builtin() {
     let n = 32usize; LUT_N = 32;
+    let ch = if LEVEL_MODE.load(SeqCst) != 0 { CH_WANT.load(SeqCst) } else { 0 };
+    CH_BUILT.store(CH_WANT.load(SeqCst), SeqCst);
     let lut = &mut *core::ptr::addr_of_mut!(LUT);
     for gi in 0..n { for bi in 0..n { for ri in 0..n {
         let k = (n - 1) as f32;
-        let (r, g, b) = builtin(ri as f32 / k, gi as f32 / k, bi as f32 / k);
+        let (r, g, b) = builtin(ch, ri as f32 / k, gi as f32 / k, bi as f32 / k);
         let o = 4 * (gi * n * n + bi * n + ri);
         lut[o] = (r * 255.0 + 0.5) as u8; lut[o + 1] = (g * 255.0 + 0.5) as u8; lut[o + 2] = (b * 255.0 + 0.5) as u8;
         lut[o + 3] = 255;
@@ -555,20 +621,24 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
 
     // which effects can run: bloom / AO / FXAA need the FBO; AO needs the 3D view's depth + projection (pre-HUD)
     let fbo = FBO_OK;
-    let ao = fbo && mask & 16 != 0 && pre_hud && read_proj();
+    let proj_ok = fbo && pre_hud && mask & 0x210 != 0 && read_proj();
+    let ao = proj_ok && mask & 16 != 0;
+    let haze = proj_ok && mask & 0x200 != 0;
     let bloom = fbo && mask & 4 != 0;
     let fxaa = fbo && mask & 8 != 0;
     AO_RAN.store(ao as usize, SeqCst);
 
     bind(0, TEX[0]);
     call!(COPYSUB, T8, TEX2D, 0, 0, 0, 0, 0, w as u32, h as u32);     // the frame (back buffer) -> scene
-    if ao {
+    if ao || haze {
         bind(0, TEX[1]);
         call!(COPYSUB, T8, TEX2D, 0, 0, 0, 0, 0, w as u32, h as u32); // its depth buffer -> depth
+    }
+    if ao {
         let (hw, hh) = (w / 2, h / 2);
         target(3, hw, hh);
         let p = use_prog(P_AO, w, h);
-        u1i(p, b"depth\0", 0); u1f(p, b"radius\0", AO_R);
+        u1i(p, b"depth\0", 0); u1f(p, b"radius\0", AO_R); u1f(p, b"contact\0", AO_CONTACT);
         bind(0, TEX[1]); quad();
         for (src, dst, dx, dy) in [(3usize, 4usize, 1.0f32, 0.0f32), (4, 3, 0.0, 1.0)] {
             target(dst, hw, hh);
@@ -593,6 +663,9 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
             }
         }
     }
+    if LEVEL_MODE.load(SeqCst) != 0 && LUT_FILE.load(SeqCst) == 0 && CH_BUILT.load(SeqCst) != CH_WANT.load(SeqCst) {
+        upload_lut();                                // the chapter changed: its grade (built-in only; a LutFile wins)
+    }
     // composite -> back buffer (or the FXAA input)
     if fxaa { target(2, w, h); } else if fbo { target(usize::MAX, w, h); } else { call!(VIEWPORT, T4, 0, 0, w as u32, h as u32); }
     let p = use_prog(P_FINAL, w, h);
@@ -603,6 +676,11 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
     u1f(p, b"bloomk\0", if bloom { BLOOM_K } else { 0.0 });
     u1f(p, b"aok\0", if ao { AO_K } else { 0.0 });
     u1f(p, b"showao\0", if mask & 0x40 != 0 { 1.0 } else { 0.0 });
+    u1f(p, b"sharpk\0", if mask & 0x20 != 0 && !fxaa { SHARP_K } else { 0.0 });
+    u1f(p, b"vigk\0", if mask & 0x100 != 0 && !fxaa { VIG_K } else { 0.0 });
+    u1i(p, b"depth\0", 4); u1f(p, b"hazek\0", if haze { HAZE_K } else { 0.0 });
+    u1f(p, b"tonek\0", if mask & 0x400 != 0 { TONE_K } else { 0.0 });
+    if haze { bind(4, TEX[1]); }
     bind(3, TEX[3]); bind(2, TEX[5]); bind(1, LUT_TEX); bind(0, TEX[0]);
     quad();
     if fxaa {
@@ -610,6 +688,8 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
         let p = use_prog(P_FXAA, w, h);
         u1i(p, b"src\0", 0);
         u1f(p, b"grain\0", if mask & 2 != 0 { GRAIN_K } else { 0.0 });
+        u1f(p, b"sharpk\0", if mask & 0x20 != 0 { SHARP_K } else { 0.0 });
+        u1f(p, b"vigk\0", if mask & 0x100 != 0 { VIG_K } else { 0.0 });
         bind(0, TEX[2]); quad();
     }
     FRAMES.fetch_add(1, SeqCst);
@@ -620,6 +700,8 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
 
 /// Mask bit for tests: run the pass at present (HUD graded too, the prototype's behaviour) instead of before the HUD.
 const AT_PRESENT: usize = 0x80;
+/// The "Modern" preset: colour grade (per chapter), FXAA, sharpen, vignette. Original = no switch on, nothing patched.
+const MODERN: usize = 1 | 8 | 0x20 | 0x100;
 
 /// Device vtable slot 0x30, BeginView(camera, clear) (thiscall). Views nest (device +0xa7 = depth). A frame is: the
 /// 3D view (camera +0xbd = 0: depth test on), with nested views inside, then the HUD view (camera +0xbd != 0: the
@@ -672,9 +754,20 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             if gp(s, b"Bloom\0".as_ptr(), 0, ini) != 0 { mask |= 4; }
             if gp(s, b"Antialias\0".as_ptr(), 0, ini) != 0 { mask |= 8; }
             if gp(s, b"AmbientOcclusion\0".as_ptr(), 0, ini) != 0 { mask |= 16; }
+            if gp(s, b"Sharpen\0".as_ptr(), 0, ini) != 0 { mask |= 0x20; }
+            if gp(s, b"Vignette\0".as_ptr(), 0, ini) != 0 { mask |= 0x100; }
+            if gp(s, b"DepthHaze\0".as_ptr(), 0, ini) != 0 { mask |= 0x200; }
+            if gp(s, b"Tonemap\0".as_ptr(), 0, ini) != 0 { mask |= 0x400; }
+            HAZE_K = (gp(s, b"HazeStrength\0".as_ptr(), 50, ini).min(100)) as f32 / 100.0;
+            TONE_K = (gp(s, b"TonemapStrength\0".as_ptr(), 50, ini).min(100)) as f32 / 100.0;
+            if gp(s, b"LevelGrade\0".as_ptr(), 0, ini) != 0 { LEVEL_MODE.store(1, SeqCst); }
+            if gp(s, b"Preset\0".as_ptr(), 0, ini) == 1 { mask |= MODERN; LEVEL_MODE.store(1, SeqCst); }   // Modern
+            SHARP_K = (gp(s, b"SharpenStrength\0".as_ptr(), 40, ini).min(100)) as f32 / 100.0;
+            VIG_K = (gp(s, b"VignetteStrength\0".as_ptr(), 35, ini).min(100)) as f32 / 100.0;
             BLOOM_K = (gp(s, b"BloomStrength\0".as_ptr(), 60, ini).min(100)) as f32 / 100.0;
             BLOOM_T = (gp(s, b"BloomThreshold\0".as_ptr(), 50, ini).min(95)) as f32 / 100.0;
             AO_K = (gp(s, b"AOStrength\0".as_ptr(), 70, ini).min(100)) as f32 / 100.0;
+            AO_CONTACT = (gp(s, b"AOContact\0".as_ptr(), 0, ini).min(100)) as f32 / 100.0;
             AO_R = (gp(s, b"AORadius\0".as_ptr(), 100, ini).clamp(10, 400)) as f32 / 100.0 * AO_R;
             GRADE_K = (gp(s, b"GradeStrength\0".as_ptr(), 100, ini).min(100)) as f32 / 100.0;
             GRAIN_K = (gp(s, b"GrainStrength\0".as_ptr(), 30, ini).min(100)) as f32 / 400.0;
@@ -694,7 +787,7 @@ pub(crate) unsafe fn setup(ini: *const u8) {
         }
     }
     let mut want = mask != 0;
-    if let Some(v) = env_num(b"C47GFX_POST\0") { mask = v & 0xff; want = true; }
+    if let Some(v) = env_num(b"C47GFX_POST\0") { mask = v & 0x7ff; want = true; }
     MASK.store(mask, SeqCst); WANT.store(want as usize, SeqCst);
     crate::trace::setup();
     let u = module(b"user32.dll");
@@ -753,19 +846,36 @@ pub extern "system" fn c47gfx_post_count(i: usize) -> usize {
     unsafe { match i {
         0 => MASK.load(SeqCst), 1 => FRAMES.load(SeqCst), 2 => PRE_HUD.load(SeqCst),
         3 => core::ptr::addr_of!(SHADER_LOG) as usize, 4 => FBO_OK as usize, 5 => AO_RAN.load(SeqCst),
-        6..=9 => PROJ[i - 6].to_bits() as usize, _ => 0 } }
+        6..=9 => PROJ[i - 6].to_bits() as usize, 10 => LEVEL_MODE.load(SeqCst), 11 => CH_WANT.load(SeqCst),
+        12 => CH_BUILT.load(SeqCst), _ => 0 } }
 }
-/// Test export: set the effect mask (see the header) at run time; returns the old one.
+/// Set the effect mask (see the header) at run time; returns the old one. An effect on = the pass is wanted: the
+/// watcher patches RenderOpenGL now if it had nothing on at start (c47menu's Options > Graphics > Post FX page).
 #[no_mangle]
-pub extern "system" fn c47gfx_post_set(mask: usize) -> usize { MASK.swap(mask & 0xff, SeqCst) }
+pub extern "system" fn c47gfx_post_set(mask: usize) -> usize {
+    if mask & 0x7ff != 0 { WANT.store(1, SeqCst); }
+    MASK.swap(mask & 0x7ff, SeqCst)
+}
+/// Preset: 0 Original (every effect off), 1 Modern (MODERN bits + the per-chapter grade). Returns the old mask.
+#[no_mangle]
+pub extern "system" fn c47gfx_preset(n: usize) -> usize {
+    if n == 1 { LEVEL_MODE.store(1, SeqCst); WANT.store(1, SeqCst); MASK.swap(MODERN, SeqCst) }
+    else { LEVEL_MODE.store(0, SeqCst); MASK.swap(0, SeqCst) }
+}
+/// c47menu reports the running level's chapter (1..5, 0 = unknown); only used with LevelGrade / Modern.
+#[no_mangle]
+pub extern "system" fn c47gfx_post_level(ch: usize) -> usize { CH_WANT.swap(ch.min(5), SeqCst) }
 /// Test export: set a strength like the ini does (0 GradeStrength, 1 GrainStrength, 2 BloomStrength,
-/// 3 BloomThreshold, 4 AOStrength, 5 AORadius; v in the ini's 0..100 scale); returns 1 if i is known.
+/// 3 BloomThreshold, 4 AOStrength, 5 AORadius, 6 SharpenStrength, 7 VignetteStrength; v in the ini's 0..100 scale);
+/// returns 1 if i is known.
 #[no_mangle]
 pub extern "system" fn c47gfx_post_param(i: usize, v: usize) -> usize {
     let f = v as f32 / 100.0;
     unsafe { match i {
         0 => GRADE_K = f.min(1.0), 1 => GRAIN_K = f.min(1.0) / 4.0, 2 => BLOOM_K = f.min(1.0),
         3 => BLOOM_T = f.min(0.95), 4 => AO_K = f.min(1.0), 5 => AO_R = f.clamp(0.1, 4.0) * 64.0,
+        6 => SHARP_K = f.min(1.0), 7 => VIG_K = f.min(1.0), 8 => AO_CONTACT = f.min(1.0),
+        9 => HAZE_K = f.min(1.0), 10 => TONE_K = f.min(1.0),
         _ => return 0 } }
     1
 }

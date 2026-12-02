@@ -20,7 +20,7 @@ RUN_ALONE = True      # menu clicks
 REL = "C2_RotterdamHarbor/C2_1_Laptop.zip"
 OUT = os.path.join(TOOLS, "test-results", "laptop_silverballer")
 
-def preview(src, tag):
+def preview(src, tag, labels=("silverballer", "amt 1911 'hardballer'", "hardballer"), prefix="hardballer_hires"):
     """Open the GunHardBaller (i) preview of laptop file `src`: (child mesh names of the model, preview crop array)."""
     path, prel = headless.private_level(REL.split("/")[0])
     shutil.copy2(src, path)
@@ -39,7 +39,7 @@ def preview(src, tag):
                 elif nm.startswith("Checkbutton_"): checks.append((nm[12:], centre(g, p)[1]))
         # the checkbox names carry the shown label: the loud pistol (GunHardBaller) is "Silverballer" (patch_locale);
         # a clean-install locale would say "AMT 1911 'Hardballer'"
-        row = [c for c in checks if c[0].strip().lower() in ("silverballer", "amt 1911 'hardballer'", "hardballer")]
+        row = [c for c in checks if c[0].strip().lower() in labels]
         if not row or not infos:
             print("  %s: no GunHardBaller row (checkboxes %s, %d (i) buttons)" % (tag, [c[0] for c in checks], len(infos)))
             return None, None
@@ -50,7 +50,7 @@ def preview(src, tag):
             ch = g.p.u32(lights + 0x70)
             while ch:
                 nm = g.p.cstr(g.p.u32(ch + 0x34), 48)
-                if nm.lower().startswith("hardballer_hires"):
+                if nm.lower().startswith(prefix):
                     names.append(nm); sub = g.p.u32(ch + 0x70)
                     while sub: names.append(g.p.cstr(g.p.u32(sub + 0x34), 48)); sub = g.p.u32(sub + 0x48)
                 ch = g.p.u32(ch + 0x48)
@@ -71,14 +71,18 @@ def main():
     else:
         import rr_laptop_silverballer as R
         assert R.apply_zip(clean, new), "no Hardballer_Hires in the laptop"
-    n0, a0 = preview(clean, "stock")
-    n1, a1 = preview(new, "new")
+    which = "sd" if "--sd" in sys.argv else "loud"
+    kw = {} if which == "loud" else dict(labels=("silverballer sd", "hardballer sd", "beretta 92 silenced", "beretta 92f silenced"),
+                                         prefix="beretta92_silenced_hires")
+    n0, a0 = preview(clean, "stock_" + which, **kw)
+    n1, a1 = preview(new, "new_" + which, **kw)
     print("stock model meshes %s; new %s" % (n0, n1))
     ok = False
     if a0 is not None and a1 is not None and a0.shape == a1.shape:
         diff = float(np.abs(a0 - a1).mean()); bright = float(a1.std())
         print("preview: mean abs difference to stock %.1f (grey levels), new preview contrast %.1f" % (diff, bright))
-        ok = diff > 3.0 and bright > 8 and any(n.lower().endswith("_slide") for n in (n1 or []))
+        if which == "sd": ok = diff > 1.0 and bright > 8      # the owner's silenced model is the Beretta SD's shape: textures / small shape changes
+        else: ok = diff > 3.0 and bright > 8 and (any(n.lower().endswith("_slide") for n in (n1 or [])))
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

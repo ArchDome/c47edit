@@ -211,14 +211,8 @@ pub(crate) unsafe fn nav_step(h: usize, dx: f32, dy: f32, repeat: bool) -> bool 
     } else { (640.0, 480.0) };
     let mut best: Option<(f32, f32, f32, usize)> = None;
     let mut nearest: Option<(f32, f32, f32, usize)> = None;
-    for_objects(nv, &mut |b| {
-        if u32at(b) != vt || u32at(b + 0x3c) & SHOWN == 0 { return; }
-        let (ox, oy, r) = ancestry(nv, b);
-        if r != root { return; }
-        let (hx, hy) = (f32at(b + 0x20), f32at(b + 0x24));
-        if hx <= 0.0 || hy <= 0.0 { return; }
-        NAV_DBG.fetch_add(1 << 8, SeqCst);
-        let (bx, by) = (f32at(b + 8) + ox + hx, f32at(b + 0xc) + oy + hy);
+    // a target (centre bx/by, half size hx/hy; b = the button, 0 = one of options.rs' rows)
+    let mut consider = |bx: f32, by: f32, hx: f32, hy: f32, b: usize| {
         if !(bx >= 0.0 && bx <= lw && by >= 0.0 && by <= lh) { return; }    // on screen (layout = logical screen)
         NAV_DBG.fetch_add(1 << 16, SeqCst);
         let (rx, ry) = (bx - sx, by - sy);
@@ -233,14 +227,27 @@ pub(crate) unsafe fn nav_step(h: usize, dx: f32, dy: f32, repeat: bool) -> bool 
             let score = along + 2.0 * perp;
             if best.map_or(true, |c| score < c.0) { best = Some((score, bx, by, b)); }
         }
+    };
+    let page = op_page_up();                                         // an options page covers the screen: its rows only
+    for_objects(nv, &mut |b| {
+        if page || u32at(b) != vt || u32at(b + 0x3c) & SHOWN == 0 { return; }
+        let (ox, oy, r) = ancestry(nv, b);
+        if r != root { return; }
+        let (hx, hy) = (f32at(b + 0x20), f32at(b + 0x24));
+        if hx <= 0.0 || hy <= 0.0 { return; }
+        NAV_DBG.fetch_add(1 << 8, SeqCst);
+        consider(f32at(b + 8) + ox + hx, f32at(b + 0xc) + oy + hy, hx, hy, b);
     });
+    let mut rows = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 32];             // the mod's rows on an Options screen
+    for i in 0..op_nav_rows(&mut rows) { let (bx, by, hx, hy) = rows[i]; consider(bx, by, hx, hy, 0); }
+    let nv = match &mut NAV { Some(n) => n, None => return false };
     // first press with the cursor away from every button: go to the nearest one
     let pick = if !nv.valid && nearest.map_or(false, |n| n.0 > 100.0) { nearest } else { best };
     if let Some((_, bx, by, b)) = pick {
         NAV_DBG.fetch_or(1 << 31, SeqCst);
         put_cursor(nv, root, px, py, bx, by);
-        let par = u32at(b + 0x44);
-        SLIDER_SEL.store(if ok(par, 0x48) && u32at(par) == rl(nv, VT_SLIDER) { par } else { 0 }, SeqCst);
+        let par = if b != 0 { u32at(b + 0x44) } else { 0 };
+        SLIDER_SEL.store(if par != 0 && ok(par, 0x48) && u32at(par) == rl(nv, VT_SLIDER) { par } else { 0 }, SeqCst);
     }
     true
 }

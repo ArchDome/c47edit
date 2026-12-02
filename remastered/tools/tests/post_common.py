@@ -40,11 +40,15 @@ def shots(level, modes, tag, stock=False, warm=20):
     out, st = {}, {"flags": 0, "pre_hud": 0, "fbo": 0, "ao": 0}
     try:
         g.step(warm)
-        for name, mask, params in modes:
+        for m in modes:
+            name, mask, params = m[:3]
+            extra = m[3] if len(m) > 3 else ()       # optional 4th item: [(export name, args)] called after the mask is set
             if not stock:
                 for i, v in params or ():
                     g.plugin_call(GFX, "c47gfx_post_param", (i, v))
                 g.plugin_call(GFX, "c47gfx_post_set", (mask,))
+                for fn, args in extra:
+                    g.plugin_call(GFX, fn, args)
             p = os.path.join(OUT, ("stock_" if stock else "") + tag + "_" + name + ".png")
             g.shot(p); out[name] = load(p)
             if not stock and mask & 16:

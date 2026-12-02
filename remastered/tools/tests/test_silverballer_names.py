@@ -3,7 +3,9 @@
 Playtest 004: rename "Loud Silverballer" -> "Silverballer". Both name sections of the locale (shop and game) are
 checked: GunHardBaller (the loud one) = "Silverballer", GunBeretta92_Silenced (the silenced one, which was called
 "Silverballer") = "Silverballer SD". Runs patch_locale on your hand-made locale (mod/handmade/Setup/locale.zip) into
-a temporary file. `--stock`: the hand-made locale as it is (expected to FAIL).
+a temporary file, with the gun choice set to the Silverballer ([silverballer] silverballer = yes; the default "no"
+keeps the game's own names, checked by test_gun_choice). `--stock`: the hand-made locale as it is (expected to FAIL).
+The hand-made files are local only (gitignored): on a machine without them the test says so and passes.
 """
 import os, re, sys, tempfile, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
@@ -13,11 +15,14 @@ RUN_ALONE = False
 
 def main():
     src = os.path.join(C47, "mod", "handmade", "Setup", "locale.zip")
+    if not os.path.isfile(src):
+        print("no hand-made locale on this machine (%s): nothing to check" % src); print("PASS"); sys.exit(0)
     if "--stock" in sys.argv: out = src
     else:
         import build_mod as B
         out = os.path.join(tempfile.gettempdir(), "c47_test_locale_%d.zip" % os.getpid())
         B.log = lambda m: None
+        B.F = B.load_features(B.FEATURES); B.F["silverballer"] = True
         B.patch_locale(src, out)
     x = zipfile.ZipFile(out).read("resources.xml")
     names = re.findall(rb'<resource id="(GunHardBaller|GunBeretta92_Silenced)">\s*<string>([^<]*)</string>', x)

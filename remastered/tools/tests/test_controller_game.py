@@ -16,11 +16,19 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 import numpy as np
 
-RUN_ALONE = True      # wall-clock polling by the plugin
-ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
+RUN_ALONE = "timing"  # wall-clock polling by the plugin
+SRC_ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
+PLUG = os.path.join(TOOLS, "test-results", "controller_game_plugins")
+ASI = os.path.join(PLUG, "c47menu.asi")
+# the owner's default map (2026-12-02) has no quick keys on the pad: this test binds Quick2 to D-pad up itself (and keeps
+# RunAt 0 = no stick run, as the default)
+INI = "[Controller]\nEnabled=1\nGameplay=1\nRumble=1\n[ControllerMap]\nQuick2=DpadUp\nMenuUp=None\n"
 
 def main():
     stock = "--stock" in sys.argv
+    import shutil
+    os.makedirs(PLUG, exist_ok=True); shutil.copy2(SRC_ASI, ASI)
+    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write(INI)
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1", "giveall"], plugins=[] if stock else [ASI])
     ok = False
     def pad(buttons=0, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0):
@@ -36,7 +44,7 @@ def main():
         g.advance(2); g.press("esc"); g.advance(1)
         shots0 = 0 if stock else g.plugin_call(ASI, "c47menu_firstshots")
         p0 = np.array(g.hero_pos()); y0 = g.hero_yaw()
-        pad(ly=32000); run(1.2); pad(); run(0.4)
+        pad(ly=32000); run(1.2, 36); pad(); run(0.4, 12)       # (+ a frame floor: under load 1.2 s ran too few frames)
         p1 = np.array(g.hero_pos()); walked = float(np.linalg.norm((p1 - p0)[[0, 2]]))
         pad(rx=26000); run(1.0); pad(); run(0.3)
         turned = abs((g.hero_yaw() - y0 + 180) % 360 - 180)

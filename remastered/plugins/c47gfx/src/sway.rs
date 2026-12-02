@@ -95,6 +95,12 @@ pub(crate) unsafe fn sway_tick() {
     for i in 0..4 { (core::ptr::addr_of_mut!(INC[i])).write_volatile(STEPS[i] * k); }
 }
 
+/// Set the sway at run time (c47menu's Options page): on 0/1, strength 0..100 (% of stock). Returns c47gfx_sway().
+#[no_mangle]
+pub extern "system" fn c47gfx_sway_set(on: usize, strength: usize) -> usize {
+    SWAY.store((on != 0) as usize, SeqCst); STRENGTH.store(strength.min(100), SeqCst);
+    c47gfx_sway()
+}
 /// Test export: speed sites repointed (12 = all) | size sites hooked << 4 (6 = all) | on << 8 | strength % << 16.
 #[no_mangle]
 pub extern "system" fn c47gfx_sway() -> usize {

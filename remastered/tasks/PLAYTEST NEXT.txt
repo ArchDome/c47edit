@@ -1,46 +1,102 @@
+HOW TO SEND ME DATA (new in this build)
+-------------------------------------
+- F12 = snapshot: a clean game screenshot + a data file (where 47 is, who's nearby and their state, the last lines
+  said or heard) in this playtest's Feedback folder. In your notes just write "snapshot 3: ...". I read the folder
+  myself, so there's no need to upload anything.
+- Ctrl+F12 = labels: each character's name/state above his head, and 47's coordinates.
+- Ctrl+F11 = a menu of the engine's own debug views (wireframe, see through walls, sound ranges, paths, collision).
+- A session log is written there too, so "about 10 minutes in, in the kitchen" is enough.
+
 WHAT'S NEW IN THIS BUILD (short)
 --------------------------------
-- Number keys: smaller squares that don't overlap; the keys work with the item menu open and after scrolling.
-- E: tap = the default action (like the original game), hold = the context menu.
-- Context menu: mouse wheel only (W/S walk again). A dragged body only drops with B, not right click.
-- T at a body = take clothes. Menu hints show the keys: "Take clothes (T)", "Drag (B)".
-- First person: no more jump into 47's chest when looking down; you can look 75 degrees up and down (was 50).
-  The mode text is hidden.
-- Subtitles: guard lines stay up 1.5 s past the voice line. Subtitles=0 in scripts\c47menu.ini turns them off.
-- Binoculars: the zoom sound stops at max/min zoom.
-- Laptop map: one scroll back + one forward at the same spot returns exactly to the start; pan hand selected first.
-- Graphics options: the "Restart the game now?" box comes up in front in fullscreen, on Apply and on OK.
-- Saves: F6 during bullet time pauses properly; the Autosave slot can't be overwritten; loading can't hang.
-- Suspicion meter (still OFF by default): decay no longer depends on frame rate; fixes for dead watchers and sneak.
-- Installer: finds Steam installs too (Steam support is built but has never been run on Steam).
+Keys and camera
+- T = take clothes; fast forward is now Left Alt. F11 = restart (rebindable); Shift+Esc no longer restarts.
+- F1 = first person on/off. V = camera distance (3 steps). H = switch shoulder. F2 = camera mode (over the
+  shoulder / classic centred / the game's own cinematic cameras with tank controls). I = inventory screen.
+- The default third-person view stays the classic centred one; F2 switches to over the shoulder. Tell me if you'd
+  rather have over the shoulder as the default.
+- Ctrl no longer selects several items; only Tab picks a second item for dual wield.
+- Key hints in the action menu: "Take clothes (T)", "Drag (B)", following your binds.
+- Options > Mouse & Keyboard: rebind the number keys, Drag, Take clothes, Fast forward and Restart; "More settings".
+  Options > Graphics: HUD size, HUD auto-hide, centre dot, "Post FX & camera". Options > Sound: Subtitles on/off.
+First person
+- No flip when looking straight down; look down and you see 47's arms, gun, shirt and tie. 75 degrees up and down.
+- No face clipping when sprinting and shooting.
+HUD
+- Auto-hide is ON: only the centre dot in a mission. Health shows when 47 is hurt, shots are fired or a guard goes for
+  him, and stays for 6 s. The weapon box shows when you change items or shoot.
+Saves (one system now)
+- F5 / F9 = quicksave / quickload, part of the same save system (counts against Normal's 5 saves; none on Pro).
+- A load now brings back everything: who's alive or dead, bodies, guard alertness and routines, doors, items picked
+  up or dropped, mission state and timers. No more "guards come back alerted" after F9.
+- Death screen: Enter = respawn at your latest save (Easy unlimited, Normal 5, Pro none), Backspace = give up.
+- Sharper save thumbnails.
+World and sound
+- Draw distance 1.5x further (no more pop-in down the street outside Lee Hong's restaurant).
+- EAX reverb: Options > Sound "Use hardware" / "Use EAX" should now be available. Sewers should echo.
+- Silent dialogue fixed (the bartender, the restroom guard), and the restroom guard lets a bodyguard through.
+- Guard lines no longer talk over each other; subtitles stay to the end of each line and vanish if the speaker dies.
+- Binocular zoom sound and beeping stop at the zoom limits. Map zoom has no drift; the pan hand is selected first.
+Guns
+- Default gun: the original Hardballer in high resolution (and the Beretta 92 SD), named as in the original game.
+  The Silverballer is an installer option. Its slide now moves properly (no second, static slide).
+- Knife: 2-3 stabs to kill (was 6-7).
+- Take-clothes animation: you can move away after about halfway.
+Rating (new)
+- Silent Assassin circle bottom left: green while you hold SA, red when you lose it (non-target kill, body found,
+  witness / spotted, alarm). Stays visible when the HUD auto-hides. Options: Rating on/off, circle on/off.
+- End of a mission: a rating + statistics screen (kills, bodies found, witnesses, shots, time...). No rating in training.
+Third person in first person
+- Picking something up switches to third person for the animation, then back. Ladders: third person until the top.
+Sound
+- 47's death now plays the restored death jingle. Lee Hong has 4 restored voice lines (subtitles are '...' placeholders).
+- Silenced guns use the silenced sounds (pistol, SMG); unsilenced ones their loud sound.
+Guns and items
+- Fire mode shows in the weapon box (manual / semi / auto). A dropped item now stays where you dropped it after a load.
+UI batch
+- Drop a body with the right mouse button again; Q = holster; death-screen prompts; 'Esc to skip' on cutscenes;
+  first launch picks a sensible resolution.
+Saves
+- The crash on loading a checkpoint is fixed.
+Graphics (opt-in, all OFF by default): Options > Graphics > Modern preset (sharpen, vignette, grade), MSAA, better
+  depth, high-resolution texture replacement. Try the preset if you like; tell me what looks good or bad.
+
+Other fixes
+- Floating bodies in slow motion; loading after a death; T on doors and switches; controller D-pad map; Windows
+  screenshots no longer show the pause menu.
 
 NEEDS YOUR EYE AND FEEL (the tests can't judge these)
 -----------------------------------------------------
-1. Fullscreen: Options > Graphics, change the resolution, press Apply. The restart box must appear WITHOUT the
-   Windows key. Try OK too. Answer No once: the game should come back as it was.
-2. First person (V): look all the way down and up. Smooth? Any jump or zoom left? Can you see 47's body when
-   looking down? (Probably not yet: tell me what you see.)
-3. Tap E vs hold E: does the tap feel instant, and is the hold timing right for the menu?
-4. Number keys: open the item menu, scroll, press numbers. Do the squares look right now (size, spacing)?
-5. Take clothes with T, drag with B, drop with B. Do the "(T)" / "(B)" hints read well in the menu and ACTION panel?
-6. Subtitles: does 1.5 s after the voice line feel right?
-7. Laptop map: zoom in and out with the mouse still. Any drift left?
-8. F6 save screen during bullet time: does the game behind it stay frozen?
+1. EAX: are the Sound options clickable now? Does a sewer or big room echo? Any crackle or missing sound?
+2. F1 / V / H / F2: do they feel right? Which view would you like as the default?
+3. Saves: save, kill someone, quickload / load: is everything back as it was (bodies, alert guards, doors, items)?
+   Do restored guards carry on their routines naturally? Are the thumbnails sharp enough?
+4. Respawn on the death screen: is the text clear?
+5. HUD auto-hide: does health come and go at the right moments?
+6. Draw distance: still any pop-in? Any slowdown?
+7. Hardballer: does the gun look right in hand, in the shop and on the laptop screens?
+8. First person looking down: how does 47's body look?
+9. Fullscreen: change resolution in Options > Graphics, Apply: the restart box must appear on its own.
 
 KNOWN PROBLEMS (don't spend time on these)
 ------------------------------------------
-- F9 checkpoint load after kills: bodies vanish and guards come back alerted. The fix is the full save system.
-- Pick up / Drop have no key hint yet. Key hints are English only.
-- Lee Hong's dinner: a guard's reply can start while Tzun is still warning you (voices overlap briefly).
-- Not in this build yet: the restored death music and your silenced Silverballer in the shop (next build).
+- The camera doesn't follow 47's head when he picks something up in first person (back burner).
+- Ladder switch to third person is unverified on a real ladder; the pickup timer (2 s) is judged by eye.
+- The rating screen has not been seen in a real mission yet; the target of C5_1 is unverified.
+- Fire-mode click sound: not done. Nothing new has been judged by ear, so please say if the jingle or gun sounds are off.
+
+QUESTIONS FOR YOU
+-----------------
+- Take-clothes from the context menu could be interrupted in 006: was that with a controller, in first person,
+  or right after dragging a body?
+- Rating: does the circle go red when it should? Is the end screen readable? Anything missing from the statistics?
+- Pickup / ladder third person: does the switch feel smooth, or jarring?
+- Mellow Fighting: which tracks in music-preview would suit death / low-health music?
 
 PENDING YOUR OK (built, but you haven't approved them yet)
 ----------------------------------------------------------
-- Brothel door patdown at Lee Hong's restaurant (ON). OK with the guard voice? Search every time, or only once?
-- Saves v1 (F6 screen, thumbnails, per-difficulty limits). The full "save anywhere, load any" system comes next.
-- Suspicion meter (OFF: Suspicion=1 in c47menu.ini to try it).
-- Respawns by difficulty (OFF: engine bug, no death handled after a respawn).
-- Difficulty rules panel + Permadeath toggle (the toggle has no effect yet).
-- Post effects: bloom, FXAA, SSAO, colour grade, film grain (all OFF: scripts\c47gfx.ini [Post]).
+- Brothel door patdown at Lee Hong's restaurant (ON). Guard voice OK? Search every time, or only once?
+- Suspicion meter (OFF: Suspicion=1 in scripts\c47menu.ini to try it).
+- Post effects: bloom, FXAA, SSAO, colour grade, grain (all OFF; Options > Graphics > Post FX & camera).
 - Water: invisible walls by rivers and the sea removed, 47 drowns in deep water (ON).
 - Steam version support (needs one try on your Steam copy: tasks/STEAM_SUPPORT.md, section 5).

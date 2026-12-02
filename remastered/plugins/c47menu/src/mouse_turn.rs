@@ -78,6 +78,14 @@ pub(crate) unsafe fn mt_init(on: bool, user: *const u8) {
     MT_ON.store(1, SeqCst);
 }
 
+/// The game's TurnLeft (0) / TurnRight (1) key, down or up (also the cinematic mode's tank controls, camera.rs).
+pub(crate) unsafe fn turn_key(h: usize, side: usize, down: bool) { post_key(h, side, down); }
+pub(crate) unsafe fn mt_scans() {
+    for (i, a) in [&b"\"TurnLeft\""[..], b"\"TurnRight\""].iter().enumerate() {
+        let sc = cfg_scan(a);
+        if sc > 0 { MT_SC[i].store(sc, SeqCst); }
+    }
+}
 unsafe fn post_key(h: usize, side: usize, down: bool) {
     let Some(nv) = &NAV else { return };
     let Some(post) = nv.post else { return };

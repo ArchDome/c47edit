@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 from pe_util import Bin
-RUN_ALONE = True      # B is test_disguise_noskip (run alone)
+RUN_ALONE = "timing"  # B is test_disguise_noskip (run alone)
 PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 NAMES = ("c47turn", "c47menu", "c47gfx", "c47hud")
 

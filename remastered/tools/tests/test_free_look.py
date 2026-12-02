@@ -65,7 +65,7 @@ def main():
             g.p.write(hero + 0x8a1, bytes([1])); g.advance(1.5)
             res["after"] = (wrap(vyaw() - c0), wrap(g.hero_yaw() - h0))
             # 1. first person, long
-            g.press("v"); g.advance(1.0); g.press("v")
+            g.press("f1")
             if "--fp0" in sys.argv:                     # the old first-person distance 0.0 (c47menu FP_SITES)
                 dlc = g.p.modules()["hitmandlc.dlc"]
                 for site in (0x0fce7152, 0x0fce715b): g.patch_memory(dlc + site - 0x0fcc0000, bytes(4))

@@ -7,6 +7,8 @@ python test_dinner_copy.py [--dx 0] [--dz -250] [--suit NAME] [--clear 3000]
   --dx/--dz  offset of 47 from Lee Hong's chair at the dinner table (game units, 100 = 1 m)
   --suit     Tzun's checks see 47 in this suit (test only), e.g. RedDragon_Test or AsianWaiter_Green
   --clear    guards whose post is within this distance of the table are sent far away (0 = keep them)
+  --quips    47's combat one-liners fire whenever allowed (Guard.sdl chances set to 1)
+  --poison   Tzun plays the poisoned-soup cut sequence this many seconds after he sits down (tests/test_poison_cut.py)
 """
 import sys, os, zipfile, shutil, argparse, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "re"))
@@ -32,6 +34,8 @@ STATE = """	// TEST ONLY: start the dinner straight away
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--dx", type=float, default=0.0); ap.add_argument("--dz", type=float, default=-250.0)
     ap.add_argument("--suit"); ap.add_argument("--clear", type=float, default=3000.0); ap.add_argument("--out")
+    ap.add_argument("--poison", type=float, default=0.0, help="Tzun starts the poison cut sequence this many s after sitting down")
+    ap.add_argument("--quips", action="store_true", help="47's combat one-liners always fire (tests/test_hitman_oneliners.py)")
     a = ap.parse_args()
     zi = zipfile.ZipFile(SRC); t = zi.read(HERB).decode("latin-1"); nl = "\r\n" if "\r\n" in t else "\n"
     assert t.count("SetStartState( StartingPoint );") == 1
@@ -39,10 +43,23 @@ def main():
     i = list(rr_free_speech.MAIN_HANDLER.finditer(t))[-1].start() + 1
     t = t[:i] + STATE.replace("\n", nl) + t[i:]
     scripts = {HERB: t.encode("latin-1")}
+    zm = "Scripts/C1_HongKong/C1_4_Zun.sdl"; z = zi.read(zm).decode("latin-1")
     if a.suit:
-        zm = "Scripts/C1_HongKong/C1_4_Zun.sdl"; z = zi.read(zm).decode("latin-1")
         line = "string sSuit = TrackLinkObj.GetSuit( iRefHitman );"; assert z.count(line) == 1
-        scripts[zm] = z.replace(line, 'string sSuit = "%s";' % a.suit).encode("latin-1")
+        z = z.replace(line, 'string sSuit = "%s";' % a.suit); scripts[zm] = z.encode("latin-1")
+    if a.quips:
+        # TEST ONLY: 47's one-liners (rr_hitman_oneliners) always fire when allowed (chance 1, no cooldown skip)
+        gm = [n for n in zi.namelist() if n.lower().endswith("/guard.sdl")][0]; gt = zi.read(gm).decode("latin-1")
+        import rr_hitman_oneliners as Q
+        for line in (Q.FIGHT, Q.AFTER):
+            assert gt.count(line) == 1, line
+            parts = line.split(", "); parts[2] = "1.0"; gt = gt.replace(line, ", ".join(parts))
+        scripts[gm] = gt.encode("latin-1")
+    if a.poison:
+        # TEST ONLY: once seated, Tzun plays the poisoned-soup cut sequence as if 47 had served the soup
+        seated = "bAtDinnerTable = true;"; assert z.count(seated) == 1
+        z = z.replace(seated, seated + ' sleep(%.1f); System.print("RRTEST poison"); SwitchState( PlayCutSeq_PoisonZun );' % a.poison)
+        scripts[zm] = z.encode("latin-1")
     testcopy.make(SRC, DST, drop=["C1_4_HerbShopOwner.sdl"], scripts=scripts)
     lv = S.Level(DST); W = testcopy.world_positions(lv)
     hong = [o for o in lv.objects if o.path == ["Characters", "TriadLeader"] and o.classname == "ZTRACKLNKOBJ"][0]

@@ -1,0 +1,992 @@
+//! c47menu: the stock Options screens show the mod's settings (owner's playtest 005 notes, 007;
+//! tasks/SPEC_OPTIONS_AND_HUD.md sections 1-3, the parts that fit the stock screens):
+//!   Sound & Music        "Subtitles" checkbox under "Enable speech"            c47menu.ini [Menu] Subtitles
+//!   Graphics             "HUD size" (Auto, 1.00 .. 3.00), "HUD" (Auto-hide /    c47hud.ini [HUD] Scale (c47hud_set_scale)
+//!                        Always on), "Centre dot" (On / Off) under Texture quality   c47menu.ini [HUD] HUDMode, CenterDot
+//!   Mouse & Keyboard     "Item keys" panel right of the key list: the quick-key  c47menu.ini [Menu] Quick1Key..Quick7Key,
+//!                        slots 1-7, Drag body, Take clothes (hints.rs follows)   DragKey, TakeClothesKey
+//!                        slots 1-7; click one, press a key (Esc = keep, Backspace = none); a key another slot has is swapped
+//! The screens are found by their sliders (SliderNrBuffers / SliderResolution / SliderMouseSpeed, vtable 0xfebbab0;
+//! scratch/options_probe.py): the slider's place on screen against its stock 640x480 place gives where the rows go
+//! (the widescreen fix centres the menus). Rows are drawn in the overlay's SwapBuffers hook (OpenGL; under D3D the ini
+//! still works) in the stock look; clicks are tested against the game's own mouse pointer (what the player sees).
+//! A change applies at once and is saved at once (the screen's Ok / Cancel are the game's own settings).
+//! Left click = next value, right click = previous. Keyboard / controller: the arrows / D-pad reach the rows like
+//! the stock buttons (menu.rs nav_step takes them as targets), RB / LB or Tab jump onto them and back, Accept = the
+//! click, Left / Right on a value row = previous / next. ini [Menu] OptionsRows=1 (0 = off).
+#![allow(unused_imports)]
+use crate::*;
+use core::sync::atomic::{AtomicUsize, AtomicIsize, Ordering::SeqCst};
+
+static OP_ON: AtomicUsize = AtomicUsize::new(0);
+static OP_SCREEN: AtomicUsize = AtomicUsize::new(0);                // 0 none, 1 sound, 2 graphics, 3 mouse & keyboard
+static OP_SLIDER: AtomicUsize = AtomicUsize::new(0);
+static OP_NEXT: AtomicUsize = AtomicUsize::new(0);
+static OP_HOVER: AtomicUsize = AtomicUsize::new(0);                 // row id + 1
+static OP_CAPTURE: AtomicUsize = AtomicUsize::new(0);               // quick-key slot + 1 waiting for a key
+static OP_EAT_UP: AtomicUsize = AtomicUsize::new(0);                // the button-up message to swallow (0x202 / 0x205)
+static OP_FRAMES: AtomicUsize = AtomicUsize::new(0);
+static OP_CHANGES: AtomicUsize = AtomicUsize::new(0);
+static OP_SCALE: AtomicIsize = AtomicIsize::new(-2);                // HUD scale x100 shown (0 auto, -1 no c47hud, -2 unread)
+static mut OP_OFF: (f32, f32) = (0.0, 0.0);                         // menu (640x480) -> layout units
+static mut OP_WPPS: usize = 0;
+static mut OP_CTX: usize = 0;
+static mut OP_FH: i32 = 0;
+static mut OP_FONT: usize = 0;
+static mut OP_LISTS: u32 = 0;
+static mut OP_GLRECT: usize = 0;
+static mut OP_GLBLEND: usize = 0;
+static mut OP_GLENABLE: usize = 0;
+static mut OP_GLBEGIN: usize = 0;
+static mut OP_GLEND: usize = 0;
+static mut OP_GLVERTEX: usize = 0;
+static mut OP_GLLINEW: usize = 0;
+
+// row ids
+const R_SUBS: usize = 1;
+const R_HUDSIZE: usize = 2;
+const R_HUDMODE: usize = 3;
+const R_DOT: usize = 4;
+const R_SLOT0: usize = 10;                                          // 10..25: quick-key slots 0..6, Drag, Take clothes, FF, restart, camera keys
+const SLOTS_SHOWN: usize = 16;
+const E_DRAG: usize = 7;
+const E_TAKE: usize = 8;
+const E_FF: usize = 9;
+const E_RESTART: usize = 10;
+const E_CAM0: usize = 11;                                           // 11..15: first person, camera mode, distance, shoulder, laptop (camera.rs)
+const SLOT_NAMES: [&[u8]; SLOTS_SHOWN] = [b"Melee\0", b"Pistols\0", b"SMGs\0", b"Shotguns\0", b"Rifles\0",
+                                         b"Sniper rifles\0", b"Other items\0", b"Drag body\0", b"Take clothes\0",
+                                         b"Fast forward\0", b"Restart (twice)\0", b"First person\0", b"Camera mode\0",
+                                         b"Camera distance\0", b"Switch shoulder\0", b"Laptop\0"];
+const CAM_INI: [&[u8]; 5] = [b"FirstPersonKey\0", b"CameraModeKey\0", b"CameraDistanceKey\0", b"ShoulderSwapKey\0",
+                             b"LaptopInventoryKey\0"];
+fn cam_key_var(i: usize) -> &'static AtomicUsize {
+    match i { 0 => &FP_KEY, 1 => &CAM_MODE_KEY, 2 => &CAM_DIST_KEY, 3 => &SHOULDER_KEY, _ => &INV_KEY }
+}
+const SCALES: [isize; 8] = [0, 100, 125, 150, 175, 200, 250, 300];
+// the screens' anchor sliders and their stock places
+const ANCHORS: [(&[u8], f32, f32); 3] = [(b"SliderNrBuffers\0", 30.0, 230.0), (b"SliderResolution\0", 30.0, 130.0),
+                                         (b"SliderMouseSpeed\0", 220.0, 100.0)];
+// panel of the item keys (menu coordinates)
+const KP: (f32, f32, f32) = (462.0, 632.0, 96.0);                   // left, right, top
+const KROW: f32 = 19.0;
+
+// ---------------------------------------------------------------- pages (spec 2.1 / 2.4): Post FX & camera (from
+// Graphics), Mod & controller (from Mouse & Keyboard). A page covers the screen; while it is up the arrows / D-pad
+// and clicks only reach its rows, Esc / B / its Back row close it.
+const R_POSTPAGE: usize = 5;                                        // Graphics: "Post FX & camera"
+const R_MODPAGE: usize = 30;                                        // Mouse & Keyboard panel: "More settings"
+const R_BACK: usize = 99;
+const R_ITEM0: usize = 100;                                         // 100.. the page's items
+const R_PADPAGE: usize = 31;                                        // Mod & controller: "Controller buttons >"
+const R_PAD0: usize = 60;                                           // 60..74: the controls of the Controller buttons page
+static OP_PAGE: AtomicUsize = AtomicUsize::new(0);                  // 0 none, 1 Post FX & camera, 2 Mod & controller, 3 Controller buttons
+static OP_PADCAP: AtomicUsize = AtomicUsize::new(0);                // control + 1 waiting for a pad button (pad_game.rs PADG_CAP)
+static OP_PADCAP_AT: AtomicUsize = AtomicUsize::new(0);             // when the capture started (GetTickCount)
+const PADCAP_MS: u32 = 6000;                                        // no button within this: keep the old one
+const F_MENU: u8 = 0; const F_GFX: u8 = 1; const F_TURN: u8 = 2;
+// live: how a change applies now (0 = from the next start)
+const L_START: u8 = 0; const L_POST: u8 = 1; const L_SWAY: u8 = 2; const L_SUSMETER: u8 = 3; const L_QUICKTAKE: u8 = 4;
+const L_RTSCR: u8 = 10; const L_RTCIR: u8 = 11; const L_PRESET: u8 = 12;
+const L_WHEEL: u8 = 5; const L_SQUARES: u8 = 6; const L_LOOK: u8 = 7; const L_DEAD: u8 = 8; const L_RUMBLE: u8 = 9;
+const L_GLYPH: u8 = 10;
+#[derive(Clone, Copy)]
+struct Opt {
+    label: &'static [u8], file: u8, sec: &'static [u8], key: &'static [u8], key2: &'static [u8], def: (i32, i32),
+    ch: &'static [(&'static [u8], i32, i32)], live: u8, bit: usize, param: isize, col: u8,
+}
+const OFF_ON: &[(&[u8], i32, i32)] = &[(b"Off\0", 0, 0), (b"On\0", 1, 0)];
+const PAGE_POST: [Opt; 11] = [
+    Opt { label: b"Graphics preset\0", file: F_GFX, sec: b"Post\0", key: b"Preset\0", key2: b"", def: (0, 0),
+          ch: &[(b"Original\0", 0, 0), (b"Modern\0", 1, 0), (b"Custom\0", 2, 0)], live: L_PRESET, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Antialiasing (FXAA)\0", file: F_GFX, sec: b"Post\0", key: b"Antialias\0", key2: b"", def: (0, 0),
+          ch: OFF_ON, live: L_POST, bit: 8, param: -1, col: 0 },
+    Opt { label: b"Ambient occlusion\0", file: F_GFX, sec: b"Post\0", key: b"AmbientOcclusion\0", key2: b"AOStrength\0", def: (0, 70),
+          ch: &[(b"Off\0", 0, 70), (b"Low\0", 1, 40), (b"Medium\0", 1, 70), (b"High\0", 1, 100)], live: L_POST, bit: 16, param: 4, col: 0 },
+    Opt { label: b"Bloom\0", file: F_GFX, sec: b"Post\0", key: b"Bloom\0", key2: b"BloomStrength\0", def: (0, 60),
+          ch: &[(b"Off\0", 0, 60), (b"Subtle\0", 1, 35), (b"Medium\0", 1, 60), (b"Strong\0", 1, 90)], live: L_POST, bit: 4, param: 2, col: 0 },
+    Opt { label: b"Colour grade\0", file: F_GFX, sec: b"Post\0", key: b"ColorGrade\0", key2: b"GradeStrength\0", def: (0, 100),
+          ch: &[(b"Off\0", 0, 100), (b"Half\0", 1, 50), (b"Full\0", 1, 100)], live: L_POST, bit: 1, param: 0, col: 0 },
+    Opt { label: b"Film grain\0", file: F_GFX, sec: b"Post\0", key: b"FilmGrain\0", key2: b"GrainStrength\0", def: (0, 30),
+          ch: &[(b"Off\0", 0, 30), (b"Subtle\0", 1, 15), (b"Medium\0", 1, 30), (b"Heavy\0", 1, 60)], live: L_POST, bit: 2, param: 1, col: 0 },
+    Opt { label: b"Sharpen\0", file: F_GFX, sec: b"Post\0", key: b"Sharpen\0", key2: b"SharpenStrength\0", def: (0, 40),
+          ch: &[(b"Off\0", 0, 40), (b"Light\0", 1, 20), (b"Medium\0", 1, 40), (b"Strong\0", 1, 70)], live: L_POST, bit: 0x20, param: 6, col: 0 },
+    Opt { label: b"Vignette\0", file: F_GFX, sec: b"Post\0", key: b"Vignette\0", key2: b"VignetteStrength\0", def: (0, 35),
+          ch: &[(b"Off\0", 0, 35), (b"Subtle\0", 1, 20), (b"Medium\0", 1, 35), (b"Strong\0", 1, 60)], live: L_POST, bit: 0x100, param: 7, col: 0 },
+    Opt { label: b"Depth haze (test)\0", file: F_GFX, sec: b"Post\0", key: b"DepthHaze\0", key2: b"HazeStrength\0", def: (0, 50),
+          ch: &[(b"Off\0", 0, 50), (b"Light\0", 1, 25), (b"Medium\0", 1, 50), (b"Heavy\0", 1, 90)], live: L_POST, bit: 0x200, param: 9, col: 0 },
+    Opt { label: b"Tonemap (test)\0", file: F_GFX, sec: b"Post\0", key: b"Tonemap\0", key2: b"TonemapStrength\0", def: (0, 50),
+          ch: &[(b"Off\0", 0, 50), (b"Soft\0", 1, 30), (b"Medium\0", 1, 50), (b"Strong\0", 1, 80)], live: L_POST, bit: 0x400, param: 10, col: 0 },
+    Opt { label: b"Camera sway\0", file: F_GFX, sec: b"Window\0", key: b"ScreenSway\0", key2: b"SwayStrength\0", def: (1, 50),
+          ch: &[(b"Off\0", 0, 50), (b"25%\0", 1, 25), (b"50%\0", 1, 50), (b"75%\0", 1, 75), (b"Full\0", 1, 100)], live: L_SWAY, bit: 0, param: -1, col: 0 },
+];
+const PAGE_MOD: [Opt; 17] = [
+    Opt { label: b"First-shot accuracy\0", file: F_MENU, sec: b"Menu\0", key: b"FirstShotAccurate\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Suspicion system\0", file: F_MENU, sec: b"Menu\0", key: b"Suspicion\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Suspicion meter\0", file: F_MENU, sec: b"Menu\0", key: b"SuspicionMeter\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_SUSMETER, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Wait on death screen\0", file: F_MENU, sec: b"Menu\0", key: b"WaitAfterDeath\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Number key\0", file: F_MENU, sec: b"Menu\0", key: b"QuickTake\0", key2: b"", def: (0, 0),
+          ch: &[(b"Highlight\0", 0, 0), (b"Take at once\0", 1, 0)], live: L_QUICKTAKE, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Wheel scrolls items\0", file: F_MENU, sec: b"Menu\0", key: b"WheelItems\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_WHEEL, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Item number badges\0", file: F_MENU, sec: b"Menu\0", key: b"KeySquares\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_SQUARES, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Steady turning\0", file: F_TURN, sec: b"Turn\0", key: b"SteadyHead\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Sprint any direction\0", file: F_TURN, sec: b"Move\0", key: b"SprintModifier\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Free look in actions\0", file: F_TURN, sec: b"Camera\0", key: b"FreeLook\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Controller in missions\0", file: F_MENU, sec: b"Controller\0", key: b"Gameplay\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Look speed\0", file: F_MENU, sec: b"Controller\0", key: b"LookSpeed\0", key2: b"", def: (50, 0),
+          ch: &[(b"Slow\0", 25, 0), (b"Normal\0", 50, 0), (b"Fast\0", 75, 0), (b"Fastest\0", 100, 0)], live: L_LOOK, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Stick dead zone\0", file: F_MENU, sec: b"Controller\0", key: b"DeadZone\0", key2: b"", def: (8000, 0),
+          ch: &[(b"10%\0", 3300, 0), (b"25%\0", 8000, 0), (b"35%\0", 11500, 0)], live: L_DEAD, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Rumble\0", file: F_MENU, sec: b"Controller\0", key: b"Rumble\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_RUMBLE, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Rating stats screen\0", file: F_MENU, sec: b"Menu\0", key: b"RatingScreen\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_RTSCR, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Silent Assassin circle\0", file: F_MENU, sec: b"Menu\0", key: b"RatingCircle\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_RTCIR, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Button pictures\0", file: F_MENU, sec: b"Controller\0", key: b"GlyphStyle\0", key2: b"", def: (0, 0),
+          ch: &[(b"Xbox\0", 0, 0), (b"PlayStation\0", 1, 0), (b"Names\0", 2, 0)], live: L_GLYPH, bit: 0, param: -1, col: 1 },
+];
+static mut PG_IDX: [usize; 16] = [0; 16];
+static mut PG_FILE: [[u8; 300]; 3] = [[0; 300]; 3];                 // c47menu.ini, c47gfx.ini, c47turn.ini
+static mut PG_GPI: usize = 0;
+static mut PG_GMFN: usize = 0;
+const PG_ROW: f32 = 21.0;
+const PG_TOP: f32 = 132.0;                                          // first row (menu coordinates)
+
+fn page_items(p: usize) -> &'static [Opt] { match p { 1 => &PAGE_POST, 2 => &PAGE_MOD, _ => &[] } }
+
+/// The ini of file f (c47gfx / c47turn: next to their .asi); false = that plugin is not loaded.
+unsafe fn pg_path(f: u8) -> bool {
+    if f == F_MENU { return true; }
+    let name: &[u8] = if f == F_GFX { b"c47gfx.asi" } else { b"c47turn.asi" };
+    let m = module(name);
+    if m.is_null() || PG_GMFN == 0 { return false; }
+    let g: unsafe extern "system" fn(*const u8, *mut u8, u32) -> u32 = core::mem::transmute(PG_GMFN);
+    let p = &mut *core::ptr::addr_of_mut!(PG_FILE[f as usize]);
+    let n = g(m, p.as_mut_ptr(), 290) as usize;
+    if n < 4 || n > 290 { return false; }
+    p[n - 3..n].copy_from_slice(b"ini"); p[n] = 0;
+    true
+}
+unsafe fn pg_file(f: u8) -> *const u8 {
+    if f == F_MENU { core::ptr::addr_of!(INI) as *const u8 } else { core::ptr::addr_of!(PG_FILE[f as usize]) as *const u8 }
+}
+unsafe fn pg_avail(o: &Opt) -> bool { o.file == F_MENU || PG_FILE[o.file as usize][0] != 0 }
+
+/// Open page p: read every item's value from its ini, the pointer onto the first row.
+unsafe fn page_open(p: usize) {
+    PG_FILE[1][0] = 0; PG_FILE[2][0] = 0;
+    if !pg_path(F_GFX) { PG_FILE[1][0] = 0; }
+    if !pg_path(F_TURN) { PG_FILE[2][0] = 0; }
+    page_load_values(p);
+    OP_PAGE.store(p, SeqCst);
+    OP_CAPTURE.store(0, SeqCst);
+    op_jump(true);
+}
+
+/// Every item of page p: its choice index from the ini values.
+unsafe fn page_load_values(p: usize) {
+    let gpi: Option<FnGetPrivateProfileIntA> = if PG_GPI != 0 { Some(core::mem::transmute(PG_GPI)) } else { None };
+    for (i, o) in page_items(p).iter().enumerate() {
+        let mut idx = 0;
+        if let (Some(f), true) = (gpi, pg_avail(o)) {
+            let v1 = f(o.sec.as_ptr(), o.key.as_ptr(), o.def.0, pg_file(o.file)) as i32;
+            let v2 = if o.key2.is_empty() { 0 } else { f(o.sec.as_ptr(), o.key2.as_ptr(), o.def.1, pg_file(o.file)) as i32 };
+            let mut best = i32::MAX;
+            for (j, c) in o.ch.iter().enumerate() {
+                if c.1 != v1 { continue; }
+                let d = if o.key2.is_empty() || v1 == 0 { 0 } else { (c.2 - v2).abs() };
+                if d < best { best = d; idx = j; }
+            }
+            if best == i32::MAX {                                    // an odd value: the nearest choice
+                for (j, c) in o.ch.iter().enumerate() { let d = (c.1 - v1).abs(); if d < best { best = d; idx = j; } }
+            }
+        }
+        PG_IDX[i] = idx;
+    }
+}
+
+unsafe fn page_close() {
+    pad_cap_cancel();
+    if OP_PAGE.load(SeqCst) == 3 { page_open(2); return; }          // Controller buttons: back to Mod & controller
+    let p = OP_PAGE.swap(0, SeqCst);
+    let Some(nv) = &mut NAV else { return };
+    let Some((_, px, py, root)) = pointer(nv) else { return };
+    // back onto the row that opened the page
+    let (tx, ty) = if p == 1 { (131.0, 373.0) } else { (547.0, KP.2 + 26.0 + KROW * SLOTS_SHOWN as f32 + 11.0) };
+    put_cursor(nv, root, px, py, tx + OP_OFF.0, ty + OP_OFF.1);
+}
+
+unsafe fn gfx_fn(name: &[u8]) -> usize { let m = module(b"c47gfx.asi"); if m.is_null() { 0 } else { export(m, name) } }
+
+/// Item i of the open page: the next / previous choice, saved and applied.
+unsafe fn page_change(i: usize, dir: isize) {
+    let items = page_items(OP_PAGE.load(SeqCst));
+    if i >= items.len() { return; }
+    let o = &items[i];
+    if !pg_avail(o) { return; }
+    let n = o.ch.len() as isize;
+    let idx = (((PG_IDX[i] as isize + dir) % n + n) % n) as usize;
+    PG_IDX[i] = idx;
+    let (_, v1, v2) = o.ch[idx];
+    pg_write(o.sec, o.key, v1, pg_file(o.file));
+    if !o.key2.is_empty() && v1 != 0 { pg_write(o.sec, o.key2, v2, pg_file(o.file)); }
+    match o.live {
+        L_PRESET => {
+            // Original = every [Post] switch off; Modern = grade per chapter + FXAA + sharpen + vignette (the rest off)
+            let f = pg_file(o.file);
+            if v1 != 2 {
+                let on = (v1 == 1) as i32;
+                for k in [&b"ColorGrade\0"[..], b"Antialias\0", b"Sharpen\0", b"Vignette\0", b"LevelGrade\0"] { pg_write(b"Post\0", k, on, f); }
+                for k in [&b"FilmGrain\0"[..], b"Bloom\0", b"AmbientOcclusion\0", b"DepthHaze\0", b"Tonemap\0"] { pg_write(b"Post\0", k, 0, f); }
+                let pre = gfx_fn(b"c47gfx_preset\0");
+                if pre != 0 { let pre: unsafe extern "system" fn(usize) -> usize = core::mem::transmute(pre); pre(v1 as usize); }
+                page_load_values(OP_PAGE.load(SeqCst));
+                PG_IDX[i] = idx;
+            }
+        }
+        L_POST => {
+            if i != 0 && OP_PAGE.load(SeqCst) == 1 && PG_IDX[0] != 2 {          // a single effect changed: the preset is Custom now
+                pg_write(b"Post\0", b"Preset\0", 2, pg_file(F_GFX)); PG_IDX[0] = 2;
+            }
+            let (cnt, set, par) = (gfx_fn(b"c47gfx_post_count"), gfx_fn(b"c47gfx_post_set"), gfx_fn(b"c47gfx_post_param"));
+            if cnt != 0 && set != 0 {
+                let cnt: unsafe extern "system" fn(usize) -> usize = core::mem::transmute(cnt);
+                let set: unsafe extern "system" fn(usize) -> usize = core::mem::transmute(set);
+                if v1 != 0 && o.param >= 0 && par != 0 {
+                    let par: unsafe extern "system" fn(usize, usize) -> usize = core::mem::transmute(par);
+                    par(o.param as usize, v2 as usize);
+                }
+                let m = cnt(0);
+                set(if v1 != 0 { m | o.bit } else { m & !o.bit });
+            }
+        }
+        L_SWAY => { let f = gfx_fn(b"c47gfx_sway_set");
+                    if f != 0 { let f: unsafe extern "system" fn(usize, usize) -> usize = core::mem::transmute(f); f(v1 as usize, v2 as usize); } }
+        L_SUSMETER => SUS_METER.store(v1 as usize, SeqCst),
+        L_QUICKTAKE => QI_TAKE.store(v1 as usize, SeqCst),
+        L_WHEEL => WHEEL_ON.store(v1 as usize, SeqCst),
+        L_SQUARES => SQ_ON.store(v1 as usize, SeqCst),
+        L_RTSCR => RT_SCREEN.store(v1 as usize, SeqCst),
+        L_RTCIR => RT_CIRCLE.store(v1 as usize, SeqCst),
+        L_LOOK => PADG_LOOK = v1 as f32,
+        L_DEAD => PAD_DEAD = v1,
+        L_RUMBLE => PADG_RUMBLE = v1 != 0,
+        L_GLYPH => GLYPH_STYLE.store(v1 as usize, SeqCst),
+        _ => {}
+    }
+    OP_CHANGES.fetch_add(1, SeqCst);
+}
+
+unsafe fn pg_write(sec: &[u8], key: &[u8], v: i32, file: *const u8) {
+    if OP_WPPS == 0 { return; }
+    let mut s = [0u8; 12]; let mut n = 0; let mut t = [0u8; 12]; let mut k = 0; let mut x = v.unsigned_abs();
+    if v < 0 { s[0] = b'-'; n = 1; }
+    loop { t[k] = b'0' + (x % 10) as u8; k += 1; x /= 10; if x == 0 { break; } }
+    while k > 0 { k -= 1; s[n] = t[k]; n += 1; }
+    let w: unsafe extern "system" fn(*const u8, *const u8, *const u8, *const u8) -> i32 = core::mem::transmute(OP_WPPS);
+    w(sec.as_ptr(), key.as_ptr(), s.as_ptr(), file);
+}
+
+/// The open page's rows: items in two columns, then Back.
+fn page_rows(p: usize, out: &mut [(usize, f32, f32, f32, f32); 32]) -> usize {
+    let items = page_items(p);
+    let mut per = [0usize; 2];
+    let mut n = 0;
+    if p == 3 {                                                      // Controller buttons: 8 controls left, 7 right
+        for i in 0..NCTRL {
+            let c = if i < 13 { 0 } else { 1 };
+            let y = PG_TOP + 16.0 * per[c] as f32;                   // 25 controls: smaller rows than the other pages
+            let (x0, x1) = if c == 0 { (36.0, 312.0) } else { (332.0, 604.0) };
+            out[n] = (R_PAD0 + i, x0, y, x1, y + 16.0); n += 1; per[c] += 1;
+        }
+    }
+    for (i, o) in items.iter().enumerate() {
+        let c = o.col as usize;
+        let y = PG_TOP + PG_ROW * per[c] as f32;
+        let (x0, x1) = if c == 0 { (36.0, 312.0) } else { (332.0, 604.0) };
+        out[n] = (R_ITEM0 + i, x0, y, x1, y + PG_ROW); n += 1; per[c] += 1;
+    }
+    if p == 2 {                                                      // under the controller column: the buttons page
+        let y = PG_TOP + PG_ROW * per[1] as f32;
+        out[n] = (R_PADPAGE, 332.0, y, 604.0, y + PG_ROW); n += 1;
+    }
+    out[n] = (R_BACK, 520.0, 346.0, 604.0, 368.0); n + 1
+}
+
+/// menu.rs nav_step: a page is up (only its rows are targets).
+pub(crate) fn op_page_up() -> bool { OP_PAGE.load(SeqCst) != 0 && OP_SCREEN.load(SeqCst) != 0 }
+
+pub(crate) unsafe fn op_init(on: bool) {
+    if !on { return; }
+    let k = module(b"kernel32.dll");
+    OP_WPPS = export(k, b"WritePrivateProfileStringA");
+    PG_GPI = export(k, b"GetPrivateProfileIntA"); PG_GMFN = export(k, b"GetModuleFileNameA");
+    if PG_GPI != 0 {
+        let f: FnGetPrivateProfileIntA = core::mem::transmute(PG_GPI);
+        let v = f(b"Controller\0".as_ptr(), b"GlyphStyle\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) as usize;
+        GLYPH_STYLE.store(v.min(2), SeqCst);
+    }
+    OP_ON.store(1, SeqCst);
+}
+
+/// The rows of a screen: (id, x0, y0, x1, y1) in menu coordinates.
+fn rows(screen: usize, out: &mut [(usize, f32, f32, f32, f32); 32]) -> usize {
+    let p = OP_PAGE.load(SeqCst);
+    if p != 0 && screen != 0 { return page_rows(p, out); }
+    match screen {
+        1 => { out[0] = (R_SUBS, 258.0, 217.0, 420.0, 237.0); 1 }
+        2 => {
+            out[0] = (R_HUDSIZE, 28.0, 288.0, 234.0, 310.0);
+            out[1] = (R_HUDMODE, 28.0, 313.0, 234.0, 335.0);
+            out[2] = (R_DOT, 28.0, 338.0, 234.0, 360.0);
+            out[3] = (R_POSTPAGE, 28.0, 363.0, 234.0, 383.0);
+            4
+        }
+        3 => {
+            for i in 0..SLOTS_SHOWN {
+                let y = KP.2 + 26.0 + KROW * i as f32;
+                out[i] = (R_SLOT0 + i, KP.0, y, KP.1, y + KROW);
+            }
+            let y = KP.2 + 26.0 + KROW * SLOTS_SHOWN as f32;
+            out[SLOTS_SHOWN] = (R_MODPAGE, KP.0, y, KP.1, y + KROW);
+            SLOTS_SHOWN + 1
+        }
+        _ => 0,
+    }
+}
+
+/// Worker: which options screen is up (while a menu pointer is shown; a scan at most every 250 ms).
+pub(crate) unsafe fn op_tick(now: u32) {
+    if OP_ON.load(SeqCst) == 0 { return; }
+    pad_cap_poll(now);
+    let Some(nv) = &NAV else { return };
+    let vt = rl(nv, VT_SLIDER);
+    let cur = OP_SLIDER.load(SeqCst);
+    if cur != 0 && ok(cur, 0x120) && u32at(cur) == vt && u32at(cur + 0x3c) & SHOWN != 0 {
+        let s = OP_SCREEN.load(SeqCst);
+        if s != 0 { let (ox, oy, _) = ancestry(nv, cur); let a = ANCHORS[s - 1];
+                    OP_OFF = (ox + f32at(cur + 8) - a.1, oy + f32at(cur + 0xc) - a.2); }
+        return;
+    }
+    if OP_SCREEN.load(SeqCst) != 0 { OP_SCREEN.store(0, SeqCst); OP_SLIDER.store(0, SeqCst); OP_CAPTURE.store(0, SeqCst); OP_PAGE.store(0, SeqCst); pad_cap_cancel(); }
+    if now.wrapping_sub(OP_NEXT.load(SeqCst) as u32) >= 0x8000_0000 { return; }
+    OP_NEXT.store(now.wrapping_add(250) as usize, SeqCst);
+    if pointer(nv).is_none() { return; }                            // no menu up (a mission): no scan
+    let (mut hit, mut which) = (0usize, 0usize);
+    for_objects(nv, &mut |p| {
+        if hit != 0 || u32at(p) != vt || u32at(p + 0x3c) & SHOWN == 0 { return; }
+        let nm = u32at(p + 0x34);
+        for (i, a) in ANCHORS.iter().enumerate() {
+            if ok(nm, a.0.len()) && core::slice::from_raw_parts(nm as *const u8, a.0.len()) == a.0 { hit = p; which = i + 1; }
+        }
+    });
+    if hit == 0 { return; }
+    let (ox, oy, _) = ancestry(nv, hit); let a = ANCHORS[which - 1];
+    OP_OFF = (ox + f32at(hit + 8) - a.1, oy + f32at(hit + 0xc) - a.2);
+    if which == 2 { OP_SCALE.store(hud_scale_read(), SeqCst); }
+    OP_SLIDER.store(hit, SeqCst); OP_SCREEN.store(which, SeqCst); OP_HOVER.store(0, SeqCst);
+}
+
+unsafe fn hud_fn(name: &[u8]) -> usize { let m = module(b"c47hud.asi"); if m.is_null() { 0 } else { export(m, name) } }
+unsafe fn hud_scale_read() -> isize {
+    let f = hud_fn(b"c47hud_scale_x100");
+    if f == 0 { return -1; }
+    let f: unsafe extern "system" fn() -> i32 = core::mem::transmute(f);
+    let v = f() as isize;
+    if v < 0 { 0 } else { v }
+}
+
+/// The row under the game's mouse pointer (id), if any.
+unsafe fn row_at_pointer() -> usize {
+    let s = OP_SCREEN.load(SeqCst);
+    let Some(nv) = &NAV else { return 0 };
+    let Some((_, px, py, _)) = pointer(nv) else { return 0 };
+    let (mx, my) = (px - OP_OFF.0, py - OP_OFF.1);
+    let mut r = [(0usize, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 32];
+    let n = rows(s, &mut r);
+    for i in 0..n { let (id, x0, y0, x1, y1) = r[i]; if mx >= x0 && mx <= x1 && my >= y0 && my <= y1 { return id; } }
+    0
+}
+
+unsafe fn write_ini(sec: &[u8], key: &[u8], v: usize) {
+    if OP_WPPS == 0 { return; }
+    let mut s = [0u8; 12]; let mut n = 0; let mut t = [0u8; 12]; let mut k = 0; let mut x = v;
+    loop { t[k] = b'0' + (x % 10) as u8; k += 1; x /= 10; if x == 0 { break; } }
+    while k > 0 { k -= 1; s[n] = t[k]; n += 1; }
+    let w: unsafe extern "system" fn(*const u8, *const u8, *const u8, *const u8) -> i32 = core::mem::transmute(OP_WPPS);
+    w(sec.as_ptr(), key.as_ptr(), s.as_ptr(), core::ptr::addr_of!(INI) as *const u8);
+}
+
+const QKEYS: [&[u8]; 8] = [b"Quick1Key\0", b"Quick2Key\0", b"Quick3Key\0", b"Quick4Key\0", b"Quick5Key\0",
+                           b"Quick6Key\0", b"Quick7Key\0", b"Quick8Key\0"];
+
+/// A row clicked (dir +1 left button, -1 right button).
+unsafe fn act(id: usize, dir: isize) {
+    match id {
+        R_SUBS => { let v = SUBS_ON.load(SeqCst) ^ 1; SUBS_ON.store(v, SeqCst); write_ini(b"Menu\0", b"Subtitles\0", v); }
+        R_HUDMODE => { let v = HUD_MODE.load(SeqCst) ^ 1; HUD_MODE.store(v, SeqCst); write_ini(b"HUD\0", b"HUDMode\0", v); }
+        R_DOT => { let v = HUD_DOT.load(SeqCst) ^ 1; HUD_DOT.store(v, SeqCst); write_ini(b"HUD\0", b"CenterDot\0", v); }
+        R_HUDSIZE => {
+            let f = hud_fn(b"c47hud_set_scale");
+            if f == 0 { return; }
+            let cur = OP_SCALE.load(SeqCst);
+            let i = SCALES.iter().position(|&s| s >= cur).unwrap_or(0) as isize;
+            let n = SCALES.len() as isize;
+            let next = SCALES[(((i + dir) % n + n) % n) as usize];
+            let f: unsafe extern "system" fn(i32) -> i32 = core::mem::transmute(f);
+            if f(next as i32) >= 0 { OP_SCALE.store(next, SeqCst); }
+        }
+        _ if id >= R_SLOT0 && id < R_SLOT0 + SLOTS_SHOWN => { OP_CAPTURE.store(id - R_SLOT0 + 1, SeqCst); return; }
+        R_POSTPAGE => { page_open(1); return; }
+        R_MODPAGE => { page_open(2); return; }
+        R_PADPAGE => { page_open(3); return; }
+        _ if id >= R_PAD0 && id < R_PAD0 + NCTRL => { pad_cap_start(id - R_PAD0); return; }
+        R_BACK => { page_close(); return; }
+        _ if id >= R_ITEM0 => { page_change(id - R_ITEM0, dir); return; }
+        _ => return,
+    }
+    OP_CHANGES.fetch_add(1, SeqCst);
+}
+
+/// The captured key for quick-key slot `s` (0 = none); a slot that had it gets the old key (swap).
+unsafe fn set_slot_key(s: usize, vk: usize) {
+    let old = entry_key(s);
+    if vk != 0 {
+        for j in 0..SLOTS_SHOWN { if j != s && entry_key(j) == vk { put_entry_key(j, old); } }
+    }
+    put_entry_key(s, vk);
+    OP_CHANGES.fetch_add(1, SeqCst);
+}
+
+/// Panel entry e's key: the quick-key slots 0..6, then Drag (DragKey) and Take clothes (TakeClothesKey; it may
+/// share its key with FastForwardKey, which is not in the panel: that key holds fast forward where no take is offered).
+unsafe fn entry_key(e: usize) -> usize {
+    match e { E_DRAG => DRAG_KEY.load(SeqCst), E_TAKE => TAKE_KEY.load(SeqCst), E_FF => FF_KEY.load(SeqCst),
+              E_RESTART => RS_KEY.load(SeqCst), _ if e >= E_CAM0 => cam_key_var(e - E_CAM0).load(SeqCst), _ => QI_KEY[e] }
+}
+unsafe fn put_entry_key(e: usize, vk: usize) {
+    match e {
+        E_DRAG => { DRAG_KEY.store(vk, SeqCst); write_ini(b"Menu\0", b"DragKey\0", vk); KH_GEN.fetch_add(1, SeqCst); }
+        E_TAKE => { TAKE_KEY.store(vk, SeqCst); write_ini(b"Menu\0", b"TakeClothesKey\0", vk); KH_GEN.fetch_add(1, SeqCst); }
+        E_FF => {                                                    // hold for fast forward (window.rs)
+            FF_KEY.store(vk, SeqCst); write_ini(b"Menu\0", b"FastForwardKey\0", vk);
+            if vk != 0 && FF_ON.load(SeqCst) == 0 { if !(FF_SPEED > 1.0) { FF_SPEED = 4.0; } FF_ON.store(1, SeqCst); }
+            if vk == 0 { FF_ON.store(0, SeqCst); }
+        }
+        E_RESTART => { RS_KEY.store(vk, SeqCst); write_ini(b"Menu\0", b"QuickRestartKey\0", vk); }
+        _ if e >= E_CAM0 => { cam_key_var(e - E_CAM0).store(vk, SeqCst); write_ini(b"Menu\0", CAM_INI[e - E_CAM0], vk); }
+        _ => { QI_KEY[e] = vk; write_ini(b"Menu\0", QKEYS[e], vk); }
+    }
+}
+
+// ---------------------------------------------------------------- Controller buttons page (re-controller.md stage 2)
+// A row = one control of pad_game.rs CTRLS. Accept / click on a row arms the capture (pad_game PADG_CAP); the worker
+// waits until every button is up, then the next button pressed is the control's new button. A button another control
+// has is swapped onto it (the Item keys panel's rule); pressing the button the row already has (alone) clears it. The
+// keyboard: Esc keeps, Backspace / Delete clears; no button within PADCAP_MS keeps. Saved at once to [ControllerMap].
+unsafe fn now_ms() -> u32 { match TICKS { Some(t) => t(), None => 0 } }
+unsafe fn pad_cap_start(i: usize) {
+    if i >= NCTRL { return; }
+    PADG_CAP_RES.store(0, SeqCst);
+    OP_PADCAP_AT.store(now_ms() as usize, SeqCst);
+    OP_PADCAP.store(i + 1, SeqCst);
+    PADG_CAP.store(1, SeqCst);
+}
+unsafe fn pad_cap_cancel() {
+    OP_PADCAP.store(0, SeqCst); PADG_CAP.store(0, SeqCst); PADG_CAP_RES.store(0, SeqCst);
+}
+/// Worker (op_tick): a button arrived, or the wait ran out.
+unsafe fn pad_cap_poll(now: u32) {
+    let pc = OP_PADCAP.load(SeqCst);
+    if pc == 0 { return; }
+    if OP_PAGE.load(SeqCst) != 3 { pad_cap_cancel(); return; }
+    let r = PADG_CAP_RES.load(SeqCst);
+    if r & (1 << 31) != 0 {
+        set_pad_btn(pc - 1, (r & 0x7fff_ffff) as u32, false);
+        pad_cap_cancel();
+        return;
+    }
+    if now.wrapping_sub(OP_PADCAP_AT.load(SeqCst) as u32) > PADCAP_MS { pad_cap_cancel(); }
+}
+/// Control i gets `bit` (0 = none). `clear` = set exactly that (Backspace); otherwise the same lone button again
+/// clears, and a control that had the button takes i's old buttons (swap) or just loses that button.
+unsafe fn set_pad_btn(i: usize, bit: u32, clear: bool) {
+    if i >= NCTRL { return; }
+    let old = PADG_MAP[i];
+    let new = if clear || (bit != 0 && old == bit) { 0 } else { bit };
+    if new != 0 {
+        for j in 0..NCTRL {
+            if j == i || PADG_MAP[j] & new == 0 { continue; }
+            PADG_MAP[j] = if PADG_MAP[j] == new { old } else { PADG_MAP[j] & !new };
+            save_pad_btn(j);
+        }
+    }
+    PADG_MAP[i] = new;
+    save_pad_btn(i);
+    PADG_MAP_GEN.fetch_add(1, SeqCst);
+    OP_CHANGES.fetch_add(1, SeqCst);
+}
+unsafe fn save_pad_btn(i: usize) {
+    if OP_WPPS == 0 { return; }
+    let mut t = [0u8; 32];
+    btn_text(PADG_MAP[i], &mut t);
+    let w: unsafe extern "system" fn(*const u8, *const u8, *const u8, *const u8) -> i32 = core::mem::transmute(OP_WPPS);
+    w(b"ControllerMap\0".as_ptr(), CTRLS[i].0.as_ptr(), t.as_ptr(), core::ptr::addr_of!(INI) as *const u8);
+}
+// ---------------------------------------------------------------- button pictures (re-controller.md stage 3)
+// Procedural: no image files. Style 0 = Xbox (A green, B red, X blue, Y yellow discs with the letter), 1 = PlayStation
+// (cross blue, circle red, square pink, triangle green outlines on a dark disc; L1 R1 L2 R2 Share Options L3 R3),
+// 2 = names (text only). Shoulders / triggers / Back / Start / sticks = dark rounded plates with their name; the D-pad =
+// a cross with the pressed arm lit. Drawn with the options page's GL state (2D ortho, blend on, y down).
+pub(crate) static GLYPH_STYLE: AtomicUsize = AtomicUsize::new(0);   // [Controller] GlyphStyle (read in op_init)
+unsafe fn gl_fan(cx: f32, cy: f32, r: f32, c: (f32, f32, f32, f32), g: &Gl) {
+    let begin: FnGl1 = core::mem::transmute(OP_GLBEGIN);
+    let end: unsafe extern "system" fn() = core::mem::transmute(OP_GLEND);
+    let v: unsafe extern "system" fn(f32, f32) = core::mem::transmute(OP_GLVERTEX);
+    (g.color)(c.0, c.1, c.2, c.3);
+    begin(6); v(cx, cy);                                               // GL_TRIANGLE_FAN
+    for k in 0..=24 { let a = k as f32 * (6.2831853 / 24.0); v(cx + r * cos_approx(a), cy + r * sin_approx(a)); }
+    end();
+}
+unsafe fn gl_loop(pts: &[(f32, f32)], close: bool, wid: f32, c: (f32, f32, f32), g: &Gl) {
+    let begin: FnGl1 = core::mem::transmute(OP_GLBEGIN);
+    let end: unsafe extern "system" fn() = core::mem::transmute(OP_GLEND);
+    let v: unsafe extern "system" fn(f32, f32) = core::mem::transmute(OP_GLVERTEX);
+    if OP_GLLINEW != 0 { let lw: unsafe extern "system" fn(f32) = core::mem::transmute(OP_GLLINEW); lw(wid); }
+    (g.color)(c.0, c.1, c.2, 1.0);
+    begin(if close { 2 } else { 3 });                                  // GL_LINE_LOOP / GL_LINE_STRIP
+    for p in pts { v(p.0, p.1); }
+    end();
+}
+fn sin_approx(a: f32) -> f32 {                                         // no libm: a short series on [-pi, pi]
+    let mut x = a; while x > 3.14159265 { x -= 6.2831853; } while x < -3.14159265 { x += 6.2831853; }
+    let x2 = x * x;
+    x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0 * (1.0 - x2 / 72.0))))
+}
+fn cos_approx(a: f32) -> f32 { sin_approx(a + 1.5707963) }
+/// One button's picture centred at (cx, cy), height h (pixels). `rect` = glRectf.
+unsafe fn glyph(g: &Gl, hdc: usize, cx: f32, cy: f32, h: f32, bit: u32, style: usize,
+                rect: unsafe extern "system" fn(f32, f32, f32, f32)) {
+    let r = h * 0.5;
+    let white = (1.0, 1.0, 1.0);
+    let label = |t: &[u8], col: (f32, f32, f32)| {
+        let w = width(g, hdc, t);
+        text(g, cx - w * 0.5, cy + OP_FH as f32 * 0.32, t, col);
+    };
+    let face = match bit { 0x1000 => Some(0), 0x2000 => Some(1), 0x4000 => Some(2), 0x8000 => Some(3), _ => None };
+    if let Some(f) = face {
+        if style == 0 {
+            let col = [(0.24, 0.66, 0.25), (0.80, 0.18, 0.16), (0.16, 0.42, 0.85), (0.92, 0.72, 0.10)][f];
+            gl_fan(cx, cy, r, (col.0, col.1, col.2, 1.0), g);
+            label([&b"A\0"[..], b"B\0", b"X\0", b"Y\0"][f], white);
+        } else {
+            gl_fan(cx, cy, r, (0.16, 0.17, 0.20, 1.0), g);
+            let s = r * 0.5; let w = (h / 9.0).max(1.5);
+            match f {
+                0 => { let c = (0.45, 0.62, 0.95);                         // cross
+                       gl_loop(&[(cx - s, cy - s), (cx + s, cy + s)], false, w, c, g);
+                       gl_loop(&[(cx - s, cy + s), (cx + s, cy - s)], false, w, c, g); }
+                1 => { let c = (0.95, 0.35, 0.38);                         // circle
+                       let pts: [(f32, f32); 20] = core::array::from_fn(|k| { let a = k as f32 * 0.3141593;
+                           (cx + s * cos_approx(a), cy + s * sin_approx(a)) });
+                       gl_loop(&pts, true, w, c, g); }
+                2 => gl_loop(&[(cx - s, cy - s), (cx + s, cy - s), (cx + s, cy + s), (cx - s, cy + s)], true, w, (0.92, 0.50, 0.80), g),
+                _ => gl_loop(&[(cx, cy - s * 1.1), (cx + s, cy + s * 0.7), (cx - s, cy + s * 0.7)], true, w, (0.35, 0.80, 0.62), g),
+            }
+        }
+        return;
+    }
+    if bit & 0xf != 0 {                                                // D-pad: a cross, the pressed arm lit
+        let (a, t) = (r * 0.95, r * 0.34);
+        (g.color)(0.16, 0.17, 0.20, 1.0);
+        rect(cx - t, cy - a, cx + t, cy + a); rect(cx - a, cy - t, cx + a, cy + t);
+        (g.color)(0.95, 0.95, 0.95, 1.0);
+        match bit { 0x1 => rect(cx - t * 0.6, cy - a * 0.95, cx + t * 0.6, cy - t), 0x2 => rect(cx - t * 0.6, cy + t, cx + t * 0.6, cy + a * 0.95),
+                    0x4 => rect(cx - a * 0.95, cy - t * 0.6, cx - t, cy + t * 0.6), _ => rect(cx + t, cy - t * 0.6, cx + a * 0.95, cy + t * 0.6) }
+        return;
+    }
+    // plates with a name
+    let name: &[u8] = match (bit, style) {
+        (0x100, 0) => b"LB\0", (0x200, 0) => b"RB\0", (BTN_LT, 0) => b"LT\0", (BTN_RT, 0) => b"RT\0",
+        (0x100, _) => b"L1\0", (0x200, _) => b"R1\0", (BTN_LT, _) => b"L2\0", (BTN_RT, _) => b"R2\0",
+        (0x20, 0) => b"View\0", (0x10, 0) => b"Menu\0", (0x20, _) => b"Share\0", (0x10, _) => b"Options\0",
+        (0x40, 0) => b"LS\0", (0x80, 0) => b"RS\0", (0x40, _) => b"L3\0", (0x80, _) => b"R3\0",
+        _ => b"?\0",
+    };
+    let w = width(g, hdc, name).max(h * 0.8) + h * 0.35;
+    (g.color)(0.16, 0.17, 0.20, 1.0);
+    rect(cx + r - w, cy - r * 0.8, cx + r, cy + r * 0.8);                // right-aligned like the text it replaces
+    let tw = width(g, hdc, name);
+    text(g, cx + r - w * 0.5 - tw * 0.5, cy + OP_FH as f32 * 0.32, name, white);
+    let _ = label;
+}
+
+/// Test export: control waiting for a pad button + 1 (0 = none) | pad_game capture state << 8.
+#[no_mangle]
+pub extern "system" fn c47menu_padcap() -> usize { OP_PADCAP.load(SeqCst) | PADG_CAP.load(SeqCst) << 8 }
+
+/// menu.rs nav_step: the rows as targets for the arrows / D-pad - (centre x, centre y, half w, half h) in layout units.
+pub(crate) unsafe fn op_nav_rows(out: &mut [(f32, f32, f32, f32); 32]) -> usize {
+    let s = OP_SCREEN.load(SeqCst);
+    if s == 0 { return 0; }
+    let mut r = [(0usize, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 32];
+    let n = rows(s, &mut r);
+    for i in 0..n {
+        let (_, x0, y0, x1, y1) = r[i];
+        out[i] = ((x0 + x1) * 0.5 + OP_OFF.0, (y0 + y1) * 0.5 + OP_OFF.1, (x1 - x0) * 0.5, (y1 - y0) * 0.5);
+    }
+    n
+}
+
+/// input.rs do_action (keyboard arrows / controller): Left / Right on a value row = previous / next value (Accept
+/// clicks the row through the normal pointer click = next); while a slot waits for its key, Back cancels and the
+/// other pad actions are swallowed (the key itself comes from the keyboard).
+pub(crate) unsafe fn op_action(a: Action, repeat: bool) -> bool {
+    if OP_SCREEN.load(SeqCst) == 0 { return false; }
+    if OP_CAPTURE.load(SeqCst) != 0 {
+        if a == Action::Back && !repeat { OP_CAPTURE.store(0, SeqCst); }
+        return true;
+    }
+    // RB / LB (PageNext / PagePrev; Tab on the keyboard) jump onto the mod's rows / back to the stock ones - the
+    // arrows' nearest-button rule rarely crosses columns (and Left / Right on a slider knob moves the knob)
+    if op_page_up() {                                               // a page: B closes it, Left / Right change a value
+        match a {
+            Action::Back | Action::Menu => { if !repeat { page_close(); } return true; }
+            Action::PageNext | Action::PagePrev => { if !repeat { op_jump(true); } return true; }
+            Action::Left | Action::Right => {
+                let id = row_at_pointer();
+                if id >= R_ITEM0 { if !repeat { page_change(id - R_ITEM0, if a == Action::Right { 1 } else { -1 }); } return true; }
+                return id != 0;                                     // on Back: nothing sideways
+            }
+            _ => return false,
+        }
+    }
+    if matches!(a, Action::PageNext | Action::PagePrev) {
+        if !repeat { op_jump(a == Action::PageNext); }
+        return true;
+    }
+    if !matches!(a, Action::Left | Action::Right) { return false; }
+    let id = row_at_pointer();
+    if !matches!(id, R_SUBS | R_HUDSIZE | R_HUDMODE | R_DOT) { return false; }
+    if !repeat || id == R_HUDSIZE { act(id, if a == Action::Right { 1 } else { -1 }); }
+    true
+}
+
+/// The pointer onto the screen's first mod row (into = true) or back onto a stock row.
+unsafe fn op_jump(into: bool) {
+    let Some(nv) = &mut NAV else { return };
+    let Some((_, px, py, root)) = pointer(nv) else { return };
+    let s = OP_SCREEN.load(SeqCst);
+    let mut r = [(0usize, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 32];
+    if rows(s, &mut r) == 0 { return; }
+    let (tx, ty) = if into { ((r[0].1 + r[0].3) * 0.5, (r[0].2 + r[0].4) * 0.5) }
+                   else { match s { 1 => (130.0, 246.0), 2 => (130.0, 146.0), _ => (270.0, 160.0) } };   // a stock row
+    put_cursor(nv, root, px, py, tx + OP_OFF.0, ty + OP_OFF.1);
+    SLIDER_SEL.store(0, SeqCst);
+}
+
+/// Window hook (menu_proc): clicks on the rows; the key for a quick-key slot.
+pub(crate) unsafe fn op_msg(_h: usize, msg: u32, wp: usize, _lp: isize) -> Option<isize> {
+    if OP_SCREEN.load(SeqCst) == 0 { OP_CAPTURE.store(0, SeqCst); return None; }
+    let pc = OP_PADCAP.load(SeqCst);
+    if pc != 0 {                                                     // waiting for a pad button: Esc keeps, Backspace / Delete clears
+        match msg {
+            0x0100 | 0x0104 => {
+                if wp == 0x08 || wp == 0x2e { set_pad_btn(pc - 1, 0, true); }
+                pad_cap_cancel();
+                return Some(0);
+            }
+            0x0101 | 0x0105 | 0x0102 | 0x0106 => return Some(0),
+            0x0201 | 0x0204 => { pad_cap_cancel(); OP_EAT_UP.store(msg as usize + 1, SeqCst); return Some(0); }
+            _ => {}
+        }
+    }
+    let cap = OP_CAPTURE.load(SeqCst);
+    if cap != 0 {
+        match msg {
+            0x0100 | 0x0104 => {                                    // WM_KEYDOWN / WM_SYSKEYDOWN
+                OP_CAPTURE.store(0, SeqCst);
+                match wp {
+                    0x1b => {}                                      // Esc: keep the key
+                    0x08 | 0x2e => set_slot_key(cap - 1, 0),        // Backspace / Delete: none
+                    0x5b | 0x5c | 0x2c => OP_CAPTURE.store(cap, SeqCst),   // Win / PrintScreen: ignored
+                    _ => set_slot_key(cap - 1, norm_vk(wp, _lp) & 0xff),   // Left / Right Alt, Ctrl, Shift told apart
+                }
+                return Some(0);
+            }
+            0x0101 | 0x0105 | 0x0102 | 0x0106 => return Some(0),    // its key up / char
+            0x0201 | 0x0204 => { OP_CAPTURE.store(0, SeqCst); OP_EAT_UP.store(msg as usize + 1, SeqCst); return Some(0); }
+            _ => {}
+        }
+    }
+    if op_page_up() {
+        if wp == 0x1b && (msg == 0x0100 || msg == 0x0101) {        // Esc: close the page (not the screen)
+            if msg == 0x0100 && _lp & (1 << 30) == 0 { page_close(); }
+            return Some(0);
+        }
+        if wp == 0x09 && (msg == 0x0100 || msg == 0x0101) { if msg == 0x0100 { op_jump(true); } return Some(0); }
+        if (msg == 0x0202 || msg == 0x0205) && OP_EAT_UP.load(SeqCst) == msg as usize { OP_EAT_UP.store(0, SeqCst); return Some(0); }
+        if msg == 0x0201 || msg == 0x0204 {                         // a click: a row, or nothing (never the screen below)
+            let id = row_at_pointer();
+            if id != 0 { act(id, if msg == 0x0201 { 1 } else { -1 }); }
+            OP_EAT_UP.store(msg as usize + 1, SeqCst);
+            return Some(0);
+        }
+        if msg == 0x020A { return Some(0); }                        // the wheel: not the stock list below
+        return None;
+    }
+    if wp == 0x09 && (msg == 0x0100 || msg == 0x0101) {           // Tab: onto the mod rows / back
+        if msg == 0x0100 && _lp & (1 << 30) == 0 { op_jump(row_at_pointer() == 0); }
+        return Some(0);
+    }
+    if (msg == 0x0202 || msg == 0x0205) && OP_EAT_UP.load(SeqCst) == msg as usize { OP_EAT_UP.store(0, SeqCst); return Some(0); }
+    if msg == 0x0201 || msg == 0x0204 {
+        let id = row_at_pointer();
+        if id != 0 {
+            act(id, if msg == 0x0201 { 1 } else { -1 });
+            OP_EAT_UP.store(msg as usize + 1, SeqCst);
+            return Some(0);
+        }
+    }
+    None
+}
+
+unsafe fn font(g: &Gl, hdc: usize, fh: i32) -> bool {
+    let ctx = (g.get_ctx)();
+    if ctx == 0 { return false; }
+    if ctx == OP_CTX && fh == OP_FH && OP_LISTS != 0 { return true; }
+    if OP_LISTS != 0 && ctx == OP_CTX { (g.delete_lists)(OP_LISTS, 96); }
+    if OP_FONT != 0 { (g.delete_obj)(OP_FONT); }
+    OP_FONT = (g.create_font)(-fh, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 4, 0, b"Times New Roman\0".as_ptr());   // the stock look: serif
+    OP_LISTS = (g.gen_lists)(96);
+    OP_CTX = ctx; OP_FH = fh;
+    if OP_FONT == 0 || OP_LISTS == 0 { OP_LISTS = 0; return false; }
+    (g.push_cattrib)(1);
+    for (p, v) in [(0x0cf5u32, 4i32), (0x0cf2, 0), (0x0cf3, 0), (0x0cf4, 0), (0x0cf1, 0), (0x0cf0, 0)] { (g.pixel_store)(p, v); }
+    let old = (g.select)(hdc, OP_FONT);
+    let made = (g.use_font)(hdc, 32, 96, OP_LISTS);
+    (g.select)(hdc, old);
+    (g.pop_cattrib)();
+    if made == 0 { (g.delete_lists)(OP_LISTS, 96); OP_LISTS = 0; return false; }
+    true
+}
+
+fn clen(t: &[u8]) -> usize { t.iter().position(|&b| b == 0).unwrap_or(t.len()) }
+
+unsafe fn width(g: &Gl, hdc: usize, t: &[u8]) -> f32 {
+    let n = clen(t);
+    if n == 0 { return 0.0; }
+    let old = (g.select)(hdc, OP_FONT);
+    let mut e = [0i32; 2];
+    (g.extent)(hdc, t.as_ptr(), n as i32, &mut e);
+    (g.select)(hdc, old);
+    e[0] as f32
+}
+
+unsafe fn text(g: &Gl, x: f32, y: f32, t: &[u8], c: (f32, f32, f32)) {
+    let n = clen(t);
+    if n == 0 { return; }
+    (g.color)(c.0, c.1, c.2, 1.0); (g.raster)(x, y); (g.call_lists)(n as i32, 0x1401, t.as_ptr());
+}
+
+/// A key's short name for the item-keys panel.
+pub(crate) fn vk_name(vk: usize, out: &mut [u8; 12]) {
+    *out = [0; 12];
+    let put = |o: &mut [u8; 12], s: &[u8]| { o[..s.len()].copy_from_slice(s); };
+    match vk {
+        0 => put(out, b"-"),
+        0x30..=0x39 | 0x41..=0x5a => out[0] = vk as u8,
+        0x60..=0x69 => { put(out, b"Num "); out[4] = b'0' + (vk - 0x60) as u8; }
+        0x70..=0x78 => { out[0] = b'F'; out[1] = b'1' + (vk - 0x70) as u8; }
+        0x79..=0x7b => { put(out, b"F1"); out[2] = b'0' + (vk - 0x79) as u8; }
+        0x09 => put(out, b"Tab"), 0x20 => put(out, b"Space"), 0x10 => put(out, b"Shift"), 0xa0 => put(out, b"L Shift"),
+        0xa1 => put(out, b"R Shift"), 0x11 => put(out, b"Ctrl"), 0xa2 => put(out, b"L Ctrl"), 0xa3 => put(out, b"R Ctrl"),
+        0x12 => put(out, b"Alt"), 0xa4 => put(out, b"L Alt"), 0xa5 => put(out, b"R Alt"), 0x0d => put(out, b"Enter"),
+        0x25 => put(out, b"Left"), 0x26 => put(out, b"Up"), 0x27 => put(out, b"Right"), 0x28 => put(out, b"Down"),
+        0xbd => put(out, b"-"), 0xbb => put(out, b"="), 0xc0 => put(out, b"`"), 0xdb => put(out, b"["), 0xdd => put(out, b"]"),
+        0xba => put(out, b";"), 0xde => put(out, b"'"), 0xbc => put(out, b","), 0xbe => put(out, b"."), 0xbf => put(out, b"/"),
+        _ => { put(out, b"Key "); let mut x = vk; let mut t = [0u8; 3]; let mut k = 0;
+               loop { t[k] = b'0' + (x % 10) as u8; k += 1; x /= 10; if x == 0 || k == 3 { break; } }
+               let mut n = 4; while k > 0 { k -= 1; out[n] = t[k]; n += 1; } }
+    }
+}
+
+fn scale_name(v: isize, out: &mut [u8; 12]) {
+    *out = [0; 12];
+    if v <= 0 { out[..4].copy_from_slice(b"Auto"); return; }
+    let v = v as usize;
+    out[0] = b'0' + (v / 100) as u8; out[1] = b'.'; out[2] = b'0' + (v / 10 % 10) as u8; out[3] = b'0' + (v % 10) as u8; out[4] = b'x';
+}
+
+/// overlay.rs SwapBuffers hook: the rows of the options screen that is up.
+pub(crate) unsafe fn op_draw(g: &Gl, hdc: usize) {
+    let s = OP_SCREEN.load(SeqCst);
+    if s == 0 { return; }
+    let Some(nv) = &NAV else { return };
+    if OP_GLRECT == 0 {
+        let gl = module(b"opengl32.dll");
+        if gl.is_null() { return; }
+        OP_GLRECT = export(gl, b"glRectf"); OP_GLBLEND = export(gl, b"glBlendFunc"); OP_GLENABLE = export(gl, b"glEnable");
+        OP_GLBEGIN = export(gl, b"glBegin"); OP_GLEND = export(gl, b"glEnd"); OP_GLVERTEX = export(gl, b"glVertex2f");
+        OP_GLLINEW = export(gl, b"glLineWidth");
+        if OP_GLRECT == 0 || OP_GLBLEND == 0 || OP_GLENABLE == 0 { OP_GLRECT = 0; return; }
+    }
+    let rect: unsafe extern "system" fn(f32, f32, f32, f32) = core::mem::transmute(OP_GLRECT);
+    let blend: unsafe extern "system" fn(u32, u32) = core::mem::transmute(OP_GLBLEND);
+    let enable: FnGl1 = core::mem::transmute(OP_GLENABLE);
+    let mut rc = [0i32; 4];
+    let w = (g.win_from_dc)(hdc);
+    if w == 0 || (g.client_rect)(w, &mut rc) == 0 || rc[2] < 64 || rc[3] < 48 { return; }
+    let (cw, ch) = (rc[2] as f32, rc[3] as f32);
+    let si = u32at(nv.sysi_var);
+    let (lw, lh) = if ok(si, 0x30) { (u32at(si + 0x19) as i32 as f32, u32at(si + 0x1d) as i32 as f32) } else { (640.0, 480.0) };
+    if lw < 320.0 || lh < 200.0 { return; }
+    let (kx, ky) = (cw / lw, ch / lh);
+    let off = OP_OFF;
+    let px = |mx: f32| (mx + off.0) * kx;
+    let py = |my: f32| (my + off.1) * ky;
+    let fh = (19.0 * ky) as i32;
+    if fh < 8 || !font(g, hdc, fh) { return; }
+    // hover (the game's pointer)
+    let hover = row_at_pointer();
+    OP_HOVER.store(hover, SeqCst);
+    (g.push_attrib)(0x000f_ffff);
+    (g.push_cattrib)(1);
+    (g.matrix_mode)(0x1701); (g.push_matrix)(); (g.load_identity)();
+    (g.ortho)(0.0, cw as f64, ch as f64, 0.0, -1.0, 1.0);             // y down
+    (g.matrix_mode)(0x1700); (g.push_matrix)(); (g.load_identity)();
+    (g.viewport)(0, 0, rc[2], rc[3]);
+    for cap in [0x0de1u32, 0x0b71, 0x0b50, 0x0b60, 0x0bc0, 0x0b44, 0x0b90, 0x0c11, 0x0de0] { (g.disable)(cap); }
+    enable(0x0be2); blend(0x0302, 0x0303);
+    (g.list_base)(OP_LISTS - 32);
+    let grey = (0.60, 0.64, 0.70); let dark = (0.22, 0.25, 0.30); let red = (0.72, 0.10, 0.10);
+    let base = |y0: f32, y1: f32| py(y0) + (py(y1) - py(y0)) * 0.5 + fh as f32 * 0.32;   // text baseline in a row
+    let mut r = [(0usize, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 32];
+    let n = rows(s, &mut r);
+    let cap = OP_CAPTURE.load(SeqCst);
+    let page = OP_PAGE.load(SeqCst);
+    if page != 0 {                                                   // a page over the screen
+        (g.color)(0.97, 0.97, 0.97, 1.0); rect(px(20.0), py(82.0), px(620.0), py(376.0));
+        (g.color)(0.72, 0.10, 0.10, 1.0); rect(px(20.0), py(82.0), px(620.0), py(84.0));
+        let title: &[u8] = match page { 1 => b"Post FX & camera\0", 3 => b"Controller buttons\0", _ => b"Mod & controller\0" };
+        text(g, px(36.0), base(88.0, 110.0), title, dark);
+        if page == 3 {
+            text(g, px(36.0), base(110.0, 130.0), b"A / click a row, then press the new button (sticks: walk / look)\0", grey);
+        } else if page == 2 {
+            text(g, px(36.0), base(110.0, 130.0), b"GAMEPLAY\0", red);
+            text(g, px(332.0), base(110.0, 130.0), b"CONTROLLER\0", red);
+        } else {
+            text(g, px(36.0), base(110.0, 130.0), b"OpenGL only - all off = the original look\0", grey);
+        }
+        let items = page_items(page);
+        if page == 3 {
+            let f: &[u8] = if OP_PADCAP.load(SeqCst) != 0 { b"Press a button (Esc: keep, Backspace: none)\0" }
+                           else { b"Applies at once      Esc / B: back\0" };
+            text(g, px(36.0), base(346.0, 368.0), f, if OP_PADCAP.load(SeqCst) != 0 { red } else { grey });
+        } else if items.iter().any(|o| o.live == L_START) {
+            text(g, px(36.0), base(346.0, 368.0), b"* from the next start      Esc / B: back\0", grey);
+        } else {
+            text(g, px(36.0), base(346.0, 368.0), b"Applies at once      Esc / B: back\0", grey);
+        }
+    } else if s == 3 {                                               // the item-keys panel
+        let (l, rr, t) = KP;
+        let bottom = t + 26.0 + KROW * (SLOTS_SHOWN + 1) as f32 + 24.0;
+        (g.color)(1.0, 1.0, 1.0, 0.82); rect(px(l - 6.0), py(t - 4.0), px(rr + 4.0), py(bottom));
+        (g.color)(0.72, 0.10, 0.10, 1.0); rect(px(l - 6.0), py(t - 4.0), px(rr + 4.0), py(t - 2.0));
+        text(g, px(l), base(t, t + 22.0), b"Item keys\0", dark);
+        let f: &[u8] = if cap != 0 { b"Press a key (Esc: keep)\0" } else { b"Tab / RB: in, out\0" };
+        text(g, px(l), base(bottom - 24.0, bottom - 2.0), f, if cap != 0 { red } else { grey });
+    }
+    for i in 0..n {
+        let (id, x0, y0, x1, y1) = r[i];
+        let c = if hover == id { dark } else { grey };
+        let yb = base(y0, y1);
+        match id {
+            R_POSTPAGE | R_MODPAGE | R_PADPAGE => {
+                let t: &[u8] = match id { R_POSTPAGE => b"Post FX & camera\0", R_PADPAGE => b"Controller buttons\0", _ => b"More settings\0" };
+                text(g, px(if id == R_PADPAGE { x0 } else { x0 + 2.0 }), yb, t, c);
+                text(g, px(x1 - 4.0) - width(g, hdc, b">\0"), yb, b">\0", c);
+            }
+            _ if id >= R_PAD0 && id < R_PAD0 + NCTRL => {
+                let i = id - R_PAD0;
+                let mut v = [0u8; 32];
+                let waiting = OP_PADCAP.load(SeqCst) == i + 1;
+                let m = PADG_MAP[i];
+                let style = GLYPH_STYLE.load(SeqCst);
+                text(g, px(x0), yb, CTRLS[i].1, c);
+                if !waiting && style < 2 && m != 0 && m & (m - 1) == 0 && OP_GLBEGIN != 0 {
+                    let h = (py(y1) - py(y0)) * 0.86;
+                    glyph(g, hdc, px(x1 - 4.0) - h * 0.75, (py(y0) + py(y1)) * 0.5, h, m, style, rect);
+                } else {
+                    if waiting { v[..3].copy_from_slice(b"..."); } else { btn_text(m, &mut v); }
+                    text(g, px(x1 - 4.0) - width(g, hdc, &v), yb, &v, if waiting { red } else { c });
+                }
+            }
+            R_BACK => { text(g, px(x1 - 4.0) - width(g, hdc, b"Back\0"), yb, b"Back\0", c); }
+            _ if id >= R_ITEM0 => {
+                let o = &page_items(page)[id - R_ITEM0];
+                let mut lab = [0u8; 40];
+                let ln = clen(o.label); lab[..ln].copy_from_slice(&o.label[..ln]);
+                if o.live == L_START && ln + 2 < 40 { lab[ln] = b' '; lab[ln + 1] = b'*'; }
+                let val: &[u8] = if pg_avail(o) { o.ch[PG_IDX[id - R_ITEM0]].0 } else { b"n/a\0" };
+                text(g, px(x0), yb, &lab, c);
+                text(g, px(x1 - 4.0) - width(g, hdc, val), yb, val, c);
+            }
+            R_SUBS => {
+                let (bx, by) = (px(260.0), py(219.0)); let (bw, bh) = (16.0 * kx, 16.0 * ky);
+                (g.color)(grey.0, grey.1, grey.2, 1.0); rect(bx + 2.0 * kx, by + 2.0 * ky, bx + bw - 2.0 * kx, by + bh - 2.0 * ky);
+                (g.color)(1.0, 1.0, 1.0, 1.0); rect(bx + 3.5 * kx, by + 3.5 * ky, bx + bw - 3.5 * kx, by + bh - 3.5 * ky);
+                if SUBS_ON.load(SeqCst) != 0 { (g.color)(red.0, red.1, red.2, 1.0); rect(bx + 5.0 * kx, by + 5.0 * ky, bx + bw - 5.0 * kx, by + bh - 5.0 * ky); }
+                text(g, px(280.0), yb, b"Subtitles\0", c);
+            }
+            R_HUDSIZE | R_HUDMODE | R_DOT => {
+                let mut v = [0u8; 12];
+                let (label, val): (&[u8], &[u8]) = match id {
+                    R_HUDSIZE => { let sc = OP_SCALE.load(SeqCst);
+                                   if sc == -1 { v[..3].copy_from_slice(b"n/a"); } else { scale_name(sc, &mut v); }
+                                   (b"HUD size\0", &v) }
+                    R_HUDMODE => (b"HUD\0", if HUD_MODE.load(SeqCst) == 1 { b"Auto-hide\0" } else { b"Always on\0" }),
+                    _ => (b"Centre dot\0", if HUD_DOT.load(SeqCst) == 1 { b"On\0" } else { b"Off\0" }),
+                };
+                text(g, px(x0 + 2.0), yb, label, c);
+                text(g, px(x1 - 4.0) - width(g, hdc, val), yb, val, c);
+            }
+            _ => {
+                let slot = id - R_SLOT0;
+                let mut v = [0u8; 12];
+                if cap == slot + 1 { v[..3].copy_from_slice(b"..."); } else { vk_name(entry_key(slot), &mut v); }
+                text(g, px(x0), yb, SLOT_NAMES[slot], c);
+                text(g, px(x1 - 4.0) - width(g, hdc, &v), yb, &v, if cap == slot + 1 { red } else { c });
+            }
+        }
+    }
+    (g.matrix_mode)(0x1700); (g.pop_matrix)();
+    (g.matrix_mode)(0x1701); (g.pop_matrix)();
+    (g.pop_cattrib)();
+    (g.pop_attrib)();
+    OP_FRAMES.fetch_add(1, SeqCst);
+}
+
+/// Test export: screen (0 none, 1 sound, 2 graphics, 3 keys) | hovered row << 4 | capturing slot + 1 << 12
+/// | changes << 16 | frames drawn (low 8 bits) << 24.
+#[no_mangle]
+pub extern "system" fn c47menu_options() -> usize {
+    OP_SCREEN.load(SeqCst) | (OP_HOVER.load(SeqCst) & 0xff) << 4 | (OP_CAPTURE.load(SeqCst) & 0xf) << 12
+        | (OP_CHANGES.load(SeqCst) & 0xff) << 16 | (OP_FRAMES.load(SeqCst) & 0xff) << 24
+}
+/// Test export: quick-key slot i's key.
+#[no_mangle]
+pub extern "system" fn c47menu_quick_key(i: usize) -> usize { unsafe { if i < QI_SLOTS { QI_KEY[i] } else { 0 } } }
+/// Test export: Subtitles | HUDMode << 1 | CenterDot << 2 | the HUD scale shown (x100) << 8.
+#[no_mangle]
+pub extern "system" fn c47menu_mod_settings() -> usize {
+    SUBS_ON.load(SeqCst) | HUD_MODE.load(SeqCst) << 1 | HUD_DOT.load(SeqCst) << 2 | (OP_SCALE.load(SeqCst).max(0) as usize) << 8
+}
+/// Test export: the game's menu pointer (x << 16 | y, layout units; 0 = none shown).
+#[no_mangle]
+pub extern "system" fn c47menu_pointer() -> usize {
+    unsafe { match &NAV { Some(nv) => match pointer(nv) { Some((_, x, y, _)) => ((x.max(0.0) as usize) << 16) | (y.max(0.0) as usize & 0xffff), None => 0 }, None => 0 } }
+}/// Test export: the open page (0 none, 1 Post FX & camera, 2 Mod & controller) | each item's choice index, 2 bits
+/// each from bit 4 (item i at bits 4 + 2i).
+#[no_mangle]
+pub extern "system" fn c47menu_page() -> usize {
+    unsafe { let mut v = OP_PAGE.load(SeqCst); for i in 0..14 { v |= (PG_IDX[i] & 3) << (4 + 2 * i); } v }
+}

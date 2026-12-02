@@ -87,7 +87,7 @@ def main():
     for level, status, note, img, dt in res:
         print("%-6s %-12s %5.0f s  %s" % (level, status, dt, note))
     imgs = [(l, i) for l, s, n, i, d in res if i is not None]
-    if imgs:
+    if len(imgs) > 1:              # one level (run_all runs one job per level, in parallel): no shared sheet to race on
         from PIL import Image, ImageDraw
         w, h = 400, 225; cols = 4; rows = (len(imgs) + cols - 1) // cols
         sheet = Image.new("RGB", (w * cols, h * rows), (20, 20, 20))

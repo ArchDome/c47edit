@@ -65,6 +65,24 @@ pub(crate) unsafe fn qi_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) 
     vprot(slot as *mut u8, 4, old, &mut old);
     true
 }
+// Playtest 006 (owner: "Q drops everything in his hands; make it Holster like in the inventory"): the key the player's
+// Hitman.cfg maps to EmptyHands (stock Q) is taken here (window.rs) and runs the item menu's own InvNothing row - the
+// inventory's Holster - through the quick-key machinery below, with the click at once (QI_HOLSTER = a hidden extra slot
+// after the eight quick slots, pattern "InvNothing", never highlight-only). The pad's Y (it posts the same scan code) too.
+pub(crate) const QI_HOLSTER: usize = 8;
+pub(crate) static QI_HOLSTER_SC: AtomicUsize = AtomicUsize::new(0);          // scan code (bit 8 = extended), 0 = off
+/// Worker, at start: read the key, set the slot's pattern.
+pub(crate) unsafe fn holster_init() {
+    let sc = cfg_scan(b"\"EmptyHands\"");
+    for (i, c) in b"InvNothing".iter().enumerate() { QI_PAT[QI_HOLSTER][i] = *c; }
+    QI_HOLSTER_SC.store(sc, SeqCst);
+}
+/// Does this key message carry the holster key?
+pub(crate) fn holster_hit(lp: isize) -> bool {
+    let b = QI_HOLSTER_SC.load(SeqCst);
+    b != 0 && ((lp as usize >> 16) & 0xff) | if (lp as usize >> 24) & 1 != 0 { 0x100 } else { 0 } == b
+}
+fn qi_takes() -> bool { QI_TAKE.load(SeqCst) != 0 || QI_SLOT.load(SeqCst) == QI_HOLSTER + 1 }
 pub(crate) const QI_SLOTS: usize = 8;                     // 1-6, 0, and a spare (Quick8, off)
 // Playtest 004 (Half-Life 2 style): a quick key only HIGHLIGHTS - the menu opens with the bar on the next item of that
 // kind (again = the next one) and the player takes it with the click (pad: Fire), like the wheel. ini QuickTake=1 =
@@ -72,7 +90,7 @@ pub(crate) const QI_SLOTS: usize = 8;                     // 1-6, 0, and a spare
 pub(crate) static QI_TAKE: AtomicUsize = AtomicUsize::new(0);
 static QI_FOUND: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static mut QI_KEY: [usize; QI_SLOTS] = [0; QI_SLOTS];             // virtual key per slot (0 = unused)
-pub(crate) static mut QI_PAT: [[u8; 256]; QI_SLOTS] = [[0; 256]; QI_SLOTS];  // "A,B*,-C" patterns, case-insensitive
+pub(crate) static mut QI_PAT: [[u8; 256]; QI_SLOTS + 1] = [[0; 256]; QI_SLOTS + 1];  // "A,B*,-C" patterns, case-insensitive
 pub(crate) static QI_READY: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static QI_SLOT: AtomicUsize = AtomicUsize::new(0);                // pending slot + 1 (0 = idle)
 pub(crate) static QI_PHASE: AtomicUsize = AtomicUsize::new(0);
@@ -251,7 +269,7 @@ pub(crate) unsafe fn qi_tick(now: u32) {
             let cur = qi_cur(list);
             let ty = f32::from_bits(QI_TARGET.load(SeqCst) as u32);
             let ti = (0..QI_NROWS).find(|&i| QI_ROWS[i].0 == ty).unwrap_or(cur);
-            if ti == cur && QI_TAKE.load(SeqCst) == 0 && QI_FOUND.load(SeqCst) == 1 {   // highlight only: done
+            if ti == cur && !qi_takes() && QI_FOUND.load(SeqCst) == 1 {   // highlight only: done
                 QI_LAST.store(QI_NROWS | (ti << 8) | 0x8000_0000, SeqCst);
                 stop(false); return;
             }
@@ -288,7 +306,7 @@ pub(crate) unsafe fn qi_tick(now: u32) {
             let by = QI_ROWS[ti].0 + 4.0;
             ((list + 0xd4) as *mut f32).write_unaligned(by);
             if QI_SELBAR != 0 && ok(QI_SELBAR, 0x10) { ((QI_SELBAR + 0xc) as *mut f32).write_unaligned(by); }
-            if QI_TAKE.load(SeqCst) == 0 {                           // highlight only: the player clicks
+            if !qi_takes() {                                        // highlight only: the player clicks
                 QI_LAST.store(QI_NROWS | (ti << 8) | 0x4000_0000 | 0x8000_0000, SeqCst);
                 stop(false); return;
             }

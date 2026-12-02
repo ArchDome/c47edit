@@ -3,16 +3,49 @@
 use crate::*;
 use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 
+pub(crate) static SHIFT_DOWN: AtomicUsize = AtomicUsize::new(0);
+
+/// A key message's VK with Shift / Ctrl / Alt told apart left and right (VK_LSHIFT 0xa0 .. VK_RMENU 0xa5): Alt comes
+/// as WM_SYSKEYDOWN with VK_MENU, the right one with the extended bit; right Shift has scan code 0x36.
+pub(crate) fn norm_vk(wp: usize, lp: isize) -> usize {
+    let ext = lp & (1 << 24) != 0;
+    match wp {
+        0x10 => if (lp >> 16) & 0xff == 0x36 { 0xa1 } else { 0xa0 },
+        0x11 => if ext { 0xa3 } else { 0xa2 },
+        0x12 => if ext { 0xa5 } else { 0xa4 },
+        _ => wp,
+    }
+}
+
+/// A key message for a rebindable key: the key itself, or its left / right form (L Alt etc.: the options page stores
+/// those, and Alt comes as WM_SYSKEYDOWN - Antigravity review: such a binding showed but never fired).
+pub(crate) fn key_hit(bound: usize, msg: u32, wp: usize, lp: isize) -> bool {
+    bound != 0 && matches!(msg, 0x0100 | 0x0101 | 0x0104 | 0x0105) && (wp == bound || norm_vk(wp, lp) == bound)
+}
+
 pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
     if msg == WM_PAD { pad_message(h, wp); return 0; }          // controller actions (input.rs, posted by the worker)
     if msg == WM_CK { ck_message(wp); return 0; }               // checkpoint replay (checkpoint.rs, from the worker)
     if msg == WM_SV { sv_message(h, wp); return 0; }            // discrete saves (saves.rs, from the worker)
+    dev_msg(msg, lp);                                           // last device: keyboard / mouse (pad_game.rs)
+    // playtest 006: Shift+Esc = the stock key table's "QuitLevel" (HitmanDlc 0xfee5068: VK_ESCAPE+VK_SHIFT) restarted the
+    // level. Esc never reaches the game while Shift is held (QuickRestartKey, F11, restarts on purpose).
+    if msg == 0x0100 || msg == 0x0201 { cs_press(); }                  // "Esc to skip" (skip_hint.rs)
+    if (msg == 0x0100 && lp & crate::pad_game::PAD_TAG == 0) || msg == 0x0201 { PAD_USED.store(0, SeqCst); }   // keyboard / mouse again
+    if (msg == 0x0100 || msg == 0x0101) && wp == 0x10 { SHIFT_DOWN.store((msg == 0x0100) as usize, SeqCst); }
+    if msg == 0x0008 || (msg == 0x001C && wp == 0) {
+        SHIFT_DOWN.store(0, SeqCst);
+        *(core::ptr::addr_of_mut!(crate::keys::c47menu_keys) as *mut u32).add(3) = 0;   // the held Ctrl (keys.rs)
+    }
+    if (msg == 0x0100 || msg == 0x0101) && wp == 0x1b && SHIFT_DOWN.load(SeqCst) != 0 { return 0; }
+    if pt_msg(h, msg, wp, lp) { return 0; }                          // playtest debug keys: F12 snapshot, Ctrl+F12 overlay (playtest.rs)
     if sv_key(h, msg, wp, lp) { return 0; }                     // the save / load screen (saves.rs)
     if let Some(r) = dh_msg(h, msg, wp, lp) { return r; }       // mission failed: waiting for Accept (death.rs)
     if let Some(r) = rp_msg(h, msg, wp, lp) { return r; }       // dead, respawn on offer: Accept = Space (respawn.rs)
+    if let Some(r) = op_msg(h, msg, wp, lp) { return r; }       // Options screens: the mod's rows (options.rs)
     if let Some(r) = ng_msg(h, msg, wp, lp) { return r; }       // new-game screen: Tab / click = Permadeath (newgame.rs)
     if (msg == 0x020B || msg == 0x020C) && mouse_turn(h, msg, wp) { return 1; }   // Mouse 4 / 5 turn (mouse_turn.rs)
-    if msg == 0x0008 || (msg == 0x001C && wp == 0) { mouse_turn_release(h); hc_reset(); }
+    if msg == 0x0008 || (msg == 0x001C && wp == 0) { mouse_turn_release(h); hc_reset(); tank_release(); }
     // checkpoint keys (F5 save / F9 load) - in a mission only (no menu pointer, laptop down, console closed)
     if msg == 0x0100 && lp & (1 << 30) == 0 && CONSOLE.load(SeqCst) == 0 {
         let (sk, lk) = (CK_SAVE_KEY.load(SeqCst), CK_LOAD_KEY.load(SeqCst));
@@ -59,8 +92,8 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     let rk = RS_KEY.load(SeqCst);
     // F10 (the default since playtest 004) comes as WM_SYSKEYDOWN / WM_SYSKEYUP: its key-up would put the window into
     // menu mode (DefWindowProc SC_KEYMENU - the game loop stalls), so the restart key's key-up never reaches it
-    if msg == 0x0105 && rk != 0 && wp == rk { return 0; }
-    if (msg == 0x0100 || msg == 0x0104) && rk != 0 && wp == rk && lp & (1 << 30) == 0 && RS_STATE.load(SeqCst) == 0 {   // F10: restart
+    if msg == 0x0105 && key_hit(rk, msg, wp, lp) { return 0; }
+    if (msg == 0x0100 || msg == 0x0104) && key_hit(rk, msg, wp, lp) && lp & (1 << 30) == 0 && RS_STATE.load(SeqCst) == 0 {   // F10: restart
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
         if !menu && !laptop_up() {
             if let Some(t) = TICKS {
@@ -79,22 +112,32 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
         }
     }
     if msg == 0x0100 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0
-        && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } && !laptop_up() && cam_key(wp) { return 0; }   // camera.rs
-    if msg == 0x0100 && wp == 0x56 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 {   // V: next view
-        let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => false };
-        if !menu {
-            let cur = FP_ON.load(SeqCst);
-            let next = match cur { 0 => if SHOULDER { 1 } else { 2 }, 1 => 2, _ => 0 };
-            fp_set(next); if next != 2 { toast(TOAST_VIEW0 + next); } return 0;   // no "First person" text (playtest 005)
+        && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } && !laptop_up() && cam_key(h, wp) { return 0; }   // camera.rs
+    // the camera keys' repeats and key-ups (F1 is also the stock laptop key: none of it may reach the game)
+    if (msg == 0x0100 || msg == 0x0101) && FP_READY.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0 && lp & PAD_TAG == 0
+        && (msg == 0x0101 || lp & (1 << 30) != 0)
+        && [FP_KEY.load(SeqCst), CAM_MODE_KEY.load(SeqCst), CAM_DIST_KEY.load(SeqCst), SHOULDER_KEY.load(SeqCst), INV_KEY.load(SeqCst)].contains(&wp)
+        && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } && !laptop_up() { return 0; }
+    if let Some(r) = tank_msg(h, msg, lp) { return r; }           // cinematic mode: A / D turn 47 (camera.rs)
+    // TakeClothesKey (T) with a context menu under the crosshair = take clothes (ctx_hold.rs); otherwise the key goes
+    // on (T is also the fast forward key by default: it then holds fast forward as before)
+    let tk = TAKE_KEY.load(SeqCst);
+    if key_hit(tk, msg, wp, lp) && CONSOLE.load(SeqCst) == 0 {
+        if (msg == 0x0100 || msg == 0x0104) && lp & (1 << 30) == 0 {
+            let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+            if !menu && !laptop_up() && hc_take(h) { TAKE_EAT_UP.store(1, SeqCst); return 0; }
         }
+        if (msg == 0x0101 || msg == 0x0105) && TAKE_EAT_UP.swap(0, SeqCst) != 0 { return 0; }
+        if TAKE_EAT_UP.load(SeqCst) != 0 && (msg == 0x0100 || msg == 0x0104) { return 0; }   // its repeats while held
     }
     if FF_ON.load(SeqCst) == 1 {                                     // fast forward key (held)
         if msg == 0x0008 || (msg == 0x001C && wp == 0) { ff_set(false); }   // WM_KILLFOCUS / deactivated
-        if (msg == 0x0100 || msg == 0x0101) && wp == FF_KEY.load(SeqCst) && CONSOLE.load(SeqCst) == 0 {
-            if msg == 0x0101 { ff_set(false); return 0; }
+        let ffk = FF_KEY.load(SeqCst);                               // Left Alt (0xa4) by default (playtest 006)
+        if matches!(msg, 0x0100 | 0x0101 | 0x0104 | 0x0105) && (wp == ffk || norm_vk(wp, lp) == ffk) && CONSOLE.load(SeqCst) == 0 {
+            if msg == 0x0101 || msg == 0x0105 { ff_set(false); return 0; }   // (an Alt key-up never opens the window menu)
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
             if menu || laptop_up() { ff_set(false); }
-            else if lp & (1 << 30) == 0 && !hc_take(h) { ff_set(true); }   // T at a context menu = take clothes (ctx_hold.rs)
+            else if lp & (1 << 30) == 0 { ff_set(true); }
             return 0;
         }
     }
@@ -123,9 +166,24 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
         if !menu && !laptop_up() && hc_key(h, msg, wp, lp) { return 0; }
     }
-    if (msg == 0x0100 || msg == 0x0101) && QI_READY.load(SeqCst) == 1 {    // quick item keys (never reach the game)
-        if let Some(slot) = (0..QI_SLOTS).find(|&i| QI_KEY[i] != 0 && QI_KEY[i] == wp) {
-            if msg == 0x0101 { return 0; }
+    if (msg == 0x0100 || msg == 0x0101) && QI_READY.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0 && holster_hit(lp) {
+        // the holster key (Q) = the item menu's Holster row, nothing dropped (items.rs holster_init)
+        let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+        if !menu && !laptop_up() {
+            if msg == 0x0100 && lp & (1 << 30) == 0 && QI_SLOT.load(SeqCst) == 0 {
+                if W_STATE.load(SeqCst) == 2 && W_PEND.load(SeqCst) == 0 { wheel_reset(); }
+                if W_STATE.load(SeqCst) == 0 && W_PEND.load(SeqCst) == 0 {
+                    QI_HWND.store(h, SeqCst); QI_PHASE.store(0, SeqCst);
+                    if let Some(t) = TICKS { QI_AT.store(t() as usize, SeqCst); }
+                    QI_SLOT.store(QI_HOLSTER + 1, SeqCst);
+                }
+            }
+            return 0;
+        }
+    }
+    if matches!(msg, 0x0100 | 0x0101 | 0x0104 | 0x0105) && QI_READY.load(SeqCst) == 1 {    // quick item keys (never reach the game)
+        if let Some(slot) = (0..QI_SLOTS).find(|&i| key_hit(QI_KEY[i], msg, wp, lp)) {
+            if msg == 0x0101 || msg == 0x0105 { return 0; }
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
             if menu || laptop_up() { return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp); }
             // playtest 005: after a wheel scroll the wheel stays in state 2 (menu open, idle) until the menu closes, and the
@@ -141,6 +199,9 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     }
     // menu / laptop keys -> input actions (input.rs): arrows + Enter (MenuKeys), laptop Esc / Backspace (LaptopKeys)
     if (msg == 0x0100 || msg == 0x0101) && key_message(h, msg, wp, lp) { return 0; }
+    // a focus loss reaches the game only if it lasts (a screenshot tool: focus_hold.rs); the mod's own releases above ran
+    if pt_block(msg, wp) { return 0; }                              // debug views on: the engine's own debug keys stay off (playtest.rs)
+    if let Some(r) = fh_msg(h, msg, wp, lp) { return r; }
     (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp)
 }
 

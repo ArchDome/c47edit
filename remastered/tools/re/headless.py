@@ -281,6 +281,7 @@ class _Slots:
     _slots = None; _gate = None
     held = 0
     _owned = []                                   # mutex handles this process holds (one per place)
+    _classes = {}                                 # RUN_ALONE class gates held by this process ("timing": handle)
 
     @classmethod
     def _handles(cls):
@@ -295,11 +296,22 @@ class _Slots:
     def acquire(cls):
         if os.environ.get("C47_NO_SLOTS"): return 0
         main = sys.modules.get("__main__")
-        want = cls.N if getattr(main, "RUN_ALONE", False) else 1
+        mode = getattr(main, "RUN_ALONE", False)
+        # RUN_ALONE = "timing" (wall-clock plugin logic, no menu / mouse / screenshots): with C47_GATES=1 it takes ONE
+        # slot plus a machine-wide "timing" gate, so it only excludes other timing tests and runs beside the normal
+        # ones; without C47_GATES it is RUN_ALONE = True (all slots) - the default until the gate is benchmarked
+        # (tasks/notes/ship-speed.md)
+        klass = mode if isinstance(mode, str) and os.environ.get("C47_GATES") == "1" else None
+        want = cls.N if mode and not klass else 1
         if want == cls.N and cls.held >= cls.N: return 0                  # already alone (a second game in the same run)
         slots, gate = cls._handles()
         deadline = time.time() + float(os.environ.get("C47_SLOT_WAIT", "600"))
         t0 = time.time(); got = []
+        if klass and klass not in cls._classes:
+            h = k32.CreateMutexW(None, False, "Local\\C47HeadlessClass_" + klass)
+            if k32.WaitForSingleObject(h, max(0, int((deadline - time.time()) * 1000))) in (0, 0x80):
+                cls._classes[klass] = h                  # held for the whole test run (given back at exit)
+            else: print("headless: waited for the %s gate - running anyway" % klass, file=sys.stderr)
         # the gate makes a waiting exclusive (RUN_ALONE) run go first instead of starving; 0x80 = abandoned = ours
         gated = k32.WaitForSingleObject(gate, max(0, int((deadline - time.time()) * 1000))) in (0, 0x80)
         while len(got) < want and time.time() < deadline:
@@ -328,6 +340,8 @@ class _Slots:
     def release_all(cls):
         for h in list(cls._owned):                # at exit (main thread); other threads' slots die with the process
             if k32.ReleaseMutex(h): cls._owned.remove(h); cls.held = max(0, cls.held - 1)
+        for k, h in list(cls._classes.items()):   # class gates: held per process, freed at exit (or by its death)
+            if k32.ReleaseMutex(h): del cls._classes[k]
 
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
@@ -920,7 +934,8 @@ class Game:
             "arrowup": (0x26, 0x148), "arrowdown": (0x28, 0x150), "arrowleft": (0x25, 0x14B), "arrowright": (0x27, 0x14D),    # 0x1xx = extended
             "minus": (0xBD, 0x0C), "equals": (0xBB, 0x0D), "enter": (0x0D, 0x1C), "esc": (0x1B, 0x01), "backspace": (0x08, 0x0E),
             "turnleft": (0x31, 0x02), "turnright": (0x32, 0x03),      # keys 1 / 2 (TurnLeft/Right in this Hitman.cfg)
-            "v": (0x56, 0x2F),                                         # c47menu first-person toggle
+            "v": (0x56, 0x2F),                                         # c47menu camera distance
+            "f1": (0x70, 0x3B), "f2": (0x71, 0x3C), "h": (0x48, 0x23), "i": (0x49, 0x17),   # c47menu first person / mode / shoulder / laptop
             "tilde": (0xC0, 0x29),                                     # in-game console
             "3": (0x33, 0x04), "4": (0x34, 0x05), "6": (0x36, 0x07), "7": (0x37, 0x08)}   # c47menu quick item keys
 

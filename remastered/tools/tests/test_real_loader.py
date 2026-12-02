@@ -36,9 +36,9 @@ def main():
             c = np.array(struct.unpack("<3f", g.p.read(cam + 8, 12))); h = np.array(g.hero_pos())
             return float(np.linalg.norm((c - h)[[0, 2]]))
         stock = gap()
-        g.press("v"); g.advance(1.0); g.press("v"); g.advance(2.0)
+        g.press("f1"); g.advance(2.0)
         first = gap()
-        g.press("v"); g.advance(1.5)                       # back to the classic view
+        g.press("f1"); g.advance(1.5)                      # back to the third-person view
         hero = g.hero()
         g.press("two")                                     # quick key 2 = pistols: the item menu opens on one
         end = time.time() + 2.0

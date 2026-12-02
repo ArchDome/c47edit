@@ -39,6 +39,10 @@ pub(crate) use build_map::rb;
 mod focus;
 mod sway;
 mod post;
+mod pixfmt;
+mod png;
+mod glcount;                                          // dev probe (env C47GFX_GLCOUNT)
+mod texrep;
 mod trace;                                           // dev aid for post.rs (env C47GFX_TRACE)
 static mut INI: [u8; 300] = [0; 300];                // c47gfx.ini next to this plugin (focus.rs settings)
 
@@ -959,6 +963,9 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     if !api() { return 1; }
     focus::setup(core::ptr::addr_of!(INI) as *const u8);   // window focus / background (focus.rs)
     post::setup(core::ptr::addr_of!(INI) as *const u8);    // post-processing settings (post.rs)
+    pixfmt::setup(core::ptr::addr_of!(INI) as *const u8);  // [Render] BetterDepth (pixfmt.rs)
+    texrep::setup(core::ptr::addr_of!(INI) as *const u8);  // [Render] TextureReplace (texrep.rs)
+    glcount::setup();                                      // env C47GFX_GLCOUNT
     let ct = export(k, b"CreateThread");
     if ct != 0 {
         let ct: FnCreateThread = core::mem::transmute(ct);

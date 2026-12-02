@@ -124,12 +124,20 @@ ISTARGET_NEW = """	function bool IsTarget(int rObject) {
 			if (cmp == sTargetDressName) {
 				// R&R cooldown (rr_body_blame.py): nobody has recognised 47 for COOLDOWN s -> forget him
 				if (rObject == iRefHitman) {
-					if (fRRNow - Com.GetSceneFloat("RR_ThreatSeenAt") > %.1f) {
+					float fRRSeen = Com.GetSceneFloat("RR_ThreatSeenAt");
+					if (fRRSeen <= 0.0) {                // never stamped (a broadcast target nobody saw): the clock starts now
+						fRRSeen = fRRNow;
+						Com.SetSceneFloat("RR_ThreatSeenAt", fRRNow);
+					}
+					if (fRRNow - fRRSeen > %.1f) {
 						System.print("RRCOOL");
 						iRefTarget = 0;
 						return false;
 					}
-					Com.SetSceneFloat("RR_ThreatSeenAt", fRRNow);
+					// only a guard who SEES him keeps the clock running (an unseen lure shot must not)
+					if (bHitmanVisible) {
+						Com.SetSceneFloat("RR_ThreatSeenAt", fRRNow);
+					}
 				}
 				return true;
 			}

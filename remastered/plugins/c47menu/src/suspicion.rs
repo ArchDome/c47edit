@@ -85,7 +85,7 @@ pub(crate) unsafe fn scene_int(nv: &Nav, name: &[u8]) -> i32 {
 
 /// A character's outfit name (what TrackLinkObj.GetSuit returns, native 0fe01f80): vfunc 0x508 (a disguise), else
 /// the suit object (vfunc 0x4c4 -> ref) name at +0x34.
-unsafe fn suit(nv: &Nav, ch: usize) -> usize {
+pub(crate) unsafe fn suit(nv: &Nav, ch: usize) -> usize {
     if !ok(ch, 0x40) { return 0; }
     let is: unsafe extern "thiscall" fn(usize, u32) -> u8 = core::mem::transmute(u32at(u32at(ch) + 0x324));
     if is(ch, 0x200006) == 0 { return 0; }

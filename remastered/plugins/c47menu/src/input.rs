@@ -46,7 +46,9 @@ pub(crate) unsafe fn game_key(h: usize, vk: usize, scan: isize, down: bool, repe
 /// Press (or auto-repeat) an action. true = used.
 pub(crate) unsafe fn do_action(h: usize, a: Action, repeat: bool) -> bool {
     if sv_action(h, a, repeat) { return true; }                 // saves.rs: the save / load screen is up
-    if a == Action::Accept && !repeat && dh_release() { return true; }   // mission failed: go on (death.rs)
+    // mission failed: go on (death.rs) - unless a menu is up over it (Accept then clicks the menu's button)
+    if a == Action::Accept && !repeat && !matches!(&NAV, Some(nv) if pointer(nv).is_some()) && dh_release() { return true; }
+    if op_action(a, repeat) { return true; }                            // Options screens: the mod's rows (options.rs)
     if ng_action(a, repeat) { return true; }                            // new-game screen: Permadeath (newgame.rs)
     if laptop_action(h, a, repeat) { return true; }             // laptop.rs: back / power buttons
     if let Some((dx, dy)) = a.dir() {
@@ -123,6 +125,8 @@ pub(crate) const WM_PAD: u32 = 0x8000 + 0x0c47;                 // WM_APP + x; w
 pub(crate) type FnXInputGetState = unsafe extern "system" fn(u32, *mut [u8; 16]) -> u32;
 pub(crate) static mut XGET: Option<FnXInputGetState> = None;
 pub(crate) static PAD_ON: AtomicUsize = AtomicUsize::new(0);
+/// 1 = the controller was used last (a button or stick), 0 = keyboard / mouse: on-screen prompts name its buttons.
+pub(crate) static PAD_USED: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static mut PAD_MAP: [u16; 9] = [0x1, 0x2, 0x4, 0x8, 0x1000, 0x2000, 0x200, 0x100, 0x10];
 pub(crate) static mut PAD_STICK: bool = true;
 pub(crate) static mut PAD_DEAD: i32 = 8000;
@@ -207,7 +211,7 @@ pub(crate) unsafe fn pad_init(k: *const u8, gpi: usize, gps: usize) {
             if f != 0 { XGET = Some(core::mem::transmute(f)); PAD_DBG.fetch_or(2, SeqCst); break; }
         }
     }
-    padg_init(k, &int);                                              // stage 2: the pad in missions (pad_game.rs)
+    padg_init(k, &int, gps);                                         // stage 2: the pad in missions (pad_game.rs)
     PAD_ON.store(1, SeqCst); PAD_DBG.fetch_or(1, SeqCst);
 }
 
@@ -250,6 +254,9 @@ pub(crate) unsafe fn menu_up_worker(now: u32) -> bool {
 pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
     if PAD_ON.load(SeqCst) == 0 || h == 0 { return; }
     let (b, lx, ly) = match pad_read(now) { Some(v) => v, None => { padg_release(h); (0, 0, 0) } };
+    if b != 0 || lx.abs() > PAD_DEAD || ly.abs() > PAD_DEAD || PAD_RX.abs() > PAD_DEAD || PAD_RY.abs() > PAD_DEAD
+        || PAD_LT > 100 || PAD_RT > 100 { note_pad(now); PAD_USED.store(1, SeqCst); }      // last device = the pad (pad_game.rs)
+    if b != 0 { cs_press(); }
     // no menu pointer and no laptop = a mission: the gameplay stage drives the game (pad_game.rs); the menu
     // actions below only run with a menu up (their presses were only ever sent then)
     let in_menu = laptop_up() || sv_up() || menu_up_worker(now);    // sv_up: the save screen (saves.rs)
@@ -261,6 +268,21 @@ pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
         return;
     }
     if in_menu { padg_release(h); }
+    if PADG_CAP.load(SeqCst) != 0 {
+        // the "Controller buttons" page waits for a button (pad_game.rs padg_capture): no menu actions meanwhile;
+        // presses already sent get their release (the A that started the capture), and buttons still held when it
+        // ends must not count as new presses (PAD_HELD = all, like the gameplay branch above)
+        padg_capture(btn_word(b));
+        if PAD_POSTED != 0 {
+            if let Some(nv) = &NAV {
+                let post = nv.post.unwrap();
+                for i in 0..9 { if PAD_POSTED & (1 << i) != 0 { post(h, WM_PAD, i | 0x200, 0); } }
+            }
+            PAD_POSTED = 0;
+        }
+        PAD_HELD = 0xffff;
+        return;
+    }
     let mut act = 0u16;
     for i in 0..9 { if PAD_MAP[i] != 0 && b & PAD_MAP[i] != 0 { act |= 1 << i; } }
     if PAD_STICK {                                               // left stick: its dominant axis past the dead zone

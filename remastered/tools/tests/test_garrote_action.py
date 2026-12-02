@@ -19,7 +19,7 @@ nothing after G's first press and the gun after the second.
 import os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(os.path.dirname(HERE), "re"))
 import headless
-RUN_ALONE = True      # timing-sensitive under the full suite's load (2026-11-30): runs after the parallel batch
+RUN_ALONE = "timing"  # timing-sensitive under the full suite's load (2026-11-30): runs after the parallel batch
 os.environ["C47_CRASHLOG"] = "0"   # with the crash-catching debugger attached c47turn's counters stay 0 (2026-11-30, cause open: HEADLESS.md)
 import test_garrote_camera as C
 from pe_util import Bin

@@ -52,6 +52,7 @@ REMOTE_TIMEOUT = int(os.environ.get("C47_REMOTE_TIMEOUT", "300"))
 # tests that stay on this PC whatever their RUN_ALONE says (with the reason)
 LOCAL_ONLY = {
     "test_remote_agent.py": "tests this PC's link to the laptop (with a fake laptop)",
+    "test_testdeps.py": "needs the git checkout (the laptop's copy has no .git)",
 }
 # ... and every test that takes screenshots: over ssh the laptop's games run in a non-interactive window station and
 # their captures come out empty (973-byte PNGs on 2026-11-30, test_anisotropy's shot missing on 2026-12-01)
@@ -116,7 +117,7 @@ def local_only(test_rel):
     if base in LOCAL_ONLY: return LOCAL_ONLY[base]
     try: src = open(os.path.join(HERE, test_rel), encoding="utf-8").read()
     except OSError: return "not a file"
-    if any(l.startswith("RUN_ALONE = True") for l in src.splitlines()): return "RUN_ALONE"
+    if any(l.startswith(("RUN_ALONE = True", "RUN_ALONE = \"")) for l in src.splitlines()): return "RUN_ALONE"
     if any(m in src for m in SHOT_MARKS): return "takes screenshots (empty over ssh)"
     return None
 

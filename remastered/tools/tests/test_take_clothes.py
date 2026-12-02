@@ -6,20 +6,27 @@ frame, up - a tap, not a fast-forward hold): the plugin opens the context menu, 
 chooses it -> 47 wears the guard's outfit, the menu is closed, the counter says one take chosen and no cancel.
 Key hints (playtest 005): before that, the menu opened with a right click shows "Take clothes (T)" (the level locale
 rewritten in place, hints.rs; "Drag (B)" too: 2 texts rewritten).
-`--stock`: no plugin (expected to FAIL: T is the stock game's nothing).
+Then T again at the same body (no clothes left to take): the menu closes again within 1 s (Cancel; review
+2026-12-01: it used to step 13 notches first). The plugin runs from a copy with ThirdPersonMode=1 (the classic
+centred view the set-up aims for: over the shoulder, the default since 007, the camera ray passes 35 cm to the right of
+the body and the menu stays empty). `--stock`: no plugin (expected to FAIL: T is the stock game's nothing).
 """
-import os, sys
+import os, sys, shutil
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
-from test_hold_context import ASI, setup, dress, cs, wall, wheel
+from test_hold_context import ASI as SRC, setup, dress, cs, wall, wheel
 u32 = headless.u32
 
-RUN_ALONE = True                    # the plugin steps the menu on the wall clock (worker)
+RUN_ALONE = "timing"              # the plugin steps the menu on the wall clock (worker)
 headless.Game.KEYS.setdefault("t", (0x54, 0x14))
+PLUG = os.path.join(TOOLS, "test-results", "take_clothes_plugins")
+ASI = os.path.join(PLUG, "c47menu.asi")
 
 def main():
     stock = "--stock" in sys.argv
+    os.makedirs(PLUG, exist_ok=True); shutil.copy2(SRC, ASI)
+    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nThirdPersonMode=1\n")
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1"], plugins=[] if stock else [ASI])
     ok = False
     try:
@@ -48,7 +55,15 @@ def main():
         s1 = cs(g, cui); d1 = dress(g); n = g.plugin_call(ASI, "c47menu_take")
         print("menu before %s, after %s; outfit %r -> %r; takes %d tries %d cancels %d" % (
             s0, s1, d0, d1, n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff))
-        ok = "Take clothes (T)" in texts and (hints & 0xffff) == 2 and s0["count"] > 0 and d1 != d0 and s1["open"] == 0 and (n & 0xff) == 1 and (n >> 16) & 0xff == 0 and g.alive()
+        # review 2026-12-01: T on a menu without "Take clothes" (this body after the take) cancels quickly
+        for _ in range(12):
+            if cs(g, cui)["count"] > 0: break
+            g.turn(0, 60); g.step(4)
+        g.key_down("t"); g.step(1); g.key_up("t"); wall(g, 1.0)
+        n2 = g.plugin_call(ASI, "c47menu_take"); s2 = cs(g, cui)
+        print("second T (no clothes left): takes %d tries %d cancels %d, menu open %d" % (n2 & 0xff, (n2 >> 8) & 0xff, (n2 >> 16) & 0xff, s2["open"]))
+        quick_cancel = (n2 & 0xff) == 1 and ((n2 >> 8) & 0xff == 1 or (n2 >> 16) & 0xff == 1) and s2["open"] == 0
+        ok = quick_cancel and "Take clothes (T)" in texts and (hints & 0xffff) == 2 and s0["count"] > 0 and d1 != d0 and s1["open"] == 0 and (n & 0xff) == 1 and (n >> 16) & 0xff == 0 and g.alive()
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

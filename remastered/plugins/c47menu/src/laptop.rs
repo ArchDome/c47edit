@@ -60,6 +60,9 @@ pub(crate) unsafe fn laptop_up() -> bool {
     let last = *DATA;
     last != 0 && t.wrapping_sub(last) < ACTIVE_MS
 }
+/// Test export: the laptop is up (1) | its map page is up << 1.
+#[no_mangle]
+pub extern "system" fn c47menu_laptop_up() -> usize { unsafe { laptop_up() as usize | (map_up() as usize) << 1 } }
 
 // ---------------------------------------------------------------- laptop buttons: Backspace / Esc click the real ones
 // The stock laptop back key (Esc, handled at 0xfd229c0) calls the state's [vtable+0xc0] directly: no click sound.
@@ -181,21 +184,30 @@ pub(crate) unsafe fn build_map_zoom(mem: *mut u8, dlc: usize, vprot: FnVirtualPr
     (mem.add(48) as *mut f64).write_unaligned(MAP_STEP_OUT);
     let code_at = m + 64;
     let mut c = Code { b: [0; 512], n: 0 };
-    c.put(&[0x56, 0x8b, 0xf1]);                                         // push esi ; mov esi, ecx
+    c.put(&[0x56, 0x57, 0x8b, 0xf1]);                                   // push esi ; push edi ; mov esi, ecx
     c.put(&[0x89, 0x35]); c.u32(m + 40);                                // mov [m+40], esi (the StateLocation)
     c.put(&[0xff, 0x15]); c.u32(m + 8);                                 // call [GetTickCount]
     c.put(&[0xa3]); c.u32(m);                                           // mov [m], eax
+    c.put(&[0xb8]); c.u32(map_hand_tick as usize); c.put(&[0xff, 0xd0]);   // mov eax, map_hand_tick ; call eax (esi / edi are kept)
     c.put(&[0x31, 0xc0, 0x87, 0x05]); c.u32(m + 4);                     // xor eax, eax ; xchg eax, [m+4]
-    c.put(&[0x85, 0xc0, 0x74, 0x00]); let j_skip = c.n;                 // test eax, eax ; je skip
-    c.put(&[0x50, 0xdb, 0x04, 0x24]);                                   // push eax ; fild dword [esp]
-    c.put(&[0xba]); c.u32(m + 32);                                      // mov edx, &MAP_STEP (in)
-    c.put(&[0x85, 0xc0, 0x7e, 0x05, 0xba]); c.u32(m + 48);              // test eax, eax ; jle +5 ; mov edx, &MAP_STEP_OUT
-    c.put(&[0xdc, 0x0a]);                                               // fmul qword [edx]
+    c.put(&[0x89, 0xc7]);                                               // mov edi, eax (queued notches, + = out)
+    // one notch per LOC_ZOOM call (the zoom is geometric: a call with 2 notches' delta would be linear)
+    let l_loop = c.n;
+    c.put(&[0x85, 0xff, 0x74, 0x00]); let j_skip = c.n;                 // loop: test edi, edi ; je skip
+    c.put(&[0x7c, 0x00]); let j_neg = c.n;                              // jl neg
+    c.put(&[0xba]); c.u32(m + 48);                                      // mov edx, &MAP_STEP_OUT
+    c.put(&[0xb8, 1, 0, 0, 0, 0x4f, 0xeb, 0x00]); let j_go = c.n;       // mov eax, 1 ; dec edi ; jmp go
+    c.b[j_neg - 1] = (c.n - j_neg) as u8;
+    c.put(&[0xba]); c.u32(m + 32);                                      // neg: mov edx, &MAP_STEP (in)
+    c.put(&[0xb8, 0xff, 0xff, 0xff, 0xff, 0x47]);                       // mov eax, -1 ; inc edi
+    c.b[j_go - 1] = (c.n - j_go) as u8;
+    c.put(&[0x50, 0xdb, 0x04, 0x24, 0xdc, 0x0a]);                       // go: push eax ; fild dword [esp] ; fmul qword [edx]
     c.put(&[0x83, 0xec, 0x04, 0xdd, 0x1c, 0x24]);                       // sub esp, 4 ; fstp qword [esp]
     c.put(&[0x68]); c.u32(m + 16);                                      // push &pan
-    c.put(&[0x8b, 0xce, 0xff, 0x15]); c.u32(m + 12);                    // mov ecx, esi ; call [LOC_ZOOM]
+    c.put(&[0x8b, 0xce, 0xff, 0x15]); c.u32(m + 12);                    // mov ecx, esi ; call [LOC_ZOOM] (ret 0xc)
+    c.put(&[0xeb, 0x00]); c.b[c.n - 1] = (l_loop as isize - c.n as isize) as i8 as u8;   // jmp loop
     c.b[j_skip - 1] = (c.n - j_skip) as u8;
-    c.put(&[0x8b, 0xce, 0x5e, 0xe9]);                                   // skip: mov ecx, esi ; pop esi ; jmp Update
+    c.put(&[0x8b, 0xce, 0x5f, 0x5e, 0xe9]);                             // skip: mov ecx, esi ; pop edi ; pop esi ; jmp Update
     let at = code_at + c.n; c.u32(0);
     let rel = orig as i32 - (at + 4) as i32;
     c.b[c.n - 4..c.n].copy_from_slice(&rel.to_le_bytes());
@@ -247,20 +259,36 @@ pub extern "system" fn c47menu_map_anchor() -> usize { MAP_ANCHOR.load(SeqCst) }
 // The map's two tools: hand (button id 0x65, input mode [this+0x46] = 1: drag pans) and zoom (id 0x66, mode 2); a fresh
 // page has neither (mode 0) so a drag does nothing until one is clicked (playtest 005: "select the hand by default").
 // FUN_0fd38550(this, button) is the buttons' handler (HitmanDlc 0xfd38550): it highlights the button and sets the mode.
-// Game thread, every frame (overlay swap): once per map page, call it for the hand button if no tool is picked.
-static MAP_HAND_DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-static MAP_HAND_TRIES: AtomicUsize = AtomicUsize::new(0);
-/// For tests: 1 = the hand was picked for this page, 2 = the page had a tool already, 3 = no hand button found.
+// Game thread, every map frame (called from the map's Update stub, so it runs whatever the renderer or the overlay is
+// doing, and a quick Backspace -> Map is caught too): if no tool is picked (mode byte 0) click the hand once, at most
+// every 250 ms while its button isn't there yet.
+static MAP_HAND_AT: AtomicUsize = AtomicUsize::new(0);
+/// For tests: 1 = the hand was picked for this page, 3 = no hand button found yet.
 pub(crate) static MAP_HAND_DBG: AtomicUsize = AtomicUsize::new(0);
 #[no_mangle]
 pub extern "system" fn c47menu_map_hand() -> usize { MAP_HAND_DBG.load(SeqCst) }
-pub(crate) unsafe fn map_hand_tick() {
-    if !map_up() { MAP_HAND_DONE.store(false, SeqCst); MAP_HAND_TRIES.store(0, SeqCst); return; }
-    if MAP_HAND_DONE.load(SeqCst) { return; }
+static MAP_HAND_WANT: AtomicUsize = AtomicUsize::new(0);
+/// From the map's Update stub (inside the page's own update: it only asks, the click happens outside it).
+pub(crate) unsafe extern "C" fn map_hand_tick() {
+    if MAP_DATA.is_null() { return; }
+    let this = *MAP_DATA.add(10) as usize;
+    if !ok(this, 0xd0) || *((this + 0x46) as *const u8) != 0 { return; }
+    let now = match TICKS { Some(f) => f(), None => return };
+    if now.wrapping_sub(MAP_HAND_AT.load(SeqCst) as u32) < 250 { return; }
+    MAP_HAND_AT.store(now as usize, SeqCst);
+    MAP_HAND_WANT.store(1, SeqCst);
+}
+/// Worker, every tick: a wanted click goes to the game thread (window hook, WM_CK 6).
+pub(crate) unsafe fn map_hand_pump(h: usize) {
+    if h == 0 || MAP_HAND_WANT.swap(0, SeqCst) == 0 { return; }
+    if let Some(nv) = &NAV { (nv.post.unwrap())(h, WM_CK, 6, 0); }
+}
+/// Game thread (WM_CK 6): click the hand button if no tool is picked.
+pub(crate) unsafe fn map_hand_click() {
+    if MAP_DATA.is_null() { return; }
     let nv = match &NAV { Some(n) => n, None => return };
     let this = *MAP_DATA.add(10) as usize;
-    if !ok(this, 0xd0) { return; }
-    if *((this + 0x46) as *const u8) != 0 { MAP_HAND_DONE.store(true, SeqCst); MAP_HAND_DBG.store(2, SeqCst); return; }
+    if !ok(this, 0xd0) || *((this + 0x46) as *const u8) != 0 { return; }
     let mut hit = 0usize;
     let vt = rl(nv, VT_BUTTON);
     for_objects(nv, &mut |p| {
@@ -268,14 +296,10 @@ pub(crate) unsafe fn map_hand_tick() {
         let id: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(u32at(p) + 0x4c4));
         if id(p) == 0x65 { hit = p; }
     });
-    if hit == 0 {
-        if MAP_HAND_TRIES.fetch_add(1, SeqCst) > 120 { MAP_HAND_DONE.store(true, SeqCst); MAP_HAND_DBG.store(3, SeqCst); }
-        return;
-    }
-    let dlc = rl(nv, 0x0fd3_8550);
-    let f: unsafe extern "thiscall" fn(usize, usize) = core::mem::transmute(dlc);
+    if hit == 0 { MAP_HAND_DBG.store(3, SeqCst); return; }
+    let f: unsafe extern "thiscall" fn(usize, usize) = core::mem::transmute(rl(nv, 0x0fd3_8550));
     f(this, hit);
-    MAP_HAND_DONE.store(true, SeqCst); MAP_HAND_DBG.store(1, SeqCst);
+    MAP_HAND_DBG.store(1, SeqCst);
 }
 
 /// Queue map zoom steps (+ = out, - = in; applied on the map's next frame). false = the map is not up.

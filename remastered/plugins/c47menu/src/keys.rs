@@ -28,9 +28,25 @@ pub static mut c47menu_keys: [u32; 4] = [0; 4];
 /// Window hook: Some(result) = the message was handled here.
 pub(crate) unsafe fn keys_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     if msg == 0x0204 || msg == 0x0205 { return drag_rmb(msg); }
-    if msg != 0x0100 && msg != 0x0101 { return None; }
+    if !matches!(msg, 0x0100 | 0x0101 | 0x0104 | 0x0105) { return None; }
     if CONSOLE.load(SeqCst) != 0 || wp == 0 { return None; }
+    if lp & crate::pad_game::PAD_TAG != 0 { return None; }               // the pad's own keys (pad_game.rs): as they are
+    // a key bound by its left / right form (L Alt ... from the options page; Alt comes as WM_SYSKEYDOWN): as its
+    // plain key message from here on (Antigravity review: such a binding showed but never fired)
+    let (dk0, bk0, wk0) = (DRAG_KEY.load(SeqCst), BT_KEY.load(SeqCst), DUAL_KEY.load(SeqCst));
+    let nv = crate::window::norm_vk(wp, lp);
+    let wp = if nv != wp && (nv == dk0 || nv == bk0 || nv == wk0) { nv } else { wp };
+    if msg >= 0x0104 && wp != dk0 && wp != bk0 && wp != wk0 { return None; }
+    let msg = msg & !4;                                                 // WM_SYSKEYDOWN / UP -> WM_KEYDOWN / UP
     let (dk, bk, wk) = (DRAG_KEY.load(SeqCst), BT_KEY.load(SeqCst), DUAL_KEY.load(SeqCst));
+    // playtest 006: "Ctrl held still multi-selects items; only Tab should". The real Ctrl key (the stock
+    // MultipleSelection key, also the mod's CrouchKey - crouch.rs has seen it above) never reaches the game while a
+    // DualKey is set; the DualKey's own Ctrl goes straight to the game's window procedure (pass below), not through here.
+    // c47menu_keys[3] = that Ctrl is held: c47hud's Ctrl + '=' / '-' (HUD size) reads it, as it never sees the key.
+    if wp == 0x11 && wk != 0 && wk != 0x11 {
+        *(core::ptr::addr_of_mut!(c47menu_keys) as *mut u32).add(3) = (msg == 0x0100) as u32;
+        return Some(0);
+    }
     if wp != dk && wp != bk && wp != wk { return None; }
     let k = core::ptr::addr_of_mut!(c47menu_keys) as *mut u32;
     let pass = |vk: usize, scan: isize| (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, vk, (lp & !(0x1ff << 16)) | (scan << 16));
@@ -50,9 +66,10 @@ pub(crate) unsafe fn keys_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Optio
     Some(pass(0x91, 0x46))                                              // bullet time = Scroll Lock
 }
 
-// Playtest 005 "no body drop with right click; B only": while 47 drags a body (hero +0x3034 & 0x600000, the state
-// c47turn's drag toggle tests) the right mouse button (the stock ActivateContext: its menu offers the drop) does not
-// reach the game; its up is eaten too when its down was. DragKey set (0 = stock right click).
+// Playtest 006 (owner: "bodies should be droppable with right mouse again"; reverts playtest 005's "B only"): while 47
+// drags a body (hero +0x3034 & 0x600000, the state c47turn's drag toggle tests) the right mouse button drops it - it
+// counts as a DragKey press (c47menu_keys[0], c47turn toggles the drag) and does not open the context menu; its up is
+// eaten too when its down was. Outside dragging the right button is the stock one. DragKey set (0 = stock right click).
 static RMB_EATEN: AtomicUsize = AtomicUsize::new(0);
 static RMB_COUNT: AtomicUsize = AtomicUsize::new(0);           // test export: right-button downs eaten while dragging
 unsafe fn drag_rmb(msg: u32) -> Option<isize> {
@@ -63,8 +80,10 @@ unsafe fn drag_rmb(msg: u32) -> Option<isize> {
     let hp = hero(nv);
     if hp == 0 || !ok(hp, 0x3040) || u32at(hp + 0x3034) & 0x60_0000 == 0 { return None; }
     RMB_EATEN.store(1, SeqCst); RMB_COUNT.fetch_add(1, SeqCst);
+    let k = core::ptr::addr_of_mut!(c47menu_keys) as *mut u32;
+    *k = (*k).wrapping_add(1);                                          // = a DragKey press: let go of the body
     Some(0)
 }
-/// Test export: right-button downs kept from the game while 47 dragged a body.
+/// Test export: right-button downs that dropped the dragged body.
 #[no_mangle]
 pub extern "system" fn c47menu_drag_rmb() -> usize { RMB_COUNT.load(SeqCst) }

@@ -14,6 +14,8 @@ height above the ground.
   A  30 fps, time scale 1: the reference.
   B  lockstep at 165 fps, time scale 0.1 (the owner's bullet time), 3 s of game time.
   C  lockstep at 300 fps, time scale 1, 3 s.
+  D  as B with the plugin's 64-slot body table first filled with stale bodies (c47turn_ragdoll_fill), as a long
+     session leaves it (playtest 006 "some guards still float": a full table made live bodies evict each other).
 Pass = B and C end as low as A (highest particle within 30 cm of A's end height) and never went to sleep higher than
 30 cm above A's end, the push throws all three about as high (peak within 25 % of A's: the same simulation), and in B
 the body is drawn moving on > 80 % of 60 frames in a row (the plugin steps it in 0.025 s game-time steps = every ~41
@@ -24,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 import numpy as np
-RUN_ALONE = True      # long lockstep runs
+RUN_ALONE = "timing"  # long lockstep runs
 PB = 0x0fcc0000
 RD_UPDATE = 0x0fe59660                        # the body update (its entry: push ebp; mov ebp,esp; sub esp,0x180)
 RD_ORIG = bytes.fromhex("558bec81ec80010000")
@@ -35,7 +37,7 @@ SECS = float(os.environ.get("SECS", "4"))
 DIR = [float(x) for x in os.environ.get("DIR", "0.3,1,0").split(",")]
 RESULT = {}
 
-def run(stock, fps, scale, game_secs):
+def run(stock, fps, scale, game_secs, fill=False):
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1"],
                       plugins=[] if stock else [os.path.join(PL, "c47turn.asi")])
     try:
@@ -53,6 +55,10 @@ def run(stock, fps, scale, game_secs):
         g.patch_memory(site, b"\xe9" + struct.pack("<i", stub - (site + 5)) + b"\x90" * 4)
         si = g.sysinterface()
         g.p.write(g._vdt, struct.pack("<d", 1.0 / fps)); g.p.write(si + 0x398d, struct.pack("<f", scale)); g.step(2)
+        if fill and not stock:                                                   # the table full of stale bodies
+            from pe_util import Bin
+            asi = os.path.join(PL, "c47turn.asi"); b = Bin(asi)
+            g.remote.call(g.p.modules()["c47turn.asi"] + b.exports["c47turn_ragdoll_fill"] - b.base, ())
         args = g.remote.alloc(struct.pack("<7f", root[0], root[1] + 100.0, root[2], DIR[0], DIR[1], DIR[2], PUSH))
         t0 = g.time()
         g.remote.call(RAGDOLL - PB + dlc, (args,), this=npc)
@@ -83,8 +89,9 @@ def run(stock, fps, scale, game_secs):
 
 def main():
     stock = "--stock" in sys.argv
-    names = ("A 30 fps x1", "B 165 fps bullet time x0.1", "C 300 fps x1")
-    runs = dict(zip(names, (run(stock, 30, 1.0, SECS), run(stock, 165, 0.1, SECS), run(stock, 300, 1.0, SECS))))
+    names = ("A 30 fps x1", "B 165 fps bullet time x0.1", "C 300 fps x1", "D as B, the plugin's body table full")
+    runs = dict(zip(names, (run(stock, 30, 1.0, SECS), run(stock, 165, 0.1, SECS), run(stock, 300, 1.0, SECS),
+                            run(stock, 165, 0.1, SECS, fill=True))))
     for name, (t, s, b) in runs.items():
         pts = [t[int(i * (len(t) - 1) / 8)] for i in range(9)] if t else []
         peak = max(x[1] for x in t) if t else -1
@@ -99,7 +106,7 @@ def main():
             t, s, _ = runs[k]
             ok = ok and bool(t) and abs(t[-1][1] - end) < 30 and (s is None or s[1] < end + 30)
             ok = ok and abs(max(x[1] for x in t) - max(x[1] for x in ta)) < 0.25 * max(x[1] for x in ta)
-        print("end heights: A %.0f cm, B %.0f cm, C %.0f cm" % tuple(runs[k][0][-1][1] if runs[k][0] else -1 for k in names))
+        print("end heights: A %.0f cm, B %.0f cm, C %.0f cm, D %.0f cm" % tuple(runs[k][0][-1][1] if runs[k][0] else -1 for k in names))
         sm = RESULT.get("smooth")
         print("B drawn smoothly: the body moved on %.0f %% of 60 frames in a row in flight (steps alone: 1 in 41)" % (100 * (sm or 0)))
         ok = ok and sm is not None and sm > 0.8

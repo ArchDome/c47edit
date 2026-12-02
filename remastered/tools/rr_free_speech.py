@@ -95,17 +95,14 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 		}
 		if (Dialog.ResourceExists(DialogPrefix))
 		{
+			Dialog.SetActorA(TrackLinkObj.Ref());
+			Dialog.SetActorB(0);
 			System.print("RRSAY " # DialogPrefix);
 			fRRTime = Dialog.ShowText(DialogPrefix);
 			fRRUntil = System.GetTime() + fRRTime;
 					Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
 					Com.SetSceneInt("RR_SubOwner", iRefThis);
 			sleep(fRRTime);
-			float fRRHold1 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
-			while (fRRHold1 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
-				sleep(0.25);
-				fRRHold1 = fRRHold1 + 0.25;
-			}
 		}
 		else
 		{
@@ -114,47 +111,50 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 				sRRText = DialogPrefix # iRRLine # DialogPostfixA;
 				if (Dialog.ResourceExists(sRRText)) {
 					bRRMore = true;
-					System.print("RRSAY " # sRRText);
 					// a reply also waits for another conversation's line (Zun's warning, a second guard pair)
 					while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil")) {
 						sleep(0.25);
 					}
+					// the dialog actor is global: another speaker may have set his own meanwhile
+					Dialog.SetActorA(TrackLinkObj.Ref());
+					Dialog.SetActorB(0);
+					System.print("RRSAY " # sRRText);
 					fRRTime = Dialog.ShowText(sRRText);
 					fRRUntil = System.GetTime() + fRRTime;
 					Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
 					Com.SetSceneInt("RR_SubOwner", iRefThis);
 					sleep(fRRTime);
-					float fRRHold2 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
-					while (fRRHold2 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
-						sleep(0.25);
-						fRRHold2 = fRRHold2 + 0.25;
-					}
 				}
 				sRRText = DialogPrefix # iRRLine # DialogPostfixB;
 				if (Dialog.ResourceExists(sRRText)) {
 					bRRMore = true;
-					System.print("RRSAY " # sRRText);
 					// a reply also waits for another conversation's line (Zun's warning, a second guard pair)
 					while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil")) {
 						sleep(0.25);
 					}
+					// the dialog actor is global: another speaker may have set his own meanwhile
+					Dialog.SetActorA(TrackLinkObj.Ref());
+					Dialog.SetActorB(0);
+					System.print("RRSAY " # sRRText);
 					fRRTime = Dialog.ShowText(sRRText);
 					fRRUntil = System.GetTime() + fRRTime;
 					Com.SetSceneFloat("RR_SpeechUntil", fRRUntil);
 					Com.SetSceneInt("RR_SubOwner", iRefThis);
 					sleep(fRRTime);
-					float fRRHold3 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
-					while (fRRHold3 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
-						sleep(0.25);
-						fRRHold3 = fRRHold3 + 0.25;
-					}
 				}
 				iRRLine++;
 			}
 		}
-		Dialog.RemoveText();
+		// the subtitle stays a moment past the voice line (not once his hooks took it off), then it comes off - but only
+		// if it is still his: another speaker's line is not ours to wipe
+		float fRRHold = 0.0;
+		while (fRRHold < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+			sleep(0.25);
+			fRRHold = fRRHold + 0.25;
+		}
 		if (Com.GetSceneInt("RR_SubOwner") == iRefThis) {
 			Com.SetSceneInt("RR_SubOwner", 0);
+			Dialog.RemoveText();
 		}
 		switchAbsDerivedState(DialogEnd);
 

@@ -30,7 +30,8 @@ def main():
                 g.advance(0.5)
                 for l in g.take_log():
                     m = re.search(r"\[\s*([\d.]+)\] : RRSAY (\S+)", l)
-                    if m: said.append((float(m.group(1)), m.group(2)))
+                    if m and not m.group(2).startswith("AllLevels/Hitman/"):   # 47's own quips (hitman_oneliners) are not guard turns
+                        said.append((float(m.group(1)), m.group(2)))
                 for tm, key, txt in g.take_text():
                     k = key.rsplit("/", 1)[-1]
                     if k.startswith("Zun"): hud.append((round(tm, 1), k))

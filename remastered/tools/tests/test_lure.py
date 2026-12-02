@@ -39,7 +39,7 @@ def aim(g):
     act = lambda: (u32.PostMessageW(g.hwnd, 0x001C, 1, 0), u32.PostMessageW(g.hwnd, 0x0006, 1, 0), g.step(2))
     for _ in range(3): g.press("pagedown"); g.step(3)          # giveall list: Silverballer (silenced)
     u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, c); g.advance(1.5)
-    g.press("v"); g.advance(1); g.press("v"); g.advance(1.5)
+    g.press("f1"); g.advance(1.5)
     # the guard = the nearest scripted character; face him by turning until aligned
     h = np.array(g.hero_pos())
     others = [t for t in g.characters() if np.linalg.norm(np.array(g.char_pos(t)) - h) > 100]   # not 47 himself

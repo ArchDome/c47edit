@@ -101,15 +101,30 @@ STATE = """	// R&R: guard small talk - stop, look at 47, say the line in-world, 
 	state RRBark() {
 		StopPath();
 		TrackLinkObj.LookAt(iRefHitman);
+		// one voice at a time (up to 6 s: a bark is not worth a long wait)
+		float fRRW = 0.0;
+		while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil") && fRRW < 6.0) {
+			sleep(0.25);
+			fRRW = fRRW + 0.25;
+		}
+		// the dialog actor is global: set it right before the line, after any wait
 		Dialog.SetActorA(TrackLinkObj.Ref());
 		Dialog.SetActorB(0);       // no second actor: ShowText would start a talk loop on him (rr_free_speech.py)
 		System.print("RRSAY " # sRRBark);
 		float fRRT = Dialog.ShowText(sRRBark);
 		float fRRU = System.GetTime() + fRRT;
 		Com.SetSceneFloat("RR_SpeechUntil", fRRU);
+		Com.SetSceneInt("RR_SubOwner", iRefThis);
 		sleep(fRRT);
-		sleep(1.5);      // the subtitle stays a moment past the voice line
-		Dialog.RemoveText();
+		float fRRHold = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
+		while (fRRHold < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+			sleep(0.25);
+			fRRHold = fRRHold + 0.25;
+		}
+		if (Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+			Com.SetSceneInt("RR_SubOwner", 0);
+			Dialog.RemoveText();
+		}
 		TrackLinkObj.LookAt(0);
 		switchAbsDerivedState(Guard);
 	}

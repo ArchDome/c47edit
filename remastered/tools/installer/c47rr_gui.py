@@ -55,7 +55,7 @@ class QueueWriter:
         if s: self.q.put(s)
     def flush(self): pass
 
-SECTION_NAMES = {"base": "Hand-made levels", "silverballer": "Silverballer", "crosshair": "Crosshair",
+SECTION_NAMES = {"base": "Hand-made levels", "silverballer": "Pistol: original Hardballer or Silverballer", "crosshair": "Crosshair",
                  "balance": "Balance", "levels": "Level changes and restored content", "fixes": "Fixes and engine"}
 
 class App:

@@ -31,54 +31,192 @@ pub(crate) unsafe fn cam_init(gpi: usize, gps: usize) {
     let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
     let ini = core::ptr::addr_of!(INI) as *const u8;
     let int = |k: &[u8], d: i32| f(b"Menu\0".as_ptr(), k.as_ptr(), d, ini) as i32;
-    CAM_MODE_KEY.store(int(b"CameraModeKey\0", 85) as usize & 0xff, SeqCst);          // 85 = U
-    CAM_DIST_KEY.store(int(b"CameraDistanceKey\0", 78) as usize & 0xff, SeqCst);      // 78 = N
-    *cam_slot(0) = (int(b"CameraMode\0", 0) == 1) as u32;
-    if gps != 0 {                                                     // "150,250,400"
+    FP_KEY.store(int(b"FirstPersonKey\0", 0x70) as usize & 0xff, SeqCst);             // F1
+    CAM_MODE_KEY.store(int(b"CameraModeKey\0", 0x71) as usize & 0xff, SeqCst);        // F2
+    CAM_DIST_KEY.store(int(b"CameraDistanceKey\0", 0x56) as usize & 0xff, SeqCst);    // V
+    SHOULDER_KEY.store(int(b"ShoulderSwapKey\0", 0x48) as usize & 0xff, SeqCst);      // H
+    INV_KEY.store(int(b"LaptopInventoryKey\0", 0x49) as usize & 0xff, SeqCst);        // I
+    *cam_slot(0) = (int(b"CameraMode\0", 0) == 1) as u32;          // the unlocked orbit (c47turn), ini only now
+    // over the shoulder, close = the ShoulderDistance / ShoulderSide / ShoulderDrop the view had (lib.rs)
+    OTS[0].0 = VIEWS[1].0; OTS[0].1 = VIEWS[1].2; OTS_DROP = VIEWS[1].3;
+    if gps != 0 {
         let g: unsafe extern "system" fn(*const u8, *const u8, *const u8, *mut u8, u32, *const u8) -> u32 =
             core::mem::transmute(gps);
-        let mut buf = [0u8; 64];
-        g(b"Menu\0".as_ptr(), b"CameraDistances\0".as_ptr(), b"150,250,400\0".as_ptr(), buf.as_mut_ptr(), 63, ini);
-        let (mut n, mut v, mut any) = (0usize, 0u32, false);
-        for &c in buf.iter() {
-            if c >= b'0' && c <= b'9' { v = v * 10 + (c - b'0') as u32; any = true; }
-            else if c == b',' || c == 0 {
-                if any && n < 4 && v >= 50 && v <= 1500 { CAM_DISTS[n] = v as f32; n += 1; }
-                v = 0; any = false;
-                if c == 0 { break; }
+        let list = |key: &[u8], def: &[u8], lo: u32, hi: u32| -> ([f32; 3], usize) {
+            let mut buf = [0u8; 64];
+            g(b"Menu\0".as_ptr(), key.as_ptr(), def.as_ptr(), buf.as_mut_ptr(), 63, ini);
+            let (mut out, mut n, mut v, mut any) = ([0f32; 3], 0usize, 0u32, false);
+            for &c in buf.iter() {
+                if c >= b'0' && c <= b'9' { v = v * 10 + (c - b'0') as u32; any = true; }
+                else if c == b',' || c == 0 {
+                    if any && n < 3 && v >= lo && v <= hi { out[n] = v as f32; n += 1; }
+                    v = 0; any = false;
+                    if c == 0 { break; }
+                }
             }
-        }
-        if n > 0 { CAM_NDIST = n; }
+            (out, n)
+        };
+        let (d, n) = list(b"CameraDistances\0", b"150,260,420\0", 50, 1500);
+        if n > 0 { for i in 0..n { CAM_DISTS[i] = d[i]; } CAM_NDIST = n; }
+        let (d, n) = list(b"ShoulderDistances\0", b"0,200,380\0", 0, 1500);      // 0 = ShoulderDistance
+        for i in 0..n { if d[i] >= 50.0 { OTS[i].0 = d[i]; } }
+        let (d, n) = list(b"ShoulderOffsets\0", b"0,42,48\0", 0, 200);           // 0 = ShoulderSide
+        for i in 0..n { if d[i] > 0.0 { OTS[i].1 = d[i]; } }
     }
+    while CAM_NDIST < 3 { CAM_DISTS[CAM_NDIST] = CAM_DISTS[CAM_NDIST - 1]; CAM_NDIST += 1; }
     let i = int(b"CameraDistance\0", 0);
-    CAM_DIST_I = if i >= 0 && (i as usize) < CAM_NDIST { i as usize } else { 0 };
-    VIEWS[0].0 = CAM_DISTS[CAM_DIST_I];
-    *cam_slot(2) = CAM_DIST_I as u32; *cam_slot(3) = VIEWS[0].0.to_bits();
+    CAM_DIST_I = if (0..3).contains(&i) { i as usize } else { 0 };
+    let m = int(b"ThirdPersonMode\0", 1);                          // classic centred by default, as in 006 (owner)
+    TP_MODE = if (0..3).contains(&m) { m as usize } else { 1 };
+    SH_RIGHT = int(b"ShoulderRight\0", 1) != 0;
     KEEP_MOUSE = int(b"KeepMouseControl\0", 1) != 0;
     let ts = int(b"FirstPersonTurnSpeed\0", 8);
     FP_TURN = if ts > 0 && ts <= 100 { ts as f32 / 100.0 } else { 0.0 };
-    fp_set(0);              // the classic view with its distance, and the camera hook on (KeepMouseControl)
+    mt_scans(); tank_init();
+    cam_apply(true);        // the mode's view with its distance, and the camera hook on (KeepMouseControl)
 }
 
-/// Window hook, key down (first press) in a mission: the mode / distance keys. True = taken.
-pub(crate) unsafe fn cam_key(wp: usize) -> bool {
-    if FP_READY.load(SeqCst) != 1 { return false; }
-    let (mk, dk) = (CAM_MODE_KEY.load(SeqCst), CAM_DIST_KEY.load(SeqCst));
-    if mk != 0 && wp == mk {
-        let m = (*cam_slot(0) == 0) as u32;
-        *cam_slot(0) = m;
-        toast(if m == 1 { TOAST_CAM_FREE } else { TOAST_CAM_CLASSIC });
+// ---------------------------------------------------------------- camera keys (tasks/SPEC_CAMERA_MODES.md, 007)
+// F1 = first person on / off (back to the third-person mode, distance and shoulder it left), F2 = the third-person
+// mode (classic centred at start, ini ThirdPersonMode=1): over the shoulder -> classic centred -> cinematic (the classic view + tank controls: A / D turn 47; the
+// level's own trigger cameras - StaticActivationCamera, switched on by the level's Activate messages - take over
+// where they exist, as in the stock game) -> over the shoulder. V = close / medium / far in both framed modes
+// (far: all of 47 with room around him), H = the other shoulder (slides ~110 ms; from classic: over the shoulder on
+// the other side), I = the laptop (the stock ShowLaptop key, which F1 was). All rebindable: [Menu] FirstPersonKey,
+// CameraModeKey, CameraDistanceKey, ShoulderSwapKey, LaptopInventoryKey (and the Item keys panel, options.rs).
+pub(crate) static FP_KEY: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static SHOULDER_KEY: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static INV_KEY: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static mut TP_MODE: usize = 1;                          // 0 over the shoulder, 1 classic centred, 2 cinematic
+pub(crate) static mut SH_RIGHT: bool = true;
+/// Over the shoulder per distance: (follow distance, side, lift) cm; ShoulderDrop (VIEWS[1].3 at start) minus lift.
+/// The view direction is set before the offset, so a LOWER camera puts 47 higher in the frame: medium / far are
+/// lowered (negative lift) to keep room under his shoes (camera_keys_far.png).
+pub(crate) static mut OTS: [(f32, f32, f32); 3] = [(110.0, 35.0, 0.0), (200.0, 42.0, -8.0), (380.0, 48.0, -20.0)];
+pub(crate) static mut OTS_DROP: f32 = 40.0;
+pub(crate) static mut CLS_LIFT: [f32; 3] = [0.0, -8.0, -30.0];
+static mut SIDE_CUR: f32 = 35.0;
+static mut SIDE_TGT: f32 = 35.0;
+static mut CAM_TICK_AT: u32 = 0;
+pub(crate) const TOAST_MODE0: usize = 25;                          // 25..27: the third-person mode F2 picked
+
+/// The third-person view of the current mode, distance and shoulder (`snap`: no shoulder slide).
+pub(crate) unsafe fn cam_apply(snap: bool) {
+    let d = CAM_DIST_I.min(2);
+    if TP_MODE == 0 {
+        let (dist, side, lift) = OTS[d];
+        SIDE_TGT = if SH_RIGHT { side } else { -side };
+        if snap || FP_ON.load(SeqCst) != 1 { SIDE_CUR = SIDE_TGT; }
+        VIEWS[1] = (dist, 0.0, SIDE_CUR, OTS_DROP - lift);
+        fp_set(1);
+    } else {
+        VIEWS[0] = (CAM_DISTS[d.min(CAM_NDIST - 1)], 0.0, 0.0, -CLS_LIFT[d]);
+        fp_set(0);
+    }
+    if TP_MODE != 2 { tank_release(); }
+    *cam_slot(2) = d as u32; *cam_slot(3) = (if TP_MODE == 0 { VIEWS[1].0 } else { VIEWS[0].0 }).to_bits();
+    *cam_slot(9) = TP_MODE as u32 | (SH_RIGHT as u32) << 8;
+}
+
+/// Worker, every ~10 ms: the shoulder slide (exponential, tau 45 ms ~ 110 ms to settle).
+pub(crate) unsafe fn cam_tick(now: u32) {
+    let dt_ms = (now.wrapping_sub(CAM_TICK_AT) as f32).min(100.0); CAM_TICK_AT = now;
+    if FP_DATA.is_null() || FP_ON.load(SeqCst) != 1 || SIDE_CUR == SIDE_TGT { return; }
+    let k = 1.0 - expf(-dt_ms / 45.0);
+    SIDE_CUR += (SIDE_TGT - SIDE_CUR) * k;
+    if (SIDE_TGT - SIDE_CUR).abs() < 0.3 { SIDE_CUR = SIDE_TGT; }
+    VIEWS[1].2 = SIDE_CUR;
+    *FP_DATA.add(3) = SIDE_CUR.to_bits();
+    *cam_slot(10) = SIDE_CUR.to_bits();
+}
+fn expf(x: f32) -> f32 {                                            // e^x for x in [-10, 0] (no libm)
+    let x = if x < -10.0 { -10.0 } else { x };
+    let mut t = 1.0f32; let mut s = 1.0f32;
+    let y = x / 8.0;
+    for i in 1..8 { t *= y / i as f32; s += t; }
+    let s2 = s * s; let s4 = s2 * s2; s4 * s4
+}
+
+/// Window hook, key down (first press) in a mission: the camera keys. True = taken.
+pub(crate) unsafe fn cam_key(h: usize, wp: usize) -> bool {
+    if FP_READY.load(SeqCst) != 1 || wp == 0 { return false; }
+    let fp = FP_ON.load(SeqCst) == 2;
+    if wp == FP_KEY.load(SeqCst) {
+        if fp { cam_apply(true); } else { tank_release(); fp_set(2); }   // no "First person" text (playtest 005)
         return true;
     }
-    if dk != 0 && wp == dk {
-        CAM_DIST_I = (CAM_DIST_I + 1) % CAM_NDIST;
-        VIEWS[0].0 = CAM_DISTS[CAM_DIST_I];
-        *cam_slot(2) = CAM_DIST_I as u32; *cam_slot(3) = VIEWS[0].0.to_bits();
-        if FP_ON.load(SeqCst) == 0 { fp_set(0); }               // other views keep theirs; back to classic uses it
-        toast(TOAST_CAM_DIST0 + if CAM_DIST_I < 3 { CAM_DIST_I } else { 2 });
+    if wp == CAM_MODE_KEY.load(SeqCst) {
+        if !fp { TP_MODE = (TP_MODE + 1) % 3; }                  // first person: back to the mode it left
+        cam_apply(true);
+        toast(TOAST_MODE0 + TP_MODE);
+        return true;
+    }
+    if wp == CAM_DIST_KEY.load(SeqCst) {
+        if !fp { CAM_DIST_I = (CAM_DIST_I + 1) % 3; }
+        cam_apply(false);
+        toast(TOAST_CAM_DIST0 + CAM_DIST_I.min(2));
+        return true;
+    }
+    if wp == SHOULDER_KEY.load(SeqCst) {
+        if fp || TP_MODE == 2 { return true; }                   // no-op there (spec 2.1)
+        SH_RIGHT = !SH_RIGHT;
+        let snap = TP_MODE != 0;
+        TP_MODE = 0;
+        cam_apply(snap);
+        return true;
+    }
+    if wp == INV_KEY.load(SeqCst) {                               // the laptop: the game's ShowLaptop key, by scan code
+        if let Some(nv) = &NAV {
+            let sc = SCAN[11] as isize;                           // pad_game.rs LAPTOP: read from Hitman.cfg
+            (nv.post.unwrap())(h, 0x0100, 0, 1 | (sc << 16) | PAD_TAG);
+            (nv.post.unwrap())(h, 0x0101, 0, 1 | (sc << 16) | (3 << 30) | PAD_TAG);
+        }
         return true;
     }
     false
+}
+
+// ---------------------------------------------------------------- cinematic mode: tank controls
+// A / D (the game's WalkLeft / WalkRight keys, by scan code from Hitman.cfg) turn 47 instead of side-stepping: the
+// game's own TurnLeft / TurnRight keys are posted in their place (mouse_turn.rs's scan codes), down with the key, up
+// with it. W / S already walk along 47's heading in this game.
+static TANK_HELD: AtomicUsize = AtomicUsize::new(0);                // bits 1 left, 2 right
+static TANK_HWND: AtomicUsize = AtomicUsize::new(0);
+static TANK_SC: [AtomicUsize; 2] = [AtomicUsize::new(30), AtomicUsize::new(32)];   // WalkLeft / WalkRight scan codes
+pub(crate) static TANK_POSTS: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) unsafe fn tank_init() {
+    for (i, a) in [&b"\"WalkLeft\""[..], b"\"WalkRight\""].iter().enumerate() {
+        let sc = cfg_scan(a);
+        if sc > 0 { TANK_SC[i].store(sc & 0xff, SeqCst); }
+    }
+}
+
+/// Window hook: A / D in cinematic mode. Some = taken.
+pub(crate) unsafe fn tank_msg(h: usize, msg: u32, lp: isize) -> Option<isize> {
+    if msg != 0x0100 && msg != 0x0101 { return None; }
+    if lp & PAD_TAG != 0 && TP_MODE != 2 { return None; }
+    let sc = ((lp >> 16) & 0xff) as usize;
+    let side = if sc == TANK_SC[0].load(SeqCst) { 0 } else if sc == TANK_SC[1].load(SeqCst) { 1 } else { return None };
+    let bit = 1usize << side;
+    if msg == 0x0101 {
+        if TANK_HELD.fetch_and(!bit, SeqCst) & bit != 0 { turn_key(h, side, false); return Some(0); }
+        return None;
+    }
+    if TP_MODE != 2 || FP_ON.load(SeqCst) == 2 || CONSOLE.load(SeqCst) != 0 { return None; }
+    let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+    if menu || laptop_up() { return None; }
+    TANK_HWND.store(h, SeqCst);
+    if TANK_HELD.fetch_or(bit, SeqCst) & bit == 0 { turn_key(h, side, true); TANK_POSTS.fetch_add(1, SeqCst); }
+    Some(0)                                                       // (its repeats too)
+}
+
+/// Let go of the turn keys tank_msg pressed (mode change, first person, focus loss).
+pub(crate) unsafe fn tank_release() {
+    let held = TANK_HELD.swap(0, SeqCst);
+    if held == 0 { return; }
+    let h = TANK_HWND.load(SeqCst);
+    for side in 0..2 { if held & (1 << side) != 0 { turn_key(h, side, false); } }
 }
 
 // ---------------------------------------------------------------- mouse control kept on (all views)

@@ -295,6 +295,9 @@ pub(crate) unsafe extern "system" fn watcher(_: *mut u8) -> u32 {
         if !sway_done { let d = module(b"hitmandlc.dlc"); if d != 0 { crate::sway::sway_install(d); sway_done = true; } }
         crate::sway::sway_tick();
         crate::post::tick();                              // post-processing pass hook (post.rs)
+        crate::pixfmt::tick();                            // better pixel format (pixfmt.rs)
+        crate::texrep::tick();                            // texture replacement hook (texrep.rs)
+        crate::glcount::tick();                           // GL call counting probe (glcount.rs)
         let front = in_front();
         if front { EVER_FG.store(1, SeqCst); }
         if WAS_FG.swap(front as usize, SeqCst) == 1 && !front { switched_away(); }

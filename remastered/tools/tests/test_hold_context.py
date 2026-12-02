@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
-RUN_ALONE = True                    # the hold time is wall-clock (worker)
+RUN_ALONE = "timing"              # the hold time is wall-clock (worker)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 u32 = headless.u32
 

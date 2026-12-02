@@ -37,11 +37,28 @@ LOUD_ICON = os.path.join(ASSETS, "icons", "Weapons_Monitor_Silverballer.png")
 SD_ICON = os.path.join(ASSETS, "icons", "Weapons_Monitor_SilverballerSilenced.png")
 FENCE_MOD = os.path.join(ASSETS, "fence", "C4_3.zip")      # source of the broken-fence mesh
 SILVERBALLER_DONOR = os.path.join(HANDMADE, "C1_HongKong", "C1_3.zip")   # your c47edit Silverballer import
+# gun choice "original" (switch silverballer = no, the default): your hi-res Hardballer + Beretta 92SD (the hand-made
+# C1_4's item meshes - hires_weapons leaves these parts out, the build puts one pistol set into every level)
+HARDBALLER_DONOR = os.path.join(HANDMADE, "C1_HongKong", "C1_4.zip")
+def silverballer(): return F.get("silverballer", False) is True     # missing switch = the original Hardballer
+_PREVIEW = []
+def preview_donor():
+    """The level the shop's Silverballer preview copies its meshes from: C1_3 with the final model (final_model)."""
+    if not on("final_model"): return SILVERBALLER_DONOR
+    if not _PREVIEW:
+        import c47_glb
+        out = os.path.join(tempfile.gettempdir(), "c47_sb_preview_donor.zip")
+        c47_glb.apply(SILVERBALLER_DONOR, out, SILVERBALLER_GLB, log=lambda m: None); _PREVIEW.append(out)
+    return _PREVIEW[0]
 SILVERBALLER_PARTS = ["Items/GunHardBaller/Hardballer", "Items/GunHardBaller/Hardballer_Slide",
                       "Items/GunHardBaller/Hardballer_Slide_MatPos_Activate",
                       "Items/GunBeretta92_Silenced/Beretta92Silenced", "Items/GunBeretta92_Silenced/Beretta92Silenced_Slide",
                       "Items/GunBeretta92_Silenced/Beretta92Silenced_SlideMatPos_Activate"]
 HANDMADE_SILVERBALLER = {"C0_1", "C1_1", "C1_2", "C1_3"}   # have it from c47edit; others get it transplanted
+MODELS = os.path.join(ASSETS, "models")
+SILVERBALLER_GLB = [("Items/GunHardBaller/Hardballer", os.path.join(MODELS, "Silverballer.glb"), "Silencer"),
+                    ("Items/GunHardBaller/Hardballer_Slide", os.path.join(MODELS, "Silverballer Slide.glb"), None),
+                    ("Items/GunHardBaller/Hardballer_Slide_MatPos_Activate", os.path.join(MODELS, "Silverballer Slide.glb"), None)]
 KNIVES = ("CloseCombatKnifeKitchen", "CloseCombatKnifeMeatCleaver", "CloseCombatKnifeOyabun", "CloseCombatKnifePentagon")
 
 F = {}
@@ -147,11 +164,21 @@ def split_base(rel, src, skip):
 
 def patch_level(src, dst, tag, from_handmade):
     notes = []
-    has_sb = from_handmade and tag in HANDMADE_SILVERBALLER
+    sb = silverballer()
+    has_sb = sb and from_handmade and tag in HANDMADE_SILVERBALLER
     if on("model_all_levels") and not has_sb:
+        # one pistol set into every level: the Silverballer (+ SD), or the original hi-res Hardballer (+ Beretta 92SD)
         tmp = os.path.join(tempfile.gettempdir(), "c47_build_%s.zip" % tag); quiet = []
-        if transplant(SILVERBALLER_DONOR, src, tmp, SILVERBALLER_PARTS, log=quiet.append, skip_missing=True) is not None:
-            src = tmp; has_sb = True; notes.append("Silverballer model (%d parts)" % sum(1 for q in quiet if "verts" in q))
+        if transplant(SILVERBALLER_DONOR if sb else HARDBALLER_DONOR, src, tmp, SILVERBALLER_PARTS, log=quiet.append,
+                      skip_missing=True) is not None:
+            src = tmp; has_sb = sb
+            notes.append("%s model (%d parts)" % ("Silverballer" if sb else "hi-res Hardballer", sum(1 for q in quiet if "verts" in q)))
+    if on("final_model") and has_sb:
+        # the base without its slide + the slide as the moving part (the c47edit import's base kept a static slide)
+        import c47_glb
+        tmp = os.path.join(tempfile.gettempdir(), "c47_glb_%s.zip" % tag)
+        c47_glb.apply(src, tmp, SILVERBALLER_GLB, log=lambda m: None)
+        src = tmp; notes.append("final Silverballer model")
     lv = S.Level(src)
     if on("icons") and has_sb:
         if replace_picture(lv, "Weapons_Monitor_Hardballer", LOUD_ICON): notes.append("loud icon")
@@ -183,8 +210,10 @@ def patch_level(src, dst, tag, from_handmade):
             for o in weapons(lv, r): o.set("DamageMul", 3.0); notes.append(r.replace("Rifle", "") + " x3")
     if on("one_hit_knives"):
         for k in KNIVES:
-            # x4: knife ammo 3 x 4 = 12 x chest factor 0.6-1.2 vs 20 hitpoints -> 2-3 stabs from the front
-            for o in weapons(lv, k): o.set("DamageMul", 4.0); notes.append(k.replace("CloseCombat", "") + " x4")
+            # x15: knife ammo 3 x 15 = 45 vs 20 hitpoints. Playtest 006: with x4 (12) a kill took 6-7 stabs = ~3 a
+            # stab, so stabs land on torso parts (factor 0.15-0.3), not the chest (0.6-1.2) -> x15: 6.75-13.5 a stab =
+            # 2-3 stabs, a chest stab kills
+            for o in weapons(lv, k): o.set("DamageMul", 15.0); notes.append(k.replace("CloseCombat", "") + " x15")
     if tag == "C1_4" and on("tzun_deagle"):
         deagle = [o for o in lv.objects if o.classname == "ZITEMGROUPWEAPON" and o.name == "GunDeserteagle"]
         for o in lv.objects:
@@ -196,6 +225,14 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("skip_lei_cutscenes"):      # Esc skips Lei Ling's ladder + goodbye sequences
         import rr_skip_cutscene
         if rr_skip_cutscene.apply(lv, rr_skip_cutscene.LEI) + rr_skip_cutscene.add_lei_refs(lv): notes.append("skippable Lei cutscenes")
+    if tag == "C1_4" and on("furniture_physics"):       # prototype: the dining-room chairs are physics bodies (default off)
+        import rr_furniture_break
+        nf = rr_furniture_break.apply(lv)
+        if nf: notes.append("rigid chairs x%d" % nf)
+    if on("smooth_head"):                               # 47's bald head: edge-split + butterfly smoothing (default off; see c47_smooth_head.py)
+        import c47_smooth_head
+        sh = c47_smooth_head.apply(lv, levels=2 if F.get("smooth_head_2", False) is True else 1, limbs=F.get("smooth_limbs", False) is True)
+        if sh: lv.dirty.add(lv.objects[0]); notes.append("smooth head x%d" % len(sh))
     if on("water_walls"):                               # invisible walls by water gone (47 drowns: c47menu Drown)
         import rr_water_walls
         nw = rr_water_walls.apply(lv, tag)
@@ -206,6 +243,18 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_frisk_anim
         n = rr_frisk_anim.apply_zip(dst, REPEAT_DIR or FRESH)
         if n: notes.append(n)
+    if on("sd_sounds"):                                 # the silenced pistol: the owner's shot / reload / empty sounds
+        import rr_sd_sounds
+        d = os.path.join(ASSETS, "sounds", "sd")        # the installer's data/assets copy first
+        if d not in rr_sd_sounds.SRC_DIRS: rr_sd_sounds.SRC_DIRS.insert(0, d)
+        n = rr_sd_sounds.apply_zip(dst, REPEAT_DIR or FRESH)
+        if n: notes.append(n)
+    if on("loud_shot_sound"):                           # the loud Silverballer / Hardballer: the owner's unsilenced shot
+        import rr_sd_sounds
+        d = os.path.join(ASSETS, "sounds", "sd")
+        if d not in rr_sd_sounds.SRC_DIRS: rr_sd_sounds.SRC_DIRS.insert(0, d)
+        n = rr_sd_sounds.apply_zip(dst, REPEAT_DIR or FRESH, gun=rr_sd_sounds.LOUD_GUN, sounds=rr_sd_sounds.LOUD_SOUNDS)
+        if n: notes.append("loud pistol shot (%s)" % n.split("(", 1)[-1].rstrip(")"))
     # scripts: the game runs precompiled scripts (PSCR); a script missing from PSCR is compiled from the zip's .sdl
     swap = {}
     zr = zipfile.ZipFile(dst)
@@ -223,6 +272,16 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("dinner_paths"):           # Tzun no longer walks through a pole to dinner (after tzun_warnings)
         import rr_dinner_paths
         swap.update(rr_dinner_paths.patch(read)); notes.append("dinner paths")
+    if tag == "C1_4" and on("poison_cut_voice") and on("tzun_warnings"):   # the poisoned-soup cut sequence gets its cut lines
+        import rr_poison_cut
+        swap.update(rr_poison_cut.patch(read)); notes.append("poison cut voice")
+    if tag == "C1_4" and on("leehong_voice") and voice_ready():   # Lee Hong taunts in a fight, shouts as he runs from Tzun's poisoning
+        import rr_voice
+        out = rr_voice.patch(read, zr.namelist())
+        if out: swap.update(out); notes.append("Lee Hong voice")
+    if tag == "C1_4" and on("waiter_chat"):            # the two waiters' cut gossip about the American in the basement
+        import rr_waiter_chat
+        swap.update(rr_waiter_chat.patch(read, zr.namelist())); notes.append("waiter chat")
     if tag == "C1_4" and on("smith_escape"):           # Agent Smith runs off before he disappears
         import rr_smith_escape
         swap.update(rr_smith_escape.patch(read)); notes.append("Smith escape")
@@ -265,10 +324,54 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_body_blame
         out = rr_body_blame.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("body blame")
+    if on("rating") and BIG_SCRIPTS:                   # mission statistics counters (scene ints RR_St*) for the rating system
+        import rr_stats
+        out = rr_stats.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("rating stats")
     if on("garrote_drag") and BIG_SCRIPTS:             # fibre-wire kill -> 47 drags the body at once
         import rr_garrote_drag
         out = rr_garrote_drag.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("garrote drag")
+    if tag == "C2_1" and (on("ivan_lines") or on("ivan_body_reaction")):   # Ivan's cut lines / his dead-body reaction (typo)
+        import rr_ivan
+        out = rr_ivan.patch(read, zr.namelist(), lines=on("ivan_lines"), body=on("ivan_body_reaction"))
+        if out: swap.update(out); notes.append("Ivan" + (" lines" if on("ivan_lines") else "") + (" body reaction" if on("ivan_body_reaction") else ""))
+    if on("dialog_variants"):                          # unused alternative takes: dentist sauna chats, Professor's final line
+        import rr_dialog_variants
+        out = rr_dialog_variants.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("dialog variants")
+    if on("clone_orders"):                             # C5_2: the Professor's orders to his clones (after dialog_variants)
+        import rr_clone_orders
+        out = rr_clone_orders.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("clone orders")
+    if on("guard_curses") and BIG_SCRIPTS:             # C4: Colombian soldiers' cut Spanish curses as attack barks
+        import rr_guard_curses
+        out = rr_guard_curses.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("guard curses")
+    if on("guard_chat") and on("guard_small_talk") and BIG_SCRIPTS:   # C4_1: soldiers' cut two-man banter (rides on small talk's hooks)
+        import rr_guard_chat
+        out = rr_guard_chat.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("guard chat x%d" % len(out))
+    if on("intro_lines"):                              # C1_1 / C4_1: 47's cut mission-start monologue
+        import rr_intro_lines
+        out = rr_intro_lines.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("intro line")
+    if on("small_lines"):                              # single cut lines: 47's soup quip, Lee Hong's dinner threat, "And stay out!", antidote
+        import rr_small_lines
+        out = rr_small_lines.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("small lines x%d" % len(out))
+    if on("dog_lines"):                                # 47's cut lines to a guard dog going for him
+        import rr_dog_lines
+        out = rr_dog_lines.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("dog lines")
+    if on("training_tips"):                            # C0_1: tips that explain the controls (tasks/notes/training-tips.md)
+        import rr_training_tips
+        out = rr_training_tips.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("training tips")
+    if on("hitman_oneliners") and BIG_SCRIPTS:         # 47's cut combat one-liners (OnelineFight / OnelineAfterFight)
+        import rr_hitman_oneliners
+        out = rr_hitman_oneliners.patch(tag, read, zr.namelist(), pain=on("hitman_pain_voice"))
+        if out: swap.update(out); notes.append("47 one-liners" + (" + pain" if on("hitman_pain_voice") else ""))
     if swap or restore: notes.append("recompiled %d scripts" % replace_scripts(dst, swap, zr, restore))
     else: zr.close()
     if tag == "C4_3" and on("fence_shortcut"):          # adds an object, so done last on the saved file
@@ -344,10 +447,32 @@ def replace_scripts(dst, swap, zr, restore=None):
     return len(ents) - len(keep)
 
 # ------------------------------------------------------------------ other files
+def voice_ready():
+    """rr_voice's source wavs (mod/assets/voice, or the installer's data/assets/voice) are there."""
+    import rr_voice
+    d = os.path.join(ASSETS, "voice")
+    if d not in rr_voice.VOICE_DIRS: rr_voice.VOICE_DIRS.insert(0, d)
+    return rr_voice.available()
+
 def patch_locale(src, dst):
     zin = zipfile.ZipFile(src); x = zin.read("resources.xml")
-    edits = []
-    if on("loud_name"):
+    edits = []; restored = False
+    if not silverballer():
+        # gun choice "original": the hand-made locale named both pistols Silverballer in both of its folders (item
+        # names: "Unsilenced Silverballer" / "Loud Silverballer", "Silverballer" x2) - each string back to the game's
+        # own at the same place ("AMT 1911 'Hardballer'" / "Hardballer", "Beretta 92, silenced" / "Beretta 92SD")
+        fx = zipfile.ZipFile(os.path.join(FRESH, "Setup", "locale.zip")).read("resources.xml")
+        for rid in (b"GunHardBaller", b"GunBeretta92_Silenced"):
+            pat = re.compile(rb'(<resource id="' + rid + rb'">\s*<string>)(.*?)(</string>)', re.S)
+            orig = [m.group(2) for m in pat.finditer(fx)]
+            if len(orig) != len(pat.findall(x)): log("  locale: %s - other folder layout, names left" % rid.decode()); continue
+            at = iter(orig)
+            def back(m):
+                o = next(at)
+                return m.group(1) + (o if b"ilverballer" in m.group(2) else m.group(2)) + m.group(3)
+            x2 = pat.sub(back, x)
+            if x2 != x: log("  locale: %s back to the game's names" % rid.decode()); x = x2; restored = True
+    elif on("loud_name"):
         # playtest 004: the loud one is just "Silverballer" (shop and game); the silenced one, which held that name,
         # becomes "Silverballer SD" (the stock pistols' own style: "Hardballer SD", "Beretta 92SD")
         edits.append((b'<resource id="GunBeretta92_Silenced">\n<string>Silverballer</string>',
@@ -387,9 +512,17 @@ def patch_locale(src, dst):
         anchor = b'<folder id="Display">'
         extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in GFX_LOCALE)
         if x.count(anchor) == 1: edits.append((anchor, anchor + extra))
+    if on("leehong_voice") and voice_ready():
+        import rr_voice
+        x2 = rr_voice.locale_xml(x)
+        if x2: x = x2; restored = True; log("  locale: Lee Hong's voice lines")
+    if on("training_tips"):
+        import rr_training_tips
+        x2 = rr_training_tips.locale_xml(x)
+        if x2: x = x2; restored = True; log("  locale: training tips")
     for old, new in edits:
         n = x.count(old); x = x.replace(old, new); log("  locale: %d x %s" % (n, new.decode()[:60].replace(chr(10), " ")))
-    if not edits: shutil.copy2(src, dst); return
+    if not edits and not restored: shutil.copy2(src, dst); return
     with zipfile.ZipFile(dst, "w") as zout:
         for info in zin.infolist():
             zi = zipfile.ZipInfo(info.filename, info.date_time); zi.compress_type = info.compress_type
@@ -439,7 +572,7 @@ def main():
             rel = os.path.relpath(os.path.join(d, f), FRESH).replace("\\", "/")
             if rel.count("/") == 1 and is_mission(rel): rels.add(rel)
     rels |= {"Intro.zip", "Setup/locale.zip"}
-    if on("laptop_hires_previews") or on("mercers_label") or on("silverballer_shop_model"):   # laptops
+    if on("laptop_hires_previews") or on("mercers_label") or on("silverballer_shop_model") or on("syringe"):   # laptops
         rels |= {os.path.relpath(z, FRESH).replace("\\", "/") for z in glob.glob(os.path.join(FRESH, "C*", "*_Lap[tT]op.zip"))}
 
     for rel in sorted(rels):
@@ -454,18 +587,22 @@ def main():
             src, split_notes = split_base(rel, os.path.join(FRESH, rel), skip)     # fresh + hand-made groups
             notes = split_notes + patch_level(src, dst, os.path.basename(rel)[:4], False)
             os.remove(src); log("%s [fresh] %s" % (rel, ", ".join(notes) or "unchanged"))
-        elif is_laptop(rel) and (on("laptop_hires_previews") or on("mercers_label") or on("silverballer_shop_model")):
+        elif is_laptop(rel) and (on("laptop_hires_previews") or on("mercers_label") or on("silverballer_shop_model") or on("syringe")):
             added = add_hires(src, dst, FRESH, log=lambda m: None) if on("laptop_hires_previews") else None
             notes = ["hi-res previews: " + ", ".join(added)] if added else []
-            if not added and (hm or on("mercers_label") or on("silverballer_shop_model")): shutil.copy2(src, dst)
-            if on("silverballer_shop_model"):                    # the shop's (i) Silverballer = the in-game model
+            if not added and (hm or on("mercers_label") or on("silverballer_shop_model") or on("syringe")): shutil.copy2(src, dst)
+            if on("silverballer_shop_model") and silverballer():  # the shop's (i) Silverballer = the in-game model
                 import rr_laptop_silverballer
-                if rr_laptop_silverballer.apply_zip(dst, dst, SILVERBALLER_DONOR, FRESH): notes.append("Silverballer preview model")
+                if rr_laptop_silverballer.apply_zip(dst, dst, preview_donor(), FRESH): notes.append("Silverballer preview model")
                 else: notes.append("Silverballer preview: no Hardballer_Hires")
             if on("mercers_label"):
                 import rr_laptop_mercers
                 n = rr_laptop_mercers.apply_zip(dst, dst, FRESH)
                 notes.append("money label MERCERS" if n else "money label: LaptopFrame_03 not found")
+            if on("syringe"):                                    # the syringe in the shop where the laptop has the item
+                import rr_syringe
+                r = rr_syringe.shop_zip(dst, dst)
+                if r == "set": notes.append("syringe in the shop")
             if notes or hm: log("%s [%s] %s" % (rel, base, ", ".join(notes) or "copied"))
         else:
             shutil.copy2(src, dst); log("%s [%s] copied" % (rel, base))
@@ -496,8 +633,9 @@ def main():
                         ";   runs forward). With Contracts' run animations ported (as for crouch) 47 really runs backwards,\n"
                         ";   back-diagonally and straight sideways. Dragging a body always stays at dragging speed.\n"
                         "; DisguiseNoSkip=1: taking clothes can't be cut short by walking until the suit is on (first half);\n"
-                        "; DisguiseFull=1: ... and the pat-down after it can't be skipped either - the whole change plays out\n"
-                        ";   (0 = the pat-down can be skipped by moving; DisguiseNoSkip=0 = the original: any move cancels).\n"
+                        "; DisguiseFull=1: ... and the pat-down after it can't be skipped until DisguiseHold percent of the\n"
+                        ";   change has played (50 = about halfway, then moving ends it; 100 = the whole change plays out)\n"
+                        ";   (DisguiseFull=0 = skippable right after the suit swap; DisguiseNoSkip=0 = the original: any move cancels).\n"
                         "; FreeCamera=1: while 47 strangles someone with the fibre wire, the mouse turns the camera around\n"
                         ";   him so you can look any way; afterwards it swings back behind him (0 = the original locked view;\n"
                         ";   with [Camera] FreeLook=1 the camera stays where you look and 47 turns that way afterwards).\n"
@@ -507,7 +645,7 @@ def main():
                         ";   original: its last 1.8 s can be cut short by any action).\n"
                         "; StayDown=1: while sneaking or crouching 47 keeps that pose where the game would put him in his\n"
                         ";   standing pose (turning with the mouse, reloading) - he stays down behind cover.\n"
-                        "; [Camera] Unlocked=1: the UNLOCKED camera mode (toggled with CameraModeKey in c47menu.ini, U):\n"
+                        "; [Camera] Unlocked=1: the UNLOCKED camera mode (c47menu.ini CameraMode=1):\n"
                         ";   the mouse orbits the camera round 47 (look at his face); while he walks he turns to face\n"
                         ";   the camera's way, so W walks into the screen like Blood Money (0 = the mode does nothing).\n"
                         "; [Camera] FreeLook=1: in the CLASSIC mode and in first person the mouse always turns the camera at\n"
@@ -518,7 +656,7 @@ def main():
                         ";   tied to the frame rate). RagdollSmooth=1: they are drawn smoothly between simulation steps.\n"
                         "; [Physics] DecalSeconds=300: bullet holes stay that many seconds before they fade (the original: 5;\n"
                         ";   0 = the original). Up to 127 on one surface (was 50).\n"
-                        "[Turn]\nSteadyHead=1\nStayDown=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\nDisguiseFull=1\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\nPlayThrough=1\n"
+                        "[Turn]\nSteadyHead=1\nStayDown=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\nDisguiseFull=1\nDisguiseHold=50\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\nPlayThrough=1\n"
                         "[Camera]\nUnlocked=1\nFreeLook=1\n[Physics]\nRagdollTime=1\nRagdollSmooth=1\nDecalSeconds=300\n")
             log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped, fibre-wire camera + no break-out, unlocked camera orbit)")
         else:
@@ -547,16 +685,50 @@ def main():
                         "; Bloom=1: bright lights glow (BloomStrength 0-100; BloomThreshold 0-95 = how bright, in %).\n"
                         "; Antialias=1: smooths jagged edges (FXAA).\n"
                         "; AmbientOcclusion=1: soft shadows in corners and where things meet (AOStrength 0-100;\n"
-                        ";   AORadius 10-400, bigger = wider shadows). The HUD and menus are never changed by [Post].\n"
+                        ";   AORadius 10-400, bigger = wider shadows; AOContact 0-100 = extra darkness right where objects touch).\n"
+                        ";   The HUD and menus are never changed by [Post].\n"
+                        "; DepthHaze=1 (test): distant surfaces fade toward a cool grey-blue (HazeStrength 0-100; needs the post layer's FBO; the sky is left alone).\n"
+                        "; Tonemap=1 (test): a soft highlight shoulder + gentle contrast curve (TonemapStrength 0-100). Both are opt-in looks, off in Original and Modern.\n"
+                        "; Sharpen=1: a light sharpen after the edge smoothing (SharpenStrength 0-100). Vignette=1: darker corners\n"
+                        ";   (VignetteStrength 0-100). LevelGrade=1: the built-in colour grade follows the chapter (Hong Kong, Rotterdam,\n"
+                        ";   Budapest, Colombia, Sanitarium; needs ColorGrade=1 and the menu plugin).\n"
+                        "; Preset: 0 = Original (the switches above decide), 1 = Modern (grade per chapter + smoothing + sharpen + vignette),\n"
+                        ";   2 = Custom (set by the Options > Graphics > Post FX page when you change a single effect).\n"
                         "[Post]\nColorGrade=0\nGradeStrength=100\nLutFile=\nFilmGrain=0\nGrainStrength=30\n"
-                        "Bloom=0\nBloomStrength=60\nBloomThreshold=50\nAntialias=0\n"
-                        "AmbientOcclusion=0\nAOStrength=70\nAORadius=100\n")
+                        "Bloom=0\n"
+                        "BloomStrength=60\n"
+                        "BloomThreshold=50\n"
+                        "Antialias=0\n"
+                        "AmbientOcclusion=0\nAOStrength=70\nAORadius=100\nAOContact=0\n"
+                        "Sharpen=0\nSharpenStrength=40\nVignette=0\nVignetteStrength=35\nLevelGrade=0\nPreset=0\n"
+                        "DepthHaze=0\nHazeStrength=50\nTonemap=0\nTonemapStrength=50\n"
+                        "\n; Rendering (OpenGL only). TextureReplace=1: textures found as <name>.png in TextureFolder (next to this file)\n"
+                        ";   replace the game's own, at any power-of-two size (upscaled textures); the originals are used for the rest.\n"
+                        "; BetterDepth=1: ask for a 24-bit depth + stencil pixel format when the driver has one (cleaner ambient occlusion).\n"
+                        "; TextureLog=1: write c47gfx_textures.log (every texture the game loads, replaced or not).\n"
+                        "; SoftTextures=name,name: textures whose name contains one of these words are blurred a little when loaded\n"
+                        ";   (SoftRadius 1-4 texels); meant for the character shadows. Empty = off.\n"
+                        "; TextureFilter=1: replaced textures get trilinear mip-mapping + Aniso (1-16, default 8) anisotropic filtering\n"
+                        ";   (stops shimmer on sharp high-resolution textures at a distance); 0 = the engine's own filtering.\n"
+                        "; MSAA=2/4/8: real multisample edge smoothing (needs a restart; the driver's closest supported level is used;\n"
+                        ";   0 = off). It also picks a 24-bit depth + stencil format. Costs speed on slow cards.\n"
+                        + "[Render]\nTextureReplace=%d\nTextureFolder=textures\nTextureLog=0\nBetterDepth=0\nMSAA=0\nSoftTextures=\nSoftRadius=2\nTextureFilter=1\nAniso=8\n" % on("hd_textures"))
+            tex = os.path.join(ASSETS, "textures")           # tools/c47_textures.py fills it from the upscaled PNGs
+            if on("hd_textures") and os.path.isdir(tex):
+                dst = os.path.join(RELEASE, "scripts", "textures")
+                os.makedirs(dst, exist_ok=True)
+                n = 0
+                for fn in os.listdir(tex):
+                    if fn.lower().endswith(".png"): shutil.copy2(os.path.join(tex, fn), os.path.join(dst, fn)); n += 1
+                log("scripts/textures: %d upscaled textures (hd_textures; the original textures stay as the fallback)" % n)
+            elif on("hd_textures"):
+                log("  hd_textures: mod/assets/textures missing (run tools/c47_textures.py)")
             log("scripts/c47gfx.asi + c47gfx.ini (graphics menu: all screen sizes, honest checkboxes, max-quality default,"
                 " OpenGL recommended, restart question on top, DPI aware; no focus grab, run in background,"
                 " bigger console text, camera sway half size + frame-rate independent (or off: camera_sway))")
         else:
             log("  graphics_menu: mod/assets/plugins/c47gfx.asi missing (run tools/build_plugins.py)")
-    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy") or on("debris_gravity") or on("water_walls") or on("suspicion"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
+    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy") or on("debris_gravity") or on("water_walls") or on("suspicion") or on("rating") or on("playtest_debug"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
         asi = os.path.join(ASSETS, "plugins", "c47menu.asi")
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
@@ -568,17 +740,22 @@ def main():
                         "; LaptopKeys=1: on the laptop Backspace = the back button, Esc = the power button (start the mission),\n"
                         ";   both clicked like the mouse does (with their sounds); the mouse wheel zooms the map.\n"
                         "; MenuKeys=1: arrow keys move between the buttons of any menu / laptop screen, Enter clicks.\n"
-                        "; FirstPerson=1: V in a mission cycles the camera: over the shoulder -> first person -> stock.\n"
-                        ";   ShoulderView=0 skips the shoulder view. Shoulder*: cm behind / to the right / below.\n"
+                        "; FirstPerson=1: the camera keys in a mission (rebindable in Options > Mouse & Keyboard):\n"
+                        ";   FirstPersonKey (112 = F1): first person on / off (back to the mode, distance, shoulder it left).\n"
+                        ";   CameraModeKey (113 = F2): over the shoulder -> classic centred -> cinematic (the classic view,\n"
+                        ";   A / D turn 47 - tank controls; the level's own trigger cameras where it has them).\n"
+                        ";   ThirdPersonMode = 0 / 1 / 2 at start (1 = classic centred, the default). (F2 is the stock ShowStatus key: it no longer reaches the game.)\n"
+                        ";   CameraDistanceKey (86 = V): close / medium / far (far: all of 47 with room around him);\n"
+                        ";   CameraDistance = 0..2 at start. ShoulderSwapKey (72 = H): the other shoulder (ShoulderRight=1/0).\n"
+                        ";   LaptopInventoryKey (73 = I): the laptop (the game's ShowLaptop key, which F1 was).\n"
+                        ";   Shoulder*: the close shoulder view, cm behind / to the right / below; ShoulderDistances /\n"
+                        ";   ShoulderOffsets: medium and far (0 = the close one's); CameraDistances: the classic views.\n"
                         ";   FirstPersonTurnSpeed: mouse left/right in first person, degrees per 100 mouse counts (8 = as\n"
                         ";   fast as PitchSpeed's up/down; the game's own rate was 3.2 at mouse speed 4; 0 = the game's).\n"
                         "; KeepMouseControl=1: the mouse always turns 47, in every view (the game's ToggleMouseControl key,\n"
                         ";   F1 in some key set-ups, could switch it off for good - it is restored from the save).\n"
-                        "; CameraModeKey (85 = U; 0 = off): CLASSIC camera (locked behind 47) <-> UNLOCKED (the mouse orbits\n"
-                        ";   the camera round 47; he turns to the camera's way when he walks). CameraMode = 0 / 1 at start.\n"
-                        ";   Needs c47turn.asi ([Camera] Unlocked=1).\n"
-                        "; CameraDistanceKey (78 = N; 0 = off): cycles the camera distance through CameraDistances (cm,\n"
-                        ";   up to 4, 150 = the original; 400 shows 47 head to toe); CameraDistance = which one at start (0..).\n"
+                        "; CameraMode=1: the classic views are UNLOCKED (the mouse orbits the camera round 47; he turns to\n"
+                        ";   the camera's way when he walks). Needs c47turn.asi ([Camera] Unlocked=1).\n"
                         "; ScopeWheel=1: binoculars - a wheel notch up zooms in until the next notch, a notch down zooms out;\n"
                         ";   sniper scope - one zoom step per notch. W / S no longer zoom (ZoomUp / ZoomDown keys still do).\n"
                         "; ScopeMove=1: WASD keeps moving 47 while looking through the binoculars or the scope.\n"
@@ -586,6 +763,14 @@ def main():
                         ";   PitchSpeed = degrees per 100 mouse counts, PitchMax = limit in degrees.\n"
                         ";   FirstPersonForward / FirstPersonDrop: camera cm ahead of / below the stock eye point\n"
                         ";   (less forward or drop can show the inside of 47's head while he walks).\n"
+                        ";   FirstPersonAnchor=1: the eye rides on 47 himself (the game's camera trails him by ~60 cm\n"
+                        ";   while he walks or runs, which put the eye inside his head).\n"
+                        ";   FirstPersonDownForward=15: looking down, the eye slides back to this many cm ahead of 47 so\n"
+                        ";   you see his arms and body below you (less than ~8 looks out from inside his chest).\n"
+                        "; FireModeLabel=1: (auto) / (semi-auto) above the weapon box for FireModeLabelMs after X (the\n"
+                        ";   game's fire-mode key) or a weapon change, for guns that can fire auto (UZI, MP5, ...).\n"
+                        "; DrawDistance=150: how far you see, in percent of each level's camera range (100 = the game's;\n"
+                        ";   60 m in Hong Kong -> 90 m: distant buildings stop fading and popping down the street).\n"
                         "; QuickItems=1: number keys pick items in a mission like the later Hitman games: 1 melee / fibre\n"
                         ";   wire, 2 pistols, 3 SMGs, 4 shotguns, 5 assault rifles, 6 sniper rifles, 0 everything else.\n"
                         ";   The item menu opens with that item highlighted (again = the next one of that kind); click\n"
@@ -597,7 +782,7 @@ def main():
                         ";   items in a mission; click the left mouse button to take the highlighted one (pad: LB/RB,\n"
                         ";   then Fire). WheelTakeMs = take it by itself that many ms after the last notch (0 = off).\n"
                         "; FastForwardKey: hold it in a mission and time runs FastForwardSpeed times faster (Windows\n"
-                        ";   virtual key code, 84 = T; 0 = off; speed 2-8).\n"
+                        ";   virtual key code, 164 = Left Alt; 0 = off; speed 2-8).\n"
                         "; DragKey (66 = B): drag the nearest body in reach, press again to let go (B no longer opens the\n"
                         ";   laptop; F1 does). BulletTimeKey (70 = F): bullet time on / off, like Scroll Lock. DualKey (9 =\n"
                         ";   Tab): hold it in the item menu and pick two pistols to dual wield (Ctrl still works too).\n"
@@ -612,20 +797,23 @@ def main():
                         "; CrouchKey (17 = Ctrl; 0 = off): HOLD to crouch-walk - separate from the stock sneak walk (Space).\n"
                         ";   Needs the crouch animations ported from your own Hitman: Contracts (no Contracts = the key does nothing).\n"
                         "; QuickRestartKey: press it twice in a mission to restart the mission (Windows virtual key\n"
-                        ";   code, 121 = F10; 0 = off). Needs LaptopKeys=1.\n"
+                        ";   code, 122 = F11; 0 = off). Needs LaptopKeys=1. Shift+Esc (the game's own level restart) is off.\n"
                         "; MouseTurn=1: mouse button 4 / 5 (the side buttons) turn 47 left / right like the TurnLeft /\n"
                         ";   TurnRight keys of your Hitman.cfg (so 1 / 2 can go to weapons). 0 = off.\n"
+                        "; FocusGraceMs=1500: a focus loss shorter than this (a screenshot tool: up to 60 s while it is in front)\n"
+                        ";   does not reach the game, so its pause menu does not open. 0 = off.\n"
                         "; WaitAfterDeath=1: when 47 dies the game waits for you (Enter, Space, E, a click or the pad's A)\n"
                         ";   instead of going to the mission-failed laptop by itself after ~20 s. 0 = the game's own timer.\n"
-                        "; Respawns=0: respawns per mission by difficulty (RespawnsEasy 10 / RespawnsNormal 3 / RespawnsPro 0;\n"
+                        "; DeathJingle=1: 47\'s death plays Sounds\\DeathJingle.wav (stops when the mission is left). 0 = off.\n"
+                        "; Respawns=0: respawns per mission by difficulty (RespawnsEasy -1 = unlimited / RespawnsNormal 5 / RespawnsPro 0;\n"
                         ";   Space on the death screen = 47 stands up again). Off: unfinished (a death after a respawn).\n"
                         "; NewGameRules=1: the new-game screen lists each difficulty's rules and has a Permadeath switch\n"
                         ";   (Tab, LB / RB or a click; kept in c47campaign.ini, its effect comes later).\n"
                         "; DifficultyFromProfile=1: each mission uses your profile's difficulty (saves, suspicion);\n"
                         ";   0 = the Difficulty value below.\n"
                         "; HoldContext=1: hold the action key (E) HoldContextMs (200) to open the context menu (the right\n"
-                        ";   mouse button still does); W / S scroll it without moving 47, letting go of E chooses. A short\n"
-                        ";   E tap does the default action as before.\n"
+                        ";   mouse button still does); the mouse wheel scrolls it, a left click chooses. A short E tap does\n"
+                        ";   the default action as before.\n"
                         "; DamageMulAllRanges=1: weapon damage multipliers count at close range too (the game only\n"
                         ";   applied them beyond a weapon's NearRange - why the sniper / knife buffs did nothing).\n"
                         "; DebrisGravity=1: broken glass / bottles / vases keep falling at high frame rates (the engine\n"
@@ -646,40 +834,172 @@ def main():
                         ";   page), Menu = the laptop's power button (elsewhere Esc), PageNext/PagePrev = PageDown/Up.\n"
                         ";   Stick=1: the left stick moves too (DeadZone 0-32767). RepeatDelay / RepeatRate: ms before\n"
                         ";   a held direction repeats / between repeats.\n"
-                        ";   Gameplay=1: in missions the controller plays too - left stick walk (pushed fully = run),\n"
-                        ";   right stick look, RT fire, LT sneak, A action, X reload, Y holster, B drop, LB/RB previous /\n"
-                        ";   next item, D-pad left/up/right = quick keys 1/2/5 (melee/pistols/rifles; RT takes), D-pad down = map, RS click = camera view,\n"
-                        ";   Start = Esc, View = laptop. Keys follow your Hitman.cfg. LookSpeed (50) = turn speed,\n"
-                        ";   RunAt (29000) = how far the stick must go to run. Rumble=1: a short buzz on every shot.\n"
+                        ";   Gameplay=1: in missions the controller plays too - left stick walk, right stick look, RT\n"
+                        ";   fire, RB run (hold), LT half = sneak / full = crouch (LTSneakAt / LTCrouchAt, 0-255), A action,\n"
+                        ";   X reload, B drop, LB tap = holster / hold = weapon wheel (HoldMs; WeaponWheel=1), D-pad\n"
+                        ";   left/right = lean, D-pad up/down = step the context menu / item list, LS click = drag, RS click\n"
+                        ";   = camera, Start = Esc, View = laptop. Every button: [ControllerMap] or Options > Controller\n"
+                        ";   buttons. Keys follow your Hitman.cfg. LookSpeed (50) = turn speed, RunAt (0 = off) = run by\n"
+                        ";   pushing the stick fully. Rumble=1: a short buzz on every shot.\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
-                        "FirstPersonForward=30\nFirstPersonDrop=40\nShoulderView=1\nShoulderDistance=110\nShoulderSide=35\n"
-                        "ShoulderDrop=40\nFirstPersonPitch=1\nPitchSpeed=8\nPitchMax=75\nFirstPersonTurnSpeed=8\nKeepMouseControl=1\n"
-                        "CameraModeKey=85\nCameraMode=0\nCameraDistanceKey=78\nCameraDistances=150,250,400\nCameraDistance=0\n"
-                        "ScopeWheel=1\nScopeMove=1\n"
-                        "QuickItems=%d\nQuickTake=0\nKeySquares=1\nQuick1Key=49\nQuick1=CloseCombatPianoWire,CloseCombat*,Shuriken*\n"
-                        "Quick2Key=50\nQuick2=GunBeretta92Silenced,GunBeretta92_Silenced,GunHardBaller,-GunSawnOff*,Gun*\n"
-                        "Quick3Key=51\nQuick3=Sub*\n"
-                        "Quick4Key=52\nQuick4=GunSawnOff*,RifleFranchi*,RiflePersuader*\n"
-                        "Quick5Key=53\nQuick5=RifleM16*,RifleKala*,RifleM60*,RifleMinigun*,-RifleFranchi*,-RiflePersuader*,-RifleR93*,-RifleWalther*,-RifleBlowgun*,Rifle*\n"
-                        "Quick6Key=54\nQuick6=RifleR93*,RifleWalther*,RifleBlowgun*,SuitcaseSniper*\n"
-                        "Quick7Key=48\nQuick7=?\nWheelItems=1\nWheelTakeMs=0\n"
-                        "FastForwardKey=%d\nFastForwardSpeed=4\nDragKey=66\nBulletTimeKey=70\nDualKey=9\nFirstShotAccurate=%d\nFirstShotPauseMs=800\nMessages=1\nQuickRestartKey=121\nCheckpointSaveKey=116\nCheckpointLoadKey=120\nCrouchKey=17\nMouseTurn=1\nHoldContext=1\nHoldContextMs=200\nKeyHints=1\nWaitAfterDeath=1\nNewGameRules=1\nDifficultyFromProfile=1\nRespawns=0\nRespawnsEasy=10\nRespawnsNormal=3\nRespawnsPro=0\nMaxAnisotropy=16\nDamageMulAllRanges=1\nDebrisGravity=%d\nSubtitles=1\nDrown=%d\nSuspicion=%d\nDifficulty=1\nSuspicionMeter=1\n"
+                        "FirstPersonForward=30\n"
+                        "FirstPersonDrop=40\n"
+                        "ShoulderDistance=110\n"
+                        "ShoulderSide=35\n"
+                        "ShoulderDrop=40\n"
+                        "FirstPersonPitch=1\n"
+                        "PitchSpeed=8\n"
+                        "PitchMax=75\n"
+                        "FirstPersonAnchor=1\n"
+                        "FirstPersonDownForward=15\n"
+                        "FireModeLabel=1\n"
+                        "FireModeLabelMs=3000\n"
+                        "DrawDistance=150\n"
+                        "FirstPersonTurnSpeed=8\n"
+                        "KeepMouseControl=1\n"
+                        "FirstPersonKey=112\n"
+                        "CameraModeKey=113\n"
+                        "CameraDistanceKey=86\n"
+                        "ShoulderSwapKey=72\n"
+                        "LaptopInventoryKey=73\n"
+                        "ThirdPersonMode=1\n"
+                        "ShoulderRight=1\n"
+                        "CameraMode=0\n"
+                        "CameraDistances=150,260,420\n"
+                        "ShoulderDistances=0,200,380\n"
+                        "ShoulderOffsets=0,42,48\n"
+                        "CameraDistance=0\n"
+                        "ScopeWheel=1\n"
+                        "ScopeMove=1\n"
+                        "QuickItems=%d\n"
+                        "QuickTake=0\n"
+                        "KeySquares=1\n"
+                        "Quick1Key=49\n"
+                        "Quick1=CloseCombatPianoWire,CloseCombat*,Shuriken*\n"
+                        "Quick2Key=50\n"
+                        "Quick2=GunBeretta92Silenced,GunBeretta92_Silenced,GunHardBaller,-GunSawnOff*,Gun*\n"
+                        "Quick3Key=51\n"
+                        "Quick3=Sub*\n"
+                        "Quick4Key=52\n"
+                        "Quick4=GunSawnOff*,RifleFranchi*,RiflePersuader*\n"
+                        "Quick5Key=53\n"
+                        "Quick5=RifleM16*,RifleKala*,RifleM60*,RifleMinigun*,-RifleFranchi*,-RiflePersuader*,-RifleR93*,-RifleWalther*,-RifleBlowgun*,Rifle*\n"
+                        "Quick6Key=54\n"
+                        "Quick6=RifleR93*,RifleWalther*,RifleBlowgun*,SuitcaseSniper*\n"
+                        "Quick7Key=48\n"
+                        "Quick7=?\n"
+                        "WheelItems=1\n"
+                        "WheelTakeMs=0\n"
+                        "FastForwardKey=%d\n"
+                        "FastForwardSpeed=4\n"
+                        "DragKey=66\n"
+                        "TakeClothesKey=84\n"
+                        "BulletTimeKey=70\n"
+                        "DualKey=9\n"
+                        "FirstShotAccurate=%d\n"
+                        "FirstShotPauseMs=800\n"
+                        "Messages=1\n"
+                        "QuickRestartKey=122\n"
+                        "CheckpointSaveKey=116\n"
+                        "CheckpointLoadKey=120\n"
+                        "CrouchKey=17\n"
+                        "MouseTurn=1\n"
+                        "HoldContext=1\n"
+                        "HoldContextMs=200\n"
+                        "KeyHints=1\n"
+                        "OptionsRows=1\n"
+                        "FocusGraceMs=1500\n"
+                        "WaitAfterDeath=1\n"
+                        "DeathJingle=1\n"
+                        "NewGameRules=1\n"
+                        "DifficultyFromProfile=1\n"
+                        "Respawns=0\n"
+                        "RespawnsEasy=-1\n"
+                        "RespawnsNormal=5\n"
+                        "RespawnsPro=0\n"
+                        "MaxAnisotropy=16\n"
+                        "DamageMulAllRanges=1\n"
+                        "DebrisGravity=%d\n"
+                        "Subtitles=1\n"
+                        "Drown=%d\n"
+                        "Suspicion=%d\n"
+                        "; Lean=1: first person follows the game's own lean (LeanOutLeft / LeanOutRight in Hitman.cfg): the eye\n"
+                        ";   moves LeanSide cm sideways, LeanDrop cm down and the view rolls LeanRoll degrees over LeanMs,\n"
+                        ";   never into a wall. Actions Lean_Left / Lean_Right for the controller.\n"
+                        "Lean=%d\n"
+                        "LeanSide=30\n"
+                        "LeanDrop=6\n"
+                        "LeanRoll=8\n"
+                        "LeanMs=180\n"
+                        "LeanStepSide=55\n"
+                        "Difficulty=1\n"
+                        "SuspicionMeter=1\n"
+                        "; Rating=1: mission statistics + the Silent Assassin circle (bottom left: green while you are a\n"
+                        ";   Silent Assassin, red once lost - a non-target killed, a body found, a guard saw you, an alarm).\n"
+                        ";   RatingCircle=0 hides the circle (the statistics still count); it stays on screen whatever the\n"
+                        ";   HUD mode is. RatingScreen=1: a successful mission ends with the rating + statistics screen\n"
+                        ";   (Enter goes on to the debriefing).\n"
+                        "Rating=1\n"
+                        "RatingCircle=1\n"
+                        "RatingScreen=1\n"
+                        "; PlaytestDebug=1: playtest debug mode - F12 saves a snapshot (screenshot + state) to the Feedback folder,\n"
+                        ";   Ctrl+F12 shows names / states above the characters, a session log is written next to them.\n"
+                        "PlaytestDebug=%d\n"
+                        "SnapshotKey=123\n"
+                        "; OptionsRows=1: the stock Options screens show the mod's settings - Sound & Music: Subtitles;\n"
+                        ";   Graphics: HUD size, HUD (auto-hide / always on), Centre dot; Mouse & Keyboard: Item keys (the\n"
+                        ";   number keys, Drag body, Take clothes: click a slot, press a key). Changes apply and are saved at\n"
+                        ";   once. Controller / keyboard: RB or Tab jumps onto these rows, LB or Tab back. Graphics > 'Post FX &\n"
+                        ";   camera' and Mouse & Keyboard > 'More settings' open pages for c47gfx.ini / the gameplay switches.\n"
+                        "; TakeClothesKey=84 (T): at a body, opens the context menu and takes the clothes; elsewhere the key\n"
+                        ";   does what it did.\n"
+                        "; [HUD] HUDMode=1: the HUD hides itself - in a mission only the centre dot is on screen. The\n"
+                        ";   health box shows while 47 is hurt or anyone fires, and CombatHoldMs (ms) after the last of it;\n"
+                        ";   the weapon box shows while the item menu is open and WeaponHoldMs after 47 changes the item in\n"
+                        ";   hand or fires. 0 = the game's own HUD, always up. CenterDot=0 hides the centre dot too.\n"
+                        "[HUD]\nHUDMode=1\nCenterDot=1\nCombatHoldMs=6000\nWeaponHoldMs=3000\n"
                         "; [Saves] Enabled=1: save / load screen (SaveMenuKey, 117 = F6) in a mission (the game stands still\n"
                         ";   while it is up) - save the mission now, load any of its saves (the mission restarts behind a black\n"
                         ";   screen, then 47, his items, the dead and the living are put back). Saves per mission:\n"
                         ";   Difficulty 0 = Easy unlimited + an autosave every AutosaveMinutes, 1 = Normal 5, 2 =\n"
                         ";   Professional none. Files in the game folder, C47Saves\\ (with a thumbnail .bmp each).\n"
+                        ";   F5 / F9 = the quicksave slot. Dead: Enter = respawn at the newest save (Easy unlimited,\n"
+                        ";   Normal RespawnsNormal, Professional none). Members / TimeRebase / ExactStates: guards' script\n"
+                        ";   variables, the scripts' clock and their exact state come back with a load (0 = off).\n"
                         "[Saves]\nEnabled=%d\nSaveMenuKey=117\nDifficulty=1\nAutosaveMinutes=5\nThumbEveryMs=2000\n"
-                        "[Controller]\nEnabled=1\nStick=1\nDeadZone=8000\nRepeatDelay=400\nRepeatRate=120\nGameplay=1\nLookSpeed=50\nRunAt=29000\nRumble=1\n"
-                        "Up=DpadUp\nDown=DpadDown\nLeft=DpadLeft\nRight=DpadRight\nAccept=A\nBack=B\nMenu=Start\n"
-                        "PageNext=RB\nPagePrev=LB\n"
+                        "RespawnsNormal=5\n"
+                        "Members=1\n"
+                        "TimeRebase=1\n"
+                        "ExactStates=1\n"
+                        "[Controller]\nEnabled=1\nStick=1\nDeadZone=8000\nRepeatDelay=400\nRepeatRate=120\nGameplay=1\nLookSpeed=50\nRunAt=0\nRumble=1\n"
+                        "Up=DpadUp\n"
+                        "Down=DpadDown\n"
+                        "Left=DpadLeft\n"
+                        "Right=DpadRight\n"
+                        "Accept=A\n"
+                        "Back=B\n"
+                        "Menu=Start\n"
+                        "PageNext=RB\n"
+                        "PagePrev=LB\n"
+                        "%s"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items"),
-                           84 if on("fast_forward") else 0, on("first_shot_accuracy"), on("debris_gravity"), on("water_walls"), on("suspicion"),
-                           on("saves")))
+                           164 if on("fast_forward") else 0, on("first_shot_accuracy"), on("debris_gravity"), on("water_walls"), on("suspicion"), on("lean"),
+                           on("playtest_debug"), on("saves"), ("WeaponWheel=%d\n" % on("weapon_wheel")) + __import__("rating_targets").ini_text()
+                           + "[Syringe]\nEnabled=%d\nUses=2\nName=\nTargetPolicy=0\n" % on("syringe")))
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
                 n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys"), ("first person", "first_person"), ("quick items", "quick_items"), ("fast forward", "fast_forward")) if on(k)))
         else:
             log("  ingame_graphics / laptop_keys: mod/assets/plugins/c47menu.asi missing (run tools/build_plugins.py)")
+    if on("leehong_voice") and voice_ready():
+        import rr_voice
+        n = rr_voice.pack_speech(FRESH, RELEASE)
+        log("Sounds/Speech/English.idx + .bin: %d Lee Hong lines added" % n if n else "Sounds/Speech: Lee Hong lines already there or no source")
+    if on("death_jingle") and voice_ready():
+        import rr_voice
+        jp = rr_voice.jingle_path()
+        if jp:
+            os.makedirs(os.path.join(RELEASE, "Sounds"), exist_ok=True)
+            shutil.copy2(jp, os.path.join(RELEASE, "Sounds", "DeathJingle.wav")); log("Sounds/DeathJingle.wav (death jingle)")
     # drop files identical to fresh (nothing to ship)
     for d, ds, fs in os.walk(RELEASE):
         for f in fs:

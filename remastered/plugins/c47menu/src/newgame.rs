@@ -180,13 +180,16 @@ pub(crate) unsafe fn ng_draw(g: &Gl, hdc: usize) {
     let mut y = t - lh * 1.1;
     let rows: [&[u8]; 5] = match d {
         0 => [b"EASY\0", b"Saves: unlimited, plus autosaves\0", b"Guards notice you slowly (x0.6)\0",
-              b"Suspicion meter: shown\0", b"Respawns: 10 per mission (soon)\0"],
+              b"Suspicion meter: shown\0", b"Respawns: unlimited (soon)\0"],
         1 => [b"NORMAL\0", b"Saves: 5 per mission\0", b"Guards notice you at the usual pace\0",
-              b"Suspicion meter: shown\0", b"Respawns: 3 per mission (soon)\0"],
+              b"Suspicion meter: shown\0", b"Respawns: 5 per mission (soon)\0"],
         _ => [b"PROFESSIONAL\0", b"Saves: none\0", b"Guards notice you fast (x1.4)\0",
               b"Suspicion meter: hidden\0", b"Respawns: none (death ends it)\0"],
     };
     for (i, s) in rows.iter().enumerate() { line(g, x, y, s, if i == 0 { white } else { grey }); y -= lh; }
+    // spec 2026-12-01: the difficulty can change mid-campaign; campaign trophies go by the lowest one played
+    line(g, x, y, b"Can be changed mid-campaign;\0", grey); y -= lh;
+    line(g, x, y, b"trophies follow the lowest one\0", grey); y -= lh;
     y -= lh * 0.4;
     let pd = NG_PERMA.load(SeqCst) != 0;
     // the Permadeath line: a box + label; its rect in client coords (y down) for the click

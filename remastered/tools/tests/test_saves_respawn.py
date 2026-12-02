@@ -1,0 +1,113 @@
+"""Automated headless test: one save system (owner 2026-12-01) - F5 = the quicksave slot, respawn = load the newest
+save, and "+ New save" never overwrites another difficulty's file (c47menu saves.rs; Antigravity review).
+
+Real route into C1_2, no sound.
+  1. Normal: F6 -> "+ New save" (slot 01). Easy: F6 -> "+ New save" -> must be slot 02 (the Normal one stays).
+     Back to Normal.
+  2. F5 = quicksave: C47Saves\\m<level>_99.sav written, it counts against Normal's 5 (3 used now).
+  3. 47 is moved 6 m and killed (a fatal hit, test_death_wait's kill): the failed end is held, the death screen
+     offers a respawn. Enter -> the newest save (the quicksave) loads through the full restore, 47 alive at the
+     quicksave's spot; respawns: 1, from slot 99; saves used still 3.
+  4. Professional: killed again -> Enter = the plain "mission failed" (no respawn started), the laptop comes.
+`--stock`: without the plugin (expected to FAIL).
+"""
+import glob, os, shutil, struct, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
+import headless
+import numpy as np
+import test_checkpoint as tc
+import test_saves as ts
+from test_death_wait import kill
+
+RUN_ALONE = True      # real menu route + wall-clock plugin logic
+ASI = tc.ASI
+
+def files(suffix):
+    return [f for f in glob.glob(os.path.join(ts.SAVES, "*.sav")) if f.endswith(suffix)]
+
+def wait_hold(g, call, secs=40):
+    end = time.time() + secs
+    while time.time() < end:
+        if (call("c47menu_death") >> 8) & 1: return True
+        tc.run(g, 0.5)
+    return False
+
+def main():
+    stock = "--stock" in sys.argv
+    shutil.rmtree(ts.SAVES, ignore_errors=True)
+    g = headless.Game(None, lock=True, timeout=240, own_profile=True, plugins=[] if stock else [ASI])
+    call = (lambda name, *a: 0) if stock else (lambda name, *a: g.plugin_call(ASI, name, a))
+    checks = {}
+    try:
+        tc.to_mission(g)
+        # 1. a new save on another difficulty takes a free slot
+        call("c47menu_sv_set_difficulty", 1); tc.run(g, 3.0)
+        g.press("f6"); tc.run(g, 1.2); g.press("enter"); tc.run(g, 0.8); g.press("esc"); tc.run(g, 0.8)
+        call("c47menu_sv_set_difficulty", 0)
+        g.press("f6"); tc.run(g, 1.2); g.press("enter"); tc.run(g, 0.8); g.press("esc"); tc.run(g, 0.8)
+        call("c47menu_sv_set_difficulty", 1)
+        print("after Normal + Easy new saves:", sorted(os.path.basename(f) for f in glob.glob(os.path.join(ts.SAVES, "*.sav"))))
+        checks["other difficulty kept"] = len(files("_01.sav")) == 1 and len(files("_02.sav")) == 1
+        # 2. F5 = quicksave
+        h = g.hero(); p0 = np.array(g.hero_pos())
+        tc.move(g, h, p0 + np.array([300.0, 10.0, 150.0])); g.advance(1.0)
+        g.p.write(h + 0x3024, struct.pack("<i", 80)); tc.run(g, 0.5)
+        q_pos = np.array(g.hero_pos())
+        g.press("f5"); tc.run(g, 1.5)
+        st = call("c47menu_sv_state")
+        print("F5: quicksave files %s, saves used %d" % ([os.path.basename(f) for f in files("_99.sav")], (st >> 4) & 0xff))
+        checks["quicksave written"] = len(files("_99.sav")) == 1 and (st >> 4) & 0xff == 3
+        # 3. die -> Enter = respawn at the newest save (the quicksave)
+        tc.move(g, h, q_pos + np.array([-600.0, 10.0, 0.0])); g.advance(1.0)
+        kill(g)
+        held = wait_hold(g, call)
+        r0 = call("c47menu_sv_respawns"); loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
+        print("dead: held %s, respawns %#x" % (held, r0))
+        g.take_log(); g.press("enter")
+        seen = []
+        for i in range(320):
+            tc.run(g, 0.25); seen += [l for l in g.take_log() if "cene" in l]
+            if any("Prescene push C1_HongKong" in l for l in seen) and any(l.rstrip().endswith("C1_2_Laptop") for l in seen[-3:]): break
+        g.advance(3); g.press("esc"); g.advance(1)
+        end = time.time() + 60
+        while not stock and time.time() < end:
+            if ((call("c47menu_sv_dbg") >> 8) & 0xff) > loads0 and (call("c47menu_sv_state") >> 28) == 0: break
+            tc.run(g, 0.25)
+        tc.run(g, 1.0)
+        g._hero = 0
+        h2 = g.hero(); hp2 = struct.unpack("<i", g.p.read(h2 + 0x3024, 4))[0]
+        d = float(np.linalg.norm(np.array(g.hero_pos()) - q_pos)); r1 = call("c47menu_sv_respawns"); st = call("c47menu_sv_state")
+        print("after the respawn: 47 %.0f cm from the quicksave spot, health %d (saved 80); respawns %#x; saves used %d"
+              % (d, hp2, r1, (st >> 4) & 0xff))
+        checks["respawn loads newest"] = held and d < 50 and hp2 == 80 and r1 & 0xff == 1 and (r1 >> 8) & 1 == 1 and (r1 >> 16) & 0xff == 99
+        checks["respawn uses no save"] = (st >> 4) & 0xff == 3 and (r1 >> 24) == 1
+        # 4. Professional: no respawn
+        call("c47menu_sv_set_difficulty", 2); tc.run(g, 1.0)
+        kill(g)
+        held2 = wait_hold(g, call)
+        g.take_log(); g.press("enter"); laptop = False
+        for i in range(40):
+            tc.run(g, 0.25)
+            if any("_Laptop" in l for l in g.take_log()): laptop = True; break
+        r2 = call("c47menu_sv_respawns")
+        print("Professional: held %s, laptop after Enter %s, respawns %#x" % (held2, laptop, r2))
+        checks["professional none"] = held2 and laptop and r2 & 0xff == 1
+    except (OSError, RuntimeError) as e:
+        import traceback; traceback.print_exc()
+        print("the test stopped early:", e)
+    finally:
+        try:
+            ev = [e for e in (getattr(g, "_crash", None) or []) if isinstance(e, dict)]
+            if not g.alive(): print("game gone; last debug events:", ev[-4:])
+        except Exception as e: print("crash info:", e)
+        try: g.close()
+        except Exception as e: print("close:", e)
+        shutil.rmtree(ts.SAVES, ignore_errors=True)
+    for k, v in checks.items(): print("  %-22s %s" % (k, "ok" if v else "FAIL"))
+    ok = len(checks) == 5 and all(checks.values())
+    print("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__":
+    main()

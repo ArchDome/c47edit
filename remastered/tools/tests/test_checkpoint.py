@@ -1,10 +1,11 @@
-"""Automated headless test: checkpoint lite - F5 save, F9 load (c47menu checkpoint.rs; part of quick_items' plugin).
+"""Automated headless test: F5 quicksave, F9 load (c47menu saves.rs quicksave slot 99 since 2026-12-02 - the one save
+system; was checkpoint.rs's checkpoint lite. With [Saves] Enabled=0 the old checkpoint route still runs).
 
 Real route (menu -> level list -> C1_2 -> laptop -> power), twice:
   game 1: 47 is moved 3 m, the 2 nearest NPCs are killed (Die native), health set to 90, 47 dressed as a Red Dragon (vfunc 0x504) -> F5. Then 47 is moved
           elsewhere -> F9: the plugin restarts the mission (death screen -> briefing laptop -> OK), the test starts it
           from the laptop (Esc = power) and the plugin replays the checkpoint.
-  game 2: a NEW game process, no F5 at all -> F9: the checkpoint comes from <game>\\c47_checkpoint.bin (same level
+  game 2: a NEW game process, no F5 at all -> F9: the quicksave comes from <game>\\C47Saves\\m<level>_99.sav (same level
           fingerprint) and is replayed the same way.
 Expected each time: 47 within 50 cm of the saved spot with health 90, still in the Red Dragon outfit, both NPCs dead again, bodies within 50 cm,
 and his items as saved (game 1 adds an Uzi, removes the car bomb and sets the Hardballer reserve to 37 before F5).
@@ -15,7 +16,7 @@ c47menu after a slow shot and then reads the frame before the curtain), the miss
 load > 20 (measured 8.7 / 8.7 / 61.1).
 `--stock`: without the plugin (expected to FAIL).
 """
-import os, sys, time, struct
+import glob, os, sys, time, struct
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
@@ -133,10 +134,13 @@ def main():
     plugins = [] if stock else [ASI]
     ck_file = os.path.join(headless.GAME, "c47_checkpoint.bin")
     if os.path.exists(ck_file): os.remove(ck_file)
+    saves = os.path.join(headless.GAME, "C47Saves")           # F5 / F9 = the save system's quicksave (m<level>_99.sav)
+    import shutil; shutil.rmtree(saves, ignore_errors=True)
     ok1 = ok2 = False
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins)
     try:
         to_mission(g)
+        if not stock: g.plugin_call(ASI, "c47menu_sv_set_difficulty", (1,))   # Normal: the fresh profile is Professional (no saves)
         h = g.hero(); p0 = np.array(g.hero_pos())
         move(g, h, p0 + np.array([300.0, 10.0, 150.0])); g.advance(1.0)
         hp = np.array(g.hero_pos())
@@ -163,14 +167,16 @@ def main():
         ok1 = load_and_check(g, saved, save_pos, stock, "same game, F9")
     finally:
         g.close()
-    print("checkpoint file written:", os.path.exists(ck_file))
+    print("quicksave written:", glob.glob(os.path.join(saves, "*_99.sav")) != [])
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins)
     try:
         to_mission(g)
+        if not stock: g.plugin_call(ASI, "c47menu_sv_set_difficulty", (1,))   # Normal: the fresh profile is Professional (no saves)
         ok2 = load_and_check(g, saved, save_pos, stock, "new game, F9 from the file")
     finally:
         g.close()
         if os.path.exists(ck_file): os.remove(ck_file)
+        shutil.rmtree(saves, ignore_errors=True)
     ok = ok1 and ok2
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

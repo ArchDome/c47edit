@@ -46,7 +46,7 @@ def collect():
 def git(*a, check=True):
     return subprocess.run(["git", "-C", REPO] + list(a), capture_output=True, text=True, check=check)
 
-# Words that must never reach GitHub (personal details, swearing): one per line in ../backups/private_terms.txt,
+# Words that must never reach GitHub (personal details; swearing is no longer filtered): one per line in ../backups/private_terms.txt,
 # which lives only on this PC (and its F: mirror) - the list itself is never uploaded. A hit stops the backup.
 TERMS = os.path.join(C47, "backups", "private_terms.txt")
 

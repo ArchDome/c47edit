@@ -26,7 +26,9 @@ static HC_T0: AtomicUsize = AtomicUsize::new(0);
 static HC_HWND: AtomicUsize = AtomicUsize::new(0);
 static HC_ELP: AtomicUsize = AtomicUsize::new(0);        // lParam / wParam of the held-back E down
 static HC_EWP: AtomicUsize = AtomicUsize::new(0);
-static HC_PASS: AtomicUsize = AtomicUsize::new(0);       // E messages of ours to let through
+// our own posted E down / up carry this reserved lParam bit (25): hc_key lets them through. (Review 2026-12-01: a
+// count of "ours to pass" could stay up when a menu opened before they arrived - hc_key is not called then.)
+const HC_TAG: isize = 1 << 25;
 static HC_COUNT: AtomicUsize = AtomicUsize::new(0);      // test export: opens | taps << 8 | steps << 16 | picks << 24
 
 /// Worker, at start.
@@ -72,7 +74,7 @@ pub(crate) unsafe fn hc_key(h: usize, msg: u32, wp: usize, lp: isize) -> bool {
     let down = msg == 0x0100;
     let repeat = lp & (1 << 30) != 0;
     if sc == HC_E.load(SeqCst) {
-        if HC_PASS.load(SeqCst) > 0 { HC_PASS.fetch_sub(1, SeqCst); return false; }      // our own tap
+        if lp & HC_TAG != 0 { return false; }                                           // our own tap
         let st = HC_STATE.load(SeqCst);
         if down {
             if st != 0 { return true; }                                                  // held: repeats
@@ -89,8 +91,7 @@ pub(crate) unsafe fn hc_key(h: usize, msg: u32, wp: usize, lp: isize) -> bool {
                 // down now and the up 2 frames later (hc_tick, state 5).
                 HC_STATE.store(0, SeqCst);
                 if let Some(nv) = &NAV { if let Some(post) = nv.post {
-                    HC_PASS.store(2, SeqCst);
-                    post(h, 0x0100, HC_EWP.load(SeqCst), HC_ELP.load(SeqCst) as isize);
+                    post(h, 0x0100, HC_EWP.load(SeqCst), HC_ELP.load(SeqCst) as isize | HC_TAG);
                     HC_UPLP.store(lp as usize, SeqCst); HC_UPWP.store(wp, SeqCst);
                     HC_F.store(CUI_FRAMES.load(SeqCst), SeqCst);
                     if let Some(t) = TICKS { HC_T0.store(t() as usize, SeqCst); }
@@ -137,7 +138,7 @@ pub(crate) unsafe fn hc_tick(now: u32) {
         // the tap's E up: 2 frames on (or 150 ms, if the CUI stopped counting frames)
         5 if frames >= 2 || now.wrapping_sub(HC_T0.load(SeqCst) as u32) >= 150 => {
             if let Some(nv) = &NAV { if let Some(post) = nv.post {
-                post(h, 0x0101, HC_UPWP.load(SeqCst), HC_UPLP.load(SeqCst) as isize);
+                post(h, 0x0101, HC_UPWP.load(SeqCst), HC_UPLP.load(SeqCst) as isize | HC_TAG);
             } }
             HC_STATE.store(0, SeqCst);
         }
@@ -154,7 +155,9 @@ pub(crate) unsafe fn hc_tick(now: u32) {
 static HC_TSTEPS: AtomicUsize = AtomicUsize::new(0);
 static HC_TAKES: AtomicUsize = AtomicUsize::new(0);      // test export: takes chosen | tries << 8 | cancels << 16
 
-/// Window hook, T down (not a repeat) in a mission. true = a take started (no fast forward).
+pub(crate) static TAKE_KEY: AtomicUsize = AtomicUsize::new(0);    // ini [Menu] TakeClothesKey (84 = T; 0 = off)
+pub(crate) static TAKE_EAT_UP: AtomicUsize = AtomicUsize::new(0);  // its key-up (and repeats) after a take started
+/// Window hook, TakeClothesKey down (not a repeat) in a mission. true = a take started (no fast forward).
 pub(crate) unsafe fn hc_take(h: usize) -> bool {
     if HC_ON.load(SeqCst) == 0 || HC_STATE.load(SeqCst) != 0 || !available() { return false; }
     HC_HWND.store(h, SeqCst); HC_TSTEPS.store(0, SeqCst);
@@ -162,6 +165,18 @@ pub(crate) unsafe fn hc_take(h: usize) -> bool {
     if let Some(t) = TICKS { HC_T0.store(t() as usize, SeqCst); }
     HC_STATE.store(6, SeqCst); HC_TAKES.fetch_add(1 << 8, SeqCst);
     true
+}
+
+/// The context menu's entry count (CrossHairSelection +0x15; 0 = unknown).
+unsafe fn hc_count() -> usize {
+    let cui = CUI_PTR.load(SeqCst);
+    let Some(nv) = &NAV else { return 0 };
+    let Some(bad) = nv.bad else { return 0 };
+    if cui < 0x10000 || bad(cui as *const u8, 0x20) != 0 { return 0; }
+    let cs = u32at(cui + 0xc);
+    if cs < 0x10000 || bad(cs as *const u8, 0x20) != 0 { return 0; }
+    let n = ((cs + 0x15) as *const i32).read_unaligned();
+    if n > 0 { n as usize } else { 0 }
 }
 
 /// The highlighted entry's text starts with `p` (ASCII, any case).
@@ -188,15 +203,19 @@ unsafe fn hc_take_tick(h: usize, frames: usize, now: u32) {
                 HC_F.store(CUI_FRAMES.load(SeqCst), SeqCst); return;
             }
             let n = HC_TSTEPS.fetch_add(1, SeqCst);
+            // review 2026-12-01: T at a door / switch menu stepped 13 notches before Cancel. Cancel now goes as soon as it is
+            // highlighted after the menu's own entry count of steps (CrossHairSelection +0x15), so a menu without
+            // "Take clothes" just closes again
+            let count = hc_count().clamp(1, 12);
             let found = hc_text_is(b"Take clothes");
-            let cancel = n > 12 && hc_text_is(b"Cancel");
+            let cancel = n >= count && hc_text_is(b"Cancel");
             if found || cancel {
                 button(h, 0x0201, 1); HC_F.store(CUI_FRAMES.load(SeqCst), SeqCst);
                 HC_STATE.store(4, SeqCst);                              // hc_tick releases the button
                 HC_TAKES.fetch_add(if found { 1 } else { 1 << 16 }, SeqCst);
                 return;
             }
-            if n > 30 { HC_STATE.store(0, SeqCst); return; }            // give up (the menu stays open)
+            if n > count + 3 { HC_STATE.store(0, SeqCst); return; }    // give up (the menu stays open)
             if let Some(nv) = &NAV { if let Some(post) = nv.post {
                 post(h, 0x020A, ((-120isize as usize) & 0xffff) << 16, 0);   // one notch down (the game steps it)
             } }

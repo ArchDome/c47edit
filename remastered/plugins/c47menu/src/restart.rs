@@ -13,6 +13,9 @@ use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 pub(crate) const VT_PLAYER: usize = 0x0fec_9eb4;
 pub(crate) static RS_KEY: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static RS_ARMED: AtomicUsize = AtomicUsize::new(0);               // GetTickCount of the first press (0 = not armed)
+/// Test export: the restart key's first press is armed (1) or not (0).
+#[no_mangle]
+pub extern "system" fn c47menu_rs_armed() -> usize { (RS_ARMED.load(SeqCst) != 0) as usize }
 pub(crate) static RS_STATE: AtomicUsize = AtomicUsize::new(0);               // 0 idle, 1 dying, 2 laptop: power pressed, 3 OK pressed
 pub(crate) static RS_AT: AtomicUsize = AtomicUsize::new(0);                  // next action due (GetTickCount)
 pub(crate) static RS_UNTIL: AtomicUsize = AtomicUsize::new(0);               // give up then

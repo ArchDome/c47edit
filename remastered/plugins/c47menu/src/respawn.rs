@@ -25,7 +25,9 @@ const LC_EVENT: usize = 0x0fd0_5ae0;                  // LevelControl (vtable 0x
 const PROFILE_CTOR: usize = 0x0fd2_46b0;
 const VT_LO: usize = 0x0feb_0000;
 const VT_HI: usize = 0x0feb_8000;
-pub(crate) static RP_COUNTS: [AtomicIsize; 3] = [AtomicIsize::new(10), AtomicIsize::new(3), AtomicIsize::new(0)];
+pub(crate) static RP_COUNTS: [AtomicIsize; 3] = [AtomicIsize::new(RP_UNLIMITED as isize), AtomicIsize::new(5), AtomicIsize::new(0)];
+/// Easy's "unlimited" respawns (spec 2026-12-01): a count no mission uses up.
+pub(crate) const RP_UNLIMITED: i32 = 9999;
 pub(crate) static RP_LC: AtomicUsize = AtomicUsize::new(0);         // the LevelControl seen last
 static RP_SLOTS: AtomicUsize = AtomicUsize::new(0);
 static RP_SET: AtomicUsize = AtomicUsize::new(0);                   // tests: missions given counts
@@ -97,7 +99,8 @@ pub(crate) unsafe fn rp_init(on: bool, counts: [i32; 3], sync: bool, dlc: usize,
     // the hooks go in when either part is wanted: the counts (Respawns, off by default) or the difficulty sync
     if !on && !sync { return; }
     RP_APPLY.store(on as usize, SeqCst); RP_SYNC.store(sync as usize, SeqCst);
-    for i in 0..3 { RP_COUNTS[i].store(counts[i].max(0) as isize, SeqCst); }
+    // a negative count (ini -1) = unlimited: the engine's counter starts at RP_UNLIMITED and is never shown
+    for i in 0..3 { RP_COUNTS[i].store(if counts[i] < 0 { RP_UNLIMITED } else { counts[i] } as isize, SeqCst); }
     let orig = rb(LC_EVENT, PREF_BASE, dlc);
     let ctor = rb(PROFILE_CTOR, PREF_BASE, dlc);
     // this game version: the handler starts sub esp,0x34; the profile ctor exists
@@ -172,6 +175,11 @@ pub(crate) unsafe fn rp_text() -> Option<&'static [u8]> {
     let t = &mut *core::ptr::addr_of_mut!(RP_TEXT);
     let mut n = 0;
     let mut put = |s: &[u8], t: &mut [u8; 64]| { for &c in s { if n < 62 { t[n] = c; n += 1; } } };
+    if left >= RP_UNLIMITED - 1000 {
+        put(b"Press Space to continue", t);
+        t[n] = 0;
+        return Some(&t[..n + 1]);
+    }
     put(b"Press Space to continue - ", t);
     let mut d = [0u8; 4]; let mut k = 0; let mut v = left.max(0) as u32;
     loop { d[k] = b'0' + (v % 10) as u8; k += 1; v /= 10; if v == 0 || k == 4 { break; } }

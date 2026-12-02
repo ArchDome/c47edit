@@ -54,6 +54,8 @@ def main():
     for ok, lines in res: print("\n".join(lines))
     print(("all OK" if all(ok for ok, _ in res) else "FAILURES: %d of %d levels" % (sum(1 for ok, _ in res if not ok), len(res)))
           + "  (%.0f s, %d at a time)" % (time.time() - t0, jobs))
+    # exit code (2026-12-02: there was none, so run_all / ship counted a level with MISSING scripts as a pass)
+    sys.exit(0 if all(ok for ok, _ in res) else 1)
 
 if __name__ == "__main__":
     main()

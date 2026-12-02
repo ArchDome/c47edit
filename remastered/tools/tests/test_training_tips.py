@@ -1,0 +1,61 @@
+"""Automated headless test: C0_1 training tips (feature training_tips, tools/rr_training_tips.py, c47menu training_tips.rs).
+
+Static: the release's locale has C0_1/Briefing/RRTips/<id>K for every tip in tasks/notes/training-tips.md (and <id>P
+where a pad text is given); MissionControl.sdl calls RRRoomTips() / RRItemTips() and has no precompiled PSCR entry.
+Live: load C0_1 headless (47 wakes up in his cell); after the trainer's wake-up lines (~40 s) the Camera and Saves tips
+must come up as subtitles (locale text hook: keys .../RRTips/CameraK, .../SavesK, in that order, each shown once) and
+the script log must print RRTIP for both; no script errors.
+Shows whether a text-only resource displays through Dialog.ShowText at all (the one thing not known offline).
+Not covered here (playtest / c47menu run): once-per-profile (c47menu.ini [TrainingTips] Seen=Camera,Saves after the
+run, no tips on a second run), the pad texts (needs the controller branch's last-device flag), the other rooms.
+"""
+import os, re, sys, zipfile
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
+sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
+import headless, pscr, rr_training_tips as T, c47spk as S
+
+REL = os.path.join(C47, "build", "release")
+ok = True
+def check(name, cond, extra=""):
+    global ok; ok &= bool(cond); print("%-4s %s %s" % ("ok" if cond else "FAIL", name, extra))
+
+def static():
+    x = zipfile.ZipFile(os.path.join(REL, "Setup", "locale.zip")).read("resources.xml")
+    rows = T.tips()
+    check("locale has the RRTips folder", b'<folder id="RRTips">' in x)
+    missing = [r[0] for r in rows if b'<resource id="%sK">' % r[0].encode() not in x or (r[5] and b'<resource id="%sP">' % r[0].encode() not in x)]
+    check("every tip text is in the locale", not missing, ", ".join(missing))
+    p = os.path.join(REL, "C0_Training", "C0_1.zip"); t = zipfile.ZipFile(p).read(T.MEMBER).decode("latin-1")
+    check("MissionControl calls the tips", "RRRoomTips();" in t and "RRItemTips();" in t and 'Com.SetSceneInt("RR_TipsLevel", 1);' in t)
+    ver, ents = pscr.split(S.Level(p).root.find("RCSP").maindata)
+    check("no precompiled MissionControl", not any(e[0].lower().endswith("missioncontrol.sdl") for e in ents))
+
+def live():
+    shown = []; tips = []; errs = []
+    g = headless.Game("C0_Training/C0_1.zip", cmds=["god 1"], text=True, lock=True, timeout=120)
+    try:
+        g.capture_log()
+        for _ in range(200):                                      # up to 100 s of game time
+            g.advance(0.5)
+            for l in g.take_log():
+                if os.environ.get("TIPS_DEBUG"): print(l)
+                m = re.search(r"RRTIP (\S+)", l)
+                if m: tips.append(m.group(1).rsplit("/", 1)[-1])
+                if "rror" in l: errs.append(l)
+            for tm, key, txt in g.take_text():
+                if "/RRTips/" in key: shown.append((round(tm, 1), key.rsplit("/", 1)[-1], txt[:40]))
+            if len(tips) >= 2 and len(shown) >= 2: break
+        alive = g.alive()
+    finally:
+        g.close()
+    print("RRTIP:", tips); print("shown:", shown)
+    check("Camera then Saves tips started (script log)", tips[:2] == ["CameraK", "SavesK"], str(tips))
+    keys = [k for _, k, _ in shown]
+    check("both shown as subtitles (locale lookups)", "CameraK" in keys and "SavesK" in keys, str(keys))
+    check("no script errors", not errs, "; ".join(errs[:3]))
+    check("the game is still running", alive)
+
+if __name__ == "__main__":
+    static()
+    if "--static" not in sys.argv: live()
+    print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)

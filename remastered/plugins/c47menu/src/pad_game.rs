@@ -17,7 +17,10 @@ use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 
 pub(crate) static PADG_ON: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static mut PADG_LOOK: f32 = 50.0;          // mouse units per 10 ms at full right-stick deflection (~160 deg/s)
-pub(crate) static mut PADG_RUN_AT: i32 = 29000;       // left stick beyond this = run
+pub(crate) static mut PADG_RUN_AT: i32 = 0;           // left stick beyond this = run (0 = never: RB runs; owner 2026-12-02)
+pub(crate) static mut PADG_LT_HALF: u8 = 60;          // LT past this = Sneak (half press)
+pub(crate) static mut PADG_LT_FULL: u8 = 230;         // LT past this = Crouch (full press; Sneak let go)
+pub(crate) static mut PADG_HOLD_MS: u32 = 250;        // a button bound to both Holster and Wheel: shorter = holster tap
 pub(crate) static mut PADG_RUMBLE: bool = true;
 pub(crate) static mut PADG_HELD: u32 = 0;             // logical controls held at the last poll (bit = PG_*)
 // full pad state of the last poll (pad_read fills it)
@@ -39,13 +42,15 @@ pub extern "system" fn c47menu_fake_pad2(rx: i32, ry: i32, lt: u32, rt: u32) -> 
 }
 
 // game actions (Hitman.cfg names) and their scan codes, read once from the player's Hitman.cfg
-const NAMES: [&[u8]; 14] = [b"WalkForward", b"WalkBackWard", b"WalkLeft", b"WalkRight", b"Run", b"Sneak", b"DoAction",
-    b"ReloadWeapon", b"EmptyHands", b"DropItemInHand", b"ShowMap", b"ShowLaptop", b"FireWeapon", b"ToggleWeaponMode"];
+const NAMES: [&[u8]; 16] = [b"WalkForward", b"WalkBackWard", b"WalkLeft", b"WalkRight", b"Run", b"Sneak", b"DoAction",
+    b"ReloadWeapon", b"EmptyHands", b"DropItemInHand", b"ShowMap", b"ShowLaptop", b"FireWeapon", b"ToggleWeaponMode",
+    b"LeanOutLeft", b"LeanOutRight"];
+const LEANL: usize = 14; const LEANR: usize = 15;
 const FWD: usize = 0; const BACK: usize = 1; const LEFT: usize = 2; const RIGHT: usize = 3; const RUN: usize = 4;
 const SNEAK: usize = 5; const ACT: usize = 6; const RELOAD: usize = 7; const HOLSTER: usize = 8; const DROP: usize = 9;
 const MAP: usize = 10; const LAPTOP: usize = 11;
 // defaults = the stock GOG Hitman.cfg (scan codes) if the player's file can't be read
-pub(crate) static mut SCAN: [u16; 14] = [17, 31, 30, 32, 42, 57, 18, 19, 16, 34, 15, 59, 0, 45];
+pub(crate) static mut SCAN: [u16; 16] = [17, 31, 30, 32, 42, 57, 18, 19, 16, 34, 15, 59, 0, 45, 16, 18];
 
 type FnCreateFileA = unsafe extern "system" fn(*const u8, u32, u32, usize, u32, u32, usize) -> isize;
 type FnReadFile = unsafe extern "system" fn(isize, *mut u8, u32, *mut u32, usize) -> i32;
@@ -71,7 +76,7 @@ unsafe fn read_cfg(k: *const u8) {
     let ok = rf(hf, buf.as_mut_ptr(), 8191, &mut got, 0); ch(hf);
     if ok == 0 { return; }
     let text = &buf[..got as usize];
-    let mut found = [false; 14];
+    let mut found = [false; 16];
     let mut p = 0;
     let find = |hay: &[u8], needle: &[u8], from: usize| -> Option<usize> {
         if needle.len() > hay.len() { return None; }
@@ -95,10 +100,15 @@ unsafe fn read_cfg(k: *const u8) {
     }
 }
 
-pub(crate) unsafe fn padg_init(k: *const u8, int: &dyn Fn(&[u8], i32) -> i32) {
+pub(crate) unsafe fn padg_init(k: *const u8, int: &dyn Fn(&[u8], i32) -> i32, gps: usize) {
+    ww_init(int(b"WeaponWheel\0", 0) != 0, int(b"WheelSlowMo\0", 25));   // weapon wheel (wheel.rs), before the map: its LB default
+    padg_read_map(gps);                               // read even with Gameplay=0: the options page shows / edits it
     if int(b"Gameplay\0", 1) == 0 { return; }
     PADG_LOOK = int(b"LookSpeed\0", 50) as f32;
-    PADG_RUN_AT = int(b"RunAt\0", 29000);
+    PADG_RUN_AT = int(b"RunAt\0", 0);
+    PADG_LT_HALF = int(b"LTSneakAt\0", 60).clamp(1, 254) as u8;
+    PADG_LT_FULL = int(b"LTCrouchAt\0", 230).clamp(PADG_LT_HALF as i32 + 1, 255) as u8;
+    PADG_HOLD_MS = int(b"HoldMs\0", 250).clamp(50, 2000) as u32;
     PADG_RUMBLE = int(b"Rumble\0", 1) != 0;
     if PADG_RUMBLE {                                  // the same XInput DLL the reader came from
         for dll in [&b"xinput1_4.dll\0"[..], &b"xinput9_1_0.dll\0"[..]] {
@@ -117,6 +127,226 @@ const PG_SNEAK: u32 = 0x20; const PG_FIRE: u32 = 0x40; const PG_ACT: u32 = 0x80;
 const PG_HOLSTER: u32 = 0x200; const PG_DROP: u32 = 0x400; const PG_Q3: u32 = 0x800; const PG_Q4: u32 = 0x1000;
 const PG_Q6: u32 = 0x2000; const PG_MAP: u32 = 0x4000; const PG_VIEW: u32 = 0x8000; const PG_ESC: u32 = 0x1_0000;
 const PG_LAPTOP: u32 = 0x2_0000; const PG_PREV: u32 = 0x4_0000; const PG_NEXT: u32 = 0x8_0000;
+const PG_DRAG: u32 = 0x10_0000; const PG_TAKE: u32 = 0x20_0000; const PG_WHEEL: u32 = 0x40_0000;
+const PG_RESTART: u32 = 0x80_0000; const PG_CROUCH: u32 = 0x100_0000; const PG_LEANL: u32 = 0x200_0000;
+const PG_LEANR: u32 = 0x400_0000; const PG_MUP: u32 = 0x800_0000; const PG_MDOWN: u32 = 0x1000_0000;
+
+// ---------------------------------------------------------------- [ControllerMap]: which button does what
+// The buttons of the controls above come from c47menu.ini [ControllerMap] (re-controller.md stage 1): one line per
+// control, e.g. `Fire=RT`, `Action=A`, `Quick1=DpadLeft`; several buttons = comma-separated, `None` = unbound. A
+// missing line keeps the default, and the defaults are the table this file had before (same behaviour). Buttons are a
+// 32-bit word: the XInput wButtons bits, plus LT = 0x1_0000 and RT = 0x2_0000 (a trigger past half-way counts as
+// pressed, like the old fixed Sneak / Fire). The sticks stay walk / look (not bindable). The options page "Controller
+// buttons" (options.rs) changes the map live and writes the ini.
+pub(crate) const BTN_LT: u32 = 0x1_0000;
+pub(crate) const BTN_RT: u32 = 0x2_0000;
+pub(crate) const BTN_LT_FULL: u32 = 0x4_0000;          // LT pressed fully (PADG_LT_FULL); LT alone = between half and full
+pub(crate) const NCTRL: usize = 25;
+pub(crate) const C_HOLSTER: usize = 4; pub(crate) const C_MUP: usize = 23; pub(crate) const C_MDOWN: usize = 24;
+pub(crate) const C_ACTION: usize = 2; pub(crate) const C_DRAG: usize = 15; pub(crate) const C_TAKE: usize = 16;
+pub(crate) const C_PREV: usize = 6; pub(crate) const C_WHEEL: usize = 17; pub(crate) const C_RESTART: usize = 18;
+/// (ini key / page label, logical control bit, default buttons)
+pub(crate) const CTRLS: [(&[u8], &[u8], u32, u32); NCTRL] = [
+    // defaults = the owner's mapping (2026-12-02; tasks/notes/re-controller.md table)
+    (b"Fire\0", b"Fire\0", PG_FIRE, BTN_RT), (b"Sneak\0", b"Sneak (LT half)\0", PG_SNEAK, BTN_LT),
+    (b"Action\0", b"Action\0", PG_ACT, 0x1000), (b"Reload\0", b"Reload\0", PG_RELOAD, 0x4000),
+    (b"Holster\0", b"Holster (tap)\0", PG_HOLSTER, 0x100), (b"Drop\0", b"Drop item\0", PG_DROP, 0x2000),
+    (b"PrevItem\0", b"Previous item\0", PG_PREV, 0), (b"NextItem\0", b"Next item\0", PG_NEXT, 0),
+    (b"Quick1\0", b"Melee (key 1)\0", PG_Q3, 0), (b"Quick2\0", b"Pistols (key 2)\0", PG_Q4, 0),
+    (b"Quick5\0", b"Rifles (key 5)\0", PG_Q6, 0), (b"Map\0", b"Map\0", PG_MAP, 0),
+    (b"View\0", b"Camera view\0", PG_VIEW, 0x80), (b"Menu\0", b"Menu (Esc)\0", PG_ESC, 0x10),
+    (b"Laptop\0", b"Laptop\0", PG_LAPTOP, 0x20),
+    // the mod's own keys (keys.rs DragKey, ctx_hold.rs TakeClothesKey): the pad sends their keyboard key (untagged, so
+    // keys.rs / window.rs treat it like the keyboard). Drag defaults to the left stick click (unused before).
+    (b"Drag\0", b"Drag body\0", PG_DRAG, 0x40), (b"TakeClothes\0", b"Take clothes\0", PG_TAKE, 0),
+    // weapon wheel (wheel.rs; [Controller] WeaponWheel=1): hold = the ring. Default none, LB while the wheel is on
+    (b"Wheel\0", b"Weapon wheel (hold)\0", PG_WHEEL, 0x100),
+    // quick restart (restart.rs QuickRestartKey, press twice): the pad sends that key. Default none.
+    (b"Restart\0", b"Restart mission\0", PG_RESTART, 0),
+    // owner 2026-12-02: RB = run (held), LT full = crouch (the mod's CrouchKey, held), D-pad left / right = lean (the
+    // Hitman.cfg LeanOutLeft / LeanOutRight keys, held), D-pad up / down = one step in the open context menu / the
+    // item list (a mouse-wheel notch: ctx_hold.rs / items.rs route it)
+    (b"Run\0", b"Run (hold)\0", PG_RUN, 0x200), (b"Crouch\0", b"Crouch (LT full)\0", PG_CROUCH, BTN_LT_FULL),
+    (b"Lean_Left\0", b"Lean left\0", PG_LEANL, 0x4), (b"Lean_Right\0", b"Lean right\0", PG_LEANR, 0x8),
+    (b"MenuUp\0", b"Menu / list up\0", PG_MUP, 0x1), (b"MenuDown\0", b"Menu / list down\0", PG_MDOWN, 0x2),
+];
+pub(crate) static mut PADG_MAP: [u32; NCTRL] = [BTN_RT, BTN_LT, 0x1000, 0x4000, 0x100, 0x2000, 0, 0, 0,
+    0, 0, 0, 0x80, 0x10, 0x20, 0x40, 0, 0x100, 0, 0x200, BTN_LT_FULL, 0x4, 0x8, 0x1, 0x2];
+/// Button names (ini + page). First name of a bit = what is written / shown.
+pub(crate) const BTN_NAMES: [(&[u8], u32); 19] = [(b"A", 0x1000), (b"B", 0x2000), (b"X", 0x4000), (b"Y", 0x8000),
+    (b"LB", 0x100), (b"RB", 0x200), (b"LT", BTN_LT), (b"LTFull", BTN_LT_FULL), (b"RT", BTN_RT), (b"Back", 0x20), (b"Start", 0x10),
+    (b"LS", 0x40), (b"RS", 0x80), (b"DpadUp", 0x1), (b"DpadDown", 0x2), (b"DpadLeft", 0x4), (b"DpadRight", 0x8),
+    (b"View", 0x20), (b"Select", 0x20)];
+pub(crate) fn btn_bit(name: &[u8]) -> u32 {
+    for (n, bit) in BTN_NAMES.iter() {
+        if n.len() == name.len() && n.iter().zip(name).all(|(a, b)| a.to_ascii_lowercase() == b.to_ascii_lowercase()) { return *bit; }
+    }
+    0
+}
+/// "RT", "A,B" -> button word; Some(0) = "None"; None = nothing usable (keep the default).
+pub(crate) fn parse_btns(s: &[u8]) -> Option<u32> {
+    let mut m = 0u32; let mut any = false;
+    for tok in s.split(|&c| c == b',' || c == b' ' || c == b'+') {
+        if tok.is_empty() { continue; }
+        if tok.eq_ignore_ascii_case(b"none") || tok == b"-" { any = true; continue; }
+        let b = btn_bit(tok);
+        if b != 0 { m |= b; any = true; }
+    }
+    if any { Some(m) } else { None }
+}
+/// Buttons -> "RT" / "A, B" / "None" (NUL-terminated in `out`); the length.
+pub(crate) fn btn_text(mask: u32, out: &mut [u8; 32]) -> usize {
+    *out = [0; 32];
+    if mask == 0 { out[..4].copy_from_slice(b"None"); return 4; }
+    let mut n = 0; let mut left = mask;
+    for (name, bit) in BTN_NAMES.iter() {
+        if left & bit == 0 { continue; }
+        left &= !bit;
+        if n != 0 && n + 2 < 31 { out[n] = b','; out[n + 1] = b' '; n += 2; }
+        if n + name.len() < 31 { out[n..n + name.len()].copy_from_slice(name); n += name.len(); }
+    }
+    n
+}
+/// The pad's whole button word now: wButtons | RT (past half-way) | LT analog: past PADG_LT_FULL = LTFull only, past
+/// PADG_LT_HALF = LT (so a half press sneaks and a full press crouches, never both).
+pub(crate) unsafe fn btn_word(b: u16) -> u32 {
+    let lt = if PAD_LT >= PADG_LT_FULL { BTN_LT_FULL } else if PAD_LT >= PADG_LT_HALF { BTN_LT } else { 0 };
+    b as u32 | lt | if PAD_RT > 100 { BTN_RT } else { 0 }
+}
+/// Read [ControllerMap] (missing lines keep their defaults).
+pub(crate) unsafe fn padg_read_map(gps: usize) {
+    if gps == 0 { return; }
+    let f: FnGetPrivateProfileStringA = core::mem::transmute(gps);
+    let ini = core::ptr::addr_of!(INI) as *const u8;
+    let mut given = [false; NCTRL];
+    for i in 0..NCTRL {
+        let mut buf = [0u8; 64];
+        let n = f(b"ControllerMap\0".as_ptr(), CTRLS[i].0.as_ptr(), b"?\0".as_ptr(), buf.as_mut_ptr(), 64, ini) as usize;
+        if n == 1 && buf[0] == b'?' { continue; }
+        if let Some(m) = parse_btns(&buf[..n.min(64)]) { PADG_MAP[i] = m; given[i] = true; }
+    }
+    let _ = given;
+    PADG_MAP_GEN.fetch_add(1, SeqCst);
+}
+pub(crate) static PADG_MAP_GEN: AtomicUsize = AtomicUsize::new(0);
+/// Test export: control i's buttons (the [ControllerMap] word); i >= NCTRL = the map generation (bumped by reads / edits).
+#[no_mangle]
+pub extern "system" fn c47menu_padmap(i: usize) -> u32 {
+    unsafe { if i < NCTRL { PADG_MAP[i] } else { PADG_MAP_GEN.load(SeqCst) as u32 } }
+}
+
+// ---------------------------------------------------------------- last device (re-controller.md stage 3/4)
+// Texts that name a key (hints.rs "Take clothes (T)", the death / rating "Press ... to continue" lines) name the pad's
+// button instead while the pad was the last thing used. The pad counts on any button / stick past the dead zone /
+// trigger (pad_tick); the keyboard / mouse on a key or button press or the wheel in the window hook (dev_msg) - but
+// not within DEV_GRACE ms of pad input, because the pad itself posts keys and clicks (and the item menu's PageDown...).
+pub(crate) static LAST_PAD: AtomicUsize = AtomicUsize::new(0);
+static PAD_INPUT_AT: AtomicUsize = AtomicUsize::new(0);
+const DEV_GRACE: u32 = 600;
+unsafe fn set_dev(pad: bool) {
+    if LAST_PAD.swap(pad as usize, SeqCst) != pad as usize { KH_GEN.fetch_add(1, SeqCst); }   // hints.rs rewrites its texts
+}
+/// Worker (pad_tick): this poll had pad input.
+pub(crate) unsafe fn note_pad(now: u32) { PAD_INPUT_AT.store(now as usize | 1, SeqCst); set_dev(true); }
+/// Window hook (menu_proc): keyboard / mouse input that wasn't posted by the pad.
+pub(crate) unsafe fn dev_msg(msg: u32, lp: isize) {
+    if !matches!(msg, 0x0100 | 0x0104 | 0x0201 | 0x0204 | 0x0207 | 0x020A) { return; }
+    if LAST_PAD.load(SeqCst) == 0 { return; }
+    if (msg == 0x0100 || msg == 0x0104) && lp & PAD_TAG != 0 { return; }
+    let at = PAD_INPUT_AT.load(SeqCst) as u32;
+    let now = match TICKS { Some(t) => t(), None => return };
+    if at != 0 && now.wrapping_sub(at) < DEV_GRACE { return; }
+    set_dev(false);
+}
+/// Test export: last device (1 = pad).
+#[no_mangle]
+pub extern "system" fn c47menu_lastpad() -> usize { LAST_PAD.load(SeqCst) }
+/// A button's short name in the chosen picture style (options.rs GLYPH_STYLE: 0 Xbox, 1 PlayStation, 2 = Xbox names).
+pub(crate) fn btn_short(bit: u32, style: usize) -> &'static [u8] {
+    let ps = style == 1;
+    match bit {
+        0x1000 => if ps { b"Cross" } else { b"A" }, 0x2000 => if ps { b"Circle" } else { b"B" },
+        0x4000 => if ps { b"Square" } else { b"X" }, 0x8000 => if ps { b"Triangle" } else { b"Y" },
+        0x100 => if ps { b"L1" } else { b"LB" }, 0x200 => if ps { b"R1" } else { b"RB" },
+        BTN_LT => if ps { b"L2" } else { b"LT" }, BTN_RT => if ps { b"R2" } else { b"RT" },
+        BTN_LT_FULL => if ps { b"L2 (full)" } else { b"LT (full)" },
+        0x20 => if ps { b"Share" } else { b"View" }, 0x10 => if ps { b"Options" } else { b"Menu" },
+        0x40 => if ps { b"L3" } else { b"LS" }, 0x80 => if ps { b"R3" } else { b"RS" },
+        0x1 => b"D-pad up", 0x2 => b"D-pad down", 0x4 => b"D-pad left", 0x8 => b"D-pad right",
+        _ => b"",
+    }
+}
+/// The short name of control c's (first) button, if the pad is the last device and the control has one.
+pub(crate) unsafe fn pad_name_for(c: usize) -> Option<&'static [u8]> {
+    if LAST_PAD.load(SeqCst) == 0 || c >= NCTRL { return None; }
+    let m = PADG_MAP[c];
+    if m == 0 { return None; }
+    let n = btn_short(m & m.wrapping_neg(), GLYPH_STYLE.load(SeqCst));
+    if n.is_empty() { None } else { Some(n) }
+}
+/// "Press Enter (or click) to continue" lines: with the pad last, "Press <Action button> to continue" (the death and
+/// rating screens take the Action key, E, as Accept). `which` picks a static buffer per call site. NUL-terminated.
+static mut PRESS_BUF: [[u8; 96]; 4] = [[0; 96]; 4];
+pub(crate) unsafe fn press_text(which: usize, kbd: &'static [u8], head: &[u8], tail: &[u8]) -> &'static [u8] {
+    press_text_for(which, C_ACTION, kbd, head, tail)
+}
+/// The same with control `c`'s button (e.g. C_RESTART for the restart toast).
+pub(crate) unsafe fn press_text_for(which: usize, c: usize, kbd: &'static [u8], head: &[u8], tail: &[u8]) -> &'static [u8] {
+    let Some(n) = pad_name_for(c) else { return kbd };
+    let b = &mut *core::ptr::addr_of_mut!(PRESS_BUF[which & 3]);
+    *b = [0; 96];
+    let mut p = 0;
+    for part in [head, n, tail] { let k = part.len().min(94 - p); b[p..p + k].copy_from_slice(&part[..k]); p += k; }
+    &b[..p + 1]
+}
+
+// capture for the "Controller buttons" page: options.rs arms it (PADG_CAP = 1); the worker (pad_tick) waits until
+// every button is up (2), then takes the next button pressed: PADG_CAP_RES = bit | 1 << 31. While armed the pad
+// sends no menu actions (so A, B, Start can be bound like any button).
+pub(crate) static PADG_CAP: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static PADG_CAP_RES: AtomicUsize = AtomicUsize::new(0);
+/// Worker, every poll while PADG_CAP != 0. `w` = btn_word of this poll (0 = no pad).
+pub(crate) unsafe fn padg_capture(w: u32) {
+    match PADG_CAP.load(SeqCst) {
+        1 => { if w == 0 { PADG_CAP.store(2, SeqCst); } }
+        2 => if w != 0 {
+            let bit = w & w.wrapping_neg();                           // one button: the lowest bit pressed
+            PADG_CAP_RES.store(bit as usize | 1 << 31, SeqCst);
+            PADG_CAP.store(3, SeqCst);                                // 3 = got it; options.rs takes it and resets to 0
+        },
+        _ => {}
+    }
+}
+
+/// A reserved lParam bit on the key messages the pad posts: keys.rs passes them on untouched (Antigravity review: the
+/// map's Tab became the DualKey's Ctrl, and Back's B - ShowLaptop's scan code - was taken as the Drag key).
+pub(crate) const PAD_TAG: isize = 1 << 26;
+/// The tapped buttons: (control, scan code, key). A tap's key-up follows TAP_MS later (down + up in one tick: the
+/// game, which reads its keys once a frame, missed some).
+unsafe fn taps() -> [(u32, u16, usize); 10] {
+    [(PG_ACT, SCAN[ACT], 0x45), (PG_RELOAD, SCAN[RELOAD], 0x52),
+     (PG_HOLSTER, SCAN[HOLSTER], 0x51), (PG_DROP, SCAN[DROP], 0x47), (PG_Q3, 0x02, 0x31), (PG_Q4, 0x03, 0x32),
+     (PG_Q6, 0x06, 0x35), (PG_MAP, SCAN[MAP], 0x09), (PG_VIEW, 0x2f, 0x56), (PG_LAPTOP, SCAN[LAPTOP], 0x42)]
+}
+const TAP_MS: u32 = 60;
+static PADG_TAPS: AtomicUsize = AtomicUsize::new(0);
+/// Test export: tap key-downs posted (low 16 bits) | key-ups sent later (high 16 bits).
+#[no_mangle]
+pub extern "system" fn c47menu_padg() -> usize { PADG_TAPS.load(SeqCst) }
+static mut PADG_TAP_UP: u32 = 0;                     // taps whose key-up is due
+static mut PADG_TAP_AT: u32 = 0;
+unsafe fn tap_ups(h: usize, post: FnPostMessageA, all: bool) {
+    if PADG_TAP_UP == 0 { return; }
+    let now = match TICKS { Some(t) => t(), None => PADG_TAP_AT.wrapping_add(TAP_MS) };
+    if !all && now.wrapping_sub(PADG_TAP_AT) < TAP_MS { return; }
+    for (bit, scan, vk) in taps().iter() {
+        if PADG_TAP_UP & bit != 0 {
+            post(h, 0x0101, *vk, 1 | ((*scan as isize) << 16) | (3 << 30) | PAD_TAG);
+            PADG_TAPS.fetch_add(0x1_0000, SeqCst);
+        }
+    }
+    PADG_TAP_UP = 0;
+}
 
 /// Worker side, every ~10 ms, when no menu / laptop is up: pad state -> key messages + look.
 pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
@@ -126,16 +356,30 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
     if ly > dead { c |= PG_FWD; } else if ly < -dead { c |= PG_BACK; }
     if lx < -dead { c |= PG_LEFT; } else if lx > dead { c |= PG_RIGHT; }
     if c & 0xf != 0 && (lx.abs() > PADG_RUN_AT || ly.abs() > PADG_RUN_AT) { c |= PG_RUN; }
-    if PAD_LT > 100 { c |= PG_SNEAK; }
-    if PAD_RT > 100 { c |= PG_FIRE; }
-    let map: [(u16, u32); 14] = [(0x1000, PG_ACT), (0x4000, PG_RELOAD), (0x8000, PG_HOLSTER), (0x2000, PG_DROP),
-        (0x4, PG_Q3), (0x1, PG_Q4), (0x8, PG_Q6), (0x2, PG_MAP), (0x80, PG_VIEW), (0x10, PG_ESC), (0x20, PG_LAPTOP),
-        (0x100, PG_PREV), (0x200, PG_NEXT), (0, 0)];
-    for (btn, bit) in map.iter() { if *btn != 0 && b & *btn != 0 { c |= *bit; } }
+    let w = btn_word(b);                                          // buttons + triggers -> controls ([ControllerMap])
+    for i in 0..NCTRL { if PADG_MAP[i] != 0 && w & PADG_MAP[i] != 0 { c |= CTRLS[i].2; } }
+    let now_t = match TICKS { Some(t) => t(), None => 0 };
+    // a button bound to BOTH Holster and Wheel (default LB): tap (< HoldMs) = holster, hold = the wheel. Without the
+    // wheel feature it is a plain holster button.
+    let shared = PADG_MAP[C_HOLSTER] & PADG_MAP[C_WHEEL];
+    let mut wheel_held = c & PG_WHEEL != 0;
+    if shared != 0 && WW_ON.load(SeqCst) != 0 {
+        let down = w & shared != 0;
+        c &= !(PG_HOLSTER | PG_WHEEL);
+        if w & (PADG_MAP[C_HOLSTER] & !shared) != 0 { c |= PG_HOLSTER; }   // other holster buttons work as before
+        wheel_held = w & (PADG_MAP[C_WHEEL] & !shared) != 0;
+        if down {
+            if SH_DOWN_AT == 0 { SH_DOWN_AT = now_t | 1; }
+            if now_t.wrapping_sub(SH_DOWN_AT) >= PADG_HOLD_MS { wheel_held = true; SH_WHEEL = true; }
+        } else if SH_DOWN_AT != 0 {
+            if !SH_WHEEL { c |= PG_HOLSTER; }                         // a tap: holster (the tap logic posts it)
+            SH_DOWN_AT = 0; SH_WHEEL = false;
+        }
+    }
     let prev = PADG_HELD;
     let post = match &NAV { Some(nv) => nv.post.unwrap(), None => return };
     let key = |scan: u16, vk: usize, down: bool| {
-        let lp = 1 | ((scan as isize) << 16) | if down { 0 } else { 3 << 30 };
+        let lp = 1 | ((scan as isize) << 16) | if down { 0 } else { 3 << 30 } | PAD_TAG;
         post(h, if down { 0x0100 } else { 0x0101 }, vk, lp);
     };
     let held_keys: [(u32, usize, usize); 6] = [(PG_FWD, FWD, 0x57), (PG_BACK, BACK, 0x53), (PG_LEFT, LEFT, 0x41),
@@ -144,20 +388,43 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
         if c & bit != 0 && prev & bit == 0 { key(SCAN[*idx], *vk, true); }
         if c & bit == 0 && prev & bit != 0 { key(SCAN[*idx], *vk, false); }
     }
-    // taps: press on the button's edge, release right after
-    let taps: [(u32, u16, usize); 10] = [(PG_ACT, SCAN[ACT], 0x45), (PG_RELOAD, SCAN[RELOAD], 0x52),
-        (PG_HOLSTER, SCAN[HOLSTER], 0x51), (PG_DROP, SCAN[DROP], 0x47), (PG_Q3, 0x02, 0x31), (PG_Q4, 0x03, 0x32),
-        (PG_Q6, 0x06, 0x35), (PG_MAP, SCAN[MAP], 0x09), (PG_VIEW, 0x2f, 0x56), (PG_LAPTOP, SCAN[LAPTOP], 0x42)];
-    for (bit, scan, vk) in taps.iter() {
-        if c & bit != 0 && prev & bit == 0 { key(*scan, *vk, true); key(*scan, *vk, false); }
+    // taps: press on the button's edge, release TAP_MS later (tap_ups)
+    tap_ups(h, post, false);
+    for (bit, scan, vk) in taps().iter() {
+        if c & bit != 0 && prev & bit == 0 && PADG_TAP_UP & bit == 0 {
+            key(*scan, *vk, true); PADG_TAPS.fetch_add(1, SeqCst);
+            PADG_TAP_UP |= bit; PADG_TAP_AT = match TICKS { Some(t) => t(), None => 0 };
+        }
     }
     if c & PG_ESC != 0 && prev & PG_ESC == 0 { key(0x01, 0x1b, true); key(0x01, 0x1b, false); }
+    // Drag / Take clothes: the mod's keyboard keys, UNtagged (keys.rs / window.rs take them like a key press)
+    for (bit, vk) in [(PG_DRAG, DRAG_KEY.load(SeqCst)), (PG_TAKE, TAKE_KEY.load(SeqCst)), (PG_RESTART, RS_KEY.load(SeqCst))] {
+        if vk == 0 || vk > 0xff { continue; }
+        if c & bit != 0 && prev & bit == 0 { post(h, 0x0100, vk, 1); }
+        if c & bit == 0 && prev & bit != 0 { post(h, 0x0101, vk, 1 | (3 << 30)); }
+    }
     if c & PG_FIRE != 0 && prev & PG_FIRE == 0 {
         post(h, 0x0201, 1, click_lparam(match &NAV { Some(nv) => nv, None => return }, h, 0.0, 0.0));
         if PADG_RUMBLE { if let Some(t) = TICKS { rumble_start(t()); } }
     }
     if c & PG_FIRE == 0 && prev & PG_FIRE != 0 {
         post(h, 0x0202, 0, click_lparam(match &NAV { Some(nv) => nv, None => return }, h, 0.0, 0.0));
+    }
+    // Crouch (the mod's CrouchKey, crouch.rs) and lean (Hitman.cfg keys): held while the button is held
+    let ck = CROUCH_KEY.load(SeqCst);
+    if ck != 0 && ck <= 0xff {
+        if c & PG_CROUCH != 0 && prev & PG_CROUCH == 0 { post(h, 0x0100, ck, 1); }
+        if c & PG_CROUCH == 0 && prev & PG_CROUCH != 0 { post(h, 0x0101, ck, 1 | (3 << 30)); }
+    }
+    // lean: lean.rs's Lean_Left / Lean_Right actions (re-weapons: they hold the player's own lean key and move the
+    // first-person eye); with the lean feature off they refuse, and the Hitman.cfg key goes straight to the game
+    for (i, (bit, idx, vk)) in [(PG_LEANL, LEANL, 0x51usize), (PG_LEANR, LEANR, 0x45usize)].iter().enumerate() {
+        if c & bit != 0 && prev & bit == 0 && !lean_action(i, true) { key(SCAN[*idx], *vk, true); }
+        if c & bit == 0 && prev & bit != 0 && !lean_action(i, false) { key(SCAN[*idx], *vk, false); }
+    }
+    // D-pad up / down: one mouse-wheel notch per press (the open context menu steps; else the item list - items.rs)
+    for (bit, delta) in [(PG_MUP, 120isize), (PG_MDOWN, -120isize)] {
+        if c & bit != 0 && prev & bit == 0 { post(h, 0x020A, ((delta as usize) & 0xffff) << 16, 0); }
     }
     // LB / RB: one item step per press, through the mouse-wheel item stepping (items.rs)
     for (bit, d) in [(PG_PREV, -1isize), (PG_NEXT, 1isize)] {
@@ -168,6 +435,11 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
         }
     }
     PADG_HELD = c;
+    // weapon wheel (wheel.rs): held = the ring; while it is up the right stick points instead of turning 47
+    if WW_ON.load(SeqCst) != 0 {
+        if let Some(t) = TICKS { ww_input(h, wheel_held, PAD_RX, PAD_RY, t()); }
+        if ww_active() { return; }
+    }
     // right stick -> the engine's mouse accumulators (what mouse movement adds to)
     let (rx, ry) = (PAD_RX, PAD_RY);
     let nv = match &NAV { Some(n) => n, None => return };
@@ -204,17 +476,28 @@ pub(crate) unsafe fn rumble_tick(now: u32) {
     if u != 0 && now.wrapping_sub(u as u32) < 0x8000_0000 { rumble(false); RUMBLE_UNTIL.store(0, SeqCst); }
 }
 
+static mut SH_DOWN_AT: u32 = 0;                      // the shared Holster / Wheel button went down (0 = up)
+static mut SH_WHEEL: bool = false;                   // ... and has opened the wheel (no holster on release)
 /// Menu / laptop came up (or the pad went away): let go of every held game key.
 pub(crate) unsafe fn padg_release(h: usize) {
-    if PADG_HELD == 0 { return; }
-    let post = match &NAV { Some(nv) => nv.post.unwrap(), None => { PADG_HELD = 0; return } };
+    if PADG_HELD == 0 && PADG_TAP_UP == 0 { return; }
+    let post = match &NAV { Some(nv) => nv.post.unwrap(), None => { PADG_HELD = 0; PADG_TAP_UP = 0; return } };
+    tap_ups(h, post, true);
     let held_keys: [(u32, usize, usize); 6] = [(PG_FWD, FWD, 0x57), (PG_BACK, BACK, 0x53), (PG_LEFT, LEFT, 0x41),
         (PG_RIGHT, RIGHT, 0x44), (PG_RUN, RUN, 0x10), (PG_SNEAK, SNEAK, 0x20)];
     for (bit, idx, vk) in held_keys.iter() {
-        if PADG_HELD & bit != 0 { post(h, 0x0101, *vk, 1 | ((SCAN[*idx] as isize) << 16) | (3 << 30)); }
+        if PADG_HELD & bit != 0 { post(h, 0x0101, *vk, 1 | ((SCAN[*idx] as isize) << 16) | (3 << 30) | PAD_TAG); }
     }
     if PADG_HELD & PG_FIRE != 0 {
         if let Some(nv) = &NAV { post(h, 0x0202, 0, click_lparam(nv, h, 0.0, 0.0)); }
+    }
+    for (bit, vk) in [(PG_DRAG, DRAG_KEY.load(SeqCst)), (PG_TAKE, TAKE_KEY.load(SeqCst)), (PG_RESTART, RS_KEY.load(SeqCst)),
+                      (PG_CROUCH, CROUCH_KEY.load(SeqCst))] {
+        if PADG_HELD & bit != 0 && vk != 0 && vk <= 0xff { post(h, 0x0101, vk, 1 | (3 << 30)); }
+    }
+    lean_release();                                  // lean.rs: let go of a held Lean_Left / Lean_Right
+    for (bit, idx, vk) in [(PG_LEANL, LEANL, 0x51usize), (PG_LEANR, LEANR, 0x45usize)] {
+        if PADG_HELD & bit != 0 { post(h, 0x0101, vk, 1 | ((SCAN[idx] as isize) << 16) | (3 << 30) | PAD_TAG); }
     }
     PADG_HELD = 0;
 }

@@ -83,18 +83,24 @@ The alert around a found body cools down over time. After it cools, a guard bags
 - **Three difficulties: Easy, Normal, Professional** (Professional replaces Hard). Normal uses the middle values in
   the tables above (meter visible, like Easy; to confirm when tuning).
 
-## 8. Saves and respawns per difficulty (owner, 2026-11-30)
+## 8. Saves and respawns per difficulty (owner, 2026-11-30; one save system 2026-12-01)
 Terms:
-- **Respawn** = the base game's "press Space to continue" after death: 47 comes back at the last checkpoint. Our
-  checkpoint system (checkpoints with items) feeds it. Respawns do not count as saves.
-- **Save** = a NEW discrete save system: a save file holding the full game state plus a thumbnail screenshot,
-  listed in a save/load screen; any save can be loaded at any time (not only the latest). Separate from respawns.
+- **Save** = the discrete save system: a save file holding the full game state plus a thumbnail screenshot,
+  listed in the save/load screen (F6); any save can be loaded at any time (not only the latest).
+- **Quicksave** = F5 / F9: one slot of the SAME system and file format ("Quicksave" in the list). F5 writes it and
+  counts against Normal's 5 saves; F9 loads it through the full restore. Professional has no saves, so F5 does
+  nothing there. (The older checkpoint-by-replay is retired.)
+- **Respawn** = after death, "Enter: respawn" loads the latest save - manual, quick or autosave, whichever is newest;
+  the mission start if there is none. A respawn does not use up a save. Respawns are counted per mission.
 
-| difficulty | saves per mission | respawns (checkpoints) per mission |
+Difficulty can be changed at any time during a campaign, but relevant trophies tied to campaign progress will be lost. ie swtiching from normal to easy will only award an easy trophy at the end.
+
+| difficulty | saves per mission (quicksaves included) | respawns (load the latest save) per mission |
 |---|---|---|
-| Easy | unlimited (plus regular autosaves) | 10 |
-| Normal | 5 | 3 |
+| Easy | unlimited (plus regular autosaves) | unlimited |
+| Normal | 5 | 5 |
 | Professional | none | none (death = mission over) |
+
 
 ### Difficulty screen, permadeath, challenges (owner, 2026-11-30)
 - **Difficulty selection (main menu)** shows each difficulty's rules on screen: saves, respawns, meter

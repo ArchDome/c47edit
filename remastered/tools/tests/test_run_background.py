@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 from gfx_common import GFX
 
-RUN_ALONE = True                                   # wall-clock rates
+RUN_ALONE = "timing"                             # wall-clock rates
 k32 = ctypes.windll.kernel32
 
 def cpu(h):

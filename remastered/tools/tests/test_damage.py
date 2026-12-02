@@ -4,8 +4,8 @@ balance switches one_hit_sniper / one_hit_knives).
 The game's damage for a hit is the weapon's vfunc 0x4e0(distance) (HitmanDlc 0xfdaf9b0): below NearRange it returned
 the ammo's NearDamage without the weapon's DamageMul, so the mod's sniper / knife buffs never counted up close. On the
 game thread this test calls that function for the R93 and a knife at 5 m (C1_2: both in the level) and compares
-with NearDamage x DamageMul: R93 12 x 3 = 36 (x chest factor 0.6-1.2 >= 20 hitpoints = one-shot), knife 3 x 4 = 12
-(2-3 stabs). `--stock`: without the plugin (expected to FAIL: 12 and 3).
+with NearDamage x DamageMul: R93 12 x 3 = 36 (x chest factor 0.6-1.2 >= 20 hitpoints = one-shot), knife 3 x 15 = 45
+(torso stabs 6.75-13.5: 2-3 stabs). `--stock`: without the plugin (expected to FAIL: 12 and 3).
 """
 import os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -14,7 +14,7 @@ import headless
 import numpy as np
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
-WANT = {"RifleR93Tactical": 36.0, "CloseCombatKnifeOyabun": 12.0}
+WANT = {"RifleR93Tactical": 36.0, "CloseCombatKnifeOyabun": 45.0}
 
 def main():
     stock = "--stock" in sys.argv

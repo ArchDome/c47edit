@@ -32,6 +32,78 @@ def max_graphics(game, B):
     open(ini, "w", encoding="latin-1", newline="").write(B.max_graphics_ini(text))
     print("Hitman.ini: maximum graphics quality (your old one: %s)" % INI_COPY)
 
+RES_NOTE = "_RemasteredRestored_resolution.txt"   # first_launch_resolution: what it changed (uninstall puts it back)
+
+def desktop_size():
+    """The desktop's current resolution (w, h) in pixels, or None (not Windows / no display). DPI-aware, so a scaled
+    4K desktop reports 3840x2160, not the scaled size."""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        try: u.SetProcessDPIAware()
+        except Exception: pass
+        w, h = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+        return (w, h) if w >= 640 and h >= 480 else None
+    except Exception:
+        return None
+
+def _stock_mode(w, h):
+    """The largest of the engine's own 4:3 modes (RenderOpenGL: 640x480 .. 1600x1200) that fits w x h."""
+    best = (640, 480)
+    for mw, mh in ((640, 480), (800, 600), (1024, 768), (1152, 864), (1280, 960), (1600, 1200)):
+        if mw <= w and mh <= h: best = (mw, mh)
+    return best
+
+def _set_h47(t, w, h):
+    t = re.sub(r"(?mi)^(\s*Width\s*=\s*)\d+", lambda x: x.group(1) + str(w), t, count=1)
+    return re.sub(r"(?mi)^(\s*Height\s*=\s*)\d+", lambda x: x.group(1) + str(h), t, count=1)
+
+def first_launch_resolution(game, size=None):
+    """First install only (the caller checks): the game's resolution = the desktop's. With the widescreen fix
+    (scripts\\h47.ini, third-party, read at start) its Width / Height get the desktop size and Hitman.ini keeps a stock 4:3
+    "Resolution" (the engine's fullscreen switch uses it; a wide one there failed the next start). Without it Hitman.ini's
+    "Resolution WxH" gets the desktop size (Options > Graphics lists every size the display reports, c47gfx). Later
+    installs never call this, so a size picked in Options > Graphics stays. What it changed is noted in RES_NOTE;
+    uninstall puts the old values back. Returns the desktop size used, or None."""
+    size = size or desktop_size()
+    ini, h47, note = os.path.join(game, "Hitman.ini"), os.path.join(game, "scripts", "h47.ini"), os.path.join(game, RES_NOTE)
+    if not size or os.path.exists(note) or not os.path.exists(ini): return None
+    w, h = size
+    text = open(ini, encoding="latin-1").read()
+    m = re.search(r"(?mi)^[ \t]*Resolution[ \t]+\d+x\d+[ \t]*$", text)
+    lines = ["ini %s" % (m.group(0).strip() if m else "")]
+    wide = False
+    if os.path.exists(h47):
+        t = open(h47, encoding="latin-1").read()
+        mw, mh = re.search(r"(?mi)^\s*Width\s*=\s*(\d+)", t), re.search(r"(?mi)^\s*Height\s*=\s*(\d+)", t)
+        if mw and mh:
+            lines.append("h47 %s %s" % (mw.group(1), mh.group(1)))
+            open(h47, "w", encoding="latin-1", newline="").write(_set_h47(t, w, h))
+            w, h = _stock_mode(w, h); wide = True
+    new = "Resolution %dx%d" % (w, h)
+    if m: text = text.replace(m.group(0), new, 1)
+    else: text = text.rstrip("\r\n") + "\r\n" + new + "\r\n"
+    open(ini, "w", encoding="latin-1", newline="").write(text)
+    open(note, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    print("Resolution: %s (your desktop is %dx%d)" % ("widescreen fix set to %dx%d" % size if wide else "%dx%d" % (w, h), size[0], size[1]))
+    return size
+
+def undo_first_launch_resolution(game):
+    """Uninstall: the widescreen fix's size and Hitman.ini's Resolution line as they were before the first install."""
+    note = os.path.join(game, RES_NOTE)
+    if not os.path.exists(note): return
+    ini, h47 = os.path.join(game, "Hitman.ini"), os.path.join(game, "scripts", "h47.ini")
+    for l in open(note, encoding="utf-8").read().splitlines():
+        if l.startswith("h47 ") and os.path.exists(h47):
+            _, ow, oh = l.split()
+            t = _set_h47(open(h47, encoding="latin-1").read(), ow, oh)
+            open(h47, "w", encoding="latin-1", newline="").write(t)
+        elif l.startswith("ini ") and l[4:].strip() and os.path.exists(ini) and not os.path.exists(os.path.join(game, INI_COPY)):
+            t = open(ini, encoding="latin-1").read()          # (INI_COPY, when there is one, is put back as a whole)
+            t = re.sub(r"(?mi)^[ \t]*Resolution[ \t]+\d+x\d+[ \t]*$", lambda x: l[4:].strip(), t, count=1)
+            open(ini, "w", encoding="latin-1", newline="").write(t)
+    os.remove(note)
+
 CFG_NOTE = "Hitman.cfg.NumBuffers_before_RemasteredRestored"   # sound_channels: your NumBuffers before the mod
 
 def sound_channels(game, B, uninstall=False):
@@ -56,6 +128,45 @@ def sound_channels(game, B, uninstall=False):
     if not os.path.exists(note): open(note, "w", encoding="utf-8").write("%d\n" % B.numbuffers(text))
     open(cfg, "w", encoding="latin-1", newline="").write(new)
     print("Hitman.cfg: %d sound channels (was %d)" % (B.SOUND_CHANNELS, B.numbuffers(text)))
+
+EAX_NOTE = "_RemasteredRestored_eax.txt"                 # eax_reverb: the files that step created (uninstall / switching off removes them)
+EAX_DSOUND = "dsound.dll.before_RemasteredRestored"      # eax_reverb: the dsound.dll that was there (the widescreen fix's ASI loader)
+EAX_FILES = (("c47load.dll", "dsound.dll"), ("dsoal.dll", "dsoal.dll"), ("dsoal-aldrv.dll", "dsoal-aldrv.dll"), ("alsoft.ini", "alsoft.ini"))
+
+def eax_reverb(game, B, uninstall=False):
+    """Switch eax_reverb: DSOAL (kcat/dsoal, LGPL: DirectSound3D + EAX on OpenAL Soft) makes Options > Sound "Use hardware" /
+    "Use EAX" available (modern Windows has no DirectSound hardware). Sound.dll and EAX.dll import dsound.dll, which is also
+    where the ASI loader sits (the widescreen fix's), and winmm.dll / version.dll cannot take its place (Windows loads the
+    system ones first, for shell32). So dsound.dll becomes c47load.dll (plugins/c47load): it loads scripts/*.asi like the
+    Ultimate ASI Loader and forwards the DirectSound exports to dsoal.dll (DSOAL under another name). The old dsound.dll is
+    kept as EAX_DSOUND; uninstall / switching off puts it back."""
+    note, keep, ds = os.path.join(game, EAX_NOTE), os.path.join(game, EAX_DSOUND), os.path.join(game, "dsound.dll")
+    made = set(l.strip() for l in open(note, encoding="utf-8") if l.strip()) if os.path.exists(note) else set()
+    if uninstall or not B.on("eax_reverb"):
+        if not made and not os.path.exists(keep): return
+        shipped_ini = os.path.join(DATA, "assets", "dsoal", "alsoft.ini")
+        for f in sorted(made):
+            q = os.path.join(game, f)
+            if f == "alsoft.ini" and os.path.exists(q) and os.path.exists(shipped_ini) and open(q, "rb").read() != open(shipped_ini, "rb").read(): continue   # your edits stay
+            if os.path.exists(q): os.remove(q)
+        if os.path.exists(keep): os.replace(keep, ds)
+        elif "dsound.dll" in made: pass                       # there was none before
+        if os.path.exists(note): os.remove(note)
+        print("EAX reverb (DSOAL) removed; dsound.dll as it was")
+        return
+    src = os.path.join(DATA, "assets", "dsoal")
+    if not all(os.path.isfile(os.path.join(src, s)) for s, d in EAX_FILES):
+        print("eax_reverb: data/assets/dsoal is missing; skipped"); return
+    if not os.path.exists(keep):
+        if os.path.exists(ds): shutil.copy2(ds, keep)
+        else: made.add("dsound.dll")
+    for s, d in EAX_FILES:
+        dst = os.path.join(game, d)
+        if d == "alsoft.ini" and os.path.exists(dst): continue    # keep your own settings
+        if d not in ("dsound.dll",) and not os.path.exists(dst): made.add(d)
+        shutil.copy2(os.path.join(src, s), dst)
+    open(note, "w", encoding="utf-8").write("".join(f + chr(10) for f in sorted(made)))
+    print("EAX reverb: DSOAL installed (dsound.dll is now the mod's loader); Options > Sound: tick Use hardware / Use EAX")
 
 def read_added(game):
     p = os.path.join(game, ADDED_NAME)
@@ -193,13 +304,15 @@ def install(game, uninstall=False):
     """Back up originals, then build + install with features.ini (or restore the originals)."""
     print("Game folder:", game, "(%s version)" % {"steam": "Steam", "gog": "GOG"}.get(game_build(game), "unknown"))
     backup = os.path.join(game, BACKUP_NAME)
+    first_install = not os.path.isdir(backup)                  # first_launch_resolution: only the very first time
     os.makedirs(backup, exist_ok=True)
     # every mission level + menu + locale + the hand-made files
     # + HitmanDlc.dlc and Repeat.PAL/.DXT (read by the laptop hi-res preview step; Repeat.ANM: brothel_patdown expands C1_4's animations; the build treats this backup as the clean game; the mod
     # never changes it) and every mission laptop (C?_?_Laptop.zip: donors for that step, and rewritten by it)
     # + AllLevels/LapTopMain.zip (its Bank Gothic font draws the laptop's "MERCERS" label, rr_laptop_mercers.py; never changed)
     rels = touched_files() | {"Intro.zip", "Setup/locale.zip", "gsc.dll", "HitmanDlc.dlc", "Repeat.PAL", "Repeat.DXT", "Repeat.ANM",
-                              "AllLevels/LapTopMain.zip"}
+                              "AllLevels/LapTopMain.zip",
+                              "Sounds/Speech/English.idx", "Sounds/Speech/English.bin"}
     for d in os.listdir(game):
         if os.path.isdir(os.path.join(game, d)) and d[:1] == "C" and d[1:2].isdigit():
             for f in os.listdir(os.path.join(game, d)):
@@ -220,12 +333,15 @@ def install(game, uninstall=False):
             if os.path.exists(p): os.remove(p)
         if os.path.exists(os.path.join(game, INI_COPY)):        # max_graphics: your Hitman.ini from before the mod
             os.replace(os.path.join(game, INI_COPY), os.path.join(game, "Hitman.ini"))
+        undo_first_launch_resolution(game)                         # h47.ini / Hitman.ini resolution back as it was
         sound_channels(game, None, uninstall=True)                 # Hitman.cfg NumBuffers back as it was
-        for extra in (ADDED_NAME, "RemasteredRestored_install_log.txt", "c47_checkpoint.bin"):   # + the F5 checkpoint
+        eax_reverb(game, None, uninstall=True)                     # dsound.dll back (DSOAL out, ASI loader's extra winmm.dll out)
+        for extra in (ADDED_NAME, "RemasteredRestored_install_log.txt", "c47_checkpoint.bin", os.path.join("scripts", "c47campaign.ini")):   # + the F5 checkpoint
             if os.path.exists(os.path.join(game, extra)): os.remove(os.path.join(game, extra))
         print("Original files restored%s." % (", %d added files removed" % len(added) if added else "")); return
 
-    work = tempfile.mkdtemp(prefix="c47rr_")
+    # work files next to the game, not in %TEMP%: hundreds of MB on C: per install (owner: never fill C:)
+    work = tempfile.mkdtemp(prefix="_c47rr_work_", dir=game)
     try:
         # rebuild hand-made files (loose zip members -> real zips) on top of the originals
         hm_out = os.path.join(work, "handmade"); hm = os.path.join(DATA, "handmade")
@@ -246,6 +362,7 @@ def install(game, uninstall=False):
         B.SD_ICON = os.path.join(assets, "icons", "Weapons_Monitor_SilverballerSilenced.png")
         B.FENCE_MOD = os.path.join(assets, "fence", "C4_3.zip")
         B.SILVERBALLER_DONOR = os.path.join(hm_out, "C1_HongKong", "C1_3.zip")
+        B.HARDBALLER_DONOR = os.path.join(hm_out, "C1_HongKong", "C1_4.zip")
         B.RELEASE = os.path.join(work, "release")
         argv = sys.argv
         sys.argv = [argv[0], "--no-test-install", "--features", FEATURES]
@@ -270,7 +387,9 @@ def install(game, uninstall=False):
         open(os.path.join(game, ADDED_NAME), "w", encoding="utf-8").write("".join(r + chr(10) for r in sorted(now_added)))
         shutil.copy2(os.path.join(B.RELEASE, "BUILD_LOG.txt"), os.path.join(game, "RemasteredRestored_install_log.txt"))
         max_graphics(game, B)
+        if first_install: first_launch_resolution(game)
         sound_channels(game, B)
+        eax_reverb(game, B)
         crouch_step(game, work)
         print("\nInstalled %d files. Change the switches and install again to adjust; Uninstall restores the originals." % len(shipped))
     finally:

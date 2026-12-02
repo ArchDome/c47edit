@@ -5,6 +5,127 @@ Started 2026-11-28 from playtesting with Claude. The older task lists are `Level
 Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a level in ~20 s).
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
+## Cut / unused content in Codename 47 (found 2026-12-02; research on branch re-cutcontent, tasks/notes/re-cutcontent.md)
+No cut LEVEL survives as data (no C6/C7/bonus/multiplayer map, no Kastekniv). What survives, restorable as mod features
+(confidence: High = two signs, Med = string scan only; listen / check in game before building):
+- [ ] **Voiced conversations no script plays** (easy .sdl restores, same route as guard_small_talk): C4_1 Guard/1-7
+      banter (biggest set); C5_2 Clone/1-7 (+ Professor/5-8 partial); C5_1 SwatOfficer ShowID/Walkie/Yell, Doctor/1-2,
+      CIAAgent/GiveDoteCut; C3_1 Dentist/2,3,4,6,8 (+ BellboyReceptionist/1, TerroristGuard/4, Bartender/1); C2_1 Ivan/2-5
+      (Dogs/1 already in FIXES); C4_2 Jaguar/1 (47 to the panther); C1_4 Waiter/WaiterWaiter, Lei/KilledMadame,
+      Bartender/Brothel1, Hitman/1-2; AllLevels Flashbacks/C1_4, Hitman/IntroSpeak/1.
+- [ ] **C1_4 poison cutscene plays mute**: ZunPoisonCut/1 (Lee + Zun lines) exist; group C1_4_PoisonZun.zip is in the level.
+- [ ] **C1_4 basement password scene**: BasementGuard Password / NoPassword / GuardShift, fully voiced (a guard at the
+      basement door asking for a password); medium effort.
+- [ ] **47's combat one-liners**: AllLevels/Hitman OnelineFight 1H-18H, OnelineAfterFight 1H-22H, Hitman/Shot, Hitman/wound
+      1H-6H (the engine has a Dialog.OneLiner call; nothing references them).
+- [ ] **Attract-mode demo player**: HitmanDlc has DemoMode / PlayDemo1-9 / RecordDemo1-9 and a Demo*.rec playlist per level;
+      no .rec files ship. Record our own demos (idle at the main menu); test RecordDemo headless first.
+- [ ] **Unused music** Music/Romania/Mellow Fighting.sgt (death jingle now uses the owner's wav; maybe a fight/low-health track).
+- [ ] **Flashbacks**: 9 loose flashback voice files (Boris, Hong x2, Professor x3, Druglord x2, Frantz) but only 4 flashback
+      scenes: one per target was planned (Low-Med).
+- [ ] **Leftovers to inspect (Low-Med)**: OLD_CutSequenceList_02-04 in C1_1/C1_2 (older camera cuts?), the
+      C2_1_PlaceTrackingDeviceSuitcase cutscene path (check the in-level one isn't a stub), Clothes_AsianBodyguard_Old.
+- Other games (reference only, no data left): Blood Money has a ZHM3LevelControlM07 class but no M07 scene; Hitman 2 has
+  LevelControl32 next to 32a/32b (3-2 was split); Contracts skips C04/C05.
+- Open: listen to the voice sets and confirm in game that none plays.
+
+## Owner notes 2026-12-02 (second batch)
+- [ ] Bodies can be dropped again with the right mouse button (revert the removal) (UI).
+- [ ] Q (47 drops everything in his hands) should behave like Holster in the inventory (UI/movement).
+- [ ] Death screen: make the button prompts clearly visible (tiny white text on a white background now) (UI).
+- [ ] Any button during a cutscene: a small prompt "Esc to skip" pops up (UI).
+- [ ] First launch of the mod: set the resolution from the user's current desktop resolution (installer/menus).
+- [ ] Profiles + leaderboards + time trophies (spec asked from Antigravity: tasks/SPEC_PROFILES_LEADERBOARDS.md).
+- [ ] Controller key mapping (rebinding + glyphs) and, as a stretch, a weapon wheel like other games (design with
+      the existing item wheel).
+- [ ] Co-op as Agent 48 / split screen (BACK BURNER; see tasks/OTHER_TITLES.md K&L notes).
+- [ ] Research: leftovers / cut levels in any Glacier 1 game (Claude, local data only).
+- [ ] Weekly physical backup to the external drive: reminder set up (Task Scheduler "C47\WeeklyExternalBackup").
+- [ ] YouTube video: track estimated water + watts, and people / human hours vs AI hours (price against the 2000
+      team, then every 5 years): video/ is local only.
+- [ ] Owner ideas inbox: `IDEAS INBOX.txt` in the C47 folder; Claude reads it after every ship.
+
+## Owner requests 2026-12-02 (after playtest 006/007 prep)
+- [ ] **First person: switch to third person during the pickup animation, back to first after; same for ladders until the
+  top (asked 2026-12-02; like Hitman 2 / Contracts)**. Replaces head-follow on pickup, which goes to the BACK BURNER.
+- [ ] **In-game rating system (asked 2026-12-02; priority)**: track stats during a mission (bodies found, witnesses,
+  times spotted, shots, kills by type, alarms, disguises), post-mission score + stats screen with a rating, and an SA
+  (Silent Assassin) HUD element: a small green circle bottom left that turns red when SA is lost. Design starts from
+  the "Mission statistics, ratings and the economy" item below and SPEC_DIFFICULTY_AND_PROGRESSION.md.
+
+## EAX reverb via DSOAL (owner asked 2026-12-01; queued)
+The Sound options "Use hardware" / "Use EAX" are greyed out: modern Windows has no hardware DirectSound3D. DSOAL
+(kcat/dsoal r699, LGPL, downloaded with the owner's OK to `J:\Tools\dsoal\r699\DSOAL\Win32`: dsound.dll +
+dsoal-aldrv.dll + alsoft.ini) emulates DirectSound3D + EAX through OpenAL Soft. Plan:
+1. The mod's ASI loader is `dsound.dll` (loaded because Sound.dll imports DSOUND). Sound.dll also imports WINMM, so
+   rename the loader to `winmm.dll` (Ultimate ASI Loader supports it); check Steam + GOG, the installer, uninstall.
+2. Put DSOAL's dsound.dll + dsoal-aldrv.dll + alsoft.ini next to the game (installer switch `eax_reverb`, default on
+   once tested); credits + LGPL texts in the package.
+3. Check the options become available, that EAX.dll's reverb presets reach DSOAL (sewers, C5 asylum, Budapest
+   bath), and that sound still works with both boxes off. Compare with the 16-channel change.
+
+## Playtest 006 feedback 2026-12-01 night (your notes, grouped by session)
+Bugs first (now):
+- **ui**: T = take clothes, fast forward moves to Left Alt. Take clothes picked from the context menu is still
+  interruptible by movement (the T hotkey works). Ctrl held still multi-selects items: only Tab selects a second
+  (dual) item. Shift+Esc still restarts the level: remove it, make restart bindable, default F11. Screenshots
+  capture the pause menu.
+  -> `menus-gfx` 548855f (fast forward = Left Alt, FastForwardKey=164, T = take clothes only; Shift+Esc = the stock
+  key table's QuitLevel, now swallowed; QuickRestartKey=122 F11; both in the Item keys panel), a96f2da (real Ctrl kept
+  from the game while DualKey is set: only Tab = MultipleSelection), 8da5f7b (save thumbnails: a periodic shot is kept
+  only if the next check still finds no menu - the menu check is cached up to 300 ms). Not reproduced: the menu-picked
+  take clothes being interruptible - tests/test_take_menu_lock.py holds 47 still in every variant (menu pick, hold E,
+  forward already held, running; c47menu + c47turn). Needs the exact steps (controller? camera mode? dragging?).
+  "Screenshots" read as the save thumbnails - if the owner meant another capture, which one?
+- **levels-2**: silent dialogue: the bathroom guard (by the restrooms sign) and the bartender in Lee Hong's
+  restaurant speak with no sound (voice lines worked after a restart). The bathroom guard must let 47 through in a
+  bodyguard disguise (no invitation needed). Constant humming like traffic in C1_4. Binoculars: a beeping sound keeps
+  repeating. Cutting the storage-room guard's throat through the door (back burner) in first person teleported 47 to
+  the back escape ladder (dumpster side), then 47 got stuck on the ladder down to the roof / skylight.
+- **movement-2**: first person: looking far down flips the view upside down onto 47. Slow motion + shooting: some
+  guards still float in the air. Knife damage buff not in effect (6-7 stabs to kill). Unsilenced Silverballer: the base
+  model still has a static slide; use the owner's models (base without slide + separate slide).
+  - [x] First person upside down (session movement, 154c278): when the stock camera's own tilt (it follows the
+        vertical mouse with a weapon drawn) passes straight down, its forward's ground projection points back, so the
+        levelled view turned round onto 47; near vertical the stock matrix was left as it was. Now the projection is
+        flipped back when the stock up row points down, and near vertical the last good heading is kept. Not
+        reproduced headless (the stock tilt does not follow the test's mouse); test_first_person(_pitch, _aim) pass.
+  - [x] Floating guards (c47turn Ragdoll, tests/test_ragdoll_slowmo.py run D): the per-body table (64 slots) was
+        never freed, so after 64 bodies a new body took its hashed slot and two live bodies on one slot reset each
+        other's gathered game time every frame - in bullet time / at high fps neither reached a 0.025 s step: they
+        hung in the air. Now a full table reuses the slot updated longest ago. Not reproduced with a shot headless
+        (the scratch shot missed: scratch/mv_rd_shot.py); run D checks a full table still steps a body.
+  - [x] Knives x4 -> x15 (5d1ed77): 6-7 stabs = ~3 damage a stab = torso parts (factor 0.15-0.3), not the chest
+        (0.6-1.2) the x4 was sized for; x15 = 45 x 0.15-0.3 = 6.75-13.5 a stab -> 2-3 stabs (a chest stab kills).
+        test_damage expects 45 - it needs the rebuilt levels (not rebuilt here: the test install is shared).
+  - [?] Silverballer slide: no .glb -> game mesh importer exists in tools/. The in-game Silverballer is your c47edit
+        import in the hand-made C1_3 (Items/GunHardBaller/Hardballer + Hardballer_Slide), which the build copies into
+        every level. Quickest: in c47edit import `Final Silverballer/Silverballer.glb` onto Hardballer and
+        `Silverballer Slide.glb` onto Hardballer_Slide in C1_3; the build then carries both everywhere. Or should we
+        write an importer (bigger job)?
+Features (after the usage window resets):
+- **.glb model importer** (owner, 2026-12-01: "I definitely want to be adding new guns in the future"): a tool that
+  turns the owner's .glb models (mesh, UVs, textures, separate moving parts like a slide) into C47 meshes, so new
+  guns go in without c47edit. First use: the unsilenced Silverballer = base without slide + separate slide
+  (`source-art/HiRes/Hardballer/Final Silverballer/`), so the static slide on the base goes away.
+- **Gun choice: Silverballer or the original Hardballer.** A default "original" option keeps the game's own gun as a
+  high-res Hardballer instead of the Silverballer, with every text (shop, inventory, briefings) saying Hardballer to
+  match. Installer switch; the Silverballer stays available as the other choice.
+- Take-clothes animation skippable about halfway with movement.
+- F1 toggles first person. I opens the laptop's inventory screen (view and inspect items).
+- H switches shoulder. V cycles camera distance (3 levels: current = closest, farthest shows all of 47 with room).
+  F2 = alternate camera modes: classic centred view and the game's own "toggle camera mode" (cinematic trigger
+  cameras, e.g. the first level and all elevators). Add many more cinematic angles so the whole game can be played
+  this way, with tank controls (A/D turn) in that mode, and a trophy for finishing the game in it.
+- Fire mode (X): a click sound, and the weapon name shows (semi-auto) / (auto).
+- An up-to-date key binds page in Options > Mouse & Keyboard covering every mod key.
+- First person: 47's face clips in when sprinting forward and shooting; the camera height stays fixed when picking up
+  a weapon instead of following his head.
+- Draw distance a little further (grey distant objects pop in and out down the street outside the restaurant).
+- Map: still feels off. Learn from later Hitman maps: doesn't pause the game, live target tracking, etc.
+- Silverballer SD in the shop: 7febbb0 (not in 006) shows the owner's model; check again in 007.
+Owner question answered in chat: Options > Sound "Use hardware" / "Use EAX".
+
 ## Playtest 005 feedback 2026-12-01 evening (your notes; playtest 006 due 19:45)
 For 006 (sessions commit by 18:30):
 - **ui**: number icons too large, overlap; number keys stop working once the inventory is open or after a scroll;
@@ -59,6 +180,47 @@ Later (bigger):
 - **Options menu reflects the mod**: rebind the inventory number keys in Mouse & Keyboard; HUD size in Graphics;
   subtitles on/off; HUD auto-hide (nothing on screen by default except the centre dot, which can be turned off too;
   health stays up while in combat); key hints update with rebinds; controller glyphs.
+  - [x] HUD auto-hide (ui session, 2026-12-01, plugins/c47menu/src/hud_hide.rs; tests/test_hud_autohide.py PASS):
+        c47menu.ini [HUD] HUDMode=1 (0 = stock), CenterDot=1, CombatHoldMs=6000, WeaponHoldMs=3000. Calm = only the
+        centre dot; the health box (HitmanLogo / Health / Armor) shows while 47 is hurt or anyone fires; the weapon
+        box (ActiveGroup + AmmoDisplay) while the item menu is open and after a change of the item in hand or a shot
+        of his. The ACTION panel, compass, item menu and subtitles stay the game's. Hidden = moved 20000 units off
+        screen (vfunc 0x214 does not stick: the game shows AmmoDisplay again every frame); the dot = the 3D
+        CrossHair object, hidden with vfunc 0x214. Shots counted in the FirstShotAccurate hook (installed for the
+        HUD too; FirstShotAccurate=0 then = gap 1e9, stock spread). A fight without shots: the script native
+        Ctrl.AttackingTarget (thunk 0xfd93a40, detoured) counts a guard going for 47 - tests/test_hud_fight.py: the
+        guard attacks at 4.3 s, the health box shows, his first shot at 5.7 s. It is called once per attack
+        decision, so a long chase with no shots and no new attack decision hides the box after CombatHoldMs.
+        Not done: spec's CenterDot=2 (weapons only) and HUDMode=2.
+  - [x] Options screens show the mod (ui session, 2026-12-01, plugins/c47menu/src/options.rs; tests/test_options_menus.py
+        PASS, test_graphics_menu still PASS): Sound & Music "Subtitles" checkbox; Graphics "HUD size" (Auto, 1.00-3.00x,
+        c47hud.ini via the new export c47hud_set_scale; laid out from the next level load as with Ctrl+=), "HUD"
+        (Auto-hide / Always on), "Centre dot" (On / Off); Mouse & Keyboard "Item keys" panel (quick-key slots 1-7:
+        click, press a key; Esc keeps, Backspace = none; a key another slot has is swapped). Live + saved at once
+        (c47menu.ini [Menu] OptionsRows=1). Screens found by their sliders; rows drawn in the overlay (OpenGL only),
+        clicks tested against the game's pointer. Keyboard / controller (tests/test_options_pad.py): the rows are
+        targets of the arrows / D-pad (menu.rs nav_step), RB / LB or Tab jump onto them and back (the stock
+        nearest-button rule rarely crosses columns, and Left / Right on a slider knob moves the knob), A / Enter
+        = click, Left / Right on a value row = previous / next, B / Esc cancels a key capture. Not done: the
+        spec's Post FX / camera / Mod & Controller pages, the TurnLeft/Right on 1/2 conflict note.
+  - [x] Drag and Take clothes in the Item keys panel (tests/test_rebind_hints.py PASS; test_take_clothes,
+        test_hold_context, test_action_keys still PASS): new c47menu.ini TakeClothesKey=84 (its own key now; at a body
+        it takes, elsewhere the key goes on - T still holds fast forward), DragKey. A key one entry has moves to the
+        other (swap). hints.rs v2 keeps where it wrote each text: a rebind rewrites "Drag (G)" / "Take clothes (K)" in
+        place at once (checked first: still the plain text + our length), any key gets a name (Ctrl, F1, Num 4...).
+        Bodies already dead keep the text they copied when they died.
+  - [x] The spec's pages (tests/test_options_pages.py PASS; scratch/options_pages_shots.py for the look):
+        Graphics "Post FX & camera >": FXAA, ambient occlusion (Off / Low / Medium / High), bloom (Off / Subtle /
+        Medium / Strong), colour grade (Off / Half / Full), film grain, camera sway (Off / 25-75% / Full) - c47gfx.ini,
+        applied at once (c47gfx_post_set now also turns the pass on if nothing was on at start; new c47gfx_sway_set).
+        Mouse & Keyboard panel "More settings >": Mod & controller - first-shot accuracy, suspicion, suspicion meter,
+        wait on death screen, number key (highlight / take at once), wheel items, number badges, steady turning,
+        sprint any direction, free look (c47turn.ini), controller in missions, look speed, dead zone, rumble. Live
+        where the plugins read the value as they go; "*" = from the next start. A page covers the screen: clicks, the
+        arrows / D-pad and the wheel only reach its rows; Esc / B / Back close it. Not done: the spec's separate
+        Mod & Controller hub button (it sits behind Mouse & Keyboard), per-strength sliders (fixed steps instead),
+        controller button rebinding, glyphs. Note: with c47gfx loaded the headless harness's screenshot is taken
+        before c47menu's overlay draws (frames are drawn; the pages show without c47gfx).
 - **Vary repeating textures** on large flat surfaces (dirt, walls).
 - **Destructible environments** pushed further, Kane & Lynch style. Wider goal: take the best of each IOI game.
 - Theme: player customizability above all.
@@ -460,6 +622,112 @@ Levels / AI / saves (session levels)
     - Review fixes (Antigravity, tasks/REVIEWS.md): the screen now freezes any running time scale (bullet time 0.1
       was left running behind it) and gives the same value back on close; the Autosave row offers Load / Delete
       only; load phases 2 (restart) and 4 (placing) time out after 60 s / 5 s (SV_ERR 7 / 8) instead of blocking F6.
+- [ ] **Full save system (owner after playtest 005, 2026-12-01; branch saves): save from the menu at any time, load
+      any earlier save, like Hitman 2 onwards - replaces checkpoint-by-replay (F5/F9) and the v1 discrete saves.**
+      PLAN (written before building; status at the end of this entry).
+      Why not "no restart at all": a raw memory snapshot is a dead end (2026-11-29 spike, see In-mission save / load:
+      the NT heap fail-fast kills the process), and C47 cannot bring a dead character back or re-create a level object
+      in place. So a load is still "fresh copy of the level + structured restore", the way H2SA's ZLoadGame
+      re-applies per-object records to a freshly built scene. What changes is (1) how the fresh copy is made and
+      (2) that every object is restored to its saved state instead of being re-killed in front of everyone.
+      L. Load route (spike first, then pick):
+         L1. no death / laptop: the scene changes go through EngineData's deferred scene queue (the
+             "Execute Push Scene" / Pop Scene loop near EngineData 0ff6xxxx, records with a pending flag at +4 and
+             a pop/push flag at +5, run once per frame at a safe point). Calling [sysi+0x59]->vfunc 0x88 mid-frame
+             ended the process (restart_probe.py) because it bypassed that queue. Find what the laptop's restart OK
+             queues (StatePreScene for the same level) and queue the same from the game thread: one loading screen,
+             no death sequence, no laptop.
+         L2. fallback: today's route (rs_kill -> death screen -> laptop -> OK) under the curtain, with the game's
+             sound muted while the curtain is up (playtest 005: only the audio leaked through).
+         Either way the restore runs while time is frozen (time scale +0x398d = 0.0001, as the F6 screen does) on
+         the first frames 47 exists, and only then lets the world run.
+      S. What a save holds (H2SA's ZSaveGame classes mapped to C47; * = already in v1 / checkpoints):
+         1. 47: position + matrix*, health* / armour*, disguise*, inventory + reserve ammo*, clip ammo, item in
+            hand, sneak / crouch state, the body he drags (drag.rs) or the item he carries.
+         2. Characters (track-link objects, VT_TLO, matched by group name*): alive / dead; position + matrix*
+            (vfunc 0x190 / 0x5a0); health; weapon drawn; alertness = vis range (Msg_SetVisRange: 30 m relaxed /
+            50 m alert, the TLO's range field), current target (script iRefTarget), the script's current state name
+            and its member variables (GSC VM: research, H2SA's REFTAB / LINKREFTAB = the reference tables to copy);
+            disguise stripped (clothes taken).
+         3. Bodies: dead + position*; restored as ALREADY dead, not killed again (see K below); clothes taken;
+            "found" (a guard examined it: Guard.sdl ExamineBody) so a found body is not re-reported.
+         4. Doors (H2SA ZGEOM_Action "Open door" / keyhole): open / closed / locked, per door object.
+         5. World items (ZGEOM_Inventory, dropped / picked-up objects): which level items are gone (picked up),
+            which were dropped and where (weapons dropped by the dead included).
+         6. Alarms and mission state: scene ints / floats (Com.Set/GetSceneInt/Float; the store is found, the path
+            from a global is not), mission-control script states (objectives, targets dead), level alarm.
+         7. Time: mission clock (System.GetTime restarts at 0 on a fresh level: scripts compare times against it,
+            so saved times are rebased), mission stats.
+         File: the v1 slot files (C47Saves\m<level>_NN.sav + .bmp, header with name / time / mission /
+         difficulty), a new version number and a list of typed records (one per object, by group name) so later
+         steps add record types without breaking older saves (older versions load what they have).
+      K. The F9 bugs (playtest 005: killed guards' bodies gone, guards alerted and shooting) - MEASURED 2026-12-01,
+         cause still open. First guess was the replay's re-kills (Die native, checkpoint.rs ck_message 1) making
+         death screams: Guard.sdl's Msg_Sound handler sends guards within 20 m of a DIE sound (type 7) to the crime
+         scene ("DeathScream" warning), 2 SHOT sounds within 8 s give "AlertedByShooting". Disproven: a counting
+         stub on the heard-sound walk (HitmanDlc 0xfdfd8e0, the event-type switch at 0xfdfd93f; sound=True, C1_2,
+         two door guards killed with the Die native next to 9-10 characters) saw 613 sound events and not one DIE
+         event - the Die native kills silently. Without sound (tools/scratch/load_alert_probe.py, F5 -> F9 in C1_2)
+         both re-killed bodies are dead and back at their spot (0 cm) 2.8 s after the mission starts again and stay
+         there. So in the headless runs neither bug shows: the owner's case differs (mission, a real shot / garrote
+         kill + ragdoll, 47's place / disguise / drawn weapon, R&R trespass zones in C1_4 -> RRTrespassHostile?).
+         Headless limits found: sound + the mission restart = the game fail-fasts (0xc0000409) on the restart, and
+         with sound the ASI loader loads the INSTALLED plugins (copy the build into build/.../scripts first).
+      Build order (each step behind the `saves` switch, each with a headless test in tools/tests/test_saves*.py,
+      --stock FAILs):
+         1. kills and bodies: dead stay dead without alerting anyone, bodies where they lay. The Die-native case
+            already works (test_checkpoint / test_saves, probe above); next: repro the owner's case (needs the
+            mission and how the guards were killed), then a test with a real shot kill + ragdoll.
+         2. guard alert state (vis range, weapon drawn, target) for the living. DONE 2026-12-01 (23d37ca,
+            tests/test_saves_alert.py): a character's script handle (TLO+0xa43) IS its gsc VM: +0xb9 current state
+            name, +0x5d/+0x65 state table (id = code offset, name), gsc 0xfc1c55e = switchState(vm, id) (ret 4).
+            Saves keep each living character's state name; a load switches alerted guards back through their own VM:
+            AttackTarget* / HuntTarget / SlowApproachAiming / PersueRunningSuspect -> Alert.Attacked (re-acquires 47
+            itself), other Alert.* -> Alert.StandDown, GuardAlert stays; routine states are left to the fresh level.
+            Member variables (iRefTarget, shot / body positions) are an unnamed data block after compiling - not
+            restored. Measured: 2 guards alert again, 21 calm ones stay calm after the load.
+         3. doors. DONE 2026-12-01 (4318be5, tests/test_saves_doors.py): Doors.cpp objects hang off their geometry
+            (not in the object table) - found by their vtables 0xfeb0320 / 0370 / 0450 in the private heap; +0x7d
+            status (0/1 open, 2/3 closed), +0x1d locked, +0x91 geometry (name, local pos = the door's key). Load =
+            vfunc 0x30 / 0x34 (ForceOpen71 / ForceClose71 with the geometry) + the lock byte. C1_2: 3 doors, C1_4 ~40.
+         4. world items (picked up / dropped). DONE with a limit 2026-12-01 (tests/test_saves_items.py): world items
+            = 'Item' wrappers (0xfec78fc) parented to a level group; MSG_PICKUPITEM / MSG_DROPITEM to 47 with the
+            engine's named-param block {rItem} (ctor 0xfe80250, int 0xfe80610, dtor 0xfe803f0) move items at once.
+            Load: a picked-up level item is picked up again and taken out of 47's inventory (no duplicate); a dropped
+            one is made again (template -> 47 -> drop). LIMIT: it lands at 47's feet where the load puts him, not at
+            its saved spot - a dropped item's position belongs to its physics: writing +8 (falling or at rest), the
+            item's setter vfunc 0x160 and teleporting 47 to the spot for the drop (a drop takes ~3 s; 47's 0x5a0 is
+            refused while he is busy, e.g. right after a pickup) did not place it. Next idea: find the item's rigid
+            body (ZGEOM_QRigidBody in H2SA's list) and set its position there.
+         5. scene ints / mission state, then script states (research-heavy, last).
+            Scene values DONE 2026-12-01 (tests/test_saves_scene.py): the scripts' Com.Set/GetSceneInt / Float live in
+            EngineData's scene store ([sysi+0x59] vfunc 0x30; 0x2c = the global store): a list at +4 (vfunc 0x3c(&it)
+            begin, 0x44(&it) next, it[0] == 0 = end) of [name len, type, size, name, value]; types ed 0xff97b48 int,
+            0xff97b5c float, 0xff97b84 / 0xff97c74 object refs, 0xff97b70 double; setters vfunc 0x68(name, int, 2),
+            0x64(name, float, 3), 0x74 bool. Some "ints" are engine pointers (lPoolRefTab), so a save keeps only what
+            changed since this copy of the level started (baseline 2 s after a new 47 is in play, or - on a load - just
+            before the saved values are set). Measured: 2 values saved of a 4-value baseline, both back after the load.
+            Not yet: bools (no bool entry seen in C1_2 / C1_4 to learn its type), the global store.
+            Script states, what is left: a guard's member variables (iRefTarget, ShotInfo / DieInfo positions,
+            tLastSuspectPos, iStatus, timers) are the VM's data block - names are gone after compiling, but the
+            compiler runs in the game (tools/re/gsc.py drives it) and could list each class's member offsets from the
+            .sdl source; then a save could keep {state, members} per character and a load restore them exactly instead
+            of the mapped Alert.Attacked / StandDown. Refs among them (iRefTarget) need mapping by group name.
+            Time: scripts compare System.GetTime() values held in members / scene floats (RR_SpeechUntil,
+            RR_ThreatSeenAt); a fresh level restarts the clock, so saved times would need rebasing by (time at save -
+            time at load) - not done.
+         Found while testing step 5 (main 8d7d840, 007 ui): with [HUD] HUDMode=1 (hud_hide.rs) every load (F6 save
+         and F9 checkpoint) ends the game during the restart; HUDMode=0 -> test_checkpoint passes. Reported to the
+         coordinator; the saves tests were run with HUDMode=0 (tools/test-results/bisect_*: copied plugin + ini).
+         Then L1 (load without death / laptop) as soon as its spike works; F5/F9 checkpoints become an autosave
+         slot of the same system.
+      Risks: mission scripts may react to restored kills (a target "killed" again counts again, objectives
+      re-fire) - restore before the scripts run, or set their scene ints; script state can only be partly restored
+      (routines restart from the saved place, an escort or a conversation in progress is lost); object pointers
+      change every load (everything is matched by group name, duplicates by order); a save from another level
+      would need a level switch (only this mission's saves are listed); engine updates or other mods' Guard.sdl
+      patches can change what a record means (file version + per-type length); engine calls on the wrong thread
+      or mid-frame crash (all restores on the game thread, from the window hook, between frames).
 - [?] CRASH loading a checkpoint. NOT REPRODUCED; question for you in the checklist. Your playtest folder's
       c47_checkpoint.bin (C1_4, fingerprint 0x8ceb25a8, 47 + 8 items, no dead NPCs; copied, never touched there) loads
       fine headless on this branch's build: real route menu -> C1_4 -> F8 from the file, crash catcher attached
@@ -2261,3 +2529,21 @@ hero+0x3034 bit 0x40000 = sneak. Measured: press sneak -> 0x40100, stays set 60 
 - Never referenced by name anywhere in HitmanDlc: `Romania/Mellow Fighting.sgt` (and `Main/Main.sgt` for the menu). It is the
   prime candidate for the cut track; not confirmed. Next: find where the mood id is switched (callers of the music object's
   mood setter) and what 47's death does there; then register the unused segment under a new id and set it on death.
+
+- [x] Shop Silverballer SD preview (2026-12-01; `tools/rr_laptop_silverballer.py` apply_silenced, same feature
+      silverballer_shop_model, `tests/test_laptop_silverballer.py --sd`, --stock FAIL): the (i) preview of the silenced pistol
+      loaded the stock Beretta SD hires (`Weapons/Beretta92_Silenced_Hires/..01/BerettaSilencedHires`, one mesh, 1014 verts,
+      long along y). Your in-game silenced import (mod/handmade C1_3: Items/GunBeretta92_Silenced/Beretta92Silenced 1128 verts +
+      _Slide 329; the clean game has 41 + 20) now replaces it (frame + a cloned _Slide sibling; X = y, Y = z, Z = x, muzzle +y)
+      with its 4 textures. Compared by screenshot: same silhouette (your silenced model follows the Beretta's body), the
+      textures differ (mean diff 1.7 grey levels over the preview). NOT used: the hires glbs in source-art (3309 + 737 verts) -
+      importing glb needs c47edit's ModelImporter (GUI); say if you want those instead of the in-game import.
+      Still open: the SD sounds (reload / shoot / chamber from `sounds/`): not started.
+      SD sounds, findings: weapon sounds are IMA-ADPCM RIFFs in the global `Repeat.WAV` (744 of them back to back) plus each
+      level's `PackRepeat.WAV` (a small table of 'MCPW' + u32 entries). The gun's ReloadClipIn / ReloadChamber / Empty item
+      states (ZGROUP ZGEOM_ItemState, e.g. Items/GunBeretta92_Silenced/Beretta92_Silenced_ReloadClipIn) carry a type-11 value
+      (1110 clip in, 1112 chamber, 1098 empty click) that is probably the sound id - the loud Beretta uses the same ids, so
+      the SD would need its own sounds added to the pack and its states re-pointed. The owner's files
+      (`source-art/HiRes/Hardballer/Silenced Hardballer/sounds/converted/`: Silenced Shot, chamber, load, empty click,
+      weak hammer) are already 22050 Hz mono (IMA ADPCM, WAV format 17) like the game's. Not done: the pack format and the id ->
+      RIFF mapping are unconfirmed.
