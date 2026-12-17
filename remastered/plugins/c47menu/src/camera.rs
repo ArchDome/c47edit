@@ -119,9 +119,40 @@ pub(crate) unsafe fn cam_apply(snap: bool) {
     *cam_slot(9) = TP_MODE as u32 | (SH_RIGHT as u32) << 8;
 }
 
+// Third-person recoil (playtest 031: "recoil only active in first person"). The third-person aim has no vertical
+// control, so each of 47's shots kicks the CAMERA instead: it rises by distance x tan(RC_DEG x difficulty factor) -
+// the view tilts up, 47 drops in the frame - and settles back (tau 120 ms). First person keeps its pitch kick.
+static mut RC3_SEEN: usize = usize::MAX;
+static mut RC3_DEG: f32 = 0.0;                                      // current kick, degrees
+/// Tests: [0] third-person kicks applied, [1] current camera rise (cm).
+#[no_mangle]
+pub static mut c47menu_recoil3: [f32; 2] = [0.0; 2];
+
+unsafe fn rc3_tick(dt_ms: f32) {
+    let third = !FP_DATA.is_null() && FP_ON.load(SeqCst) != 2;
+    let shots = crate::shot::SHOT_HERO.load(SeqCst);
+    if RC3_SEEN == usize::MAX || !third { RC3_SEEN = shots; }
+    let n = shots.wrapping_sub(RC3_SEEN).min(4); RC3_SEEN = shots;
+    if !third || !crate::first_person::RC_ON { if RC3_DEG != 0.0 && !FP_DATA.is_null() { RC3_DEG = 0.0; rc3_apply(); } return; }
+    if n > 0 {
+        let f = match crate::respawn::RP_DIFF.load(SeqCst) { 0 => 0.5, 2 => 1.5, _ => 1.0 };
+        RC3_DEG = (RC3_DEG + crate::first_person::RC_DEG * f * n as f32).min(8.0);
+        c47menu_recoil3[0] += n as f32;
+    } else if RC3_DEG == 0.0 { return; }
+    else { RC3_DEG *= expf(-dt_ms / 120.0); if RC3_DEG < 0.02 { RC3_DEG = 0.0; } }
+    rc3_apply();
+}
+unsafe fn rc3_apply() {
+    let v = VIEWS[(FP_ON.load(SeqCst)).min(1)];
+    let up = v.0 * RC3_DEG * 0.017453;
+    *FP_DATA.add(1) = (v.3 - up).to_bits();
+    c47menu_recoil3[1] = up;
+}
+
 /// Worker, every ~10 ms: the shoulder slide (exponential, tau 45 ms ~ 110 ms to settle).
 pub(crate) unsafe fn cam_tick(now: u32) {
     let dt_ms = (now.wrapping_sub(CAM_TICK_AT) as f32).min(100.0); CAM_TICK_AT = now;
+    rc3_tick(dt_ms);
     if FP_DATA.is_null() || FP_ON.load(SeqCst) != 1 || SIDE_CUR == SIDE_TGT { return; }
     let k = 1.0 - expf(-dt_ms / 45.0);
     SIDE_CUR += (SIDE_TGT - SIDE_CUR) * k;

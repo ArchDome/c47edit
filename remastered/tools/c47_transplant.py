@@ -15,10 +15,11 @@ def path_key(o, n): return "/".join((o.path + [o.name])[-n:])
 
 BAKE_FRAMES = ("Beretta92", "Beretta92Silenced")
 
-def slide_of(D, suf):
-    """The donor's slide object for a pistol frame suffix (path ending in a BAKE_FRAMES name under Items/), or None."""
+def slide_of(D, suf, any_frame=False):
+    """The donor's slide object for a pistol frame suffix (path ending in a BAKE_FRAMES name under Items/), or None.
+    any_frame: any object under Items/Gun* that has a sibling <name>_Slide (bake_slide="all")."""
     base = suf.split("#")[0]; head, name = base.rsplit("/", 1) if "/" in base else ("", base)
-    if name not in BAKE_FRAMES or "Items/Gun" not in base: return None
+    if (name not in BAKE_FRAMES and not any_frame) or "Items/Gun" not in base or name.endswith("_Slide"): return None
     try: o = find_by_suffix(D, (head + "/" if head else "") + name + "_Slide")
     except SystemExit: return None
     return o if M.has_mesh(D, o) else None
@@ -104,14 +105,14 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
     for suf in suffixes:
         mm = M.mesh_raw(D, find_by_suffix(D, suf))
         needed |= set(M.texids(mm))
-        sl = slide_of(D, suf) if bake_slide else None
+        sl = slide_of(D, suf, bake_slide == "all") if bake_slide else None
         if sl is not None: needed |= set(M.texids(M.mesh_raw(D, sl)))
     for tid in sorted(needed): map_tex(tid)
     for suf in suffixes:
         do, to = find_by_suffix(D, suf), find_by_suffix(T, tgt(suf))
         if not (M.has_mesh(D, do) and M.has_mesh(T, to)): raise SystemExit("%s: not a mesh object in both levels" % suf)
         m = M.mesh_raw(D, do)
-        sl = slide_of(D, suf) if bake_slide else None
+        sl = slide_of(D, suf, bake_slide == "all") if bake_slide else None
         if sl is not None: m = merge_meshes(m, M.mesh_raw(D, sl))
         p = m["p"]
         if p[9] & 0x80000000: raise SystemExit("%s: texture-animated mesh not supported" % suf)
@@ -174,7 +175,7 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
     V = S.Level(out_zip)
     for suf in suffixes:
         a, b = M.mesh_raw(D, find_by_suffix(D, suf)), M.mesh_raw(V, find_by_suffix(V, tgt(suf)))
-        sl = slide_of(D, suf) if bake_slide else None
+        sl = slide_of(D, suf, bake_slide == "all") if bake_slide else None
         if sl is not None: a = merge_meshes(a, M.mesh_raw(D, sl))
         av = vert_xform[suf](a["verts"]) if suf in vert_xform else a["verts"]
         assert (av, a["quads"], a["tris"], a["uv1"]) == (b["verts"], b["quads"], b["tris"], b["uv1"]), suf
@@ -184,3 +185,31 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
 
 if __name__ == "__main__":
     transplant(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:])
+
+
+def bake_all_slides(zpath, log=print):
+    """Every gun frame under Items/Gun* with a sibling <name>_Slide mesh whose vertices are not all in the frame yet gets
+    the slide merged in (in place). The engine draws the separate slide object only after the first shot, so a frame
+    without its slide shows a slide-less pistol until then (Silverballer, Desert Eagle, clones; playtest 031).
+    Returns the number of frames changed."""
+    import tempfile, shutil
+    import numpy as np
+    lv = S.Level(zpath); byp = {}
+    for o in lv.objects: byp.setdefault("/".join(o.path + [o.name]), []).append(o)
+    sufs = []
+    for p, os_ in byp.items():
+        if "Items/Gun" not in p or p.endswith("_Slide") or len(os_) != 1 or not M.has_mesh(lv, os_[0]): continue
+        sl = byp.get(p + "_Slide")
+        if not sl or len(sl) != 1 or not M.has_mesh(lv, sl[0]): continue
+        f, s = M.mesh_raw(lv, os_[0]), M.mesh_raw(lv, sl[0])
+        fv = np.frombuffer(f["verts"], "<f4").reshape(-1, 3); sv = np.frombuffer(s["verts"], "<f4").reshape(-1, 3)
+        have = {tuple(v) for v in fv.round(4)}
+        if f["quads"] or s["quads"] or f["uv2"] or s["uv2"]:
+            log("  bake slides: %s skipped (quads / lit faces)" % p.split("/")[-1]); continue
+        if any(tuple(v) not in have for v in sv.round(4)): sufs.append("/".join(p.split("/")[-3:]))
+    sufs = [x for x in sufs if sum(1 for q in byp if q.endswith("/" + x)) == 1]     # path_key(o, 3) must be unique
+    if not sufs: return 0
+    tmp = os.path.join(tempfile.gettempdir(), "c47_bakeslides_%d.zip" % os.getpid())
+    if transplant(zpath, zpath, tmp, sufs, log=lambda m: None, reuse_textures=True, bake_slide="all") is None: return 0
+    shutil.move(tmp, zpath)
+    return len(sufs)

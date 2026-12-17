@@ -4,10 +4,12 @@ and Space does not stand 47 up again (owner, playtest 030; c47menu respawn.rs wr
 Real route (menu -> level list -> C1_2 -> laptop -> start) with an OLD player's ini that still asks for respawns
 (Respawns=1, RespawnsEasy=3, RespawnsNormal=2, RespawnsPro=1: those keys must be ignored now) and DeathCamSecs=0
 (the engine's whole ~19 s death camera, the time its "continue" line used to show). Pass =
-  the LevelControl hook is in (1 slot) and, at the death, the LevelControl holds left = 0 (the engine shows its
+  the LevelControl hook is in (1 slot); total / left = 2 / 2 written mid-mission (what the engine's own late copy of
+  lNumberRestarts does, 0xfd04f40: playtest 031 showed "(2/2)" in C1_4) right before the death; at the death, the LevelControl holds left = 0 (the engine shows its
   "Press space to continue this mission (left/total)" line and takes Space only while left != 0);
-  (the plugin's own "Press Space to continue - N respawns left" line is deleted from the code; its message counter
-  can't judge it here: the death cut-sequence's "Esc to skip" hint is drawn then - see test-results/respawns_dead.png);
+  no "Press space to continue this mission" line in the bar at the bottom of test-results/respawns_dead.png (bright
+  pixels at its row, right of the cut-sequence's "Esc to skip"; a build without the message-handler zeroing draws
+  "(2/2)" there, 2026-12-16);
   Space (and Enter) during the death camera -> 47 stays dead (health <= 0), no engine respawn in the log;
   the death ends in the held mission-failed screen (death.rs).
 `--stock`: the main checkout's plugin (it gives the old ini's counts: left > 0, Space respawns - expected FAIL).
@@ -45,14 +47,37 @@ def main():
         g.advance(4); g.press("esc"); g.advance(10); log()
         st = g.plugin_call(asi, "c47menu_respawn")
         print("mission start: LevelControl slots hooked %d" % (st & 0xff))
-        res["hook in"] = st & 0xff == 1
+        try: sm = g.plugin_call(asi, "c47menu_respawn_msg")
+        except KeyError: sm = 0                 # --stock: an older plugin without the message hooks
+        print("message handler slots %d, lNumberRestarts copy slots %d (want 1, 1)" % (sm & 0xff, (sm >> 8) & 0xff))
+        res["hook in"] = st & 0xff == 1 and sm == 0x101
+        # playtest 031: the engine copies lNumberRestarts (a mission x difficulty table, C1_4 Normal = 2) into
+        # total / left mid-mission (0xfd04f40), after the hook's first write. Do what it does: 2 / 2 just before the death
+        # (the death message itself must come back with left = 0: no text, no Space).
+        lc = 0
+        for _ in range(60):                     # the level may still be loading: wait for its LevelControl
+            lc = g.plugin_call(asi, "c47menu_lc")
+            if lc: break
+            g.advance(0.5)
+        if lc: g.p.write(lc + 0x3d0, struct.pack("<ii", 2, 2))
+        tl = struct.unpack("<ii", g.p.read(lc + 0x3d0, 8)) if lc else (-9, -9)
+        print("engine's late 2 / 2 written to LevelControl %#x (reads %d / %d); 47 dies right away" % (lc, tl[0], tl[1]))
+        res["LevelControl seen"] = lc != 0 and tl == (2, 2)
         kill(g); g.advance(3.0)
         st = g.plugin_call(asi, "c47menu_respawn")
         diff, left = ((st >> 16) & 0xff) - 1, ((st >> 24) & 0xff) - 1
         print("dead: LevelControls set %d, difficulty %d, engine respawns left %d (want 0)" % ((st >> 8) & 0xff, diff, left))
         res["left = 0"] = left == 0
         g.advance(1.0)
-        g.shot(os.path.join(TOOLS, "test-results", "respawns_dead.png"))
+        shot = os.path.join(TOOLS, "test-results", "respawns_dead.png"); g.shot(shot)
+        # the engine's line is drawn in the black bar under the death camera, bottom left, at the subtitle row
+        # (640x480: rows 458-465 from x 12 to 341; the cut-sequence's "Esc to skip" above it ends at x ~105)
+        from PIL import Image
+        im = Image.open(shot).convert("L"); w, hh = im.size
+        band = im.crop((int(w * 0.17), int(hh * 0.953), int(w * 0.55), int(hh * 0.97)))
+        lit = sum(1 for v in band.getdata() if v > 128)
+        print("'Press space to continue' row: %d bright px (want < 20; the line drawn = ~300)" % lit)
+        res["no continue text"] = lit < 20
         for key in ("space", "enter", "space"):
             g.press(key); g.advance(2.0)
         h = g.hero(); hp = struct.unpack("<i", g.p.read(h + 0x3024, 4))[0] if h else 0
@@ -70,7 +95,7 @@ def main():
     finally:
         g.close()
     for k, v in res.items(): print("%-26s %s" % (k, "ok" if v else "FAIL"))
-    ok = all(res.values()) and len(res) == 5
+    ok = all(res.values()) and len(res) == 7
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

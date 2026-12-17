@@ -157,3 +157,14 @@ vtfind.py (find a pointer value in the DLL's sections -> vtable slot), vtslots.p
 - Tests: `tools/tests/test_fp_slide.py` (new: built frames hold all slide vertices; game draws the 92SD in first person and saves
   before/after shots to test-results/fp_slide - the pixel difference is not a usable check, look at the pictures);
   test_gun_choice updated (SD frame = hand-made frame + slide). test_first_person PASS.
+
+## All pistols: slide missing until the first shot (owner playtest 031), 2026-12-16
+- Same cause as the Beretta (above), but also true of the Hardballer, the Silverballer + SD (the final-model base is built WITHOUT
+  its slide), their clones and hidden 2nd copies, and the hi-res Desert Eagle (incl. the golden one): the separate `<name>_Slide`
+  object is only drawn after the first shot. Third person and NPC-held guns use the same item meshes (not separately screenshotted).
+- Fix: `c47_transplant.bake_all_slides(zip)` (feature `bake_pistol_slides`, default yes; build_mod patch_level after dual_pistols)
+  merges the slide into every Items/Gun* frame whose slide vertices are not in it yet. Frames with quads / lit faces (the stock low-res
+  Desert Eagle in C1_1 / C2_1 / C2_2, which the engine draws fine) are skipped. Side effect as for the Beretta: the baked slide
+  stays put while firing, the moving slide goes over it.
+- Tests: test_fp_slide (data: every pair in every built mission; game: all six pistols in first person), test_gun_choice and
+  test_silverballer_sd_model updated for frame + baked slide.

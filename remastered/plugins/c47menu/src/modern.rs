@@ -76,6 +76,8 @@ pub(crate) unsafe fn lvl_tick(now: u32) {
             if nm > 0x10000 && nm < 0x7fff_0000 && level_from(nm, &mut lvl) { found = true; }
         });
         if found && lvl[1].is_ascii_digit() { CHAPTER = (lvl[1] - b'0') as usize; }
+        // playtest 030: C2_1's far haze is black (its far skyline is black; the grey-blue haze washed the rest out)
+        if found { gfx_call(b"c47gfx_post_haze_black\0", (&lvl[..4] == b"C2_1") as usize); }
     }
     if CHAPTER != SENT { SENT = CHAPTER; gfx_call(b"c47gfx_post_level\0", CHAPTER); }
 }

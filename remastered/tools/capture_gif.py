@@ -5,6 +5,7 @@ python tools/capture_gif.py mirror [--fps 25] [--out DIR]
 python tools/capture_gif.py head [--fps 25] [--out DIR]
 python tools/capture_gif.py unlocked [--fps 25] [--out DIR]
 python tools/capture_gif.py sneak [--fps 25] [--out DIR]
+python tools/capture_gif.py walk [action ...] [--fps 24] [--out DIR]
 
   strafe  D held 3 s, then A 3 s; twice: camera IN FRONT of 47 (c47turn's test export c47turn_cam_test: the follow
           camera turned 180 deg round him and pulled back so his whole body shows), then the usual camera behind him. Two games side by side: left [Move] SideStep=0 (022: Contracts' strafe), right SideStep=1 (new).
@@ -16,6 +17,9 @@ python tools/capture_gif.py sneak [--fps 25] [--out DIR]
           (camera-relative movement) -> unlocked_camera.gif
   sneak   (023) three panels, sneaking (Space): 022's forward-left (W+A) | 022's forward-right (W+D: Contracts' own,
           [Move] SneakFwdRight=0) | the new W+D (SneakFwdRight=1: W+A mirrored) -> sneak_mirror_front.gif, _behind_far.gif
+  walk    (031) 47 in game as the mod plays him now (shipped inis): walk, back, strafes, diagonals, sneak (Space), crouch-walk
+          (Ctrl), 2 s each, camera pulled back from the front (left panel) and from his side (right panel) -> walk_<action>.gif
+          (12 fps, every 2nd frame of a 24 fps lockstep run; tasks/notes/walk-compare.md; to test: --yaws 90,180 chooses views)
   head    standing, the mouse swept one way slowly (30 deg/s, 3 s), a pause, then fast (150 deg/s, 1.5 s), new build,
           camera behind, pulled back (legs and body turn visible) -> head_follow.gif
 Level: the crouch-ported C1_4 street (as test_side_step), the worktree's c47turn + c47menu with the test install's
@@ -135,7 +139,7 @@ def sneak_frames(fps, mirror, yaw, scale):
             fr = []
             r.home(); r.view(yaw, scale); r.g.press("sneak"); r.g.advance(0.5)
             for _ in range(round(0.3 * fps)): fr.append(r.frame())
-            r.hold(keys, 2.5, fr)
+            r.hold(keys, 2.0, fr)
             for _ in range(round(0.4 * fps)): fr.append(r.frame())
             r.g.press("sneak"); r.g.advance(0.5)
             out[tag] = fr
@@ -149,20 +153,65 @@ def label(im, text):
     return im
 
 
-def save_gif(frames, path, fps):
+def save_gif(frames, path, fps, colors=80):
     # one palette for all frames (from a few spread out), no dithering: unchanged pixels stay identical frame to
     # frame, which the GIF's compression needs
     probe = Image.new("RGB", (frames[0].width, frames[0].height * 4))
     for i in range(4): probe.paste(frames[len(frames) * i // 4], (0, frames[0].height * i))
-    pal = probe.quantize(colors=80, method=Image.MEDIANCUT)
+    pal = probe.quantize(colors=colors, method=Image.MEDIANCUT)
     frames = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
     frames[0].save(path, save_all=True, append_images=frames[1:], duration=round(1000 / fps), loop=0, optimize=True)
     print("%s  %d frames  %.1f MB" % (path, len(frames), os.path.getsize(path) / 1e6))
 
 
+WALK_ACTIONS = {                      # name: (keys, sneak toggled first, turned round first, title)
+    "walk": (("forward",), False, False, "walk W"), "back": (("back",), False, True, "walk back S"),
+    "strafe_l": (("left",), False, False, "strafe A"), "strafe_r": (("right",), False, False, "strafe D"),
+    "diag_l": (("forward", "left"), False, False, "W+A"), "diag_r": (("forward", "right"), False, False, "W+D"),
+    "sneak": (("forward",), True, False, "sneak (Space) W"), "sneak_l": (("left",), True, False, "sneak A"),
+    "sneak_r": (("right",), True, False, "sneak D"), "sneak_dl": (("forward", "left"), True, False, "sneak W+A"),
+    "sneak_dr": (("forward", "right"), True, False, "sneak W+D"),
+    "crouch": (("ctrl", "forward"), False, False, "crouch (Ctrl) W"), "crouch_back": (("ctrl", "back"), False, True, "crouch S"),
+    "crouch_l": (("ctrl", "left"), False, False, "crouch A"), "crouch_r": (("ctrl", "right"), False, False, "crouch D"),
+    "crouch_dl": (("ctrl", "forward", "left"), False, False, "crouch W+A"), "crouch_dr": (("ctrl", "forward", "right"), False, False, "crouch W+D"),
+}
+
+
+def walk_gifs(fps, names, out, yaws):
+    """one game (the shipped plugin inis), every action seen from each yaw (180 = in front of 47, 90 = from his side)"""
+    global HEIGHT
+    HEIGHT = 250; r = Run(fps, False)
+    try:
+        for name in names:
+            keys, sneak, flip, title = WALK_ACTIONS[name]; panels = []
+            for yaw in yaws:
+                r.home()
+                if flip:                                  # 47's start has a wall behind him: turn him round
+                    m = struct.pack("<9f", *[-v if i % 3 != 1 else v for i, v in enumerate(struct.unpack("<9f", r.m0))])
+                    bm = r.g.remote.alloc(m + bytes(16)); bp = r.g.remote.alloc(struct.pack("<3f", r.p0[0], r.p0[1] + 10.0, r.p0[2]) + bytes(4))
+                    r.g.remote.call(r.g.p.u32(r.g.p.u32(r.h) + 0x5a0), (bm, bp), this=r.h); r.g.step(20)
+                r.view(yaw, 2.2); r.g.advance(0.4)
+                if sneak: r.g.press("sneak"); r.g.advance(0.4)
+                fr = []
+                for _ in range(round(0.3 * fps)): fr.append(r.frame())
+                r.hold(keys, 2.0, fr)
+                for _ in range(round(0.3 * fps)): fr.append(r.frame())
+                if sneak: r.g.press("sneak")
+                panels.append(fr)
+            n = min(len(p) for p in panels); w = panels[0][0].width; frames = []
+            for i in range(0, n, max(1, fps // 12)):
+                im = Image.new("RGB", (len(panels) * w + 2 * (len(panels) - 1), HEIGHT), (0, 0, 0))
+                for j, p in enumerate(panels):
+                    im.paste(label(p[i].copy(), title + (" - front" if yaws[j] == 180.0 else " - side")), (j * (w + 2), 0))
+                frames.append(im)
+            save_gif(frames, os.path.join(out, "walk_%s.gif" % name), 12, 40)
+    finally:
+        r.close()
+
+
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else sys.exit(__doc__)
-    fps = int(arg("--fps", "25")); out = arg("--out", OUT)
+    fps = int(arg("--fps", "24" if sys.argv[1:2] == ["walk"] else "25")); out = arg("--out", OUT)
     if fps > 60: sys.exit("--fps at most 60")
     os.makedirs(out, exist_ok=True)
     if what == "strafe":
@@ -224,6 +273,10 @@ def main():
         finally:
             r.close()
         save_gif(fr, os.path.join(out, "unlocked_camera.gif"), fps)
+    elif what == "walk":
+        names = [a for a in sys.argv[2:] if a in WALK_ACTIONS] or list(WALK_ACTIONS)
+        yaws = tuple(float(v) for v in arg("--yaws", "180,90").split(","))
+        walk_gifs(fps, names, out, yaws)
     elif what == "head":
         r = Run(fps, True); fr = []
         try:

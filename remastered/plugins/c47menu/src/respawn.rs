@@ -8,8 +8,9 @@
 //! HITMAN_RESPAWN (`scratch/respawn_probe.py`). The mod's respawn is loading the newest save instead (saves.rs, [Saves]
 //! RespawnsNormal), so the engine's is switched off for good (owner, playtest 030: no Space checkpoint and no "Press
 //! space to continue" text): the LevelControl event handler (0xfd05ae0; vtable 0xfeb2f38 slot +0x1c, thiscall + 1
-//! argument, ret 4; `scratch/lc_find2.py`) writes total = left = 0 on every new LevelControl (a mission start or
-//! restart), so a death always ends in the mission-failed screen (death.rs).
+//! argument, ret 4; `scratch/lc_find2.py`), its message handler (0xfd04ff0, slot +0x24) and its lNumberRestarts copy
+//! (0xfd04f40, slot +0x2c) write total = left = 0 on every call (see rp_msg for why once per LevelControl was not
+//! enough), so a death always ends in the mission-failed screen (death.rs).
 //! Difficulty: the mission event handler reads the difficulty of the profile's current savegame (the game's own way,
 //! e.g. 0xfd02673: a profile object 0x21 bytes, ctor 0xfd246b0, vfunc 0x58 = load Hitman.sav, vfunc 0x40 = the current
 //! record, +0x14 = Difficulty: 0 Easy, 1 Normal, 2 Hard = Professional) for saves.rs / suspicion.rs
@@ -77,13 +78,50 @@ unsafe fn difficulty(dlc: usize) -> Option<isize> {
 
 unsafe extern "thiscall" fn rp_event(this: usize, ev: usize) -> usize {
     let orig: unsafe extern "thiscall" fn(usize, usize) -> usize = core::mem::transmute(RP_ORIG);
-    if RP_LC.swap(this, SeqCst) != this && ok(this, 0x3d8) {        // a new mission: no engine respawns
-        ((this + 0x3d0) as *mut i32).write_unaligned(0);
-        ((this + 0x3d4) as *mut i32).write_unaligned(0);
-        RP_SET.fetch_add(1, SeqCst);
-    }
+    // No engine respawns, written on EVERY call (this is where Space's "Continue" takes one, during the death
+    // sequence), not only on a new LevelControl (playtest 031, C1_4: "Press space to continue this mission (2/2)"
+    // and Space worked). The laptop flow (0xfd30a70) sets the global property lNumberRestarts from a mission x
+    // difficulty table (0xfd25e60, e.g. C1_4 Normal = 2) and the engine copies it into total / left mid-mission
+    // (0xfd04f40, and a message in 0xfd04ff0); rp_msg / rp_restarts below zero those too.
+    rp_zero(this);
     orig(this, ev)
 }
+
+/// total = left = 0 on a LevelControl (no engine respawns).
+unsafe fn rp_zero(this: usize) {
+    if ok(this, 0x3d8) {
+        if RP_LC.swap(this, SeqCst) != this { RP_SET.fetch_add(1, SeqCst); }
+        ((this + 0x3d0) as *mut i32).write_unaligned(0);
+        ((this + 0x3d4) as *mut i32).write_unaligned(0);
+    }
+}
+// The LevelControl's message handler (0xfd04ff0, vtable 0xfeb2f38 slot +0x24, thiscall + 1 message, ret 4) is where
+// the death text is decided: on its "Hitman died" path it posts MSG_WRITESUBTITLE "Press space to continue this
+// mission (%d/%d)" when left (+0x3d4) != 0; one of its messages also writes total = left = the message's value.
+// rp_event (0xfd05ae0) only starts running once the death sequence is under way, too late for that text, so 0 / 0
+// is written before and after every message as well. 0xfd04f40 (slot +0x2c, thiscall + 1, ret 4) copies the global
+// property lNumberRestarts in: 0 / 0 after it.
+const LC_MSG: usize = 0x0fd0_4ff0;
+const LC_RESTARTS: usize = 0x0fd0_4f40;
+static mut RP_ORIG_MSG: usize = 0;
+static mut RP_ORIG_RST: usize = 0;
+static RP_SLOTS2: AtomicUsize = AtomicUsize::new(0);                // tests: message slots | restarts slots << 8
+unsafe extern "thiscall" fn rp_msg(this: usize, msg: usize) -> usize {
+    let orig: unsafe extern "thiscall" fn(usize, usize) -> usize = core::mem::transmute(RP_ORIG_MSG);
+    rp_zero(this);
+    let r = orig(this, msg);
+    rp_zero(this);
+    r
+}
+unsafe extern "thiscall" fn rp_restarts(this: usize, msg: usize) -> usize {
+    let orig: unsafe extern "thiscall" fn(usize, usize) -> usize = core::mem::transmute(RP_ORIG_RST);
+    let r = orig(this, msg);
+    rp_zero(this);
+    r
+}
+/// Test export: LevelControl message-handler slots hooked | lNumberRestarts-copy slots hooked << 8 (1 | 1 << 8 = in).
+#[no_mangle]
+pub extern "system" fn c47menu_respawn_msg() -> usize { RP_SLOTS2.load(SeqCst) }
 
 /// Point every vtable slot holding the LevelControl / mission event handlers at the hooks (always: the 0 / 0 write).
 pub(crate) unsafe fn rp_init(sync: bool, dlc: usize, vprot: FnVirtualProtect, fic: usize) {
@@ -101,6 +139,20 @@ pub(crate) unsafe fn rp_init(sync: bool, dlc: usize, vprot: FnVirtualProtect, fi
         a += 4;
     }
     RP_SLOTS.store(n, SeqCst);
+    // the message handler (the death text) and the lNumberRestarts copy: 0 / 0 around them too (see rp_msg)
+    let (m, r) = (rb(LC_MSG, PREF_BASE, dlc), rb(LC_RESTARTS, PREF_BASE, dlc));
+    if *(m as *const u8) == 0x55 && *(r as *const u8) == 0x51 {      // push ebp / push ecx
+        RP_ORIG_MSG = m; RP_ORIG_RST = r;
+        let (mut nm, mut nr) = (0usize, 0usize);
+        let mut a = rb(VT_LO, PREF_BASE, dlc);
+        while a < rb(VT_HI, PREF_BASE, dlc) {
+            let v = (a as *const u32).read_unaligned() as usize;
+            if v == m && write(a as *mut u8, &(rp_msg as usize as u32).to_le_bytes(), vprot, fic) { nm += 1; }
+            if v == r && write(a as *mut u8, &(rp_restarts as usize as u32).to_le_bytes(), vprot, fic) { nr += 1; }
+            a += 4;
+        }
+        RP_SLOTS2.store(nm & 0xff | (nr & 0xff) << 8, SeqCst);
+    }
     let orig2 = rb(MISSION_EVENT, PREF_BASE, dlc);
     if *(orig2 as *const u8) == 0xa1 {                                // mov eax,[g_pSysInterface]
         RP_ORIG2 = orig2; RP_VT_MISSION = rb(VT_MISSION, PREF_BASE, dlc);

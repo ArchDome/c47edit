@@ -43,6 +43,8 @@ static FH_SHOT: AtomicUsize = AtomicUsize::new(0);                  // a screens
 pub(crate) const WM_FH_ACT: u32 = 0x8000 + 0x0c4b;                  // WM_APP + x: the game is in front again - hand it the activation
 static BG_PEND: AtomicUsize = AtomicUsize::new(0);                  // an activation was kept from the game while it was behind (owed)
 static BG_SWALLOWED: AtomicUsize = AtomicUsize::new(0);             // test counters: background activations kept | handed over << 8 | arrows << 16
+static FIX_CUR: AtomicUsize = AtomicUsize::new(0);                  // the arrow may be showing over the game: hide it on the next WM_SETCURSOR in front
+static FIX_N: AtomicUsize = AtomicUsize::new(0);                    // test counter: pointers hidden again on return
 static BG_FORCE: AtomicUsize = AtomicUsize::new(0);                 // 0 ask Windows, 1 in front, 2 behind (C47GFX_ASSUME_FOCUS=1 -> 1; test export)
 type FnLoadCursorA = unsafe extern "system" fn(usize, usize) -> usize;
 type FnSetCursor = unsafe extern "system" fn(usize) -> usize;
@@ -97,6 +99,7 @@ unsafe fn bg_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     if msg == WM_FH_ACT {
         if BG_PEND.load(SeqCst) != 0 && bg_front() {
             BG_PEND.store(0, SeqCst);
+            FIX_CUR.store(1, SeqCst);
             BG_SWALLOWED.fetch_add(0x100, SeqCst);
             // through the hold rules like real ones (an activation while a deactivation is still held drops both)
             for (m, w) in [(0x001Cu32, 1usize), (0x0006, 1), (0x0007, 0)] {
@@ -115,7 +118,13 @@ unsafe fn bg_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         return None;
     }
     if msg == 0x0020 && !bg_front() {                                // WM_SETCURSOR while away: the normal arrow, not the game's none
-        if let Some((lc, sc)) = CUR { sc(lc(0, 32512)); BG_SWALLOWED.fetch_add(0x1_0000, SeqCst); return Some(1); }
+        if let Some((lc, sc)) = CUR { sc(lc(0, 32512)); BG_SWALLOWED.fetch_add(0x1_0000, SeqCst); FIX_CUR.store(1, SeqCst); return Some(1); }
+    }
+    // Playtest 031 ("after Alt-Tab my cursor stays visible, stuck in the middle"): the other program's arrow (or ours,
+    // set while away) is still the current cursor on return, and the game's WM_SETCURSOR returns TRUE without setting one,
+    // so it never went away. Back in front, over the client area, not the cinematic cursor: hide it again, once.
+    if msg == 0x0020 && FIX_CUR.load(SeqCst) != 0 && (lp & 0xffff) == 1 && bg_front() && !crate::cursor_aim::ca_active() {
+        if let Some((_, sc)) = CUR { FIX_CUR.store(0, SeqCst); FIX_N.fetch_add(1, SeqCst); sc(0); return Some(1); }
     }
     let _ = lp;
     None
@@ -167,6 +176,7 @@ unsafe fn fh_hold(h: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         if FH_STATE.load(SeqCst) != 0 {                             // back in time: the game never knew
             FH_STATE.store(0, SeqCst); FH_N.store(0, SeqCst);
             FH_RET_AT.store(now.wrapping_add(RETURN_MS) as usize | 1, SeqCst);
+            FIX_CUR.store(1, SeqCst);                                 // the other program had the pointer meanwhile
             FH_HELD.fetch_add(0x100, SeqCst);
             return Some(0);
         }
@@ -238,3 +248,7 @@ pub extern "system" fn c47menu_focus_bg_force(v: usize) -> usize { BG_FORCE.swap
 pub extern "system" fn c47menu_focus_pass() -> usize {
     (FH_PASS.load(SeqCst) & 0xffff) | (FH_SEEN.load(SeqCst) & 1) << 16
 }
+
+/// Test export: pointers hidden again on returning to the game (playtest 031) | a hide is owed << 8.
+#[no_mangle]
+pub extern "system" fn c47menu_focus_cur() -> usize { (FIX_N.load(SeqCst) & 0xff) | (FIX_CUR.load(SeqCst) & 1) << 8 }

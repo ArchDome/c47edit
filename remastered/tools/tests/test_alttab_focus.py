@@ -102,6 +102,9 @@ def main():
         u32.PostMessageW(g.hwnd, 0x0086, 1, 0); run(0.5)
         bg2 = call(MENU, "c47menu_focus_bg") or 0; zs2 = call(GFX, "c47gfx_zorder_state") or 0; ex2 = exstyle()
         y2 = g.hero_yaw(); moves(1); y3 = g.hero_yaw()
+        u32.PostMessageW(g.hwnd, 0x0020, g.hwnd, (0x0200 << 16) | 1); run(0.3)  # WM_SETCURSOR, HTCLIENT, in front again
+        cur = call(MENU, "c47menu_focus_cur") or 0
+        print("2 back: pointer hidden again %d, owed %d" % (cur & 0xff, cur >> 8 & 1))
         print("2 back: focus_bg %#x  zorder %#x  exstyle %#x  47 turned %+.1f" % (bg2, zs2, ex2, yaw_delta(y2, y3)))
         checks = [("0: the window was topmost in front (test setup)", top0 != 0),
                   ("1: the background activation was kept from the game (3 messages)", (bg1 & 0xff) - (bg0 & 0xff) >= 3),
@@ -115,6 +118,7 @@ def main():
                   ("2: the owed activation was handed to the game", (bg2 >> 8 & 0xff) >= 1 and bg2 >> 24 & 1 == 0),
                   ("2: topmost again (stock fullscreen)", ex2 & 8 != 0 and (zs2 >> 24 & 0xff) >= 1),
                   ("2: mouse moves turn 47 again", abs(yaw_delta(y2, y3)) > 2),
+                  ("2: the arrow set while away was hidden again on return (playtest 031)", (cur & 0xff) >= 1 and cur >> 8 == 0),
                   ("game alive", g.alive())]
         for name, c in checks: print("  %-72s %s" % (name, "ok" if c else "FAIL"))
         ok = all(c for _, c in checks)

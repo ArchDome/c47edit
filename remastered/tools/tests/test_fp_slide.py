@@ -8,9 +8,9 @@ the Beretta92 / Beretta92Silenced frames (c47_handmade_split and build_mod's pis
 
 1. data: in the built C1_2 (build\\Hitman Codename 47 TEST) every Items/Gun* Beretta frame mesh holds ALL its slide's
    vertices (same positions) and has frame + slide triangles;
-2. game: C1_2, giveall, the Beretta 92SD drawn (3 x pagedown + click), F1 first person, a screenshot before any shot
-   (test-results/fp_slide/before.png) and one after the first shot (after.png): the game runs and both are written.
-   (A pixel comparison of the two is not reliable - the pose settles after a shot - so look at the pictures.)
+2. game: C1_4, giveall, every pistol (Hardballer, Beretta, Beretta SD, Desert Eagle, Silverballer, Silverballer SD)
+   drawn from the item menu: third + first person shots before any shot, one after (test-results/fp_slide/): the game
+   runs and every pistol is found. (Pixel comparison is not reliable - look at the pictures.)
 """
 import ctypes, os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -25,45 +25,75 @@ RUN_ALONE = True        # mouse messages to the game window
 
 
 def data_check():
-    import headless
-    lv = S.Level(os.path.join(headless.GAME, "C1_HongKong", "C1_2.zip"))
-    ok = True; n = 0
-    for o in lv.objects:
-        path = "/".join(o.path + [o.name])
-        if o.name not in TP.BAKE_FRAMES or "Items/Gun" not in path or not M.has_mesh(lv, o): continue
-        sl = [x for x in lv.objects if "/".join(x.path + [x.name]) == path + "_Slide"]
-        if not sl: continue
-        f, s = M.mesh_raw(lv, o), M.mesh_raw(lv, sl[0])
-        fv = np.frombuffer(f["verts"], "<f4").reshape(-1, 3); sv = np.frombuffer(s["verts"], "<f4").reshape(-1, 3)
-        have = {tuple(v) for v in fv.round(4)}
-        missing = sum(1 for v in sv.round(4) if tuple(v) not in have)
-        enough = f["p"][12] > s["p"][12] and f["p"][10] > s["p"][10]
-        print("%s: frame %d verts / %d tris, slide %d / %d, slide verts missing from the frame: %d"
-              % (o.name, f["p"][10], f["p"][12], s["p"][10], s["p"][12], missing))
-        ok &= missing == 0 and enough; n += 1
+    """Every gun frame under Items/Gun* with a sibling <name>_Slide mesh (Beretta, Beretta SD, Hardballer, Desert Eagle, the
+    Silverballer / SD clones, the hidden 2nd copies...) holds ALL of its slide's vertices, in every built mission and
+    in the armory's groups: no pistol is slide-less before the first shot, in hand, on the ground or held by an NPC."""
+    import glob, headless
+    zs = sorted(glob.glob(os.path.join(headless.GAME, "C[1-5]_*", "C*_[0-9].zip")))
+    ok = True; n = 0; pairs = set()
+    for z in zs:
+        lv = S.Level(z); byp = {}
+        for o in lv.objects: byp.setdefault("/".join(o.path + [o.name]), o)
+        for path, o in byp.items():
+            if "Items/Gun" not in path or path.endswith("_Slide") or not M.has_mesh(lv, o): continue
+            sl = byp.get(path + "_Slide")
+            if sl is None or not M.has_mesh(lv, sl): continue
+            f, s = M.mesh_raw(lv, o), M.mesh_raw(lv, sl)
+            if f["uv2"] or f["quads"]: continue          # the stock low-res Desert Eagle (lit faces, own slide geometry): the engine draws it fine
+            fv = np.frombuffer(f["verts"], "<f4").reshape(-1, 3); sv = np.frombuffer(s["verts"], "<f4").reshape(-1, 3)
+            have = {tuple(v) for v in fv.round(4)}
+            missing = sum(1 for v in sv.round(4) if tuple(v) not in have)
+            good = missing == 0 and f["p"][12] > s["p"][12] and f["p"][10] > s["p"][10]
+            key = (os.path.basename(z)[:4], "/".join(path.split("/")[-2:]))
+            if key not in pairs:
+                pairs.add(key)
+                print("%s %s: frame %d verts, slide %d, slide verts missing from the frame: %d%s"
+                      % (key[0], o.name, f["p"][10], s["p"][10], missing, "" if good else "   <-- FAIL"))
+            ok &= good; n += 1
     return ok and n >= 1
 
 
+# item-menu row names per pistol (the menu lists the object names; the 2nd copies of the dual_pistols feature end in 2)
+PISTOLS = (("GunHardBaller",), ("GunBeretta92", "GunBeretta92_2"), ("GunBeretta92Silenced", "GunBeretta92_Silenced", "GunBeretta92_Silenced2"),
+           ("GunDeserteagle", "GunDeserteagle2"), ("GunSilverballer",), ("GunSilverballerSD",))
+
+
 def game_check():
+    """C1_4 (hi-res Desert Eagle), giveall, each pistol taken from the item menu: a shot in third person and one in
+    first person BEFORE any shot (test-results/fp_slide/<item>_third.png / _first.png - look at the pictures: the slide
+    must be on the gun), then 2 shots and a first-person shot after (_after.png). Passes when every pistol was found
+    in the menu, drawn, and the game stayed alive."""
     import headless
-    from headless import u32, wintypes
+    from test_quick_items import bar_row
+    u32 = headless.u32
     os.makedirs(OUT, exist_ok=True)
-    g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1", "giveall"], plugins=[ASI])
+    g = headless.Game("C1_HongKong/C1_4.zip", lock=True, cmds=["god 1", "invisible 1", "giveall"], plugins=[ASI])
+    ok = True
     try:
         g.advance(2)
-        r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)
-        for _ in range(3): g.press("pagedown"); g.step(3)                 # giveall list: Beretta 92SD
-        u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, c); g.advance(2)
-        g.press("f1"); g.advance(2)
-        g.shot(os.path.join(OUT, "before.png"))
-        u32.PostMessageW(g.hwnd, 0x001C, 1, 0); u32.PostMessageW(g.hwnd, 0x0006, 1, 0)
-        u32.PostMessageW(g.hwnd, 0x0201, 1, c)
-        for _ in range(6): g.step(2)
-        u32.PostMessageW(g.hwnd, 0x0202, 0, c); g.advance(1.5)
-        g.shot(os.path.join(OUT, "after.png"))
+        for names in PISTOLS:
+            item = names[0]
+            got = None; seen = []
+            for _ in range(120):
+                g.press("pagedown"); g.step(3)
+                seen.append(bar_row(g)[1].strip())
+                if seen[-1].lower() in [n.lower() for n in names]: got = item; break
+            if not got: print("  %s: not in the item menu; rows seen: %s" % (item, seen)); ok = False; continue
+            u32.PostMessageW(g.hwnd, 0x0201, 1, (240 << 16) | 320); g.step(2); u32.PostMessageW(g.hwnd, 0x0202, 0, (240 << 16) | 320)
+            g.advance(1.5)
+            g.shot(os.path.join(OUT, item + "_third.png"))
+            g.press("f1"); g.advance(1.5)
+            g.shot(os.path.join(OUT, item + "_first.png"))
+            r = headless.wintypes.RECT(); u32.GetClientRect(g.hwnd, headless.ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)
+            for _ in range(2):
+                u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(2); u32.PostMessageW(g.hwnd, 0x0202, 0, c); g.advance(0.6)
+            g.shot(os.path.join(OUT, item + "_after.png"))
+            g.press("f1"); g.advance(1)
+            print("  %s: drawn, shots saved" % item)
+        ok = ok and g.alive()
     finally:
         g.close()
-    return os.path.exists(os.path.join(OUT, "before.png")) and os.path.exists(os.path.join(OUT, "after.png"))
+    return ok
 
 
 def main():

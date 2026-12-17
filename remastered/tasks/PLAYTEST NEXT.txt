@@ -1,3 +1,27 @@
+FOR PLAYTEST 032 (fixes from your playtest 031 notes; 031's list follows below for anything you didn't get to)
+For each: do it, look, then tell me the number + OK or what was wrong. Saves from 031 should load.
+New: "Playtest Companion.lnk" in the C47 folder. In it: Ctrl+N opens / closes an issue; "Send to Claude" sends your notes.
+
+80. Controller: Start opens the pause menu.
+81. Controller: tap Select = close / medium / far / first person in turn; hold Select ~half a second = unlocked camera;
+    click the right stick = camera side left / right / centre. The laptop has no pad button now (bind one on the
+    Controller buttons page if you want it).
+82. Controller: left stick in a mission. If 47 still doesn't move, press F12 while holding the stick (the snapshot now
+    records the pad).
+83. Shop: green [FILL] next to "Ammo" fills every ticked gun to max at the normal price.
+84. Guard disguise: stand next to (1-2 m) a guard in the same outfit. Expect: after ~1.5-3 s he sees through it and
+    attacks. At 3 m or more, or a guard in another outfit: never.
+85. C1_4 debrief after killing a guard: the line reads "Red Dragon members 1 x -3000", not "C1_4/Post_laptop/Kills/2".
+86. F12 on the debrief laptop (or any menu left up for a while): the picture shows the screen, not an old game frame.
+87. Recoil in third person: each shot nudges the camera up a little, then it settles. Big enough? (first person unchanged)
+88. Alt-Tab out and back in during a mission. Expect: no mouse arrow stuck in the middle of the screen.
+89. C1_4: look out to sea from the garden / pier / HQ roof. Expect: water to the horizon, wave texture the same size
+    as before, no water inside buildings (NOT seen in game yet - tell me if anything looks wrong).
+91. Draw each pistol (Silverballer, SD, Hardballer, Beretta, Desert Eagle): the slide is there BEFORE the first shot,
+    in first and third person. Guards' pistols too.
+92. C2_1 (Plutonium Runs Loose): the far haze now fades to black instead of grey. Better with the black skyline?
+90. Die (any mission). Expect: no "Press space to continue" text, and Space does nothing; Enter still respawns.
+
 FOR PLAYTEST 031 (fixes from your playtest 030 notes; 030's list follows below for anything you didn't get to)
 For each: do it, look, then tell me the number + OK or what was wrong. Saves from 030 should load. If one doesn't, start fresh.
 Field of view is now 125 in this build (you asked). Ctrl+F12 still shows "since launch HH:MM:SS".

@@ -3,7 +3,8 @@ silencer everywhere - not the Beretta 92SD (playtest 030: "In the shop and in ga
 Beretta SD model. Make sure audio and models are consistent everywhere.").
 
 Static, on every built mission and laptop zip that has the new items (default build/release; --dir DIR):
-  - missions: GunSilverballerSD's frame mesh = Silverballer.glb with the silencer (its vertex count, and every vertex of
+  - missions: GunSilverballerSD's frame mesh = Silverballer.glb with the silencer (its vertex count, optionally + the
+    slide baked in by bake_pistol_slides, and every vertex of
     the loud GunSilverballer's frame is in it), its slide / slide-MatPos meshes = the loud ones, the parts sit in the
     loud pistol's frame (same position / rotation entries); not the GunBeretta92_Silenced mesh
   - laptops: the SilverballerSD_Hires preview model has the GLB's vertex count (frame + slide), not the Beretta's
@@ -65,8 +66,8 @@ def mission(path):
         ks, kl = kids(lv, sd), kids(lv, loud)
         f, lf = ks["Beretta92Silenced"], kl["Hardballer"]
         v, lvv = verts(lv, f), verts(lv, lf)
-        check(tag + ": SD frame = Silverballer + silencer", len(v) == NV_SD, "(%d verts, GLB %d)" % (len(v), NV_SD))
-        check(tag + ": SD frame holds the loud frame", len(lvv) == NV_LOUD and
+        check(tag + ": SD frame = Silverballer + silencer", len(v) in (NV_SD, NV_SD + NV_SLIDE), "(%d verts, GLB %d, + the baked slide %d)" % (len(v), NV_SD, NV_SLIDE))
+        check(tag + ": SD frame holds the loud frame", len(lvv) in (NV_LOUD, NV_LOUD + NV_SLIDE) and
               not (set(map(tuple, lvv.round(4))) - set(map(tuple, v.round(4)))), "(loud %d verts)" % len(lvv))
         if ber is not None and "Beretta92Silenced" in kids(lv, ber):
             bv = verts(lv, kids(lv, ber)["Beretta92Silenced"])

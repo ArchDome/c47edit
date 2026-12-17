@@ -76,6 +76,7 @@ static mut BLOOM_T: f32 = 0.50;
 static mut AO_K: f32 = 0.70;
 static mut SHARP_K: f32 = 0.40;                  // SharpenStrength 40 -> k
 static mut VIG_K: f32 = 0.35;
+static HAZE_BLACK: AtomicUsize = AtomicUsize::new(0);   // c47menu: this level's haze fades to black (C2_1, playtest 030)
 static mut HAZE_K: f32 = 0.50;                   // DepthHaze strength (mask 0x200)
 static mut TONE_K: f32 = 0.50;                   // Tonemap strength (mask 0x400)
 const CRT_BIT: usize = 0x800;
@@ -231,6 +232,7 @@ uniform float aok;
 uniform float showao;
 uniform sampler2D depth;
 uniform float hazek;
+uniform float hazeblack;
 uniform float tonek;
 uniform vec4 crt;                /* CRT: x scanlines, y aperture mask, z curvature, w glow (0 = off) */
 /* barrel curvature: the screen bulges, the corners round off; returns the uv to sample (outside -> < 0) */
@@ -269,6 +271,7 @@ vec3 haze(vec3 c) {
     float z = lin(d);
     float f = (1.0 - exp(-hazek * max(z - 500.0, 0.0) / 4300.0)) * 0.85;
     vec3 col = mix(vec3(luma(c)), vec3(0.62, 0.69, 0.79), 0.65) * 0.55 + vec3(0.30, 0.32, 0.36);
+    col = mix(col, vec3(0.0), hazeblack);
     return mix(c, col, f);
 }
 /* tonemap: Reinhard-style highlight compression, strength tonek (0.5 = default). The curve c*(1+k/2)/(1+k*c) leaves the
@@ -751,6 +754,7 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
     u1f(p, b"sharpk\0", if mask & 0x20 != 0 && !fxaa { SHARP_K } else { 0.0 });
     u1f(p, b"vigk\0", if mask & 0x100 != 0 && !fxaa { VIG_K } else { 0.0 });
     u1i(p, b"depth\0", 4); u1f(p, b"hazek\0", if haze { HAZE_K } else { 0.0 });
+    u1f(p, b"hazeblack\0", if HAZE_BLACK.load(SeqCst) != 0 { 1.0 } else { 0.0 });
     u1f(p, b"tonek\0", if mask & 0x400 != 0 { TONE_K } else { 0.0 });
     if haze { bind(4, TEX[1]); }
     bind(3, TEX[3]); bind(2, TEX[5]); bind(1, LUT_TEX); bind(0, TEX[0]);
@@ -999,6 +1003,9 @@ pub(crate) fn menu_up() -> bool { NO_LEVEL.load(SeqCst) != 0 }
 /// c47menu reports the running level's chapter (1..5, 0 = unknown); only used with LevelGrade / Modern.
 #[no_mangle]
 pub extern "system" fn c47gfx_post_level(ch: usize) -> usize { CH_WANT.swap(ch.min(5), SeqCst) }
+/// c47menu: 1 = this level's depth haze fades to black instead of grey-blue (C2_1), 0 = the usual colour.
+#[no_mangle]
+pub extern "system" fn c47gfx_post_haze_black(on: usize) -> usize { HAZE_BLACK.swap(on.min(1), SeqCst) }
 /// Set LUT file k (0..5 = LutFile0..5 per chapter, 6 = LutFile) to `path` (absolute, NUL-terminated; null or "" clears
 /// it); the next pass uploads the LUT again. tools/grade/ (review frames, test_post_grade_match). Returns 1 if k is known.
 #[no_mangle]

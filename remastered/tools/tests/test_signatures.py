@@ -92,6 +92,8 @@ checks = [
     ("c47menu pause_diff Options hub Activate hook (vt+0x84)(show)", dlc, dlc.u32(0x0feb5c6c + 0x84), 1),
     ("c47menu pause_diff Options hub button handler (vt+0x94)(button, arg)", dlc, dlc.u32(0x0feb5c6c + 0x94), 2),
     ("c47menu respawn profile Save (vt+0x54)()", dlc, dlc.u32(0x0feb5884 + 0x54), 0),
+    ("c47menu respawn LevelControl message handler hook (vt+0x24)(msg)", dlc, dlc.u32(0x0feb2f38 + 0x24), 1),
+    ("c47menu respawn LevelControl lNumberRestarts copy hook (vt+0x2c)(msg)", dlc, dlc.u32(0x0feb2f38 + 0x2c), 1),
     ("c47menu fov Camera01 SetFov (vt+0x37c)(double)", dlc, dlc.u32(0x0febd728 + 0x37c), 2),
     ("c47menu fov Graphics page Activate (vt+0x84)(show)", dlc, dlc.u32(0x0feb5b88 + 0x84), 1),
     ("c47menu fov Graphics page button handler (vt+0x94)(button, arg)", dlc, dlc.u32(0x0feb5b88 + 0x94), 2),

@@ -11,22 +11,29 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [ ] Controller: left stick still doesn't move 47 in game (helper)
 - [ ] Controller: the pause button doesn't work (helper)
 - [ ] Find the Uwa Tribe intro cutscene: 47's usual lines are not heard
+      2026-12-16 night (helper, headless main): the 24 s in-level intro ("Hitman_Arrive_Chopper") runs; the engine logs
+      OneLiner C4_1/Dialog/Hitman/1/1H (rr_intro_lines, unchanged since 12-03) ~12 s in, but no subtitle shows in
+      screenshots at 12/14 s -> likely the full-screen cutscene swallows the dialog line. C4_1_Hitman_Arrive.zip is
+      missing in stock too. Next: ask owner if 030 had it; else start 1H after the cutscene ends. Also seen: a
+      "CUTSEQUENCE TIME" overlay during it (headless only?).
 - [ ] Find the Uwa Tribe intro cutscene: the knot on 47's bandana doesn't move (cloth/physics frozen)
+      STOCK (A2 2026-12-16, stock vs mod screenshots in the intro close-up): the tails swing the same in both; the stock
+      knot is short and stiff. Nothing mod-side freezes it. Make it a visual upgrade only if the owner wants.
 - [ ] Desert Eagle: its slide is missing until the first shot (check the hi-res model's slide / MatPos parts; SD audit noted the armory-imported Desert Eagle is the stock low-poly one in C1_1, C2_1, C2_2)
 
 ## Owner playtest 031 (2026-12-16 evening; companion notes playtests/031 Feedback/voice_notes_2026-12-16.md, C1_4)
 - [x] Laptop shop [FILL] and controller items above: merged for 032 (342edfb); left stick not reproduced, needs an F12 with the new pad list
-- [ ] Alt-Tab back in: the mouse cursor stays visible, stuck in the middle of the screen; only fixed by alt-tabbing and clicking again
-- [ ] Slide missing before the first shot on ALL pistols, at one point or another (seen on the Silverballer too; widens the Desert Eagle item above)
-- [ ] Recoil seems active only in first person
+- [ ] (fixed, test_alttab_focus PASS; owner to confirm) Alt-Tab back in: the mouse cursor stays visible, stuck in the middle of the screen; only fixed by alt-tabbing and clicking again
+- [x] (merged cb4e593: bake_pistol_slides; 1st person checked, 3rd person / NPC guns not screenshotted; stock low-res Deagle in C1_1/C2_1/C2_2 skipped) Slide missing before the first shot on ALL pistols, at one point or another (seen on the Silverballer too; widens the Desert Eagle item above)
+- [ ] (fixed, test_recoil PASS; owner to feel it) Recoil seems active only in first person: third person now kicks the camera up (rises dist x tan(deg), settles in ~120 ms)
 - [x] (merged a38eb36: full meter -> same-outfit guard attacks; Contracts GIFs skipped by owner) Same disguise: suspicion rises next to a guard but cover is never blown. Research Hitman Contracts: how suspicion builds with distance while in the same disguise; GIFs of walking past a guard at several distances; then emulate it
-- [ ] Research Contracts' sneak and crouch walk cycles and the normal walk: comparison GIFs, a GIF of the skeleton data, side by side with the mod's. Strafing is still broken
+- [~] (research done 646e894: tasks/notes/walk-compare.md, GIFs in tools/test-results/walk-gifs/; strafe RIGHT pops = slot timing after the mirror swap, fix in progress; crouch-walk off its clip) Research Contracts' sneak and crouch walk cycles and the normal walk: comparison GIFs, a GIF of the skeleton data, side by side with the mod's. Strafing is still broken
 - [x] (fixed: a menu frame older than 8 s is re-grabbed; test_playtest_debug PASS) F12 snapshot on the debrief laptop showed 47's death frame from earlier, not the laptop screen (stale capture outside 3D scenes)
 - [x] (fixed e2e8211: "Red Dragon members", same 3000 fee) C1_4 debrief: "C1_4/Post_laptop/Kills/2  1 x -3000" - stock locale has no label for kill category 2 in C1_4, so the raw key shows (stock bug). Add the label (likely the guards) to locale
 - [ ] Mercers LCD purple pixels: not visible in the compressed Windows screenshot; need the original full-size PNG
 - [x] Companion app: Ctrl+N starts / closes an issue; a button that sends the notes and Feedback straight to Claude
-- [ ] Death screen: the "press space" text is still shown, and Space still works there
-- [ ] C1_4 (Lee Hong's HQ): extend the ocean so it still reaches the horizon with the expanded draw distance
+- [x] (merged 6bb8153, A2) Death screen: the "press space" text is still shown, and Space still works there
+- [~] (built, NOT seen in game: switch wide_sea, tools/rr_wide_sea.py; headless can't start 47 in the garden any more - void) C1_4 (Lee Hong's HQ): extend the ocean so it still reaches the horizon with the expanded draw distance
 
 ## Owner playtest 030 (2026-12-15 evening; F12 001-016 in playtests/030 Feedback: C1_4, C2_1 = Plutonium Runs Loose)
 Crashes / blockers:
@@ -71,8 +78,8 @@ Gameplay:
 - [x] C5_1 exploit: send the elevator up from inside and step out before the doors shut (skips the CIA agent). The car
       door now slides in 0.35 s instead of 0.78 (elevator.rs c5_doors; tests/test_c5_1_elevator_door.py PASS).
 C2_1 Plutonium Runs Loose:
-- [ ] 47 walks on water where he should fall in and die (snapshot 014).
-- [ ] Distant haze fades to grey/white but far objects are black (012-013): make this level's haze black.
+- [ ] (2026-12-16 night: not reproduced; teleports there fall - collision likely streams in; owner ran at y~437 x -8300..-6900 z up to 4800. Next: hold-place until loaded) 47 walks on water where he should fall in and die (snapshot 014).
+- [~] (merged: C2_1 depth haze colour black, c47gfx hazeblack; not seen in game) Distant haze fades to grey/white but far objects are black (012-013): make this level's haze black.
 - [ ] A ladder 47 can't climb (snapshot 015).
 Tools:
 - [ ] Voice notes while playing: record the owner's spoken observations, speech-to-text, timestamped like the F12 snapshots / crashes.

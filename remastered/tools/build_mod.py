@@ -386,6 +386,10 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_second_pistols                        # after the new Silverballers and the Derringer sounds
         n = rr_second_pistols.apply_zip(dst, dst)
         if n: notes.append(n)
+    if on("bake_pistol_slides"):                        # every pistol frame carries its slide (drawn only after the 1st shot
+        import c47_transplant                           # otherwise: Silverballer, Desert Eagle, clones; playtest 031)
+        n = c47_transplant.bake_all_slides(dst)
+        if n: notes.append("slide baked into %d pistol frame(s)" % n)
     if on("hero_voice"):                                # 47 grunts when hit again in C1_1 / C1_4 / C2_1 / C4_3 / C5_1 (rr_extra_sounds.py)
         import rr_extra_sounds
         n = rr_extra_sounds.apply_hero(dst, REPEAT_DIR or FRESH, FRESH)
