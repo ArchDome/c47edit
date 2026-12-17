@@ -1,6 +1,6 @@
-"""Automated headless test: 47's cut mission-start lines in C1_1 and C4_1 (feature intro_lines, tools/rr_intro_lines.py).
+"""Automated headless test: 47's cut mission-start line in C1_1 (and C4_1's stock line must survive) (feature intro_lines, tools/rr_intro_lines.py).
 
-Static: the host scripts (C1_1 Pedestrian.sdl, C4_1 C4_1_IndianChief.sdl) start in RRIntro and play the line.
+Static: the host script (C1_1 Pedestrian.sdl) starts in RRIntro and plays the line; C4_1 has none (stock plays it).
 Live: a test copy of each level whose line waits 8 s (DELAY: our System.print reaches the log only once capture_log has run); within 18 s of game time the script log must show RRSAY <the line> exactly once, and
 no script errors in 15 s. (If C1_1's pedestrians only spawn later, the line is late: the timing is printed.)
 """
@@ -10,7 +10,8 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, rr_intro_lines as I
 
 REL = os.path.join(C47, "build", "release")
-LEVELS = {"C1_1": "C1_HongKong/C1_1.zip", "C4_1": "C4_ColombianRainForest/C4_1.zip"}
+LEVELS = {"C1_1": "C1_HongKong/C1_1.zip"}
+C41 = "C4_ColombianRainForest/C4_1.zip"; C41_LINE = "C4_1/Dialog/Hitman/1/1H"
 ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print("%-4s %s %s" % ("ok" if cond else "FAIL", name, extra))
@@ -20,6 +21,27 @@ def static():
         z = zipfile.ZipFile(os.path.join(REL, rel)); base, res = I.TARGETS[tag]
         n = [m for m in z.namelist() if m.lower().endswith("/" + base)][0]; t = z.read(n).decode("latin-1")
         check("%s %s starts in RRIntro with %s" % (tag, base, res), "setStartState(RRIntro);" in t and 'Dialog.OneLiner("%s")' % res in t)
+
+def static_c41():
+    """C4_1 must keep the STOCK arrival line only (its PSCR script C4_1_IntroSequence plays 1H at 11.6 s); our old extra
+    line at 2 s (switchState right after the call) left the owner hearing nothing (playtests 030/031)."""
+    z = zipfile.ZipFile(os.path.join(REL, C41))
+    n = [m for m in z.namelist() if m.lower().endswith("/c4_1_indianchief.sdl")][0]
+    check("C4_1 IndianChief has no RRIntro / extra 1H line", "RRIntro" not in z.read(n).decode("latin-1"))
+    check("C4_1 stock IntroSequence script still in the pack", b"C4_1_IntroSequence.sdl" in z.read("Pack.SPK") and C41_LINE.encode() in z.read("Pack.SPK"))
+
+def live_c41():
+    """Engine log evidence: exactly one 'OneLiner: <1H>' within 20 s of the level start (from the stock script, ~11.6 s)."""
+    n = 0
+    g = headless.Game(C41.replace("/", os.sep), cmds=["god 1"], text=True, lock=True)
+    try:
+        g.capture_log()
+        for _ in range(40):
+            g.advance(0.5)
+            n += sum(1 for l in g.take_log() if "OneLiner: " + C41_LINE in l)
+    finally:
+        g.close()
+    check("C4_1: the arrival line is said once (engine log)", n == 1, "count %d" % n)
 
 DELAY = 8.0     # test copy: the line waits 8 s, not 2 (System.print only reaches the log once capture_log has run,
                 # and the level can be past 2 s by then: 2026-12-03 the engine's own "OneLiner:" entry was there, ours not)
@@ -53,6 +75,6 @@ def live():
         check("%s: no script errors" % tag, alive and not errs, "; ".join(errs[:3]))
 
 if __name__ == "__main__":
-    static()
-    if "--static" not in sys.argv: live()
+    static(); static_c41()
+    if "--static" not in sys.argv: live(); live_c41()
     print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)

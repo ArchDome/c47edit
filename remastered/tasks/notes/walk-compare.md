@@ -171,3 +171,8 @@ Measured (`tools/capture_bvh.py strafe_l strafe_r`, then pose-matching every gam
 ## Files
 `tools/walk_gifs.py` (new), `tools/capture_bvh.py` (sneak / crouch scenarios, `--set`, turned-round back phases, x/z fix),
 `tools/capture_gif.py` (`walk` mode), this note. GIFs: tools/test-results/walk-gifs/ (local only).
+
+## 4c. Crouch right foot (2026-12-17, offline)
+
+The float is in the Contracts source, not the port. Raw `Crouch_Forward` (C02-1_MAIN.ANM) forward kinematics with C47 Skeleton_01 bone lengths match the ported `RR_Crouch_Forward` to 0.1 cm. The authored pose is a half-kneel: the right knee stays 1-3 cm off the floor (11 cm near frame 40), so the right toe sits at 9-10 cm all cycle. The left leg does the stepping (toe 0.5 cm planted, 8.6 cm in swing). Every crouch clip shows the same pattern (right toe min: Forward 8.9, strafes 8.2 / 9.3, 45s 9.2 / 8.9, Backwards 4.8, Ambient 3.6, turns 1.6 / 2.5); walk / sneak / run are fine. C47's foot IK pins both feet, which drags the kneeling right shin down and out: hence the 12-18 cm joint error.
+Options: (1) relax the foot IK on the crouch slots in c47turn so the clip's own contacts win; (2) judge test_crouch_pose by the left foot and hips only; (3) check in Contracts whether 47 really kneels when crouch-walking. Owner to choose.

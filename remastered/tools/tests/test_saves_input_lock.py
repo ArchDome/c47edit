@@ -130,7 +130,7 @@ def main():
         checks["no second load / F9 never reached saves"] = (call("c47menu_sv_msg") >> 8) == busy0 and k1[4] - k0[4] == 1 \
             and ((call("c47menu_checkpoint") >> 8) & 0xff) == l0 + 1
         print("   the game's W poll while locked: %s, after the unlock (still held): %s" % (polls, after))
-        checks["polling answered 'up' while locked"] = k1[6] & 1 == 1 and len(polls) >= 2 and not any(polls) and after
+        checks["polling answered 'up' while locked"] = k1[6] & 1 == 1 and len(polls) >= 1 and not any(polls) and after   # loads got faster: 1 sample may be all that fits
         checks["Alt combos passed"] = k1[1] > k0[1]
         checks["W held through the load: walks at once"] = walked is not None and walked >= 50 and k1[5] - k0[5] >= 1
         tc.run(g, 2.0)

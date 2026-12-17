@@ -41,8 +41,13 @@ deagle = [o for o in lv.objects if o.classname == "ZITEMGROUPWEAPON" and o.name 
 tzun = [o for o in lv.objects if o.name == "Ground" and o.path[:1] == ["Characters"] and o.path[-1:] == ["ZunTheBodyguard"]]
 check("Tzun carries the Deagle", deagle and tzun and tzun[0].get("Weapon") == deagle[0].id)
 
+def cp_section(key):
+    return next((sec for sec in cp.sections() if cp.has_option(sec, key)), "DEFAULT")
 def nv(suffix): return lv.header(find_by_suffix(lv, suffix).hoff)[10]
-for suf, want in (("Items/GunDeserteagle/DesertEagle", NV_BASE), ("Items/GunDeserteagle/DesertEagle_Slide", NV_SLIDE),
+# bake_pistol_slides (build_mod.py, c47_transplant.bake_all_slides) puts the slide's vertices into the pistol frame too
+BAKED = cp.getboolean(cp_section("bake_pistol_slides"), "bake_pistol_slides", fallback=False)
+NV_FRAME = NV_BASE + NV_SLIDE if BAKED else NV_BASE
+for suf, want in (("Items/GunDeserteagle/DesertEagle", NV_FRAME), ("Items/GunDeserteagle/DesertEagle_Slide", NV_SLIDE),
                   ("Items/GunDeserteagle/DesertEagle_SlideMatPos", NV_SLIDE),
                   ("C1_4_Poison_Zun/MatPos_DesertEagle", NV_BASE), ("C1_4_Poison_Zun/MatPos_DesertEagle_Slide", NV_SLIDE)):
     got = nv(suf); check("golden mesh on " + suf, got == want, "(%d verts, want %d)" % (got, want))

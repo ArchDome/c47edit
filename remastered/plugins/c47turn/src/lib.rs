@@ -653,6 +653,7 @@ unsafe fn sneak_clips(hero: usize, c: &Clips, st: u32) {
 
 static mut CROUCH_DATA: bool = true;                   // [Move] CrouchClipData (missing = 1, coordinator 2026-12-10): crouch_slots
 static mut CROUCH_SPEED: u32 = 100;                     // [Move] CrouchSpeed: percent of the crouch clips' own speed
+static mut CROUCH_STEPS: bool = false;                 // [Move] CrouchSteps (default 0 = off, experimental): scale the slot's step lengths with the crouch clip (legs at the clip's rate; fewer pops, more planted-toe slide)
 static mut CROUCH_PASS: bool = false;                  // [Move] CrouchStepPass (test switch): engine step analysis on crouch slots
 static mut CROUCH_FIXED: [u32; 4] = [0; 4];              // crouch clip each sneak slot was last fixed up for (0 = none)
 
@@ -676,7 +677,18 @@ unsafe fn crouch_slots(hero: usize, c: &Clips) {
                 f(hero, p, 1);
             }
             ((p as usize + 0x24) as *mut u32).write_unaligned(rd32((r + 0x64) as *const u8).wrapping_sub(rd32((r + 0x60) as *const u8)));
+            let old = [0usize, 4, 8].map(|o| ((p as usize + 0x28 + o) as *const f32).read_unaligned());
             for i in 0..3 { ((p as usize + 0x28 + 4 * i) as *mut u32).write_unaligned(rd32((r + 0x70 + 4 * i) as *const u8)); }
+            // +0x34 / +0x3c (doubles) = the step lengths the engine syncs the legs to the ground with: they scale with the
+            // root motion (swap_slot). They kept the stock sneak's (108 cm a cycle), so the body moved at the crouch
+            // clip's pace while the legs played ~1.5x too slow (cycle 2.4 s against the clip's 1.5 s: feet slid).
+            if CROUCH_STEPS {
+                let nw = [0usize, 4, 8].map(|o| ((r + 0x70 + o) as *const f32).read_unaligned());
+                let (ln, lo) = (sqrt(nw[0] * nw[0] + nw[1] * nw[1] + nw[2] * nw[2]), sqrt(old[0] * old[0] + old[1] * old[1] + old[2] * old[2]));
+                if lo > 1.0 && ln > 1.0 {
+                    for o in [0x34usize, 0x3c] { let d = (p as usize + o) as *mut f64; d.write_unaligned(d.read_unaligned() * (ln / lo) as f64); }
+                }
+            }
             // +0x1c = root motion per clip frame (as swap_slot's RUN_RATE_FIX): the engine moves him at +0x1c a frame and
             // plays the legs at that speed over the root motion, so a stale stock value made the crouch legs run 57 %
             // fast (or slide, with the stock root motion): now the ground speed is the clip's own (Contracts' crouch).
@@ -1543,6 +1555,7 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         SIDE_SPEED = f(b"Move\0".as_ptr(), b"SideStepSpeed\0".as_ptr(), 110, core::ptr::addr_of!(INI) as *const u8).clamp(50, 200);
         CROUCH_PASS = f(b"Move\0".as_ptr(), b"CrouchStepPass\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0;
         CROUCH_DATA = f(b"Move\0".as_ptr(), b"CrouchClipData\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        CROUCH_STEPS = f(b"Move\0".as_ptr(), b"CrouchSteps\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0;
         CROUCH_SPEED = f(b"Move\0".as_ptr(), b"CrouchSpeed\0".as_ptr(), 100, core::ptr::addr_of!(INI) as *const u8).clamp(30, 250);
         SNEAK_HC = f(b"Move\0".as_ptr(), b"ContractsSneak\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         DRAG_BREAK = f(b"Move\0".as_ptr(), b"SprintBreaksDrag\0".as_ptr(), 10, core::ptr::addr_of!(INI) as *const u8).min(300);

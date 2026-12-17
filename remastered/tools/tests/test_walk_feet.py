@@ -57,6 +57,12 @@ def main():
         if "[Move]" not in lines: lines.append("[Move]")
         lines.insert(lines.index("[Move]") + 1, "SneakFwdRight=0")
         open(ini, "w").write(chr(10).join(lines) + chr(10))
+    if tmp and "--crouchsteps" in sys.argv:                     # [Move] CrouchSteps=1: the crouch slots get step lengths scaled to the crouch clip (default off)
+        ini = os.path.join(tmp, "c47turn.ini")
+        lines = open(ini).read().splitlines() if os.path.exists(ini) else []
+        if "[Move]" not in lines: lines.append("[Move]")
+        lines.insert(lines.index("[Move]") + 1, "CrouchSteps=1")
+        open(ini, "w").write("\n".join(lines) + "\n")
     if tmp and "--norecalc" in sys.argv:                          # [Move] SlotRecalc=0: the swapped clips keep the stock step data
         ini = os.path.join(tmp, "c47turn.ini")
         lines = open(ini).read().splitlines() if os.path.exists(ini) else []

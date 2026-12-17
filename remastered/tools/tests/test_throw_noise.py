@@ -7,7 +7,8 @@ test_coin's level (C1_2 test copy, 47 12 m from the door guard RedDragonMember#d
 (ChargeMs 800, MinCm 300, MaxCm 1500, NoiseCm 1500, NoiseType 21), quick key 2 = a pistol. 47 turned to face the guard.
 1. pistol, G held 0.32 s (charge ~0.4, ~780 cm straight ahead), the target search shifted 300 cm sideways (test
    export: nobody hit; the nearest guard turned out ~3 m off, so the item lands ~5 m past him): one throw, one
-   landing noise, the guard told; his script logs RRCOIN and he walks >= 150 cm towards the landing spot within 8 s.
+   landing noise, the guard told; one guard's script logs RRCOIN and exactly one character walks >= 150 cm towards the
+   landing spot (ending within 2 m) within 8 s - the claimer, not always the door guard (one investigator per sound).
 --stock: [Throw] Enabled=0 -> expected FAIL (G is the stock drop: no throw, no noise).
 """
 import math, os, shutil, struct, sys
@@ -94,7 +95,12 @@ def main():
             res["one throw, no target"] = b[1] - a[1] == 1 and b[18] == a[18]
             res["one landing noise, the guard told"] = b[32] - a[32] == 1 and b[34] >= 1
             print("   everyone within 15 m of the spot: [cm at landing -> closest]", [(round(c0[t]), round(cmin[t])) for t in near])
-            res["the guard comes to look"] = any(x.strip().endswith("RRCOIN") for x in logs) and d0 - dmin >= 150
+            # one investigator per sound (rr_lure.RRLureFree, d89c7a2): the first guard whose handler runs claims the
+            # spot - not always the door guard, not always the nearest. Pass = he logged RRCOIN and exactly one
+            # character walked >= 150 cm towards the spot and got within 2 m of it.
+            walkers = [t for t in near if c0[t] - cmin[t] >= 150 and cmin[t] <= 200]
+            print("   walked to the spot: %d character(s)%s" % (len(walkers), " (the door guard)" if guard in walkers else ""))
+            res["one guard comes to look"] = sum(x.strip().endswith("RRCOIN") for x in logs) == 1 and len(walkers) == 1
             res["alive"] = g.alive()
         finally:
             g.close()

@@ -3,14 +3,17 @@
     git worktree add ..\\C47-wt\\<name> -b <name>        (from the main checkout J:\\GameDev\\C47)
     cd ..\\C47-wt\\<name>  ;  python tools\\worktree_setup.py
 
-Links (directory junctions, read-only use) the big inputs git doesn't hold - the clean GOG install and
-mod/handmade - from the main checkout, then builds this worktree's own plugins (mod/assets/plugins) and test install
+Links (directory junctions, read-only use) the big inputs git doesn't hold - the clean GOG install,
+mod/handmade and the audio tool's sounds (death jingle) - from the main checkout, copies the built settings window
+(mod/assets/launcher/C47Settings.exe, the TEST install's Setup.exe), then builds this worktree's own plugins (mod/assets/plugins) and test install
 (build/Hitman Codename 47 TEST) so its headless tests never touch the main checkout's files.
 --no-build: links only.
 """
-import os, subprocess, sys
+import os, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
-LINKS = ["Hitman Codename 47 GOG FRESH", os.path.join("mod", "handmade")]
+LINKS = ["Hitman Codename 47 GOG FRESH", os.path.join("mod", "handmade"),
+         os.path.join("editors", "HitmanAudioTool_v1.0.1")]   # rr_voice's sounds: Cool Sounds/Full Death Jingle.wav (death_jingle)
+COPIES = [os.path.join("mod", "assets", "launcher", "C47Settings.exe")]   # gitignored build output: settings_launcher's Setup.exe
 
 def main_checkout():
     common = subprocess.run(["git", "-C", C47, "rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -28,6 +31,12 @@ def main():
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         subprocess.run(["cmd", "/c", "mklink", "/J", dst, src], check=True, capture_output=True)
         print("linked", rel, "->", src)
+    for rel in COPIES:                               # copied, not linked: a worktree may rebuild it (build_launcher.py)
+        dst, src = os.path.join(C47, rel), os.path.join(main_dir, rel)
+        if os.path.exists(dst): print("ok    ", rel); continue
+        if not os.path.exists(src): print("absent", rel, "(not built in the main checkout)"); continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copy2(src, dst)
+        print("copied", rel)
     if "--no-build" in sys.argv: return
     for step in (["build_plugins.py"], ["build_mod.py"]):
         print("==", " ".join(step), flush=True)

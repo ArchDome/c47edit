@@ -58,6 +58,16 @@ PISTOLS = (("GunHardBaller",), ("GunBeretta92", "GunBeretta92_2"), ("GunBeretta9
            ("GunDeserteagle", "GunDeserteagle2"), ("GunSilverballer",), ("GunSilverballerSD",))
 
 
+def silverballers_on():
+    """The Silverballer / SD items exist only when the build has [silverballer] silverballer and new_silverballers on
+    (the ship's mod/features.ini has both off; the playtest preset turns them on) - like test_silverballer_sd_model."""
+    import configparser
+    cp = configparser.ConfigParser(inline_comment_prefixes=(";",))
+    cp.read(os.path.join(os.path.dirname(TOOLS), "mod", "features.ini"))
+    on = lambda k: any(cp.has_option(sec, k) and cp.getboolean(sec, k) for sec in cp.sections())
+    return on("silverballer") and on("new_silverballers")
+
+
 def game_check():
     """C1_4 (hi-res Desert Eagle), giveall, each pistol taken from the item menu: a shot in third person and one in
     first person BEFORE any shot (test-results/fp_slide/<item>_third.png / _first.png - look at the pictures: the slide
@@ -71,7 +81,9 @@ def game_check():
     ok = True
     try:
         g.advance(2)
-        for names in PISTOLS:
+        pistols = PISTOLS if silverballers_on() else [n for n in PISTOLS if not n[0].startswith("GunSilverballer")]
+        if pistols is not PISTOLS: print("  silverballer / new_silverballers off in mod/features.ini: Silverballers not checked")
+        for names in pistols:
             item = names[0]
             got = None; seen = []
             for _ in range(120):

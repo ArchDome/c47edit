@@ -6,20 +6,26 @@ Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a leve
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
 ## Owner notes 2026-12-16 (afternoon)
-- [ ] Laptop shop: a button next to the ammo count that fills max ammo for all selected weapons (helper working on it, with the controller items)
-- [ ] Controller: Select tap = cycle camera modes (every zoom level, then first person); Select hold = unlocked camera; R3 = camera side left / right / center (helper)
-- [ ] Controller: left stick still doesn't move 47 in game (helper)
-- [ ] Controller: the pause button doesn't work (helper)
-- [ ] Find the Uwa Tribe intro cutscene: 47's usual lines are not heard
+- [x] (342edfb [FILL]; in 032) Laptop shop: a button next to the ammo count that fills max ammo for all selected weapons (helper working on it, with the controller items)
+- [x] (342edfb; in 032, owner to try) Controller: Select tap = cycle camera modes (every zoom level, then first person); Select hold = unlocked camera; R3 = camera side left / right / center (helper)
+- [~] (342edfb: not reproduced headless; F12 snapshots now log the pad state) Controller: left stick still doesn't move 47 in game (helper)
+- [x] (342edfb: Start pauses; in 032) Controller: the pause button doesn't work (helper)
+- [~] (8335d72; owner to listen in 032) Find the Uwa Tribe intro cutscene: 47's usual lines are not heard
+      2026-12-17 (helper): STOCK ALREADY PLAYS 1H: Pack.SPK's precompiled C4_1_IntroSequence.sdl does sleep 11.6 ->
+      Dialog.OneLiner(1H) -> wait. Headless engine log is identical in stock and mod (OneLiner 1H once, ~11.8 s), and
+      no subtitle shows in either (headless audio/subtitles can't be checked: DSOAL device). The mod's only difference
+      was rr_intro_lines' EXTRA 1H at 2 s from the IndianChief script, which switched state right after the call
+      (stock scripts wait after OneLiner). Likely it clobbers the stock line. Removed C4_1 from intro_lines; test_intro_lines
+      asserts one engine OneLiner 1H. OWNER: please listen in the next build (line should come ~11 s in).
       2026-12-16 night (helper, headless main): the 24 s in-level intro ("Hitman_Arrive_Chopper") runs; the engine logs
       OneLiner C4_1/Dialog/Hitman/1/1H (rr_intro_lines, unchanged since 12-03) ~12 s in, but no subtitle shows in
       screenshots at 12/14 s -> likely the full-screen cutscene swallows the dialog line. C4_1_Hitman_Arrive.zip is
       missing in stock too. Next: ask owner if 030 had it; else start 1H after the cutscene ends. Also seen: a
       "CUTSEQUENCE TIME" overlay during it (headless only?).
-- [ ] Find the Uwa Tribe intro cutscene: the knot on 47's bandana doesn't move (cloth/physics frozen)
+- [x] (STOCK, nothing to fix) Find the Uwa Tribe intro cutscene: the knot on 47's bandana doesn't move (cloth/physics frozen)
       STOCK (A2 2026-12-16, stock vs mod screenshots in the intro close-up): the tails swing the same in both; the stock
       knot is short and stiff. Nothing mod-side freezes it. Make it a visual upgrade only if the owner wants.
-- [ ] Desert Eagle: its slide is missing until the first shot (check the hi-res model's slide / MatPos parts; SD audit noted the armory-imported Desert Eagle is the stock low-poly one in C1_1, C2_1, C2_2)
+- [x] (cb4e593 bake_pistol_slides; all levels, data check PASS) Desert Eagle: its slide is missing until the first shot (check the hi-res model's slide / MatPos parts; SD audit noted the armory-imported Desert Eagle is the stock low-poly one in C1_1, C2_1, C2_2)
 
 ## Owner playtest 031 (2026-12-16 evening; companion notes playtests/031 Feedback/voice_notes_2026-12-16.md, C1_4)
 - [x] Laptop shop [FILL] and controller items above: merged for 032 (342edfb); left stick not reproduced, needs an F12 with the new pad list
@@ -27,41 +33,41 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [x] (merged cb4e593: bake_pistol_slides; 1st person checked, 3rd person / NPC guns not screenshotted; stock low-res Deagle in C1_1/C2_1/C2_2 skipped) Slide missing before the first shot on ALL pistols, at one point or another (seen on the Silverballer too; widens the Desert Eagle item above)
 - [ ] (fixed, test_recoil PASS; owner to feel it) Recoil seems active only in first person: third person now kicks the camera up (rises dist x tan(deg), settles in ~120 ms)
 - [x] (merged a38eb36: full meter -> same-outfit guard attacks; Contracts GIFs skipped by owner) Same disguise: suspicion rises next to a guard but cover is never blown. Research Hitman Contracts: how suspicion builds with distance while in the same disguise; GIFs of walking past a guard at several distances; then emulate it
-- [~] (research done 646e894: tasks/notes/walk-compare.md, GIFs in tools/test-results/walk-gifs/; strafe RIGHT pops = slot timing after the mirror swap; follow-up d260821: slot data is clean, mirror-phase sweep found no shift that keeps both pace and pose (k=0 no pop but too slow), no fix shipped, see walk-compare.md 4b, tools/tests/test_strafe_pose.py fails on it today; crouch-walk off its clip) Research Contracts' sneak and crouch walk cycles and the normal walk: comparison GIFs, a GIF of the skeleton data, side by side with the mod's. Strafing is still broken
+- [~] (research done 646e894: tasks/notes/walk-compare.md, GIFs in tools/test-results/walk-gifs/; strafe RIGHT pops = slot timing after the mirror swap; follow-up d260821: slot data is clean, mirror-phase sweep found no shift that keeps both pace and pose (k=0 no pop but too slow), no fix shipped, see walk-compare.md 4b, tools/tests/test_strafe_pose.py fails on it today; crouch-walk: hips are fine (the 11-17 cm was a measuring error); legs ran 1.5x slow, fix behind [Move] CrouchSteps=1 (default off: more toe slide); joint error 12-18 cm: the Contracts clip is a half-kneel (right knee down, right toe 9 cm up) and our foot IK pins it, walk-compare.md 4c; owner to choose; test_crouch_pose fails) Research Contracts' sneak and crouch walk cycles and the normal walk: comparison GIFs, a GIF of the skeleton data, side by side with the mod's. Strafing is still broken
 - [x] (fixed: a menu frame older than 8 s is re-grabbed; test_playtest_debug PASS) F12 snapshot on the debrief laptop showed 47's death frame from earlier, not the laptop screen (stale capture outside 3D scenes)
 - [x] (fixed e2e8211: "Red Dragon members", same 3000 fee) C1_4 debrief: "C1_4/Post_laptop/Kills/2  1 x -3000" - stock locale has no label for kill category 2 in C1_4, so the raw key shows (stock bug). Add the label (likely the guards) to locale
 - [ ] Mercers LCD purple pixels: not visible in the compressed Windows screenshot; need the original full-size PNG
 - [x] Companion app: Ctrl+N starts / closes an issue; a button that sends the notes and Feedback straight to Claude
 - [x] (merged 6bb8153, A2) Death screen: the "press space" text is still shown, and Space still works there
-- [~] (built, NOT seen in game: switch wide_sea, tools/rr_wide_sea.py; headless can't start 47 in the garden any more - void) C1_4 (Lee Hong's HQ): extend the ocean so it still reaches the horizon with the expanded draw distance
+- [~] (built; seen headless 2026-12-17 from the pier: sea now runs to the fog horizon, stock had a visible edge; tools/scratch/sea_view.py; seafront / moving camera not checked) C1_4 (Lee Hong's HQ): extend the ocean so it still reaches the horizon with the expanded draw distance
 
 ## Owner playtest 030 (2026-12-15 evening; F12 001-016 in playtests/030 Feedback: C1_4, C2_1 = Plutonium Runs Loose)
 Crashes / blockers:
-- [ ] Crash C1_4 at the briefing (crash_193909: HitmanDlc+0x1c1238, game time 0, right after lDetailItem changed = shop
+- [ ] (2026-12-17 helper: NOT reproduced headless with max graphics + every shop preview. The crash is engine SetVal("rItem") with a NULL type lookup in FUN_0fe81210, in the first script step after the laptop pops, not in the preview render. Next time: grab crashdumps/ and the session log; a NULL guard would hide it) Crash C1_4 at the briefing (crash_193909: HitmanDlc+0x1c1238, game time 0, right after lDetailItem changed = shop
       item preview); owner had turned on all graphics settings. Repro with the shop + max graphics.
-- [ ] Crash C2_1 on F11 quick restart (crash_201448: System.dll+0x12baa, stack EngineData+0xc1e1 / HitmanDlc+0x1ed3f3).
-- [ ] Death -> Enter "load from save" with no save yet in the mission: loads forever, a second main-menu theme plays
+- [~] (0b177c8: test_quick_restart --level C2_1 PASS, not reproduced) Crash C2_1 on F11 quick restart (crash_201448: System.dll+0x12baa, stack EngineData+0xc1e1 / HitmanDlc+0x1ed3f3).
+- [x] (fixed earlier in f2901ee: no save = the plain failed end, no load; test_death_no_save PASS 2026-12-17) Death -> Enter "load from save" with no save yet in the mission: loads forever, a second main-menu theme plays
       (the laptop screen loaded underneath). Not reproduced a second time.
-- [ ] Startup "OpenGL: Unable to switch to fullscreen" after a resolution change; the 2nd start works. startup_193105 /
+- [x] (ae63c17: retry for ~3 s) Startup "OpenGL: Unable to switch to fullscreen" after a resolution change; the 2nd start works. startup_193105 /
       193402 end at "game window in front" (quit before hitmandlc loads). Likely the mode switch right after the
       previous exit's mode restore; retry the mode switch (or wait for the display) instead of failing.
 Saves / load screens:
-- [ ] Mission stats (live timer / kills / shots) reset after loading a save; save them in the save.
-- [ ] One load showed only black + the spinning Silverballer (no splash / loading bar); the next load was normal. Every
+- [x] (fixed earlier in f2901ee; test_saves_menu_stats PASS 2026-12-17) Mission stats (live timer / kills / shots) reset after loading a save; save them in the save.
+- [x] (053bc12 / 3e4b9b1) One load showed only black + the spinning Silverballer (no splash / loading bar); the next load was normal. Every
       load screen the same: splash + bar.
-- [ ] Load screen: Silverballer spin smoother (more in-between frames, same speed); move it a bit left; the Hitman
+- [x] (053bc12: 120 frames, unmirrored, a bit left) Load screen: Silverballer spin smoother (more in-between frames, same speed); move it a bit left; the Hitman
       logo and probably the splash text are mirrored (flipped).
 Death screen:
-- [ ] Death jingle: the log says "jingle started" at all 3 deaths but the owner heard it once. Suspect the 8 sound
+- [x] (e511d2e: duck + 16 channels) Death jingle: the log says "jingle started" at all 3 deaths but the owner heard it once. Suspect the 8 sound
       channels (owner's "only 8 channels" screenshot): no free channel -> silent. Raise the channel count / reserve one.
-- [ ] Death screen still shows "Press space to continue this mission (2/3)" bottom left (snapshot 011): disable the
+- [x] (merged 6bb8153, test_respawns PASS; in 032) Death screen still shows "Press space to continue this mission (2/3)" bottom left (snapshot 011): disable the
       Space checkpoint hotkey and hide the text.
 Menus / HUD:
-- [ ] Shop: mission rank (SA / BA) markers are drawn but vanish when the list scrolls (rows move; markers.rs keys on
+- [x] (d8a4849) Shop: mission rank (SA / BA) markers are drawn but vanish when the list scrolls (rows move; markers.rs keys on
       list rows - the shop reuses the level-list layout?). Check which list it is.
-- [ ] Shop: the "2x" text overlaps the gun name.
+- [x] (d8a4849) Shop: the "2x" text overlaps the gun name.
 - [ ] Shop / menus: use the owner's Silverballer models in the menu previews.
-- [ ] Inventory: the second pistol slot says "2nd" - drop it.
+- [x] (5f8c8f8) Inventory: the second pistol slot says "2nd" - drop it.
 - [ ] Slow-mo and suspicion bars overlap: make BOTH bars vertical.
 - [ ] Native menu text hover: blue on hover, red after the mouse leaves. Match the original: darker grey on hover,
       back to the original grey after.
