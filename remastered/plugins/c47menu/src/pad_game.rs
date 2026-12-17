@@ -18,7 +18,7 @@ use crate::*;
 use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 
 pub(crate) static PADG_ON: AtomicUsize = AtomicUsize::new(0);
-pub(crate) static mut PADG_LOOK: f32 = 50.0;          // mouse units per 10 ms at full right-stick deflection (~160 deg/s)
+pub(crate) static mut PADG_LOOK: f32 = 50.0;          // LookSpeed: 50 = LookTurnDps / LookPitchDps as given (25 half, 100 double)
 pub(crate) static mut PADG_RUN_AT: i32 = 0;           // left stick beyond this = run (0 = never: RB runs; owner 2026-12-02)
 pub(crate) static mut PADG_LT_HALF: u8 = 60;          // LT past this = Sneak (half press)
 pub(crate) static mut PADG_LT_FULL: u8 = 230;         // LT past this = Crouch (full press; Sneak let go)
@@ -89,12 +89,18 @@ unsafe fn read_cfg(k: *const u8) {
         let end = find(text, b"</Mapping>", a1).unwrap_or(text.len());
         let name = &text[a0..a1];
         if let Some(idx) = NAMES.iter().position(|nm| *nm == name) {
-            let mut q = a1;
+            // a later <Mapping> of the same action REPLACES an earlier one: the engine uses the last (lean.rs found it
+            // too). Owner, playtests 031 / 032 "the left stick doesn't let me move 47": the install's Hitman.cfg maps
+            // every action twice, numpad first (WalkForward 76, Run 72) and WASD last, and this read took the FIRST - so
+            // the pad pressed numpad 5 / 2 / 1 / 3, which the engine ignores (scratch scan_probe: a posted W with scan 17
+            // walks 206 cm, scan 76 0 cm). Headless tests never saw it: their plugin sits outside the install, so the
+            // cfg wasn't found and the WASD defaults were used. Now: the first keyboard key of the LAST mapping.
+            let mut q = a1; let mut got = false;
             while let Some(s) = find(text, b"SCode=\"", q) {
                 if s > end { break; }
                 let mut v = 0u32; let mut i = s + 7;
                 while i < text.len() && text[i].is_ascii_digit() { v = v * 10 + (text[i] - b'0') as u32; i += 1; }
-                if !found[idx] && v > 0 && v < 256 { SCAN[idx] = v as u16; found[idx] = true; }
+                if !got && v > 0 && v < 256 { SCAN[idx] = v as u16; found[idx] = true; got = true; }
                 q = i;
             }
         }
@@ -107,6 +113,10 @@ pub(crate) unsafe fn padg_init(k: *const u8, int: &dyn Fn(&[u8], i32) -> i32, gp
     padg_read_map(gps);                               // read even with Gameplay=0: the options page shows / edits it
     if int(b"Gameplay\0", 1) == 0 { return; }
     PADG_LOOK = int(b"LookSpeed\0", 50) as f32;
+    PADG_TURN_DPS = int(b"LookTurnDps\0", 160).clamp(10, 1000) as f32;
+    PADG_PITCH_DPS = int(b"LookPitchDps\0", 125).clamp(10, 1000) as f32;
+    PADG_RDEAD = int(b"RightDeadZone\0", 9830).clamp(1000, 30000);
+    PADG_CURVE = int(b"LookCurve\0", 2) >= 2;
     PADG_RUN_AT = int(b"RunAt\0", 0);
     PADG_LT_HALF = int(b"LTSneakAt\0", 60).clamp(1, 254) as u8;
     PADG_LT_FULL = int(b"LTCrouchAt\0", 230).clamp(PADG_LT_HALF as i32 + 1, 255) as u8;
@@ -361,10 +371,9 @@ unsafe fn tap_ups(h: usize, post: FnPostMessageA, all: bool) {
 pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
     if PADG_ON.load(SeqCst) == 0 || CONSOLE.load(SeqCst) != 0 { padg_release(h); return; }
     let dead = PAD_DEAD;
-    let mut c = 0u32;
-    if ly > dead { c |= PG_FWD; } else if ly < -dead { c |= PG_BACK; }
-    if lx < -dead { c |= PG_LEFT; } else if lx > dead { c |= PG_RIGHT; }
-    if c & 0xf != 0 && (lx.abs() > PADG_RUN_AT || ly.abs() > PADG_RUN_AT) { c |= PG_RUN; }
+    let mut c = stick_dirs(lx, ly, dead);                         // left stick: radial dead zone, 8 ways
+    // RunAt 0 = the stick never runs (RB does; owner 2026-12-02). It used to be `> 0` = ALWAYS run while moving.
+    if c & 0xf != 0 && PADG_RUN_AT > 0 && stick_len(lx, ly) > PADG_RUN_AT as f32 { c |= PG_RUN; }
     let w = btn_word(b);                                          // buttons + triggers -> controls ([ControllerMap])
     for i in 0..NCTRL { if PADG_MAP[i] != 0 && w & PADG_MAP[i] != 0 { c |= CTRLS[i].2; } }
     // playtest 007 inbox: Y toggles bullet time (the stock SlowMotion key) - unless the player bound Y to something
@@ -467,15 +476,88 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
         if ww_active() { return; }
     }
     // right stick -> the engine's mouse accumulators (what mouse movement adds to)
-    let (rx, ry) = (PAD_RX, PAD_RY);
     let nv = match &NAV { Some(n) => n, None => return };
     let si = u32at(nv.sysi_var);
-    if (rx.abs() > dead || ry.abs() > dead) && ok(si, 0xaa0) {
-        let s = |v: i32| { let a = (v.abs() - dead) as f32 / (32767 - dead) as f32; let a = if a > 1.0 { 1.0 } else { a };
-                           (if v < 0 { -a } else { a }) * a * PADG_LOOK };       // squared response: fine aim near centre
+    if !ok(si, 0x37e8) { return; }
+    let speed = ((si + 0x37dd) as *const f64).read_unaligned() as f32;   // the menu's mouse speed (0.32 at 4)
+    let (dx, dy) = look_counts(PAD_RX, PAD_RY, now_t, speed);
+    if dx != 0.0 || dy != 0.0 {
         let (fx, fy) = ((si + 0xa95) as *mut f32, (si + 0xa99) as *mut f32);
-        fx.write_unaligned(fx.read_unaligned() + s(rx));
-        fy.write_unaligned(fy.read_unaligned() - s(ry));
+        fx.write_unaligned(fx.read_unaligned() + dx);
+        fy.write_unaligned(fy.read_unaligned() - dy);
+    }
+}
+
+// ---------------------------------------------------------------- sticks (owner, playtest 032: "the dead zones for the
+// controller sticks are really not working ... serious sensitivity with the camera y-axis")
+// Before: the dead zone was per axis, and the right stick's look curve was (sign * a) * a with a = (|v| - dead) / range
+// computed for BOTH axes as soon as EITHER was past the dead zone - an axis resting inside it gave a NEGATIVE a, and
+// a * a is positive whatever the sign: turning left / right also pitched the view (the 0 axis alone: 0.104 x LookSpeed
+// counts per tick = ~42 deg/s of first-person pitch at LookSpeed 50) and looking up / down also turned. And X and Y are
+// different units: 47's turn is counts x mouse speed (sysinterface +0x37dd, 0.32 at the menu's 4) x 0.1 deg (camera.rs
+// FP_TURN note: 0.032 deg per count), the first-person pitch PitchSpeed / 100 deg per count (first_person.rs PITCH_K,
+// 0.08): the same counts pitched 2.5x faster than they turned. And the counts were per worker tick, not per second.
+// Now: one radial dead zone, the rest rescaled to 0..1 and squared (fine aim near the centre), then degrees per second
+// ([Controller] LookTurnDps / LookPitchDps at full deflection, x LookSpeed / 50) over the real time since the last tick,
+// turned into counts per axis with that axis's own scale.
+pub(crate) static mut PADG_TURN_DPS: f32 = 160.0;     // ini LookTurnDps: left / right at full deflection, LookSpeed 50
+pub(crate) static mut PADG_PITCH_DPS: f32 = 125.0;    // ini LookPitchDps: up / down (first person; ~0.78 of the turn, like
+                                                     // the Contracts / Hitman 2 community pad ports)
+pub(crate) static mut PADG_RDEAD: i32 = 9830;         // ini RightDeadZone: 0.3 of full, Blood Money's own pad dead zone
+pub(crate) static mut PADG_CURVE: bool = true;        // ini LookCurve: 2 = squared response (default), 1 = linear
+static mut LOOK_AT: u32 = 0;                           // tick of the last look step (0 = none yet)
+pub(crate) fn stick_len(x: i32, y: i32) -> f32 { crate::first_person::sqrt_f((x as f32) * (x as f32) + (y as f32) * (y as f32)) }
+/// A stick past a RADIAL dead zone: (x, y) scaled so the length runs 0..1 from the dead zone's edge to full (and is
+/// squared when `curve`); (0, 0) inside it.
+pub(crate) fn stick_vec(x: i32, y: i32, dead: i32, curve: bool) -> (f32, f32) {
+    let m = stick_len(x, y);
+    let dead = dead.clamp(0, 30000) as f32;
+    if m <= dead || m <= 0.0 { return (0.0, 0.0); }
+    let mut a = (m - dead) / (32767.0 - dead);
+    if a > 1.0 { a = 1.0; }
+    if curve { a *= a; }
+    (x as f32 * a / m, y as f32 * a / m)
+}
+/// The left stick as movement keys: nothing inside the radial dead zone, else the 8-way direction it points (a key per
+/// axis whose share of the push is over sin 22.5 deg).
+pub(crate) fn stick_dirs(x: i32, y: i32, dead: i32) -> u32 {
+    let m = stick_len(x, y);
+    if m <= dead.clamp(0, 30000) as f32 || m <= 0.0 { return 0; }
+    let k = 0.3827 * m;
+    let mut c = 0;
+    if y as f32 > k { c |= PG_FWD; } else if (y as f32) < -k { c |= PG_BACK; }
+    if (x as f32) < -k { c |= PG_LEFT; } else if x as f32 > k { c |= PG_RIGHT; }
+    c
+}
+/// Right stick -> (x counts, y counts) to add to the mouse accumulators this tick (y: + = stick up).
+pub(crate) unsafe fn look_counts(rx: i32, ry: i32, now: u32, speed: f32) -> (f32, f32) {
+    let dt = if LOOK_AT == 0 || now == 0 { 10 } else { now.wrapping_sub(LOOK_AT).min(50) };   // ms; a stall never jumps the view
+    LOOK_AT = now | 1;
+    let (vx, vy) = stick_vec(rx, ry, PADG_RDEAD, PADG_CURVE);
+    if vx == 0.0 && vy == 0.0 { return (0.0, 0.0); }
+    let k = PADG_LOOK / 50.0 * dt as f32 / 1000.0;                 // LookSpeed 50 = the rates as given
+    let deg_x = if speed > 0.001 { speed * 0.1 } else { 0.032 };   // deg per x count (47's turn)
+    let deg_y = if crate::first_person::PITCH_K > 0.001 { crate::first_person::PITCH_K } else { 0.08 };
+    (vx * PADG_TURN_DPS * k / deg_x, vy * PADG_PITCH_DPS * k / deg_y)
+}
+/// Test export: the look rate for a stick (rx, ry) at mouse speed 0.32, whole degrees per second (signed 16 bits each:
+/// low = turn, high = pitch). Pure maths: game state untouched.
+#[no_mangle]
+pub extern "system" fn c47menu_pad_look(rx: i32, ry: i32) -> u32 {
+    unsafe {
+        let save = LOOK_AT; LOOK_AT = 0;
+        let (cx, cy) = look_counts(rx, ry, 0, 0.32);              // 10 ms
+        LOOK_AT = save;
+        let degx = cx * 0.032 * 100.0; let degy = cy * crate::first_person::PITCH_K * 100.0;   // per second
+        ((degx as i32 as i16 as u16) as u32) | (((degy as i32 as i16 as u16) as u32) << 16)
+    }
+}
+/// Test export: the left stick's movement keys for (lx, ly) (PG_FWD 1, BACK 2, LEFT 4, RIGHT 8, RUN 0x10).
+#[no_mangle]
+pub extern "system" fn c47menu_pad_dirs(lx: i32, ly: i32) -> u32 {
+    unsafe {
+        let c = stick_dirs(lx, ly, PAD_DEAD);
+        c | if c != 0 && PADG_RUN_AT > 0 && stick_len(lx, ly) > PADG_RUN_AT as f32 { PG_RUN } else { 0 }
     }
 }
 

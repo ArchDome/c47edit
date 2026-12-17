@@ -23,6 +23,7 @@ New: "Playtest Companion.lnk" in the C47 folder. In it: Ctrl+N opens / closes an
 93. C2_2 (the harbour): walk off the pier into the water; 47 should now fall in and drown, not walk on it. Bodies and dropped items now sink too (no splash yet). OK, or keep them floating?
 94. C2_2 pier: the second ladder (the one you couldn't climb in 030, snapshot 015) should climb now. Not seen in game.
 95. C4_1 (Find the Uwa Tribe) intro: listen for 47's line about 11 s into the arrival cutscene. Heard it?
+96. In Hitman: Contracts (not the mod): crouch-walk forward. Does 47 move on a half-kneel, right knee near the floor, right foot never planted? Or do both feet step? (decides how we fix the mod's crouch-walk)
 90. Die (any mission). Expect: no "Press space to continue" text, and Space does nothing; Enter still respawns.
 
 FOR PLAYTEST 031 (fixes from your playtest 030 notes; 030's list follows below for anything you didn't get to)
