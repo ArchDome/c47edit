@@ -253,6 +253,55 @@ combat call-outs with a 5 s scene-float cooldown `DialogTimeStamp`). Script size
 Test-copy flags added to `tools/test_dinner_copy.py`: `--poison SECONDS` (Tzun plays the poison cut sequence that
 long after sitting down) and `--quips` (one-liner chances = 1). Both checked offline on a scratch build.
 
+## First run results (A2, tip 7bd6e30, 2026-12-02) and what changed (round 5)
+PASS: dialog_variants, guard_curses, small_lines, dog_lines, attract_demos. FAIL, with the diagnosis:
+- **Every failing script that has AI descends from Guard.sdl** (Tzun -> poison_cut + hitman_oneliners' ZunAttacks,
+  Ivan -> ivan, the C1_4 door / alarm guards -> escort, free_speech, dinner, the C4_1 soldiers -> guard_chat). Lee Hong
+  (ArmedPerson) and the waiters (Neutral) worked. So Guard.sdl most likely fails to compile at load (a failed script =
+  no AI, and the compiler's errors come before the test's log capture, so the tests show "nothing happened", not an
+  error). This branch's only Guard.sdl change in C1_4 / C2_1 is `hitman_oneliners` -> **now off by default**. I could
+  not find the error by reading it (fields, natives and handler keywords all match shipped use). Also, the "local
+  declarations only at the top of a block" rule in SCRIPTS_RESEARCH.md is wrong as stated: shipped Tzun has
+  `int r = GeomObj.Ref();` after statements, and guard_curses passed with the same pattern.
+- poison_cut: the "RRSAY 1L at 46 s" was **Lee Hong's small_lines line `LeeHong/1L`**: the test keyed lines by their
+  last path part. Fixed (only ZunPoisonCut lines count). The cut itself never started (Tzun = Guard, see above).
+- training_tips: Dialog.ShowText is voice-driven, so a text-only line shows an empty subtitle. Now MissionControl posts
+  scene int `RR_TipShow = tip number * 2 (+1 = pad text)` and the training dummies (Dummy.sdl: actors that never
+  die, idle loop) show it with `TrackLinkObj.DisplayInfo` (the HUD info box, the game's own info style). Prints
+  `RRTIP <id> <code>` (MissionControl) and `RRTIPSHOW <id>K|P` (dummy). c47menu: tt_input_pad = LAST_PAD (the controller is merged).
+- waiter_chat: `DialogScript.cpp:182 Unable to locate actor B` - **a resource's last letter names the dialog actor**
+  (…A = actor A, …B = actor B; other letters such as H, L, Z, P need neither). B lines now set only actor B (A = 0),
+  A lines only actor A: one actor per line, no talk loop. Same fix in guard_chat's `2GB`.
+- intro_lines: the line printed 0.2 s into the level, before the test attaches the log. Now 2 s (the screen has
+  faded in too); the test allows up to 12 s.
+
+### Re-run, in this order (build/release from the branch first)
+1. `python tools/re/compile_check.py C1_HongKong/C1_4.zip C2_RotterdamHarbor/C2_1.zip C4_ColombianRainForest/C4_1.zip --errors`
+   - "MISSING n" + the compiler's lines tell exactly which script fails. Then once more with `hitman_oneliners = yes`
+   in mod/features.ini: if Guard.sdl is only missing with it on, that is the bug (send me the error line).
+2. Regressions with one-liners off: `test_escort.py`, `test_free_speech.py`, `test_dinner.py`, `test_leehong_voice.py`.
+3. `test_poison_cut.py`, `test_ivan.py`, `test_guard_chat.py` (all Guard-derived), `test_waiter_chat.py` (actor fix),
+   `test_intro_lines.py` (2 s), `test_training_tips.py` (DisplayInfo route; if RRTIP prints but RRTIPSHOW never does,
+   the dummies' scripts don't run while 47 is far away).
+4. `test_hitman_oneliners.py` only after 1. shows Guard.sdl compiling with the feature on.
+
+### Round 6 (static, 2026-12-02)
+- The features that failed the first run are now **off** in features.ini: poison_cut_voice, waiter_chat, ivan_lines,
+  ivan_body_reaction, intro_lines, training_tips, guard_chat (and hitman_oneliners, already off). For the re-run,
+  set the one under test to `yes` and rebuild. Playtest notes: cutcontent-playtest-notes.md.
+- Poison cut trigger:
+  - The patched state itself matches shipped syntax: state-level handleEvent as in C1_1_BlueLotusMember, and
+    `parentHandler` exists.
+  - In the test copy the cut can only start once Tzun is seated, and two things could stop him before that:
+    (a) his script / Guard.sdl does not compile, so GoToDinner never reaches him;
+    (b) the old `sleep(2)` after sitting down let the main handler switch him away first (CheckInsideEnter ->
+    DinnerCheck -> AttackTarget, with 47 in his suit 2.5 m from the table).
+  - The test copy now switches with no sleep, prints `RRTEST walk` (GoToDinner arrived) and `RRTEST poison` (seated),
+    and test_poison_cut runs it with `--suit AsianWaiter_Green`, so Tzun's checks don't fire. The test now says which
+    of the two it was.
+- Fight music: prototype in c47menu fight_music.rs (feature `fight_music`, off). Design and route A (the DirectMusic
+  mood stack) in fight-music.md.
+
 ## Tests to run (coordinator: needs a game slot; build/release first with build_mod.py)
 1. `python tools/tests/test_poison_cut.py` - expects RRCUT start, RRSAY .../ZunPoisonCut/1/1L, .../2Z, RRCUT end
    in order, no script errors. **Read its output for the measured cut-sequence length and "2Z ends x s
@@ -276,6 +325,7 @@ long after sitting down) and `--quips` (one-liner chances = 1). Both checked off
 2j. `python tools/tests/test_training_tips.py` - C0_1: Camera + Saves tips after the wake-up lines (also tells whether a
    text-only resource shows through Dialog.ShowText - if not, switch rr_training_tips to DisplayInfo from a character
    script). Then by hand with c47menu: [TrainingTips] Seen fills in, a second visit shows no tips. Rebuild c47menu.asi.
+2k. `python tools/tests/test_attract_demos.py` - ships any recordings in mod/assets/demos (none yet: passes).
 3. Regression: `tools/tests/test_dinner.py` (now skips 47's `AllLevels/Hitman/` quips in its turn-taking rule),
    `test_leehong_voice.py`, `test_free_speech.py`, `test_escort.py`.
 4. Playtest (owner): (a) serve the soup - lines audible, subtitles, Lee Hong/Tzun don't get a talk loop over the
@@ -307,9 +357,10 @@ SwatNeutralized?). Listen to both before adding speech lines, or SWAT would say 
   HitmanDlc (e.g. a free mood id for Romania) + sending MSG_CHANGEMUSIC on death: dynamic RE + game testing. Cheapest real
   option: owner renders Mellow Fighting to a WAV (any DirectMusic player) and drops it in as Sounds/DeathJingle.wav.
 - **Attract-mode demos: need recordings made in game.** `Intro.zip` (the main menu) has object `DemoModeControl`
-  (`ZGEOM_DemoMode`, member -> StateIntro). HitmanDlc `_ZGEOM_DemoMode` (0x0fcc26d0) + FUN_0fcc3090: a playlist of 20
-  (level zip, `<level dir>\DemoN.rec`) pairs - C0_1/Demo1, C1_1 + C1_x/Demo1..4, C2_1/C2_2 Demo1-2, C3_1 Demo1 +
-  C3_1_Laptop/Demo2, C4_1 Demo1, C5_1 Demo1; setting `lOnlyDemoLevels` swaps to a short list (C0_1, C3_1, C3_1 laptop);
+  (`ZGEOM_DemoMode`, member -> StateIntro). HitmanDlc `_ZGEOM_DemoMode` (0x0fcc26d0) + FUN_0fcc3090: a playlist of 9
+  (level, recording) pairs - C0_1 Demo1, C1_1 Demo1, C1_4 Demo4, C2_1 Demo1, C2_2 Demo2, C3_1 Demo1, C3_1_Laptop Demo2,
+  C4_1 Demo1, C5_1 Demo1 (`<level dir>\DemoN.rec`; corrected 2026-12-02 from the strings); setting `lOnlyDemoLevels`
+  swaps to a short list (C0_1, C3_1, C3_1 laptop);
   `lDemomodeActive`, `lDemomodeCounter` (next entry, wraps at 10) in the options store; input context
   `DemomodeControls` with `RecordDemo1-9` / `PlayDemo1-9` bound to VK_SHIFT + digit and VK_<digit>. No .rec ships, so
   the menu never starts a demo. To try (game slot): in a level press Shift+1, play ~1 min, press 1 -> check that
@@ -326,3 +377,113 @@ SwatNeutralized?). Listen to both before adding speech lines, or SWAT would say 
   recording is still open (listen).
 - `IntroSpeak/1` is really unused: cross-correlated with `Sounds/Speech/HitmanIntro.wav` (the 51.6 s intro track),
   no match (r = 0.02).
+
+Owner checklist (needs listening / needs the game): tasks/notes/cutcontent-owner-checklist.md.
+
+# Playtest 007 owner feedback: dialogue / cutscene lane (2026-12-02 night, static; offline builds of C1_2 / C1_4 / C4_3)
+1. **Female guard used a male bark (C1_4).** Lee Hong's female bodyguards wear suit `AsianBodyguard_Female`. The
+   small-talk outfit check (`sGuardDress.contains("Bodyguard")`) let them in. Sounds/Speech has no female guard set
+   at all (only male GuardsChinese / Europeans / SouthAmerican). Fixed:
+   - Small talk: a guard whose suit contains "Female" says nothing.
+   - The trespass escort (rr_trespass): a female bodyguard warns with the HUD text and the gesture only.
+   - Smith's curse: a female shooter never becomes the curser.
+   rr_door_guard / rr_patdown speak through named male characters (door guard, pimp): unchanged.
+2. **Mouths in ambient dialogue (findings + prototype `talk_anims`, off).**
+   - Faces are morph targets on the Head mesh. Skeleton_NN.mor keys, per body animation, the weights of Blink,
+     Happy, Rage, pain, Stern, Talk01-03 and others. The mouth shapes come with UB_Talking01-04.
+   - There is no lip sync and no phoneme data in Glacier 1.
+   - Dialog.ShowText starts the talk loop (actor vfunc 0x6f4) only when both dialog actors are set (gsc.dll
+     0xfbf2f89). Our in-world lines set only the speaker (two actors left a loop running on 47), so the mouth stays
+     still.
+   - Prototype (tools/rr_talk_anims.py): `TrackLinkObj.PlayAnim("UB_Talking0N")` before each of our ShowText lines
+     spoken by the script's own character. It skips 47's lines and OneLiners hosted for someone else, B-actor lines
+     and the poison cut.
+   - Risks: the animation lasts ~2-3 s (longer lines finish with a still mouth), and it may drop a raised gun for its
+     length.
+3. **Smith's "Damn you!" too late (C1_4).** It came only when RR_SmithRef went to 0, ~100 s later, when he vanished
+   round the far corner. The fix:
+   - rr_smith_escape sets scene int RR_SmithOut = 1 (prints `RRSMITH out`) on the restaurant's front steps.
+   - The last (male) shooter stops shooting then and curses at once, only once per escape (RR_SmithCursed).
+   - While RRShootSmith runs, gunfire (Msg_Sound) only counts if 47 himself is in view. Before, other guards' shots at
+     Smith could send the shooter off to investigate, so the curse never came. That cause is a guess.
+   - test_smith_escape now asks for the curse within 6 s of `RRSMITH out`.
+4. **C1_2 bomb-placing cutscene.**
+   - It already cannot be skipped: PlaceBomb (and CarArrival) ship with MustFinish = 1, unchanged in our build.
+   - What made it look skippable: c47menu's "Esc to skip" prompt appeared in every cut sequence. skip_hint.rs now
+     reads MustFinish at [seq+0x5e], the byte HitmanDlc 0xfe13820 checks before honouring DropCutSequence, and shows
+     no prompt in must-finish sequences.
+   - **Can 47 be detected during it?** Yes, decided when the bomb is placed (C1_2_MissionControl MSG_PLACEITEM sends
+     PlaceBomb):
+     - The car guard (C1_2_BlueLotusMember) attacks after a wait if 47 is NOT wearing `LimoDriver`, wherever he is,
+       with no sight check.
+     - The limo driver (if still around) attacks if 47 is within 8 m.
+     - The negotiator heads for the car early either way.
+     - In the driver's suit, with the driver gone, nobody reacts.
+   - **Detonator in hand:** the BombCarIgnition model is 49 cm long and was mounted across the grip (z -45..4 in the
+     hand frame, where every other small item is centred). Feature `detonator_grip` (rr_detonator_grip.py) gives it
+     its own transform, along the grip's forward axis like a pistol barrel, centred across. Not seen in game.
+5. **C4_3 drug lord's taunts.**
+   - DrugLord.sdl's Mocking state (when 47 shoots him inside the mansion) played `C4_3/Druglord/2..10/` through
+     DialogRun, the dialog camera.
+   - Feature `druglord_taunts`: rr_free_speech's in-world RRSpeech instead. He mocks, then takes cover, as after
+     DialogRun.
+   - Unchanged: his opening line as 47 enters (HitmanEnter, Dialog.Enter), and his invulnerability while mocking
+     (bDialogMode, stock).
+   - Side find: `DialogPostfixB = "vaekH"`, so 47's replies (…/2H) never play, in stock either.
+
+Tests to run (game slot):
+- test_playtest007_lines.py (static, build/release) - PASS on the offline builds.
+- test_smith_escape.py (curse within 6 s of RRSMITH out).
+- test_skip_smith_cutscene.py, with `c47menu_cutscene_must()` = 0 there (the prompt still shows for skippable ones).
+- Screenshots: 47 holding the C1_2 detonator (idle, walking); C4_3 shoot the drug lord inside (lines play, no camera
+  cut); with talk_anims on, a C1_4 door guard warning (mouth / gun pose).
+
+## Ideas inbox 2026-12-03: Tzun's golden Deagle, bonus jungle note
+
+- **Tzun's golden Deagle:** new switch `tzun_golden_deagle`, default off until seen in game. The existing `tzun_deagle`
+  (Tzun's `Weapon` is the Deagle item, verified booting) is unchanged and is still required.
+  - Tzun is in C1_4. His gameplay gun is `Items/GunDeserteagle`; with `tzun_deagle` his Ground `Weapon` points at it.
+  - The poison cut sequence (C1_4_PoisonZun, where he draws on 47) has its own mesh copies `MatPos_DesertEagle` and
+    `MatPos_DesertEagle_Slide`, so both places are re-meshed.
+  - The owner's `Golden Deagle.glb` and `Golden Deagle Slide.glb` (source-art HiRes/Desert Eagle, copied to
+    mod/assets/models) sit in the stock Deagle's frame: within 0.15 cm after glTF's flipped z. So `c47_glb.apply`
+    goes straight onto the 5 objects (base, slide, slide MatPos x2), like the Silverballer.
+  - It only applies to C1_4's Deagle item, so the gun 47 picks up from Tzun is golden too. The inventory icon stays
+    stock.
+  - Test: `tools/tests/test_tzun_golden_deagle.py --level BUILT_C1_4.zip`. It passes on an offline C1_4 build with
+    the switch forced on (712 / 208 verts, golden textures in Pack.PAL).
+  - Not seen in game: screenshot Tzun holding it, draw / fire / slide, and the poison cutscene. The poison
+    cutscene still doesn't start in test copies (round 6 diagnosis).
+- **Bonus jungle mission:** feasibility note in `tasks/notes/bonus-jungle.md`.
+
+## In-game re-run 2026-12-03 (merge of main + branch)
+
+Final run on the default build (`run_all.py`, 22 tests): **22 of 22 pass**. test_dinner and test_leehong_voice
+failed on the laptop and passed alone here. `compile_check.py all`: every level's scripts compile.
+
+Back on by default (each passed its in-game test): poison_cut_voice, waiter_chat, ivan_lines, ivan_body_reaction,
+intro_lines, training_tips, guard_chat, hitman_oneliners, tzun_golden_deagle. Still off: fight_music (passes; off
+until the owner has heard it over the level music), talk_anims.
+
+What the re-run found and fixed:
+- **"Unable to locate actor A/B"** (DialogScript.cpp:154 / 182): the engine logs it when our one-actor in-world
+  lines call `Dialog.SetActorA(0)` / `SetActorB(0)` (by design: no talk loop), before the line plays. Harmless.
+  The six tests that counted it as a script error now ignore that one message (free_speech / escort already did).
+- **poison_cut:** the cut sequence started, but neither line played. **An actor in a running cut sequence has his
+  script frozen.** Tzun's sleep(1.0) returned only when the 27.1 s cut sequence ended, so both lines were skipped.
+  Now Tzun raises scene int RR_PoisonCut. A relaxed guard (RRPoisonPoll at small talk's RRBarkPoll hooks) claims
+  RR_PoisonHost, re-checks the claim and says 1L at 1 s, then 2Z, in-world (rr_poison_cut.patch_guards; build_mod
+  wires it after guard_chat). Test: 1L, 2Z, then the cut end, in order.
+- **guard_chat:** two soldiers answered one advertiser in the same frame and both said line 1. Now the answerer only
+  nominates himself (RR_ChatReply), and the advertiser starts the exchange with whoever answered last. The test
+  judges the first complete exchange: the first one can start before the log is attached.
+- **intro_lines:** the line plays (the engine's own `OneLiner:` log entry was there), but `System.print` only reaches
+  the log once capture_log has turned script printing on, and the level can already be past 2 s by then. The test
+  now uses a test copy with an 8 s delay. Shipped timing unchanged.
+- **ivan:** the "typo fixed" check belongs to ivan_body_reaction (skipped when that is off). The drive marker prints
+  before the log is attached, so an Ivan line now counts as proof of the drive.
+- **fight_music:** works. StopSecs counts wall-clock time, and the test now waits on the wall clock: lockstep game
+  time runs faster. build_mod finds music-preview/ in the main checkout from a worktree.
+- **golden Deagle in game:** test_tzun_golden_deagle runs test_glb_import.part3 (new `item` / `fp_keys` arguments):
+  47 takes the Deagle and fires 3 shots in first person (F1). Screenshots in test-results/golden_deagle/ show it gold,
+  with the muzzle flash at the barrel and the shell ejected. Not seen yet: Tzun holding it, or the poison cutscene.

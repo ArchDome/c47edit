@@ -1,5 +1,66 @@
 # re-weapons (reverse engineering: fire modes, ladders, dropped-item spot, silenced sounds)
 
+## 2026-12-03: playtest 007 weapons items (in game, worktree re-weapons)
+- **Knife (f0b4afe), PASS test_knife_damage.** Cause: an NPC's hit becomes the script event SE_ProjectileHit
+  (being.sdl: iHitPoints -= damage) in the track-link's 0xfdfe170. That picks the damage by weapon type
+  (weapon +0xd9):
+  - guns: weapon vfunc 0x4e0(distance) x body-part factor (char vfunc 0x6c8);
+  - type 6, the knives: ftol(body-part factor) alone (0xfdfe3f1).
+  So no DamageMul ever reached a stab. Measured: knife DamageMul x1 / x15 / x1000 and AmmoKnife NearDamage
+  (+0xdd) 10 all gave the same stabs. The earlier "fix" (DamageMulAllRanges) only changed 0x4e0, which stabs
+  never call.
+  - Fix: damage.rs kd_hook multiplies the factor by the knife's 0x4e0(0); `[Menu] KnifeWeaponDamage=1`.
+  - Knives x15 -> x3 in build_mod: 2 stabs from the front (x15 = 1 stab). test_damage now expects 9: it FAILS
+    on the current test install until its levels are rebuilt with x3.
+  - The instant kill (unaware / from behind) sends no hit info, so the script's damage < 0 means instant death.
+    Unchanged.
+  - Findings from the way:
+    - the hero's own hit handler is 0xfddf6f0, the NPC one is the track-link conversion above;
+    - NPC health lives in the script (iHitPoints), not at +0x3024.
+- **Q holster with the car bomb: not reproduced.** C1_2 with giveall, and with the real laptop loadout: BombCar in
+  hand, Q, hands empty, in both. Need the exact situation: near the car / planting zone? controller? QuickTake?
+- **Fire mode:**
+  - The label no longer draws over the laptop (1125bb0).
+  - Putting the mode in the item menu's row text ("UZI semi-auto [X]") is NOT done. The row's child ZTEXT
+    (vtable 0xfeb4b48) holds char* at +0x103 and +0x10b ("UZI"), but writing those does not change the drawn
+    text: it is laid out when set. That needs the engine's set-text path. No ZTEXT vtable slot writes
+    +0x103 / +0x10b, so it is probably the property system.
+  - The "sometimes can't switch, fixes itself" jam was not reproduced (test_fire_mode_label: 3 of 3 toggles).
+- **first_shot_accuracy:** explained for the owner in `tasks/notes/first_shot_accuracy.md` (49600ad).
+- **Sprint breaks a drag (1125bb0):** c47turn `[Move] SprintBreaksDrag=10`. Run held 10 frames while dragging
+  calls hero vfunc 0x934(0) (the drop). test_action_keys covers it: PASS, along with no_auto_drag, garrote_drag
+  and disguise_drag.
+
+## 2026-12-02 night: in-game fixes after account 2's run (merged main first)
+- test_lean FAIL -> PASS (38a9156): the test install's Hitman.cfg maps LeanOutLeft twice (numpad 7, then Z); the game
+  uses the LAST mapping, lean.rs took the first. The eye easing and the wall gate's camera-row age now use game time
+  (sysinterface +0x37c5): lockstep stretches wall time. The double tap sets 0x4000000 | lean bit in game (0x4800000),
+  not 0x2800000; ST_STEP = 0x6000000.
+- test_saves_items FAIL -> PASS (9241735): drop_spot put the re-dropped item at its RESTING height; the woken rigid
+  body fell through the floor (y 6 -> -7970, under ROOT). Now 40 cm over it: lands 5 cm from the saved spot. No stall
+  seen in 3 runs.
+- test_fp_third_person: no hang here (70 s), but the ladder-guide phase failed: the test's search found 0xfdba0bc
+  (inside HitmanDlc's image, not a guide) and +0x2efe never cleared. The +0x2efe span now ships OFF
+  ([Menu] FirstPersonLadderGuide=0; the 0x400 bit as before); the phase runs only with `--guide`. PASS without it.
+  Open: find the real T1Guide_SewerLadder object (T1GuideList) and verify +0x2efe before turning it on.
+- Same first-mapping bug in pad_game.rs read_cfg (line ~95, controller's module): not changed here.
+
+## 2026-12-02 evening (compile-only, NOT RUN: no games on the PC)
+- 0c3d337 lean stage 2: no leaning into walls (Hitman 2's rule, read from the H2 memory dump). Details and tests in
+  tasks/notes/re-lean.md.
+- fire-mode click (FIXES "Fire mode (X): a click sound"): firemode.rs plays a click on every mode change of the gun
+  in hand. It uses `<game>\Sounds\FireModeClick.wav` if present, else a click made at start-up (two transients,
+  noise + a 3.2 kHz ring, about 30 ms), through PlaySoundA. There is no click while the death jingle plays, since
+  PlaySoundA plays one sound at a time.
+  - ini `[Menu] FireModeClick=1`, `FireModeClickVolume=45`. It works with FireModeLabel=0 too.
+  - The owner's "better click.wav" isn't in the tree. To use it, put it at Sounds\FireModeClick.wav (16-bit PCM or
+    IMA ADPCM; PlaySoundA reads both) and have package_nexus copy it.
+  - test_fire_mode_label also checks that the click was asked for on at least 2 X presses (c47menu_fm_click). Whether
+    PlaySoundA started it is only printed, because headless may have no audio device.
+- Tests to run on ship day (this branch): `python tools/tests/run_all.py lean fire_mode_label fp_third_person
+  saves_items signatures sd_sounds`, plus the loud-shot check. By ear: X on the UZI clicks, and the click doesn't cut
+  off the death jingle.
+
 ## 2026-12-02 implementation (coordinator approved 1-3; all NOT RUN yet - game slots busy until "ship done")
 - a757bc0 ladder: first_person.rs fp3_tick = on a ladder while hero+0x2efe != 0 (0x400 kept as fallback).
   test_fp_third_person: new phase hands 47 C1_2's T1Guide_SewerLadder guide (+0x2efe, +0x2f02 = 0.5) and waits for

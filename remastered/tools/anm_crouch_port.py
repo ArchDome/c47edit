@@ -30,8 +30,27 @@ sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(HERE, "scratch"))
 import c47spk as S
 import anm_decode as A
 import anm_expand as E
+import anm_sidestep as SS
+import anm_mirror as MR
 
-CONTRACTS = os.path.join(C47, "other hitman titles", "Hitman Contracts", "Scenes", "C02-1", "C02-1_MAIN.ZIP")
+def _contracts_default():
+    # the owner's folder was "other hitman titles", now "other ioi games": take whichever exists, in this checkout or
+    # (from a git worktree, which has no untracked folders) in the main checkout
+    roots = [C47]
+    try:
+        gd = open(os.path.join(C47, ".git")).read().split("gitdir:", 1)[1].strip()   # worktree: ".git" is a file
+        roots.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.normpath(gd)))))
+    except (OSError, IndexError):
+        pass
+    for root in roots:
+        for top in ("other ioi games", "other hitman titles"):
+            p = os.path.join(root, top, "Hitman Contracts", "Scenes", "C02-1", "C02-1_MAIN.ZIP")
+            if os.path.exists(p):
+                return p
+    return os.path.join(C47, "other ioi games", "Hitman Contracts", "Scenes", "C02-1", "C02-1_MAIN.ZIP")
+
+
+CONTRACTS = _contracts_default()
 OUT_DIR = os.path.join(HERE, "_tmp_crouch")
 
 # new name, Contracts name, C47 template clip (record fields we don't understand are copied from it)
@@ -58,8 +77,39 @@ CLIPS = [
     ("RR_Run_Back45_Right", "Run_Backward_45Deg_Right", "Run_Backward"),
     ("RR_Run_Strafe_Left", "Run_Strafe_Left", "Run_Strafe_Left"),
     ("RR_Run_Strafe_Right", "Run_Strafe_Right", "Run_Strafe_Right"),
+    # walk in 8 directions (c47turn [Move] WalkDirections, tasks/notes/contracts-walk.md): Contracts' 45-degree and
+    # backward walks turn the hips into the move (C47 plays Walk_Forward sliding sideways for W+A); its walk-back slot
+    # holds C47's Run_Backward back-pedal, so that is the template there
+    ("RR_Walk_Fwd45_Left", "Walk_Forward_45Deg_Left", "Walk_Forward"),
+    ("RR_Walk_Fwd45_Right", "Walk_Forward_45Deg_Right", "Walk_Forward"),
+    ("RR_Walk_Backward", "Walk_Backward", "Run_Backward"),
+    ("RR_Walk_Back45_Left", "Walk_Backward_45Deg_Left", "Run_Backward"),
+    ("RR_Walk_Back45_Right", "Walk_Backward_45Deg_Right", "Run_Backward"),
+    ("RR_Walk_Strafe_Left", "Walk_Left", "Walk_Left"),
+    ("RR_Walk_Strafe_Right", "Walk_Right", "Walk_Right"),
+    # Contracts' sneak walk in 8 directions (c47turn [Move] ContractsSneak: Space's sneak, off by default - the
+    # owner's design keeps C47's own sneak on Space; the crouch on Ctrl uses the RR_Crouch_* clips above)
+    ("RR_Sneak_Forward", "Sneak_Forward", "Sneak_Forward"),
+    ("RR_Sneak_Backward", "Sneak_Backward", "Sneak_Backward"),
+    ("RR_Sneak_Left", "Sneak_Left", "Sneak_Left"),
+    ("RR_Sneak_Right", "Sneak_Right", "Sneak_Right"),
+    ("RR_Sneak_Fwd45_Left", "Sneak_Forward_45Deg_Left", "Sneak_Forward"),
+    ("RR_Sneak_Fwd45_Right", "Sneak_Forward_45Deg_Right", "Sneak_Forward"),
+    ("RR_Sneak_Back45_Left", "Sneak_Backward_45Deg_Left", "Sneak_Backward"),
+    ("RR_Sneak_Back45_Right", "Sneak_Backward_45Deg_Right", "Sneak_Backward"),
 ]
+# generated clips (tools/anm_sidestep.py): new name, side, C47 template record
+GENERATED = [("RR_SideStep_Right", "Right", "Walk_Right"), ("RR_SideStep_Left", "Left", "Walk_Left")]
+# mirrored: (new clip, the ported clip it mirrors, C47 template record). Owner 023: "the strafe left animation is
+# already looking pretty good. So when it comes to strafe right, use that as a baseline" (tools/anm_mirror.py)
+MIRRORED = [("RR_Walk_Strafe_Right_Mir", "RR_Walk_Strafe_Left", "Walk_Right", True),
+            ("RR_Sneak_Fwd45_Right_Mir", "RR_Sneak_Fwd45_Left", "Sneak_Forward", False)]   # owner 023: the sneak W+D the same way
 REF = "Walk_Forward"  # exists in both games with identical root motion: used to measure the retarget
+# Contracts clips that leave bones out are layers over a base pose (Crouch_Ambient animates only the pelvis, spine 1,
+# head and arms: in Contracts the legs come from the crouch base). A bone with no track in such a clip takes the base
+# pose's frame instead of C47's standing rest (which buried the idle crouch's feet 50-65 cm under the floor: standing
+# legs under a pelvis 27 cm high). Pick_Up_Crouch starts and ends on that base (pelvis 27.1 cm = Crouch_Ambient's).
+FILL = {"Crouch_Ambient": ("Pick_Up_Crouch", 0)}
 
 COPY = {"Ground": "GROUND", "Spine": "SPINE", "Spine1": "SPINE_1",
         "LClavicle": "LEFT_CLAVICLE", "LUpperArm": "LEFT_UPPER_ARM", "LLowerArm": "LEFT_FOREARM", "LHand": "LEFT_HAND",
@@ -80,6 +130,33 @@ def qmul(a, b):
 
 def qinv(q):
     return (-q[0], -q[1], -q[2], q[3])
+
+
+def qrot(q, v):
+    x, y, z, w = q
+    return qmul(qmul(q, (v[0], v[1], v[2], 0.0)), (-x, -y, -z, w))[:3]
+
+
+# C47 Skeleton_01 leg chain (bone positions are offsets from the parent; global = parent global * local)
+PARENT = {"Bip01": "Ground", "Pelvis": "Bip01", "LThigh": "Pelvis", "LCalf": "LThigh", "LFoot": "LCalf",
+          "LToe": "LFoot", "RThigh": "Pelvis", "RCalf": "RThigh", "RFoot": "RCalf", "RToe": "RFoot"}
+
+
+def toe_heights(c, f):
+    """Height of both toe joints (ball of the foot) above Ground at frame f (forward kinematics)."""
+    G = {}
+
+    def g(b):
+        if b not in G:
+            r, p, _ = c[b]
+            if b == "Ground":
+                G[b] = (r[f], p[f])
+            else:
+                pr, pp = g(PARENT[b])
+                G[b] = (qmul(pr, r[f]), tuple(a + d for a, d in zip(pp, qrot(pr, p[f]))))
+        return G[b]
+    gy = c["Ground"][1][f][1]
+    return g("LToe")[1][1] - gy, g("RToe")[1][1] - gy
 
 
 def qavg(qs):
@@ -205,37 +282,9 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
     existing = set(templates)
     set0 = c.sets[0]
     kid_proto = set0.subchunks[0]
-    report = []
-    for new, hname, tmpl in CLIPS:
-        if new in existing:
-            raise SystemExit("%s already in set 0 (input already ported?)" % new)
-        try:
-            hc, hrec, _, _ = clip(h, hname)
-        except SystemExit:
-            print("skip %s: not in this Contracts file" % hname); continue
-        nfr = hrec["last_frame"] - hrec["first_frame"] + 1; last = nfr - 1
-        tracks = {}
-        for b in order:
-            if b == "Bip01":
-                pr, pp, _ = hc["PELVIS"]
-                rots = [qmul(q, qinv(pelvis_rest)) for q in pr]; poss = list(pp)
-            elif b == "Pelvis":
-                rots = [pelvis_rest] * nfr; poss = [rest_pos[b]] * nfr
-            elif b in CORRECT:
-                side, q, _ = corr[b]
-                hr = hc[CORRECT[b]][0]
-                rots = [qmul(x, q) if side == "R" else qmul(q, x) for x in hr]; poss = [rest_pos[b]] * nfr
-            elif b in COPY and COPY[b] in hc and hc[COPY[b]][2]:
-                rots = list(hc[COPY[b]][0])
-                poss = list(hc[COPY[b]][1]) if b == "Ground" else [rest_pos[b]] * nfr
-            else:  # no Contracts track in this clip: C47 constant
-                rots = [rest_rot[b]] * nfr
-                poss = list(hc["GROUND"][1]) if b == "Ground" else [rest_pos[b]] * nfr
-            # keep neighbouring keys in one hemisphere (shortest slerp)
-            fixed = [rots[0]]
-            for q in rots[1:]:
-                fixed.append(q if sum(a * b for a, b in zip(q, fixed[-1])) >= 0 else tuple(-x for x in q))
-            tracks[b] = (fixed, poss)
+    def append(new, tmpl, tracks, nfr):
+        nonlocal s5, s6, s7, s8
+        last = nfr - 1
         # append keys + bit arrays + bone headers
         headers = []
         for b in order:
@@ -264,7 +313,68 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
         kid = S.Chunk(); kid.tag = kid_proto.tag; kid.has_sub = kid_proto.has_sub; kid.has_multi = kid_proto.has_multi
         kid.subchunks = []; kid.multidata = []; kid.maindata = bytes(rec)
         set0.subchunks.append(kid)
+        return tracks["Ground"][1][-1]
+    report = []; built = {}
+    for new, hname, tmpl in CLIPS:
+        if new in existing:
+            raise SystemExit("%s already in set 0 (input already ported?)" % new)
+        try:
+            hc, hrec, _, _ = clip(h, hname)
+        except SystemExit:
+            print("skip %s: not in this Contracts file" % hname); continue
+        nfr = hrec["last_frame"] - hrec["first_frame"] + 1; last = nfr - 1
+        fill = None
+        if hname in FILL:
+            fc, _, _, _ = clip(h, FILL[hname][0]); fill = (fc, FILL[hname][1])
+        tracks = {}
+        for b in order:
+            if b == "Bip01":
+                pr, pp, _ = hc["PELVIS"]
+                rots = [qmul(q, qinv(pelvis_rest)) for q in pr]; poss = list(pp)
+            elif b == "Pelvis":
+                rots = [pelvis_rest] * nfr; poss = [rest_pos[b]] * nfr
+            elif b in CORRECT and (hc[CORRECT[b]][2] or (fill and fill[0][CORRECT[b]][2])):
+                side, q, _ = corr[b]
+                hr = hc[CORRECT[b]][0] if hc[CORRECT[b]][2] else [fill[0][CORRECT[b]][0][fill[1]]] * nfr
+                rots = [qmul(x, q) if side == "R" else qmul(q, x) for x in hr]; poss = [rest_pos[b]] * nfr
+            elif b in COPY and COPY[b] in hc and hc[COPY[b]][2]:
+                rots = list(hc[COPY[b]][0])
+                poss = list(hc[COPY[b]][1]) if b == "Ground" else [rest_pos[b]] * nfr
+            elif b in COPY and b != "Ground" and fill and COPY[b] in fill[0] and fill[0][COPY[b]][2]:
+                rots = [fill[0][COPY[b]][0][fill[1]]] * nfr; poss = [rest_pos[b]] * nfr   # base pose (FILL)
+            else:  # no Contracts track in this clip: C47 constant
+                rots = [rest_rot[b]] * nfr
+                poss = list(hc["GROUND"][1]) if b == "Ground" else [rest_pos[b]] * nfr
+            # keep neighbouring keys in one hemisphere (shortest slerp)
+            fixed = [rots[0]]
+            for q in rots[1:]:
+                fixed.append(q if sum(a * b for a, b in zip(q, fixed[-1])) >= 0 else tuple(-x for x in q))
+            tracks[b] = (fixed, poss)
+        root = append(new, tmpl, tracks, nfr)
         report.append((new, hname, nfr, root, hrec["root_motion"]))
+        built[new] = (tracks, nfr)
+    # mirrored (tools/anm_mirror.py): left <-> right of a clip ported above; the axis corrections from C47's standing pose
+    mir = []
+    st, _, _, _ = clip(c, "Stand_Relaxed")
+    rest = ({b: st[b][0][0] for b in order}, {b: st[b][1][0] for b in order})
+    for new, srcname, tmpl, shifted in MIRRORED:
+        if new in existing: raise SystemExit("%s already in set 0 (input already ported?)" % new)
+        if srcname not in built: print("skip %s: %s not ported" % (new, srcname)); continue
+        tracks, nfr = built[srcname]
+        mt = MR.mirror(tracks, order, rest)
+        k = MR.best_shift(tracks, mt, order) if shifted else 0
+        if k: mt = MR.shift(mt, k)   # same foot down first as the source (see shift)
+        root = append(new, tmpl, mt, nfr)
+        mir.append((new, srcname, nfr, root, tracks["Ground"][1][-1], k))
+    # generated: a real side-step (tools/anm_sidestep.py; C47's own standing pose, no Contracts data)
+    gen = []
+    for new, side, tmpl in GENERATED:
+        if new in existing:
+            raise SystemExit("%s already in set 0 (input already ported?)" % new)
+        tracks, gorder, nfr = SS.build(c, side, clip)
+        if set(gorder) != set(order): raise SystemExit("bones differ: %s" % new)
+        root = append(new, tmpl, tracks, nfr)
+        gen.append((new, nfr, root, SS.feet_report(tracks, order)))
     T[5][0].maindata = bytes(s5)
     for t, buf in ((6, s6), (7, s7), (8, s8)):
         T[t][0].multidata[-1] = T[t][0].multidata[-1] + bytes(buf[old_len[t]:])
@@ -284,10 +394,10 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
             else:
                 zo.writestr(info, zin.read(info.filename), compress_type=info.compress_type)
     print("wrote", out_zip)
-    verify(src, out, h, report)
+    verify(src, out, h, report, gen, mir)
 
 
-def verify(src, out, h, report):
+def verify(src, out, h, report, gen=(), mir=()):
     a = A.Anm(src); b = A.Anm(out)
     ok = True
     # 1. original data untouched: every tag's old bytes are a prefix of the new, other chunks identical
@@ -315,8 +425,8 @@ def verify(src, out, h, report):
             n += 1
     print("original clips decoding identically: %d" % n)
     # 3. new clips: unit quats, loop, root motion, fidelity vs Contracts (Bip01*Pelvis vs PELVIS, legs)
-    print("%-24s %6s  %-26s %-26s %6s %6s %6s" % ("clip", "frames", "root motion (port)", "Contracts record", "|q|err",
-                                                  "loop", "fidel"))
+    print("%-24s %6s  %-26s %-26s %6s %6s %6s %6s" % ("clip", "frames", "root motion (port)", "Contracts record",
+                                                       "|q|err", "loop", "fidel", "floor"))
     for new, hname, nfr, root, hroot in report:
         bc, brec, _, _ = clip(b, new)
         hc, _, _, _ = clip(h, hname)
@@ -325,14 +435,41 @@ def verify(src, out, h, report):
         hloop = max(A.qdist(r[0], r[-1]) for nm, (r, _, _) in hc.items() if nm != "GROUND")
         fid = max(A.qdist(qmul(x, y), z) for x, y, z in zip(bc["Bip01"][0], bc["Pelvis"][0], hc["PELVIS"][0]))
         for cb, hb in COPY.items():
-            if hc[hb][2]:
+            if hb in hc and hc[hb][2]:          # some Contracts clips have no finger bones at all (idles)
                 fid = max(fid, max(A.qdist(x, z) for x, z in zip(bc[cb][0], hc[hb][0])))
         rm = bc["Ground"][1][-1]
-        okc = qerr < 1e-3 and len(bc["Bip01"][0]) == nfr and max(abs(x - y) for x, y in zip(rm, hroot)) < 0.05 and fid < 1.0
+        # feet: the lowest toe over the clip must touch the floor (C47 walk / sneak: 0-1 cm); -5..+8 cm allowed
+        floor = min(min(toe_heights(bc, f)) for f in range(nfr))
+        okc = (qerr < 1e-3 and len(bc["Bip01"][0]) == nfr and max(abs(x - y) for x, y in zip(rm, hroot)) < 0.1
+               and fid < 1.0 and -5.0 < floor < 8.0)
         ok &= okc
-        print("%-24s %6d  (%7.2f %6.2f %7.2f)  (%7.2f %6.2f %7.2f) %6.4f %5.1f/%-5.1f %5.2f %s" % (
-            new, nfr, *rm, *hroot, qerr, loop, hloop, fid, "" if okc else "FAIL"))
-    print("(loop = max bone first-vs-last angle, port / Contracts source; fidel = max angle vs Contracts, deg)")
+        print("%-24s %6d  (%7.2f %6.2f %7.2f)  (%7.2f %6.2f %7.2f) %6.4f %5.1f/%-5.1f %5.2f %6.1f %s" % (
+            new, nfr, *rm, *hroot, qerr, loop, hloop, fid, floor, "" if okc else "FAIL"))
+    print("(loop = max bone first-vs-last angle, port / Contracts source; fidel = max angle vs Contracts, deg;"
+          " floor = lowest toe joint over the clip, cm)")
+    # 4. generated side-steps: unit quats, loop, feet never closer than the standing stance less 3 cm (never cross; not
+    #    for the motion carrier, anm_sidestep.CARRIER: its feet leapfrog, c47turn draws the legs),
+    #    a planted foot on the floor every frame, the root motion as built
+    for new, nfr, root, feet in gen:
+        bc, brec, _, _ = clip(b, new)
+        qerr = max(abs(math.sqrt(sum(x * x for x in q)) - 1) for r, _, _ in bc.values() for q in r)
+        loop = max(A.qdist(r[0], r[-1]) for nm, (r, _, _) in bc.items() if nm != "Ground")
+        gap = min(abs(f[0]) for f in feet); floor = max(min(f[3], f[4]) for f in feet)
+        okc = qerr < 1e-3 and loop < 0.5 and (SS.CARRIER or gap > feet[0][0] * 0.85 * (1 if feet[0][0] > 0 else -1)) and floor < 1.0 and abs(abs(brec["root_motion"][0]) - abs(root[0])) < 0.1
+        ok &= okc
+        print("%-24s %6d  root %7.2f  |q|err %.4f  loop %.2f  closest feet %.1f cm  highest planted toe %.1f cm %s"
+              % (new, nfr, brec["root_motion"][0], qerr, loop, gap, floor, "" if okc else "FAIL"))
+    # 5. mirrored clips: unit quats, loop as good as the source's, root motion = the source's with x negated
+    for new, srcname, nfr, root, sroot, k in mir:
+        bc, brec, _, _ = clip(b, new); sc, _, _, _ = clip(b, srcname)
+        qerr = max(abs(math.sqrt(sum(x * x for x in q)) - 1) for r, _, _ in bc.values() for q in r)
+        loop = max(A.qdist(r[0], r[-1]) for nm, (r, _, _) in bc.items() if nm != "Ground")
+        sloop = max(A.qdist(r[0], r[-1]) for nm, (r, _, _) in sc.items() if nm != "Ground")
+        rm = brec["root_motion"]
+        okc = qerr < 1e-3 and loop < sloop + 0.5 and abs(rm[0] + sroot[0]) < 0.1 and abs(rm[2] - sroot[2]) < 0.1
+        ok &= okc
+        print("%-24s %6d  mirror of %s, from frame %d  root %7.2f (source %7.2f)  |q|err %.4f  loop %.2f/%.2f %s"
+              % (new, nfr, srcname, k, rm[0], sroot[0], qerr, loop, sloop, "" if okc else "FAIL"))
     print("ALL CHECKS:", "PASS" if ok else "FAIL")
     return ok
 

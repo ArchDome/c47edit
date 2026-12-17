@@ -3,6 +3,10 @@
 The owner's own copies (Steam) are in `C47/other ioi games/` - LOCAL ONLY: git ignores the folder, the fork
 backup never walks it, nothing from it is ever uploaded or shipped. Don't extract their files into tools/ or tasks/.
 
+## Frame rate when running these games (owner, 2026-12-08)
+- **Hitman 2 and Contracts:** uncapped they run at hundreds of fps, which makes them bug out. When testing them or capturing clips, cap them at **60 fps**, or **30 fps** if 60 still misbehaves. Use a driver or tool limiter (e.g. RTSS / dgVoodoo / the GPU driver's max-frame-rate), never a patch to their exes.
+- **C47 (our mod):** the goal is the opposite. It should work properly at ANY frame rate; the owner loves how smooth it feels uncapped. A frame-rate-dependent bug in C47 is a real bug to fix, not something to cap away (lockstep tests at 30 fps stay a test tool only).
+
 ## What's there
 
 | Game | Exe | Code readable? | Level data |

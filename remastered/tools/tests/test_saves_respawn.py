@@ -41,6 +41,7 @@ def main():
     checks = {}
     try:
         tc.to_mission(g)
+        tc.wait_limo(g)                                      # C1_2's limo window: F5/F6 saves are refused until the passengers left the car
         # 1. a new save on another difficulty takes a free slot
         call("c47menu_sv_set_difficulty", 1); tc.run(g, 3.0)
         g.press("f6"); tc.run(g, 1.2); g.press("enter"); tc.run(g, 0.8); g.press("esc"); tc.run(g, 0.8)
@@ -69,7 +70,9 @@ def main():
         for i in range(320):
             tc.run(g, 0.25); seen += [l for l in g.take_log() if "cene" in l]
             if any("Prescene push C1_HongKong" in l for l in seen) and any(l.rstrip().endswith("C1_2_Laptop") for l in seen[-3:]): break
-        g.advance(3); g.press("esc"); g.advance(1)
+        print("after Enter: respawns %#x, no-save ends %#x, load error %#x, load phase %d" % (call("c47menu_sv_respawns"), call("c47menu_sv_no_save_ends"), call("c47menu_sv_err"), call("c47menu_sv_state") >> 28))
+        print("   scenes after Enter:", [l.rstrip()[-40:] for l in seen][-10:])
+        tc.power_briefing(g)
         end = time.time() + 60
         while not stock and time.time() < end:
             if ((call("c47menu_sv_dbg") >> 8) & 0xff) > loads0 and (call("c47menu_sv_state") >> 28) == 0: break
@@ -81,6 +84,12 @@ def main():
         print("after the respawn: 47 %.0f cm from the quicksave spot, health %d (saved 80); respawns %#x; saves used %d"
               % (d, hp2, r1, (st >> 4) & 0xff))
         checks["respawn loads newest"] = held and d < 50 and hp2 == 80 and r1 & 0xff == 1 and (r1 >> 8) & 1 == 1 and (r1 >> 16) & 0xff == 99
+        # owner, playtest 009: "after dying and pressing Enter to restart from the last save, 47 came back with FULL
+        # health" - the saved health must still be there a while later (a level start / difficulty step can reset it)
+        tc.run(g, 10.0); g._hero = 0
+        hp3 = struct.unpack("<i", g.p.read(g.hero() + 0x3024, 4))[0]
+        print("10 s after the respawn: health %d" % hp3)
+        checks["saved health kept 10 s after the respawn"] = hp3 == 80
         checks["respawn uses no save"] = (st >> 4) & 0xff == 3 and (r1 >> 24) == 1
         # 4. Professional: no respawn
         call("c47menu_sv_set_difficulty", 2); tc.run(g, 1.0)
@@ -105,7 +114,7 @@ def main():
         except Exception as e: print("close:", e)
         shutil.rmtree(ts.SAVES, ignore_errors=True)
     for k, v in checks.items(): print("  %-22s %s" % (k, "ok" if v else "FAIL"))
-    ok = len(checks) == 5 and all(checks.values())
+    ok = len(checks) == 6 and all(checks.values())
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

@@ -6,6 +6,7 @@ the plugin ends 47 the way a fatal hit does, presses through the death screen (E
 button (Esc) and the restart OK (Enter). Expected: the level is pushed again via its pre-scene (the scene log shows
 "Prescene push C1_HongKong\\C1_2") and the briefing laptop comes back up; one F11 alone does nothing.
 `--wide`: with the widescreen fix at 1280x720. `--stock`: without the plugin (expected to FAIL).
+`--level C2_1`: another mission (level-list order; playtest 030: F11 F11 in C2_1 crashed in System.dll).
 """
 import os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -22,8 +23,12 @@ def f10(g):
     u.PostMessageW(g.hwnd, 0x0100, 0x7a, 1 | (0x57 << 16)); g.step(5)
     u.PostMessageW(g.hwnd, 0x0101, 0x7a, 1 | (0x57 << 16) | (3 << 30)); g.step(1)
 
+ORDER = ["C0_1", "C1_1", "C1_2", "C1_3", "C1_4", "C4_1", "C4_2", "C4_3", "C3_1", "C2_1", "C2_2", "C5_1", "C5_2"]
+
 def main():
     stock = "--stock" in sys.argv
+    lv = sys.argv[sys.argv.index("--level") + 1] if "--level" in sys.argv else "C1_2"
+    if lv not in ORDER: sys.exit("--level: one of " + " ".join(ORDER))
     plugins, extra = ([] if stock else [ASI]), {}
     if "--wide" in sys.argv or os.environ.get("C47_WIDE") == "1":   # + the widescreen fix at 1280x720 (the player's setup)
         import test_menu_keys as T
@@ -36,21 +41,29 @@ def main():
         for s in g.MENU_TO_LEVEL_LIST.split(","):
             if s.startswith("w"): g.advance(float(s[1:]))
             else: g.press(s); g.advance(0.4)
-        for k in ("arrowdown", "arrowdown", "arrowdown", "enter", "enter"): g.press(k); g.advance(0.6)
+        for k in ["arrowdown"] * (ORDER.index(lv) + 1) + ["enter", "enter"]: g.press(k); g.advance(0.6)
         g.advance(4); g.press("esc"); g.advance(10); log()
         g.hold("forward", 2.0); g.advance(0.5)
         p0 = [round(v) for v in g.hero_pos()]
         f10(g); g.advance(1.0); one = log()
         alive_after_one = g.p.u32(g.hero() + 0x3024)
-        f10(g)
+        f10(g); t0 = time.time(); t_push = None
         seen = []
-        for _ in range(160):                         # the plugin times its presses on the wall clock (death screen ~20 s)
+        for _ in range(480):                         # the plugin times its presses on the wall clock (death screen ~20 s; a loaded PC / ship takes minutes)
             g.advance(0.25); time.sleep(0.25); seen += log()
-            if any("Prescene push C1_HongKong\\C1_2" in s for s in seen) and any(s.endswith("C1_2_Laptop") for s in seen[-2:]): break
+            if t_push is None and any("Prescene push" in s and lv in s for s in seen): t_push = time.time() - t0
+            if any("Prescene push" in s and lv in s for s in seen) and any(s.endswith(lv + "_Laptop") for s in seen[-2:]): break
         g.advance(2); seen += log()
         print("47 walked to %s; one F11: scenes %s, health %d" % (p0, one, alive_after_one))
         print("F11 F11: scenes %s" % seen)
-        restarted = any("Prescene push C1_HongKong\\C1_2" in s for s in seen) and any(s.endswith("C1_2_Laptop") for s in seen)
+        if t_push is not None: print("level reload (Prescene push) %.1f s after the second press" % t_push)
+        if not stock:
+            try:
+                q = g.plugin_call(ASI, "c47menu_ql_stats") & 0xffffffff
+                print("QuitLevel: started %d, old 47 gone %d, fallbacks to the kill %d, gone after %d ms" % (q & 0xff, q >> 8 & 0xff, q >> 16 & 0xf, q >> 20))
+            except Exception as e: print("QuitLevel stats:", e)
+        restarted = any("Prescene push" in s and lv in s for s in seen) and any(s.endswith(lv + "_Laptop") for s in seen)
+        print("game alive at the end: %s" % g.alive())
         ok = not one and alive_after_one > 0 and restarted
         print("one press harmless %s, mission restarted %s" % (not one and alive_after_one > 0, restarted))
         if not ok and not stock:

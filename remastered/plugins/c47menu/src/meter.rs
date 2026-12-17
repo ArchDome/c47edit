@@ -1,5 +1,6 @@
 //! c47menu: the suspicion meter on screen (suspicion.rs keeps the values; drawn from overlay.rs ov_swap, OpenGL).
-//! A half disc with a point at the top of the screen; the point aims at the top watcher (0 = straight ahead of 47,
+//! Owner 2026-12-14: a bar at the bottom left (right of the SA circle) + a warning triangle (playtest 030: vertical,
+//! beside the slow-mo bar - hud_bar_slot); the bearing below is kept for tests only. (Was: a half disc at the top whose point aimed at the top watcher (0 = straight ahead of 47,
 //! + = to his right, clockwise on screen); white -> yellow with s; full: flashes for 1 s, then solid yellow while
 //! that watcher stays alerted (spec 7: yellow only). A small glyph inside shows the reason (zone: a door, weapon: a
 //! pistol, body: a lying figure, action: a chevron, disguise: a mask). Hidden on Professional or SuspicionMeter=0.
@@ -42,6 +43,31 @@ pub(crate) fn sincos(a: f32) -> (f32, f32) {
     (s, c)
 }
 
+/// The bottom-left HUD bars (playtest 030: the slow-mo and suspicion bars overlapped; both vertical now, side by side):
+/// slot 0 = suspicion, 1 = slow-mo. Window pixels, y down: (x0, y0 top, x1, y1 bottom). Right of the SA circle
+/// (rating.rs rt_circle: centre ch/14 from the left and bottom edges, radius ch/48 -> its right edge at 0.092 ch);
+/// bottoms level with the circle's; `size` scales the height only, so the two never move into each other.
+pub(crate) fn hud_bar_slot(ch: f32, slot: usize, size: f32) -> (f32, f32, f32, f32) {
+    let (w, gap) = (ch * 0.03, ch * 0.022);
+    let x0 = ch * 0.125 + slot as f32 * (w + gap);
+    let y1 = ch - ch * 0.05;
+    (x0, y1 - ch * 0.26 * size, x0 + w, y1)
+}
+/// For tests: the last drawn boxes (window px, y down): 0 suspicion bar, 1 its warning triangle, 2 the slow-mo bar,
+/// 3 its "SLOW-MO" label (estimated as ov_draw_pos sizes it).
+static mut BAR_RECTS: [[f32; 4]; 4] = [[0.0; 4]; 4];
+pub(crate) fn hud_bar_note(i: usize, r: [f32; 4]) { unsafe { if i < 4 { (*core::ptr::addr_of_mut!(BAR_RECTS))[i] = r; } } }
+/// Test export: copies the 4 boxes (16 floats) to `out`.
+#[no_mangle]
+pub extern "system" fn c47menu_hud_bar_rects(out: *mut f32) -> usize {
+    unsafe { if !out.is_null() { core::ptr::copy_nonoverlapping(core::ptr::addr_of!(BAR_RECTS) as *const f32, out, 16); } }
+    4
+}
+/// Test switch: draw the suspicion meter at 60 % even with nobody noticing 47 (screenshots of both bars at once).
+pub(crate) static SUS_PREVIEW: AtomicUsize = AtomicUsize::new(0);
+#[no_mangle]
+pub extern "system" fn c47menu_sus_preview(on: usize) -> usize { SUS_PREVIEW.swap(on, SeqCst) }
+
 /// Degrees from straight ahead of 47 to `wp` (+ = to his right).
 pub(crate) unsafe fn sus_bearing(hero: usize, wp: [f32; 3]) -> f32 {
     // forward of a placed matrix (rows (c,0,s),(0,1,0),(-s,0,c)) is world angle 180 + yaw in x/z = -row0
@@ -61,12 +87,18 @@ pub(crate) unsafe fn sus_draw(g: &Gl, hdc: usize) {
     let nv = match &NAV { Some(n) => n, None => return };
     let now = sus_now(nv);
     sus_decay(now);
-    let (s, wp, reason, full) = match sus_top() { Some(t) => t, None => { FULL_SINCE = -1.0; return; } };
+    let preview = SUS_PREVIEW.load(SeqCst) != 0;
+    let (s, wp, reason, full) = match sus_top() {
+        Some(t) => t,
+        None if preview => (0.6, [0.0; 3], 0, false),
+        None => { FULL_SINCE = -1.0; return; }
+    };
     let hero = sus_hero_ptr(nv);
     if hero == 0 { return; }
-    let needle = sus_bearing(hero, wp);
+    let needle = if preview { 0.0 } else { sus_bearing(hero, wp) };
     *mdbg(1) = needle as i32; *mdbg(2) = (s * 1000.0) as i32; *mdbg(3) = reason as i32;
     if SUS_METER.load(SeqCst) == 0 || SUS_DIFF.load(SeqCst) == 2 { *mdbg(4) += 1; return; }
+    if HUD_OFF.load(SeqCst) == 1 { *mdbg(4) += 1; return; }          // F4: HUD off (the meter keeps counting above)
     if MG[0] == 0 {
         let gl = module(b"opengl32.dll");
         let names: [&[u8]; 6] = [b"glBegin", b"glEnd", b"glVertex2f", b"glEnable", b"glBlendFunc", b"glLineWidth"];
@@ -83,10 +115,11 @@ pub(crate) unsafe fn sus_draw(g: &Gl, hdc: usize) {
     let w = (g.win_from_dc)(hdc);
     if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 64 || r[3] < 48 { return; }
     let (cw, ch) = (r[2] as f32, r[3] as f32);
-    let rad = ch / 16.0;
-    let (cx, cy) = (cw / 2.0, ch - ch / 10.0 - rad);
+    let tune = dt();                                                     // detection.rs: size / place / flash ([Detection])
+    let rad = ch / 16.0 * tune.meter_size;
+    let (cx, cy) = (cw / 2.0, ch - ch * tune.meter_top - rad);
     if full { if FULL_SINCE < 0.0 { FULL_SINCE = now; } } else { FULL_SINCE = -1.0; }
-    if full && now - FULL_SINCE < 1.0 {                                  // full: flash for 1 s (8 Hz), then solid
+    if full && now - FULL_SINCE < tune.meter_flash {                                  // full: flash for 1 s (8 Hz), then solid
         *mdbg(5) += 1;
         if ((now - FULL_SINCE) * 8.0) as i32 % 2 == 1 { return; }
     }
@@ -97,43 +130,35 @@ pub(crate) unsafe fn sus_draw(g: &Gl, hdc: usize) {
     (g.viewport)(0, 0, r[2], r[3]);
     for cap in [0x0de1u32, 0x0b71, 0x0b50, 0x0b60, 0x0b44, 0x0b90, 0x0c11, 0x0de0] { (g.disable)(cap); }
     enable(0x0be2); blend(0x0302, 0x0303);                               // GL_BLEND, src alpha / 1 - src alpha
-    // the shape in its own frame (point = +y), turned clockwise by the needle angle
-    let (sn, cs) = sincos(-needle / 57.29578);
-    let pt = |x: f32, y: f32| (cx + x * cs - y * sn, cy + x * sn + y * cs);
+    // owner (FIXES "REMOVE ... the directional suspicion ARROW"): a bar at the bottom left that fills as 47 is
+    // noticed and glows red, full = spotted; a warning triangle beside it while anyone is noticing him
+    let _ = (cx, cy);
     let k = if full { 1.0 } else { s };
-    let (cr, cg, cb) = (1.0, 1.0 - 0.15 * k, 1.0 - 0.95 * k);            // white -> yellow
-    let shape = |alpha: f32| {
-        (g.color)(cr, cg, cb, alpha);
-        begin(6);                                                         // GL_TRIANGLE_FAN from the centre
-        let (x, y) = pt(0.0, 0.0); v(x, y);
-        for i in 0..=16 {                                                 // the flat half disc (below the centre)
-            let (s1, c1) = sincos(core::f32::consts::PI * (1.0 + i as f32 / 16.0));
-            let (x, y) = pt(-rad * c1, rad * 0.6 * s1); v(x, y);
-        }
-        let (x, y) = pt(rad, 0.0); v(x, y);
-        let (x, y) = pt(0.0, rad * 1.5); v(x, y);                         // the point
-        let (x, y) = pt(-rad, 0.0); v(x, y);
-        end();
-    };
-    shape(0.20);
-    if k > 0.0 { shape(0.25 + 0.65 * k); }
-    (g.color)(0.1, 0.1, 0.1, 0.85);
-    width((rad / 10.0).max(1.0));
-    let q = rad * 0.35;
-    let line = |x0: f32, y0: f32, x1: f32, y1: f32| { begin(1); v(cx + x0, cy + y0); v(cx + x1, cy + y1); end(); };
-    match reason {
-        R_ZONE => { line(-q * 0.6, -q, -q * 0.6, q); line(-q * 0.6, q, q * 0.6, q); line(q * 0.6, q, q * 0.6, -q); }
-        R_WEAPON => { line(-q, q * 0.4, q, q * 0.4); line(-q, q * 0.4, -q, -q * 0.2); line(q * 0.2, q * 0.4, q * 0.2, -q * 0.8); }
-        R_BODY => { line(-q, -q * 0.3, q, -q * 0.3); line(q * 0.7, -q * 0.3, q * 0.7, q * 0.1); }
-        R_ACTION => { line(-q, -q * 0.5, 0.0, q * 0.5); line(0.0, q * 0.5, q, -q * 0.5); }
-        R_DISGUISE => {
-            for i in 0..8 {
-                let (s0, c0) = sincos(i as f32 * 0.785); let (s1, c1) = sincos((i + 1) as f32 * 0.785);
-                line(q * c0, q * s0, q * c1, q * s1);
-            }
-        }
-        _ => {}
+    // playtest 030: vertical, beside the slow-mo bar (hud_bar_slot), filling bottom up; GL y is up here
+    let (sx0, sy0, sx1, sy1) = hud_bar_slot(ch, 0, tune.meter_size);
+    let (bx, by, bw, bh) = (sx0, ch - sy1, sx1 - sx0, sy1 - sy0);       // left, bottom, width, height (GL)
+    let quad = |x0: f32, y0: f32, x1: f32, y1: f32| { begin(7); v(x0, y0); v(x1, y0); v(x1, y1); v(x0, y1); end(); };
+    let (cr, cg, cb) = (1.0, 1.0 - 0.8 * k, 1.0 - 0.9 * k);              // white -> red
+    if full {                                                            // the glow: a soft red margin
+        (g.color)(1.0, 0.1, 0.05, 0.35);
+        let m = bw * 0.3;
+        quad(bx - m, by - m, bx + bw + m, by + bh + m);
     }
+    (g.color)(0.0, 0.0, 0.0, 0.55); quad(bx, by, bx + bw, by + bh);       // the empty bar
+    (g.color)(cr, cg, cb, 0.9); quad(bx, by, bx + bw, by + bh * k.clamp(0.0, 1.0));
+    (g.color)(1.0, 1.0, 1.0, 0.6); width(1.0);                            // its frame
+    begin(2); v(bx, by); v(bx + bw, by); v(bx + bw, by + bh); v(bx, by + bh); end();
+    // the warning triangle with "!", above the bar
+    let t = bw * 1.6; let (tx, ty) = (bx + bw * 0.5, by + bh + bw * 0.5 + t * 0.45);
+    (g.color)(cr, cg, cb, 0.95);
+    begin(4); v(tx - t * 0.55, ty - t * 0.45); v(tx + t * 0.55, ty - t * 0.45); v(tx, ty + t * 0.55); end();
+    (g.color)(0.1, 0.1, 0.1, 0.9);
+    quad(tx - t * 0.06, ty - t * 0.05, tx + t * 0.06, ty + t * 0.32);
+    quad(tx - t * 0.06, ty - t * 0.3, tx + t * 0.06, ty - t * 0.18);
+    let m = if full { bw * 0.3 } else { 0.0 };
+    hud_bar_note(0, [bx - m, sy0 - m, bx + bw + m, sy1 + m]);
+    hud_bar_note(1, [tx - t * 0.55, ch - (ty + t * 0.55), tx + t * 0.55, ch - (ty - t * 0.45)]);
+    let _ = reason;
     (g.matrix_mode)(0x1700); (g.pop_matrix)();
     (g.matrix_mode)(0x1701); (g.pop_matrix)();
     (g.pop_attrib)();

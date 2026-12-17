@@ -24,24 +24,35 @@ pub(crate) fn key_hit(bound: usize, msg: u32, wp: usize, lp: isize) -> bool {
 }
 
 pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp: isize) -> isize {
+    if let Some(r) = crate::load_lock::lk_msg(h, msg, wp, lp) { return r; }   // a load runs: the player's input waits (load_lock.rs)
     if msg == WM_PAD { pad_message(h, wp); return 0; }          // controller actions (input.rs, posted by the worker)
     if msg == WM_CK { ck_message(wp); return 0; }               // checkpoint replay (checkpoint.rs, from the worker)
     if msg == WM_SV { sv_message(h, wp); return 0; }            // discrete saves (saves.rs, from the worker)
+    if let Some(r) = crate::dual_buy::db_msg(h, msg, wp, lp) { return r; }
+    if let Some(r) = crate::ammo_fill::af_msg(h, msg, wp, lp) { return r; }   // the shop's [FILL] (ammo_fill.rs)   // the shop's 2x box + its hand-over (dual_buy.rs)
+    pt_focus(h, msg, wp, lp);                                   // focus diagnostics: Feedbackocus_log.txt (playtest.rs)
     dev_msg(msg, lp);                                           // last device: keyboard / mouse (pad_game.rs)
     // playtest 006: Shift+Esc = the stock key table's "QuitLevel" (HitmanDlc 0xfee5068: VK_ESCAPE+VK_SHIFT) restarted the
     // level. Esc never reaches the game while Shift is held (QuickRestartKey, F11, restarts on purpose).
-    if msg == 0x0100 || msg == 0x0201 { cs_press(); }                  // "Esc to skip" (skip_hint.rs)
+    if msg == 0x0100 || msg == 0x0104 || msg == 0x0201 { cs_press(); }                  // "Esc to skip" (skip_hint.rs)
     if (msg == 0x0100 && lp & crate::pad_game::PAD_TAG == 0) || msg == 0x0201 { PAD_USED.store(0, SeqCst); }   // keyboard / mouse again
+    if let Some(r) = caps_msg(h, msg, wp, lp) { return r; }              // Caps Lock = run (caps_run.rs)
+    if crate::cheats::ch_msg(msg, wp, lp) { return 0; }                  // typed cheats: letters in the mission's laptop / menus (cheats.rs)
+    if CONSOLE.load(SeqCst) == 0 {
+        if let Some(nlp) = map_redirect(msg, lp) { return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, nlp); }   // lappage.rs
+    }
     if (msg == 0x0100 || msg == 0x0101) && wp == 0x10 { SHIFT_DOWN.store((msg == 0x0100) as usize, SeqCst); }
     if msg == 0x0008 || (msg == 0x001C && wp == 0) {
         SHIFT_DOWN.store(0, SeqCst);
         *(core::ptr::addr_of_mut!(crate::keys::c47menu_keys) as *mut u32).add(3) = 0;   // the held Ctrl (keys.rs)
     }
     if (msg == 0x0100 || msg == 0x0101) && wp == 0x1b && SHIFT_DOWN.load(SeqCst) != 0 { return 0; }
-    if pt_msg(h, msg, wp, lp) { return 0; }                          // playtest debug keys: F12 snapshot, Ctrl+F12 overlay (playtest.rs)
+    if pt_msg(h, msg, wp, lp) { return 0; }
+    if msg == 0x0100 && lp & (1 << 30) == 0 && CONSOLE.load(SeqCst) == 0 && crate::modern::grade_key(wp) { return 0; }   // F7 / F8: colour grade (modern.rs)
+    if (msg == 0x0100 || msg == 0x0101) && wp != 0 && CONSOLE.load(SeqCst) == 0 && !module(b"c47gfx.asi").is_null()
+        && (wp == crate::modern::GRADE_KEY.load(SeqCst) || wp == crate::modern::GRADE_STR_KEY.load(SeqCst)) { return 0; }   // their repeats and key-ups                          // playtest debug keys: F12 snapshot, Ctrl+F12 overlay (playtest.rs)
     if sv_key(h, msg, wp, lp) { return 0; }                     // the save / load screen (saves.rs)
     if let Some(r) = dh_msg(h, msg, wp, lp) { return r; }       // mission failed: waiting for Accept (death.rs)
-    if let Some(r) = rp_msg(h, msg, wp, lp) { return r; }       // dead, respawn on offer: Accept = Space (respawn.rs)
     if let Some(r) = op_msg(h, msg, wp, lp) { return r; }       // Options screens: the mod's rows (options.rs)
     if let Some(r) = ng_msg(h, msg, wp, lp) { return r; }       // new-game screen: Tab / click = Permadeath (newgame.rs)
     if (msg == 0x020B || msg == 0x020C) && mouse_turn(h, msg, wp) { return 1; }   // Mouse 4 / 5 turn (mouse_turn.rs)
@@ -54,7 +65,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             if !menu && !laptop_up() {
                 if wp == sk { if ck_save() { toast(TOAST_CK_SAVED); } }
                 else if !ck_available() { toast(TOAST_CK_NONE); }
-                else if ck_load(h) { toast(TOAST_CK_LOADING); }
+                else { ck_load(h); }
                 return 0;
             }
         }
@@ -81,6 +92,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     if (msg == 0x0100 || msg == 0x0101) && CONSOLE.load(SeqCst) == 1 {
         return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);
     }
+    if let Some(r) = ca_msg(h, msg, lp) { return r; }          // cinematic mode with a free cursor (cursor_aim.rs)
     if let Some(r) = keys_msg(h, msg, wp, lp) { return r; }        // B drag / F bullet time (keys.rs)
     if msg == 0x0200 && FP_ON.load(SeqCst) == 2 {          // mouse move in first person: let the game take it,
         let before = fp_mouse_before();                    // (turn speed: camera.rs)
@@ -101,7 +113,8 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
                 let armed = RS_ARMED.load(SeqCst);
                 if armed != 0 && now.wrapping_sub(armed as u32) < 2500 {
                     RS_ARMED.store(0, SeqCst);
-                    if rs_kill() {
+                    if crate::restart::ql_start(h, false) { toast(TOAST_RS_GO); }   // the game's own Shift+Esc restart (restart.rs)
+                    else if rs_kill() {
                         toast(TOAST_RS_GO);
                         RS_HWND.store(h, SeqCst); RS_AT.store(now.wrapping_add(2500) as usize, SeqCst);
                         RS_UNTIL.store(now.wrapping_add(60_000) as usize, SeqCst); RS_STATE.store(1, SeqCst);
@@ -112,11 +125,11 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
         }
     }
     if msg == 0x0100 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0
-        && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } && !laptop_up() && cam_key(h, wp) { return 0; }   // camera.rs
+        && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } && !laptop_up() && (cam_key(h, wp) || hud_key(wp)) { return 0; }   // camera.rs, hud_hide.rs (F4)
     // the camera keys' repeats and key-ups (F1 is also the stock laptop key: none of it may reach the game)
     if (msg == 0x0100 || msg == 0x0101) && FP_READY.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0 && lp & PAD_TAG == 0
         && (msg == 0x0101 || lp & (1 << 30) != 0)
-        && [FP_KEY.load(SeqCst), CAM_MODE_KEY.load(SeqCst), CAM_DIST_KEY.load(SeqCst), SHOULDER_KEY.load(SeqCst), INV_KEY.load(SeqCst)].contains(&wp)
+        && [FP_KEY.load(SeqCst), CAM_MODE_KEY.load(SeqCst), CAM_DIST_KEY.load(SeqCst), SHOULDER_KEY.load(SeqCst), INV_KEY.load(SeqCst), CAM_FREE_KEY.load(SeqCst), HUD_KEY.load(SeqCst)].contains(&wp)
         && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } && !laptop_up() { return 0; }
     if let Some(r) = tank_msg(h, msg, lp) { return r; }           // cinematic mode: A / D turn 47 (camera.rs)
     // TakeClothesKey (T) with a context menu under the crosshair = take clothes (ctx_hold.rs); otherwise the key goes
@@ -141,12 +154,14 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             return 0;
         }
     }
-    if msg == 0x020A && CONSOLE.load(SeqCst) == 0 && scope_wheel(((wp >> 16) & 0xffff) as u16 as i16) { return 0; }   // scope zoom (camera.rs)
-    if msg == 0x020A && CONSOLE.load(SeqCst) == 0 && map_up() {     // mouse wheel on the laptop map: zoom
+    if msg == 0x020A && laptop_up() { map_wheel_diag(); }           // playtest log: a wheel notch on the laptop (laptop.rs)
+    if msg == 0x020A && CONSOLE.load(SeqCst) == 0 && map_up() {     // mouse wheel on the laptop map: zoom (before the scope wheel: its game-time
+        // "recent" stands still while the laptop pauses the game)
         let delta = ((wp >> 16) & 0xffff) as u16 as i16;
         if delta != 0 { map_zoom_step(if delta > 0 { -1 } else { 1 }); }
         return 0;
     }
+    if msg == 0x020A && CONSOLE.load(SeqCst) == 0 && scope_wheel(((wp >> 16) & 0xffff) as u16 as i16) { return 0; }   // scope zoom (camera.rs)
     if msg == 0x020A && ctx_menu_open() {                            // the context menu steps itself (items.rs)
         return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);
     }
@@ -172,7 +187,9 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
         if !menu && !laptop_up() {
             if msg == 0x0100 && lp & (1 << 30) == 0 && QI_SLOT.load(SeqCst) == 0 {
                 if W_STATE.load(SeqCst) == 2 && W_PEND.load(SeqCst) == 0 { wheel_reset(); }
-                if W_STATE.load(SeqCst) == 0 && W_PEND.load(SeqCst) == 0 {
+                if W_STATE.load(SeqCst) == 0 && W_PEND.load(SeqCst) == 0 && crate::fp_hands::FH_DIRECT {
+                    crate::fp_hands::FH_DIRECT_REQ.store(1, SeqCst);       // fp_hands.rs: the engine's Holster, no menu
+                } else if W_STATE.load(SeqCst) == 0 && W_PEND.load(SeqCst) == 0 {
                     QI_HWND.store(h, SeqCst); QI_PHASE.store(0, SeqCst);
                     if let Some(t) = TICKS { QI_AT.store(t() as usize, SeqCst); }
                     QI_SLOT.store(QI_HOLSTER + 1, SeqCst);
@@ -190,6 +207,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
             // old test (W_STATE == 0) dropped every number key meanwhile. Idle wheel = hand the open menu to the key.
             if lp & (1 << 30) == 0 && QI_SLOT.load(SeqCst) == 0 && W_STATE.load(SeqCst) == 2 && W_PEND.load(SeqCst) == 0 { wheel_reset(); }
             if lp & (1 << 30) == 0 && QI_SLOT.load(SeqCst) == 0 && W_STATE.load(SeqCst) == 0 && W_PEND.load(SeqCst) == 0 {
+                if qi_owns(slot) == Some(false) { QI_NONE_DBG.fetch_add(1, SeqCst); return 0; }   // nothing of that kind: nothing happens
                 QI_HWND.store(h, SeqCst); QI_PHASE.store(0, SeqCst);
                 if let Some(t) = TICKS { QI_AT.store(t() as usize, SeqCst); }
                 QI_SLOT.store(slot + 1, SeqCst);

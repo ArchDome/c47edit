@@ -5,7 +5,7 @@ Lockstep C1_4 with "giveall", c47menu loaded, PageDown opens the item menu. Read
 (name + layout y, test_quick_items.menu). Checks:
   - every row of a weapon class / misc item has a square, none for the holster / cancel rows;
   - each square's digit is the row's class: 1 melee / fibre wire, 2 pistols, 3 SMGs, 4 shotguns, 5 assault rifles,
-    6 sniper rifles, 0 everything else;
+    6 sniper rifles, 9 binoculars, 0 everything else;
   - the screenshot shows the square's light frame left of the row and its dark inside (pixels at the square).
 Screenshot: test-results/key_squares.png. `--stock`: without the plugin (expected to FAIL).
 """
@@ -29,6 +29,7 @@ def expect(name):
     if n.startswith("sub"): return 3
     if n.startswith(("rifler93", "riflewalther", "rifleblowgun", "suitcasesniper")): return 6
     if n.startswith("rifle"): return 5
+    if n.startswith("binoculars"): return 9          # quick key 9 = binoculars (playtest 018)
     return 0
 
 def main():

@@ -9,7 +9,7 @@ Real route (menu -> level list -> C1_2 -> laptop -> power), twice:
           fingerprint) and is replayed the same way.
 Expected each time: 47 within 50 cm of the saved spot with health 90, still in the Red Dragon outfit, both NPCs dead again, bodies within 50 cm,
 and his items as saved (game 1 adds an Uzi, removes the car bomb and sets the Hardballer reserve to 37 before F5).
-The death screen and the briefing laptop stay hidden behind the plugin's black "Loading the checkpoint" curtain
+The death screen and the briefing laptop stay hidden behind the plugin's black curtain (no text since 2026-12-15)
 (playtest 004): 6 s after F9 and when the laptop is up the curtain is drawn (its frame counter grows; screenshots
 - mean brightness, 8.7 when they catch it - are printed only: the harness can re-wrap SwapBuffers in front of
 c47menu after a slow shot and then reads the frame before the curtain), the mission after the
@@ -35,6 +35,56 @@ def chars(g):
         try: out[g.p.cstr(g.p.u32(g.p.u32(t + 0x44) + 0x34), 60)] = t
         except OSError: pass
     return out
+
+def wait_ready(g, stock, limit=90.0):
+    """The mission is really up: briefing laptop gone, a living 47, the level's characters there. to_mission's fixed
+    waits ran short under the ship's load (2026-12-09: game 2's F9 came before that and did nothing - a fresh start)."""
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        try:
+            up = 0 if stock else g.plugin_call(ASI, "c47menu_laptop_up", ()) & 1
+            g._hero = 0; h = g.hero()
+            if not up and h and struct.unpack("<i", g.p.read(h + 0x3024, 4))[0] > 0 and chars(g): return time.time() - t0
+        except (OSError, Exception): pass
+        run(g, 1.0)
+    print("   mission not up after %.0f s" % limit); return limit
+
+def wait_limo(g, limit=150.0, arrive=20.0):
+    """C1_2's limo window: F5 / F6 saves are refused (scene_busy) while any living character is in C1_2_BlueBase.sLeaveCar
+    (about 30 s, but over 37 s under load). Waits up to `arrive` s for it to start (under load the passengers came after
+    the test's first look), then until no one is in it; returns the seconds waited."""
+    t0 = time.time()
+    def waiting():
+        for t in chars(g).values():
+            try:
+                vm = g.p.u32(t + 0xa43)
+                if vm and g.p.cstr(g.p.u32(vm + 0xb9), 96).endswith("sLeaveCar"): return True
+            except OSError: pass
+        return False
+    while time.time() - t0 < arrive and not waiting(): run(g, 1.0)
+    while time.time() - t0 < limit and waiting(): run(g, 3.0)
+    return time.time() - t0
+
+def keep_alive(g, hp=150, every=0.05):
+    """Tests that must judge a save / load, not 47's death: a daemon thread tops a LIVING 47 up to `hp` every `every` s
+    ("god 1" / "invisible 1" do not stop C1_4's guards; top-ups between test steps missed bursts in the busy ship).
+    Uses only the hero address the test last looked up (g._hero) and plain memory reads / writes. Returns a stop()."""
+    import threading
+    # Only while g._hero still holds a player object: during a load it is the OLD 47, freed with the level, and a
+    # write there corrupted the game's heap (soak bug D, 2026-12-09: crashes in system.dll's free).
+    stop = threading.Event(); vt = [0]
+    def loop():
+        while not stop.is_set():
+            try:
+                h = getattr(g, "_hero", 0)
+                if h and not vt[0]: vt[0] = g.p.modules()["hitmandlc.dlc"] + g.HERO_VTABLE
+                if h and g.p.u32(h) == vt[0]:
+                    v = struct.unpack("<i", g.p.read(h + 0x3024, 4))[0]
+                    if 0 < v < hp: g.p.write(h + 0x3024, struct.pack("<i", hp))
+            except Exception: pass
+            stop.wait(every)
+    threading.Thread(target=loop, daemon=True).start()
+    return stop.set
 
 def run(g, secs):
     end = time.time() + secs
@@ -85,13 +135,30 @@ def to_mission(g):
     for k in ("arrowdown", "arrowdown", "arrowdown", "enter", "enter"): g.press(k); g.advance(0.6)
     g.advance(4); g.press("esc"); g.advance(10)
 
+def power_briefing(g):
+    """A load's fresh level shows its briefing laptop: the plugin powers it itself ([Saves] AutoBriefing=1).
+    Press Esc only if it is still up after 5 s (no "Pop Scene" logged since) - an Esc after it went down opened
+    the Options screen in the mission and the replay waited behind it (2026-12-03). True = the test pressed."""
+    for _ in range(10):
+        g.advance(0.5)
+        if any("Execute Pop Scene" in l for l in g.take_log()): g.advance(1); return False
+    g.press("esc"); g.advance(1); return True
+
 def load_and_check(g, saved, save_pos, stock, tag):
     run(g, 1.0)                                              # "laptop up" is wall-clock (400 ms): let it lapse
     loads_before = 0 if stock else (g.plugin_call(ASI, "c47menu_checkpoint") >> 8) & 0xff
     g.take_log(); g.press("f9")
-    seen = []; dark = []; drawn = []; t8 = time.time()
+    seen = []; dark = []; drawn = []; t8 = time.time(); said = False
     for _ in range(240):                                     # death screen ~20 s, briefing laptop, OK -> level reload
         run(g, 0.25); seen += [l for l in g.take_log() if "cene" in l]
+        if not stock and not said and time.time() - t8 > 1.5:  # why an F9 did nothing (sv_f5: 1 key, 2 menu/laptop, 3 busy, 4 no 47)
+            said = True; c = lambda n: g.plugin_call(ASI, n, ())
+            f5 = c("c47menu_sv_f5")
+            print("   F9: sv_f5 %s, sv_msg %#x, sv_err %#x, sv_blocked %s, save files %s" % (f5, c("c47menu_sv_msg"),
+                  c("c47menu_sv_err"), c("c47menu_sv_blocked"), [os.path.relpath(f, headless.GAME) for f in
+                  glob.glob(os.path.join(headless.GAME, "C47Saves", "**", "*.sav"), recursive=True)]))
+            if f5 in (2, 4, 14, 24):                         # not taken (a menu / the laptop up, no living 47): once more
+                print("   F9 not taken (sv_f5 %s): pressed again" % f5); g.press("f9"); t8 = time.time()
         if not dark and time.time() - t8 > 6:                # the death screen is up: the curtain must cover it
             c0 = (0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")); run(g, 0.5); drawn.append((0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")) - c0)
             dark.append(float(np.asarray(g.shot().convert("L")).mean()))
@@ -99,7 +166,7 @@ def load_and_check(g, saved, save_pos, stock, tag):
             c0 = (0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")); run(g, 0.5); drawn.append((0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")) - c0)                  # the briefing laptop: covered too
             dark.append(float(np.asarray(g.shot().convert("L")).mean()))
             break
-    g.advance(3); g.press("esc"); g.advance(1)               # the briefing laptop's power button starts the mission
+    power_briefing(g)               # the briefing laptop's power button starts the mission
     # wait for the plugin to report the replay finished (loads counter up, phase back to idle) - a fixed 4 s was too
     # short under load (2026-11-30: the check ran before the replay, reading an empty inventory)
     run(g, 4.0); end = time.time() + 60
@@ -126,7 +193,8 @@ def load_and_check(g, saved, save_pos, stock, tag):
           % (curtain, ["%.1f" % d for d in dark], after))
     print("   curtain frames drawn in 0.5 s on the death screen / laptop: %s (the screenshots only see the curtain when"
           " the harness's SwapBuffers wrapper sits behind c47menu's - it re-wraps in front after a slow shot)" % drawn)
-    return (curtain > 0 and len(drawn) == 2 and min(drawn) > 0 and after > 20 and dist < 50 and hp2 == 90 and dr == "RedDragonMember" and all(d and (x is not None and x < 50) for d, x in res.values())
+    # QuitLevel load (2026-12-09): no death screen any more - the briefing laptop's sample alone
+    return (curtain > 0 and len(drawn) >= 1 and min(drawn) > 0 and after > 20 and dist < 50 and hp2 == 90 and dr == "RedDragonMember" and all(d and (x is not None and x < 50) for d, x in res.values())
             and inv == saved_inv)
 
 def main():
@@ -139,7 +207,8 @@ def main():
     ok1 = ok2 = False
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins)
     try:
-        to_mission(g)
+        to_mission(g); wait_ready(g, stock)
+        wait_limo(g)          # C1_2's limo arrival: saves are refused while passengers wait in sLeaveCar (9b041ef)
         if not stock: g.plugin_call(ASI, "c47menu_sv_set_difficulty", (1,))   # Normal: the fresh profile is Professional (no saves)
         h = g.hero(); p0 = np.array(g.hero_pos())
         move(g, h, p0 + np.array([300.0, 10.0, 150.0])); g.advance(1.0)
@@ -163,6 +232,10 @@ def main():
         saved_inv = sorted((m, a) for _, m, a in inventory(g))
         save_pos = np.array(g.hero_pos())
         g.press("f5"); run(g, 0.5)
+        if not stock:
+            c = lambda n: g.plugin_call(ASI, n, ())
+            print("   F5: sv_f5 %s, sv_msg %#x, sv_blocked %s, hp %s" % (c("c47menu_sv_f5"), c("c47menu_sv_msg"), c("c47menu_sv_blocked"),
+                  struct.unpack("<i", g.p.read(h + 0x3024, 4))[0]))
         move(g, h, save_pos + np.array([-600.0, 10.0, 0.0])); g.advance(1.0)
         ok1 = load_and_check(g, saved, save_pos, stock, "same game, F9")
     finally:
@@ -170,7 +243,8 @@ def main():
     print("quicksave written:", glob.glob(os.path.join(saves, "*_99.sav")) != [])
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins)
     try:
-        to_mission(g)
+        to_mission(g); wait_ready(g, stock)
+        wait_limo(g)          # C1_2's limo arrival: saves are refused while passengers wait in sLeaveCar (9b041ef)
         if not stock: g.plugin_call(ASI, "c47menu_sv_set_difficulty", (1,))   # Normal: the fresh profile is Professional (no saves)
         ok2 = load_and_check(g, saved, save_pos, stock, "new game, F9 from the file")
     finally:

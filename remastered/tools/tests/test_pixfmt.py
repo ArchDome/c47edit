@@ -14,7 +14,7 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
-from gfx_common import GFX
+from gfx_common import GFX, start_early, SCRIPTS
 
 RUN_ALONE = False
 OUT = os.path.join(TOOLS, "test-results", "pixfmt")
@@ -25,7 +25,7 @@ def main():
     stock = "--stock" in sys.argv
     os.makedirs(OUT, exist_ok=True)
     os.environ["C47GFX_DEPTH"] = "1"; os.environ["C47GFX_POST"] = "16"
-    try: g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1"], plugins=[] if stock else [GFX])
+    try: g = start_early("C1_HongKong/C1_2.zip", GFX, stock, lock=True, cmds=["god 1"])
     finally: os.environ.pop("C47GFX_DEPTH", None); os.environ.pop("C47GFX_POST", None)
     try:
         g.step(60)

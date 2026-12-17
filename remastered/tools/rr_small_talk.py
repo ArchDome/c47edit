@@ -52,6 +52,10 @@ FUNCTION = """
 		bool bRROutfit = %(outfits)s;
 		if (!bRROutfit)
 			return;
+		// the barks are male voices only (no female guard set in Sounds/Speech): C1_4's female bodyguards
+		// (suit AsianBodyguard_Female) keep quiet (playtest 007)
+		if (sGuardDress.contains("Female"))
+			return;
 		float fRRDist = TrackLinkObj.GetDistanceToObject(iRefHitman);
 		if (fRRDist > 2.5)
 		{

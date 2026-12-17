@@ -1,7 +1,9 @@
 """Offline check for c47spk.Level.insert_object: insert a clone of an item group mid-tree, save, reload, and verify
 that every object reference in the level still points at the same named object as before (ids shift, targets must
-not) - also the scene globals in ZDEF and the per-object records in Pack.LGT (both keyed by absolute id; missing
-them made inserts before MouseConCam / CameraControlList crash in camera code). python tests/test_insert_object.py [LEVEL_ZIP] [ITEM]   exit 0 = pass"""
+not) - also the scene globals in ZDEF (keyed by absolute id; missing them made inserts before MouseConCam /
+CameraControlList crash in camera code). Pack.LGT must come out byte-identical: it holds lightmap TEXTURES keyed by
+texture id, not object records (2026-12-06; the old remap scrambled the built laptops' lightmaps). --stock = the
+old remap applied: expected FAIL. python tests/test_insert_object.py [LEVEL_ZIP] [ITEM]   exit 0 = pass"""
 import copy, os, struct, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
@@ -32,18 +34,12 @@ def side_refs(lv):
                 t = lv.byid.get(e[2]); out[("ZDEF", k)] = t and "/".join(t.path + [t.name])
     with zipfile.ZipFile(lv.zpath) as zf:
         n = [x for x in zf.namelist() if x.lower() == "pack.lgt"]
-        d = zf.read(n[0]) if n else b""
-    p, k = 16, 0
-    while p < len(d):
-        sz = struct.unpack_from("<I", d, p + 4)[0]
-        if d[p:p + 4] == b"NLAP":
-            t = lv.byid.get(struct.unpack_from("<I", d, p + 8)[0]); out[("LGT", k)] = t and "/".join(t.path + [t.name]); k += 1
-        p += sz
+        out[("LGT", "bytes")] = zf.read(n[0]) if n else b""
     return out
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    src = args[0] if args else os.path.join(C47, "Hitman Codename 47 GOG FRESH", "C1_HongKong", "C1_1_Laptop.zip")
+    src = args[0] if args else os.path.join(C47, "Hitman Codename 47 GOG FRESH", "C4_ColombianRainForest", "C4_3_Laptop.zip")
     item = args[1] if len(args) > 1 else "GunHardBaller"
     lv = S.Level(src); before = refs(lv); side0 = side_refs(lv); n0 = len(lv.objects)
     g = [o for o in lv.objects if o.name == item and o.classname.startswith("ZITEMGROUP")][0]
@@ -54,6 +50,22 @@ def main():
     out = os.path.join(tempfile.gettempdir() if False else os.path.join(TOOLS, "re", "headless_runs"), "insert_check.zip")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     lv.save(out)
+    if "--stock" in sys.argv:                        # the old c47spk behaviour: LGT chunk ids shifted like object ids
+        import zipfile
+        tmp = out + ".stock"
+        with zipfile.ZipFile(out) as zi, zipfile.ZipFile(tmp, "w") as zo:
+            for info in zi.infolist():
+                d = zi.read(info.filename)
+                if info.filename.lower() == "pack.lgt":
+                    r = S.read_chunk(d)
+                    for c in r.subchunks:
+                        if c.tag == S.tag("PALN"):
+                            i = struct.unpack_from("<I", c.maindata, 0)[0]
+                            for m in lv.id_remaps: i = m.get(i, i)
+                            c.maindata = struct.pack("<I", i) + c.maindata[4:]
+                    d = bytes(S.write_chunk(r, bytearray()))
+                zo.writestr(info, d)
+        os.replace(tmp, out)
     lv2 = S.Level(out); after = refs(lv2)
     ok = True
     want = n0 + 1 + (n_sub if "--subtree" in sys.argv else 0)
@@ -64,7 +76,7 @@ def main():
     ok = ok and not lost
     side1 = side_refs(lv2)
     side_lost = [(k, v, side1.get(k)) for k, v in side0.items() if side1.get(k) != v]
-    for x in side_lost[:10]: print("ZDEF/LGT target changed:", x)
+    for x in side_lost[:10]: print("ZDEF target / Pack.LGT changed:", str(x)[:120])
     ok = ok and not side_lost
     clone = lv2.find(item + "_Copy")
     print("inserted %s as id %d under %s; %d references + %d ZDEF/LGT records checked; %s" % (

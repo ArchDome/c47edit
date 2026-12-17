@@ -1,0 +1,91 @@
+C47 LEVEL EDITOR - how to use it
+================================
+
+What it is
+----------
+A level editor that runs in your web browser, on this PC only (nothing is uploaded anywhere).
+It opens a level, shows it in 3D, and lets you move, turn, copy and delete objects, copy objects in
+from other levels (for example the metal detectors from the Budapest hotel), and place characters,
+items and 47's start point. Every save is checked first, so it can't write a level that breaks the game.
+
+Your changes are kept as a list of steps (a "journal"), not as a changed level file. The level is
+always rebuilt from the clean game files plus your steps. That means:
+  - Undo always works, even after closing the editor.
+  - If a level ever misbehaves, the tool can find the exact step that caused it.
+  - The journal holds only names and numbers, so it can be backed up with the mod's code.
+
+Start it
+--------
+1. Open a terminal in J:\GameDev\C47 and run:
+
+       python tools/c47ed_server.py airport
+
+   ("airport" is the journal in mod/levels/airport.json. It starts from the Budapest hotel, C3_1.)
+2. Open http://127.0.0.1:8747/ in your browser.
+3. To start a NEW level from another base level:
+
+       python tools/c47ed.py new mylevel C2_RotterdamHarbor/C2_1.zip C2_RotterdamHarbor/MyLevel.zip
+
+   then run the server with "mylevel" instead of "airport".
+
+Looking around
+--------------
+  Free camera (F1):  drag with the mouse to look, W A S D to move, Q / E down / up,
+                     Shift = faster, mouse wheel = change speed.
+  Top-down (F2):     a map view. Drag to pan, wheel to zoom.
+  F                  jumps the camera to the selected object.
+  Left panel         every object in the level, as a tree. Type in the search box to find one by name.
+  Right panel        the selected object's details and the edit controls.
+  Checkboxes         Textures on/off. "Helper boxes" shows the invisible trigger and room boxes.
+                     "Clip library" shows the objects the level keeps as templates (items, effects).
+
+Selecting and the cursor
+------------------------
+Click an object in the 3D view (or in the tree) to select it. It turns yellow, together with
+everything inside it. The spot you clicked on also becomes the "cursor": new things are placed there.
+Tip: to place something on the floor, click the floor first.
+
+Editing
+-------
+  Move:       type numbers in Position and press Apply, or press "To cursor",
+              or in Top-down hold Shift and drag the object,
+              or use the arrow keys (10 cm, Shift = 100 cm), PageUp / PageDown for up and down.
+  Turn:       type degrees in Rotation and press Apply, or press R (Shift+R the other way) for 15 degrees.
+  Duplicate:  the Duplicate button or Ctrl+D. The copy gets a number added to its name.
+  Delete:     the Delete button or the Delete key. The editor refuses if other objects depend on it
+              and tells you which ones.
+  Undo:       the Undo button or Ctrl+Z.
+  Positions are in centimetres and relative to the object's parent group.
+
+Bringing things in
+------------------
+  Import...   copies an object (with everything inside it) from another level into the selected
+              group, at the cursor. Pick the level, search for the object, click it.
+              Example: level C3_BudapestHotel/C3_1.zip, search "Security scanner".
+              Its look comes along (shapes, textures, lighting). A sound the target level doesn't
+              have is left out, with a note in the status bar.
+  Place...    puts a copy of a character or an item of this level at the cursor
+              (same outfit, script and settings as the one you picked).
+  47 here     moves 47's starting point to the cursor.
+
+Saving and testing
+------------------
+  Save        builds the level into the test install (build/Hitman Codename 47 TEST). The level is
+              checked first; if anything is wrong, nothing is written and the problems are listed.
+  Boot test   builds a private copy and runs the game with it for 20 seconds, hidden and silent,
+              then says whether the level loaded and ran. Takes about half a minute (longer if a
+              build/ship is running: it waits for it).
+
+Limits for now
+--------------
+  - It can't make new floors or walls for characters to walk on (the game's walking data isn't
+    understood yet). New shapes are fine as decoration only.
+  - Lightmaps (baked lighting) and animated characters are drawn plainly in the editor; in the game
+    they look normal.
+  - Mission logic (targets, objectives, briefing) isn't edited here; that's the airport mission work.
+
+Command line (for Claude sessions and scripts)
+----------------------------------------------
+  python tools/c47ed.py                     shows all commands
+  python tools/c47ed.py bisect airport      finds the step that breaks the checks
+  python tools/c47lvl_check.py LEVEL.zip    checks any level file

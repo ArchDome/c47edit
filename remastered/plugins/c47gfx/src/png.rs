@@ -3,33 +3,70 @@
 //! No allocator: the caller gives three buffers (the file, scratch for the inflated rows, the output pixels).
 //! `decode` returns (width, height, has_alpha) with the pixels written as u32 words 0xAARRGGBB into `out`
 //! (a = the PNG's alpha, 255 when it has none).
-//! The inflate is the plain "puff" style (canonical Huffman decoding bit by bit): small and fast enough for
-//! a 1024 x 1024 texture in a few milliseconds.
+//! The inflate (load-speed lane, 2026-12-08): canonical Huffman with a 10-bit lookup table (codes up to 10 bits - nearly
+//! all of them - decode in one step; longer ones fall back to the bit-by-bit "puff" walk) and a 64-bit bit buffer.
+//! The old bit-by-bit decode took 7-9 s of a 10 s C1_4 load with hd_textures (150 MB of PNGs; tools/re/load_timing.py).
 
-struct Bits { src: *const u8, len: usize, pos: usize, buf: u32, cnt: u32, err: bool }
+struct Bits { src: *const u8, len: usize, pos: usize, buf: u64, cnt: u32, err: bool }
 impl Bits {
-    unsafe fn need(&mut self, n: u32) -> u32 {
-        while self.cnt < n {
-            let b = if self.pos < self.len { let v = *self.src.add(self.pos); self.pos += 1; v } else { self.err = true; 0 };
-            self.buf |= (b as u32) << self.cnt; self.cnt += 8;
+    /// Top the buffer up to > 56 bits; past the end of the input zero bytes go in (pos keeps counting), and `need`
+    /// flags an error only when such padding is actually consumed.
+    #[inline(always)]
+    unsafe fn refill(&mut self) {
+        while self.cnt <= 56 {
+            let v = if self.pos < self.len { *self.src.add(self.pos) } else { 0 };
+            self.pos += 1;
+            self.buf |= (v as u64) << self.cnt; self.cnt += 8;
         }
-        let v = self.buf & ((1u32 << n) - 1);
-        self.buf >>= n; self.cnt -= n; v
+    }
+    #[inline(always)]
+    unsafe fn need(&mut self, n: u32) -> u32 {
+        if self.cnt < n { self.refill(); }
+        let v = (self.buf & ((1u64 << n) - 1)) as u32;
+        self.buf >>= n; self.cnt -= n;
+        if self.pos > self.len && (self.pos - self.len) * 8 > self.cnt as usize { self.err = true; }
+        v
+    }
+    /// Stored block: drop to the byte boundary and give back the bytes read ahead, so `pos` is the next input byte.
+    fn align(&mut self) {
+        let drop = self.cnt % 8; self.buf >>= drop; self.cnt -= drop;
+        self.pos -= (self.cnt / 8) as usize; self.buf = 0; self.cnt = 0;
     }
 }
 
-struct Huff { count: [u16; 16], sym: [u16; 288] }
+const FAST: u32 = 10;
+struct Huff { fast: [u16; 1 << FAST], count: [u16; 16], sym: [u16; 288] }
 impl Huff {
     fn build(lengths: &[u8]) -> Huff {
-        let mut h = Huff { count: [0; 16], sym: [0; 288] };
+        let mut h = Huff { fast: [0; 1 << FAST], count: [0; 16], sym: [0; 288] };
         for &l in lengths { h.count[l as usize] += 1; }
         h.count[0] = 0;
         let mut offs = [0u16; 16];
         for i in 1..15 { offs[i + 1] = offs[i] + h.count[i]; }
         for (s, &l) in lengths.iter().enumerate() { if l != 0 { h.sym[offs[l as usize] as usize] = s as u16; offs[l as usize] += 1; } }
+        // lookup table: deflate sends a code's most significant bit first, the bit buffer is LSB first -> index by the
+        // reversed code, every entry whose low `len` bits match. Entry = len << 12 | symbol (0 = longer / unused code).
+        let mut next = [0u32; 16]; let mut code = 0u32;
+        for l in 1..16 { code = (code + h.count[l - 1] as u32) << 1; next[l] = code; }
+        for (s, &l) in lengths.iter().enumerate() {
+            let l = l as u32;
+            if l == 0 { continue; }
+            let c = next[l as usize]; next[l as usize] += 1;
+            if l > FAST { continue; }
+            let mut r = 0u32; for i in 0..l { r |= ((c >> i) & 1) << (l - 1 - i); }
+            let mut k = r as usize;
+            while k < (1 << FAST) { h.fast[k] = (l << 12) as u16 | s as u16; k += 1 << l; }
+        }
         h
     }
+    #[inline(always)]
     unsafe fn decode(&self, b: &mut Bits) -> i32 {
+        if b.cnt < 15 { b.refill(); }
+        let e = self.fast[(b.buf & ((1 << FAST) - 1)) as usize];
+        if e != 0 { b.need((e >> 12) as u32); return (e & 0xfff) as i32; }
+        self.slow(b)
+    }
+    unsafe fn slow(&self, b: &mut Bits) -> i32 {
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
         for len in 1..16 {
             code |= b.need(1) as i32;
@@ -75,7 +112,7 @@ unsafe fn inflate(src: *const u8, len: usize, out: *mut u8, cap: usize) -> Optio
         let last = b.need(1);
         match b.need(2) {
             0 => {
-                b.buf = 0; b.cnt = 0;
+                b.align();
                 if b.pos + 4 > len { return None; }
                 let n = *src.add(b.pos) as usize | (*src.add(b.pos + 1) as usize) << 8; b.pos += 4;
                 if b.pos + n > len || o + n > cap { return None; }
@@ -158,21 +195,28 @@ pub unsafe fn decode(file: *mut u8, flen: usize, raw: *mut u8, raw_cap: usize, o
     if (stride + 1) * h > raw_cap { return None; }
     let got = inflate(file, z, raw, raw_cap)?;
     if got < (stride + 1) * h { return None; }
-    // unfilter in place
+    // unfilter in place: one loop per filter type (a = left, b = up, c = up-left; the first row's "up" is zeros)
     for y in 0..h {
-        let row = raw.add(y * (stride + 1)); let f = *row; let cur = row.add(1);
-        let prev = if y > 0 { raw.add((y - 1) * (stride + 1) + 1) } else { core::ptr::null_mut() };
-        for x in 0..stride {
-            let a = if x >= bp { *cur.add(x - bp) as i32 } else { 0 };
-            let b = if !prev.is_null() { *prev.add(x) as i32 } else { 0 };
-            let c = if x >= bp && !prev.is_null() { *prev.add(x - bp) as i32 } else { 0 };
-            let add = match f {
-                0 => 0, 1 => a, 2 => b, 3 => (a + b) / 2,
-                4 => { let pp = a + b - c; let (pa, pb, pc) = ((pp - a).abs(), (pp - b).abs(), (pp - c).abs());
-                       if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c } }
-                _ => return None,
-            };
-            *cur.add(x) = (*cur.add(x) as i32 + add) as u8;
+        let row = raw.add(y * (stride + 1)); let f = *row; let cur = core::slice::from_raw_parts_mut(row.add(1), stride);
+        let prev: &[u8] = if y > 0 { core::slice::from_raw_parts(raw.add((y - 1) * (stride + 1) + 1), stride) } else { &[] };
+        let up = |x: usize| -> u8 { if prev.is_empty() { 0 } else { prev[x] } };
+        match f {
+            0 => {}
+            1 => for x in bp..stride { cur[x] = cur[x].wrapping_add(cur[x - bp]); },
+            2 => if !prev.is_empty() { for x in 0..stride { cur[x] = cur[x].wrapping_add(prev[x]); } },
+            3 => for x in 0..stride {
+                let a = if x >= bp { cur[x - bp] as u32 } else { 0 };
+                cur[x] = cur[x].wrapping_add(((a + up(x) as u32) / 2) as u8);
+            },
+            4 => for x in 0..stride {
+                let a = if x >= bp { cur[x - bp] as i32 } else { 0 };
+                let b = up(x) as i32;
+                let c = if x >= bp { up(x - bp) as i32 } else { 0 };
+                let pp = a + b - c; let (pa, pb, pc) = ((pp - a).abs(), (pp - b).abs(), (pp - c).abs());
+                let p = if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c };
+                cur[x] = cur[x].wrapping_add(p as u8);
+            },
+            _ => return None,
         }
     }
     let mut alpha = false;

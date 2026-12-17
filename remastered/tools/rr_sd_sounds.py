@@ -39,6 +39,12 @@ SOUNDS = [("RR_SD_Shot", "Silenced Shot.wav", ("PosBox_MuzzleExit",), "Gun_Silen
 LOUD_GUN = "GunHardBaller"
 LOUD_SOUNDS = [("RR_SB_Shot", "unsilenced shot.wav", ("PosBox_MuzzleExit",), None)]
 WAVE_DIR = "Sound\\AllLevels\\Waves\\Shots\\RR\\"
+# a `like` sound the level has only in SNDR (the global name list), with no SNDC object: C0_1 / C1_1 / C4_1 / C4_2 /
+# C5_1 / C5_2 have no Gun_Silenced (no stock silenced gun; the armory's imported Beretta SD points at the name), so the
+# Silverballer SD there kept the stock shot (playtest 030 audit). The params every clean mission that has it uses
+# (members after the wave ref: 3 floats + u32).
+LIKE_DEFAULTS = {"Gun_Silenced": (72.0, 4.0, 0.0, 0), "Beretta - Clip-In": (85.0, 2.5, 0.0, 0),
+                 "Beretta - Chambering": (65.0, 2.5, 0.0, 0), "Gun_Empty": (50.0, 2.5, 0.0, 0)}
 SOUND_IDX = 9                                      # Sound = the 10th member after "<end ZGEOM_ItemState>"
 
 def tag(s): return S.tag(s)
@@ -154,6 +160,8 @@ def apply_zip(zpath, repeat_dir, log=print, gun=GUN, sounds=SOUNDS):
             params = by_id.get(cur[0]) if cur else None
         else:
             params = by_name[like][1] if like in by_name else None
+            if params is None and like in LIKE_DEFAULTS:
+                params = [b""] + [struct.pack("<f", x) for x in LIKE_DEFAULTS[like][:3]] + [struct.pack("<I", LIKE_DEFAULTS[like][3])]
         if params is None: continue
         wid, sid = nid, nid + 1; nid += 2
         add(types["WAVC"], wid, WAVE_DIR + base + ".wav", [])

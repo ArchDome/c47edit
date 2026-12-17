@@ -1,29 +1,25 @@
-"""Automated headless test: respawns per mission by difficulty (c47menu respawn.rs; spec section 8: Easy 10, Normal 3,
-Professional 0), the engine's own "Press space to continue this mission (left/total)".
+"""Automated headless test: the engine's own respawn is gone for good - no "Press space to continue this mission"
+and Space does not stand 47 up again (owner, playtest 030; c47menu respawn.rs writes LevelControl total = left = 0).
 
-Real route (menu -> level list -> C1_2 -> laptop -> start) with the plugin's own ini RespawnsEasy=3,
-RespawnsNormal=2, RespawnsPro=1 (distinct counts: the start value shows which difficulty was read). Pass =
-  at the first death the LevelControl holds left = 3 - difficulty (difficulty read from the profile's current
-  savegame, 0..2), not the game's own 0;
-  each death while respawns are left: the plugin's line "Press Space to continue - N respawns left" is drawn;
-  Enter (the first time: Accept -> the game's Space) / Space -> 47 alive again (health 100, standing at the respawn point) and left
-  one lower;
-  the death with none left: no respawn - death.rs holds the failed end with its "No respawns left" message, Enter ->
-  the mission-failed laptop.
-KNOWN BUG (2026-12-01; why Respawns is off by default): on the real menu route the engine handles no death after a
-respawn - it starts no death cut-sequence for the next death and 47 stays dead (`scratch/respawn_diff.py --route`: LevelControl +0x408 / +0x318 stay
-0; hero reference and message ids unchanged; a direct test load respawns again fine). The harness profile is on
-difficulty 2 (1 respawn here). By default this test checks the counts, the line and the first respawn (Enter =
-Accept); `--full` also checks the death after it (FAILS until the bug is solved).
-`--stock`: Respawns=0 in its ini (the game's own values: expected to FAIL - 0 respawns on the real route).
+Real route (menu -> level list -> C1_2 -> laptop -> start) with an OLD player's ini that still asks for respawns
+(Respawns=1, RespawnsEasy=3, RespawnsNormal=2, RespawnsPro=1: those keys must be ignored now) and DeathCamSecs=0
+(the engine's whole ~19 s death camera, the time its "continue" line used to show). Pass =
+  the LevelControl hook is in (1 slot) and, at the death, the LevelControl holds left = 0 (the engine shows its
+  "Press space to continue this mission (left/total)" line and takes Space only while left != 0);
+  (the plugin's own "Press Space to continue - N respawns left" line is deleted from the code; its message counter
+  can't judge it here: the death cut-sequence's "Esc to skip" hint is drawn then - see test-results/respawns_dead.png);
+  Space (and Enter) during the death camera -> 47 stays dead (health <= 0), no engine respawn in the log;
+  the death ends in the held mission-failed screen (death.rs).
+`--stock`: the main checkout's plugin (it gives the old ini's counts: left > 0, Space respawns - expected FAIL).
 """
-import os, shutil, struct, sys, time
+import os, shutil, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = True      # real menu route
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
+STOCK_SRC = r"J:\GameDev\C47\mod\assets\plugins\c47menu.asi"
 headless.Game.KEYS.setdefault("space", (0x20, 0x39))
 
 def kill(g):
@@ -34,13 +30,12 @@ def kill(g):
 def main():
     stock = "--stock" in sys.argv
     d = os.path.join(TOOLS, "test-results", "respawns_plugin"); os.makedirs(d, exist_ok=True)
-    shutil.copy2(ASI, os.path.join(d, "c47menu.asi")); asi = os.path.join(d, "c47menu.asi")
-    nl = chr(10)
+    shutil.copy2(STOCK_SRC if stock else ASI, os.path.join(d, "c47menu.asi")); asi = os.path.join(d, "c47menu.asi")
     with open(os.path.join(d, "c47menu.ini"), "w") as f:
-        f.write("[Menu]" + nl + ("Respawns=0" + nl if stock else "Respawns=1" + nl) + "RespawnsEasy=3" + nl + "RespawnsNormal=2" + nl + "RespawnsPro=1" + nl)
+        f.write("[Menu]\nRespawns=1\nRespawnsEasy=3\nRespawnsNormal=2\nRespawnsPro=1\nDeathCamSecs=0\n")
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, plugins=[asi])
     log = lambda: [l.split(")", 1)[-1].strip() for l in g.take_log()]
-    ok = False
+    res = {}
     try:
         g.capture_log()
         for s in g.MENU_TO_LEVEL_LIST.split(","):
@@ -49,54 +44,33 @@ def main():
         for k in ("arrowdown", "arrowdown", "arrowdown", "enter", "enter"): g.press(k); g.advance(0.6)
         g.advance(4); g.press("esc"); g.advance(10); log()
         st = g.plugin_call(asi, "c47menu_respawn")
-        print("mission start: slots hooked %d (LevelControl events arrive from the first message on - often the death)"
-              % (st & 0xff))
-        ok = st & 0xff == 1
-        left = None
-        respawned = 0
-        for i in range(6):
-            if not ok: break
-            log(); kill(g); g.advance(4.0)
-            print("  engine log after death %d: %s" % (i + 1, [l[-60:] for l in log() if "ied" in l or " cs " in l or "HM pos" in l or "espawn" in l][:6]))
-            g.shot(os.path.join(TOOLS, "test-results", "respawns_dead%d.png" % i))
-            if left is None:            # first death: the counts were written on this LevelControl's first event
-                st = g.plugin_call(asi, "c47menu_respawn")
-                diff, left = ((st >> 16) & 0xff) - 1, ((st >> 24) & 0xff) - 1
-                print("first death: missions set %d, difficulty %d, respawns left %d (want %d)"
-                      % ((st >> 8) & 0xff, diff, left, 3 - diff if 0 <= diff <= 2 else -99))
-                ok = ok and 0 <= diff <= 2 and left == 3 - diff
-                if not ok: break
-            if left == 0: g.advance(22.0)          # none left: the cut-sequence runs out, then death.rs holds
-            else:
-                f0 = g.plugin_call(asi, "c47menu_toast", (0,)); g.advance(0.5); f1 = g.plugin_call(asi, "c47menu_toast", (0,))
-                key = os.environ.get("RESPAWN_KEY2", "enter") if i else os.environ.get("RESPAWN_KEY1", "enter")   # Enter = Accept -> Space
-                print("  dead with %d left: plugin line drawn %d frames in 0.5 s; pressing %s" % (left, f1 - f0, key))
-                ok = ok and f1 > f0
-                g.press(key); g.advance(5.0)
-            h = g.hero(); hp = struct.unpack("<i", g.p.read(h + 0x3024, 4))[0]
-            st = g.plugin_call(asi, "c47menu_respawn"); l2 = ((st >> 24) & 0xff) - 1
-            dh = g.plugin_call(asi, "c47menu_death")
-            print("  respawn dbg %#x" % g.plugin_call(asi, "c47menu_respawn_dbg"))
-            print("death %d: (Space if any left) -> health %d, respawns left %d, failed end held %d" % (i + 1, hp, l2, (dh >> 8) & 1))
-            if left > 0:
-                ok = ok and hp > 0 and l2 == left - 1 and (dh >> 8) & 1 == 0
-                left = l2; respawned += 1
-                if "--full" not in sys.argv:
-                    print("(the death after a respawn: --full; KNOWN BUG on the real route, see the docstring)")
-                    break
-            else:
-                g.shot(os.path.join(TOOLS, "test-results", "respawns_none_left.png"))
-                ok = ok and (dh >> 8) & 1 == 1
-                g.press("enter"); t = 0.0; pushed = False
-                while t < 8.0:
-                    g.advance(0.5); t += 0.5
-                    if any("_Laptop" in l for l in log()): pushed = True; break
-                print("no respawns left: held, Enter -> laptop %s" % ("pushed" if pushed else "NOT pushed"))
-                ok = ok and pushed
-                break
-        print("respawned %d time(s)" % respawned)
+        print("mission start: LevelControl slots hooked %d" % (st & 0xff))
+        res["hook in"] = st & 0xff == 1
+        kill(g); g.advance(3.0)
+        st = g.plugin_call(asi, "c47menu_respawn")
+        diff, left = ((st >> 16) & 0xff) - 1, ((st >> 24) & 0xff) - 1
+        print("dead: LevelControls set %d, difficulty %d, engine respawns left %d (want 0)" % ((st >> 8) & 0xff, diff, left))
+        res["left = 0"] = left == 0
+        g.advance(1.0)
+        g.shot(os.path.join(TOOLS, "test-results", "respawns_dead.png"))
+        for key in ("space", "enter", "space"):
+            g.press(key); g.advance(2.0)
+        h = g.hero(); hp = struct.unpack("<i", g.p.read(h + 0x3024, 4))[0] if h else 0
+        lines = [l[-60:] for l in log() if "espawn" in l or "RESPAWN" in l]
+        print("after Space / Enter / Space: health %d, engine respawn log lines %s" % (hp, lines[:4]))
+        res["Space does not respawn"] = hp <= 0 and not lines
+        held = 0
+        for _ in range(30):                     # the rest of the death camera, then death.rs holds the failed end
+            g.advance(1.0)
+            held = (g.plugin_call(asi, "c47menu_death") >> 8) & 1
+            if held: break
+        print("mission-failed screen held: %d" % held)
+        res["mission failed held"] = held == 1
+        res["alive"] = g.alive()
     finally:
         g.close()
+    for k, v in res.items(): print("%-26s %s" % (k, "ok" if v else "FAIL"))
+    ok = all(res.values()) and len(res) == 5
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

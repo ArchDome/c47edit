@@ -4,7 +4,9 @@ C1_2, first person (F1), c47menu with Lean=1 (a private copy of the TEST install
 lean keys are the player's own). The action Lean_Left (export c47menu_lean(-1)) holds LeanOutLeft: the game must set
 47's lean bit (hero +0x3034 0x800000), and the first-person eye (export c47menu_fpview: view 3x3, position) must move
 more than 15 cm to the view's left relative to 47 and roll (up row tipped towards the left). Letting go (c47menu_lean(0))
-brings the eye back within 3 cm; Lean_Right does the same to the right.
+brings the eye back within 3 cm; Lean_Right does the same to the right. Then the double tap (step out of cover), and
+stage 2 (the Hitman 2 rule): with LeanWallDist set to 30 m (export c47menu_lean_wall) the lean is refused.
+If 47's start spot in C1_2 has a wall within 75 cm to a side, that side's open-space case fails by design: move him.
 `--stock`: Lean=0 (expected to FAIL: no eye movement in first person).   exit 0 = pass
 """
 import os, shutil, struct, sys
@@ -61,13 +63,24 @@ def main():
                   % (name, (st >> 8) & 0xfff, bool(hs & bit), side, tip, back, ((st2 >> 20) & 0xfff) - 100, "ok" if good else "FAIL"))
             res.append(good)
         # double tap = step out of cover (EngineData makes LeanOutLeftShoot a DoubleTap copy of LeanOutLeft's keys):
-        # tap, 0.1 s, hold -> hero +0x3034 0x2800000, the eye ~LeanStepSide cm to the left
+        # tap, 0.1 s, hold -> hero +0x3034 0x4800000 (0x2800000 in the notes' reading), the eye ~LeanStepSide cm to the left
         lean(-1); g.advance(0.1); lean(0); g.advance(0.1); lean(-1); g.advance(1.0)
         r, _, _, hs = view(); side = sum((r[i] - r0[i]) * rt0[i] for i in range(3))
         lean(0); g.advance(1.0)
-        step = (hs & 0x2800000) == 0x2800000 and side < -40
+        step = (hs & 0x800000) != 0 and (hs & 0x6000000) != 0 and side < -40     # in game: 0x4800000 (lean + LeanOutLeftShoot)
         print("  double tap left: hero state %#x, eye %.1f cm along right -> %s" % (hs, side, "ok" if step else "FAIL"))
         res.append(step)
+        # stage 2, the Hitman 2 rule (lean.rs lean_gate): a wall within LeanWallDist on that side refuses the lean.
+        # 30 m to the side surely hits the level -> no lean bit; back to 75 cm -> the lean works again (as above)
+        fw = g.remote.call(k, (g.plugin_handles[asi], g.remote.alloc(b"c47menu_lean_wall\0")))
+        wall = lambda cm: g.remote.call(fw, (cm,))
+        w0 = wall(3000)
+        lean(-1); g.advance(1.0); _, _, _, hs = view(); lean(0); g.advance(0.5)
+        w1 = wall(75)
+        refused = (hs & 0x800000) == 0 and (w1 & 0xffff) > (w0 & 0xffff) and (w1 >> 16) > 0
+        print("  wall 30 m to the left: hero state %#x, refused %d -> %d, gate reads %d -> %s"
+              % (hs, w0 & 0xffff, w1 & 0xffff, w1 >> 16, "ok" if refused else "FAIL"))
+        res.append(refused)
         ok = all(res)
     finally:
         g.close()

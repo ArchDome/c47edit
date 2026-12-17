@@ -9,6 +9,9 @@ Three games:
      the running game stays at 1280x720
   C. the owner's full setup through the real ASI loader (h1w + c47hud + c47menu + c47turn), Graphics opened with arrows: the slider still shows
      1280x720 (c47hud scales the engine's size fields to 853x480 for the HUD; the stock screen showed 640x480)
+  D. in a mission (C1_2, c47gfx + c47menu's InGameGraphics): Esc -> Graphics -> 1280x720 Ok -> again -> 640x480 Ok. The game
+     switches live both ways and stays in the mission (c47gfx's rasteriser wrappers are live in a 3D level: until 2026-12-12
+     rast.rs re-read the renderer's lookup array from the watcher thread while a device restart freed it - access violation)
 `--stock`: without c47gfx (expected to FAIL).
 """
 import os, sys
@@ -119,11 +122,35 @@ def run_c(stock, out, checks):
     finally:
         g.close()
 
+def run_d(stock, out, checks):
+    plugins = ([] if stock else [G.GFX]) + [os.path.join(G.PLUGINS, "c47menu.asi")]
+    g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, res="640x480", plugins=plugins)
+    size = lambda: (g.p.u32(g.sysinterface() + 0x21), g.p.u32(g.sysinterface() + 0x25))
+    try:
+        G.boot(g)
+        g.menu_start_level("C1_2"); g.menu_click(503, 413); g.advance(10)
+        for target in ((1280, 720), (640, 480)):
+            tag = "D %dx%d" % target
+            g.press("esc"); g.advance(2.5)
+            obj = None; first = target == (1280, 720)
+            for _ in range(3 if first else 1):
+                g.menu_click(*G.GRAPHICS); g.advance(1.5)
+                if not first or G.on_graphics(g): obj = G.find_screen(g); break   # (the pixel check knows 640x480 only)
+            if not obj: checks[tag + " screen opened"] = False; return
+            checks[tag + " pickable"] = G.drag_resolution(g, obj, target)
+            g.menu_click(*G.OK); g.advance(3)
+            g.press("esc"); g.advance(5)                                   # back into the mission
+            g.shot(os.path.join(out, ("stock_" if stock else "") + "D_mission_%dx%d.png" % target))
+            print("D: after Ok at %s the game renders %s, alive %s" % (target, size(), g.alive()))
+            checks[tag + " switched, alive"] = g.alive() and size() == target
+    finally:
+        g.close()
+
 def main():
     stock = "--stock" in sys.argv
     out = os.path.join(TOOLS, "test-results", "graphics_resolution"); os.makedirs(out, exist_ok=True)
     checks = {}
-    for run in (run_a, run_b): run(stock, out, checks)
+    for run in (run_a, run_b, run_d): run(stock, out, checks)
     # part C runs the real ASI loader WITH sound: the game itself sometimes dies there under the harness (access
     # violation in HitmanDlc 0fdb7e40's call chain with zeroed registers) - also with NONE of our plugins loaded
     # (scratch/gfx_c_crash.py --bare), so it is not this mod. A dead process = one more try, up to 3; a failed

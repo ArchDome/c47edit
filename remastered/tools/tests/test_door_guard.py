@@ -90,7 +90,7 @@ def run(rel, walk_in):
         w = warned(g)
         res["warning"] = [x[1] for x in w.said("NoEntrance")]
         if walk_in:
-            res["motion"] = motion(g)
+            res["motion"] = min(motion(g) for _ in range(4))     # a loop that never ends moves in every window; the line's own gestures (slow under load) only in the first ones
             w.pump(); w.face(DOOR); g.press("action"); g.advance(1.5)          # open the door he keeps
             w.face(DOOR + (DOOR - POST) / np.linalg.norm((DOOR - POST)[[0, 2]]) * 400)
             for k in range(30):

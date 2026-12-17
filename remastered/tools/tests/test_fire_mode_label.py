@@ -5,7 +5,9 @@ C1_2, giveall, the UZI in hand (quick key 3). The game's own X (ToggleWeaponMode
 item+0xfe (2 = auto, 1 = semi-auto; tasks/notes/re-weapons.md). Judged by the export c47menu_fm:
 [0] label frames drawn, [2] mode, [3] the gun's Operation, [5] last label (1 "(auto)", 2 "(semi-auto)").
 PASS: the UZI's Operation is 2 or 3; holding fire gives > 3 shots in 1.5 s with the "(auto)" label drawn; after X
-the mode is 1, one shot per pull and "(semi-auto)" drawn; after X again auto and "(auto)" again.
+the mode is 1, one shot per pull and "(semi-auto)" drawn; after X again auto and "(auto)" again; and the click
+(export c47menu_fm_click) asked for on at least 2 of the X presses (whether PlaySoundA started it is only printed:
+headless may have no audio device).
 `--stock`: without the plugin (expected to FAIL: no label).   exit 0 = pass
 """
 import os, struct, sys, time
@@ -46,9 +48,14 @@ def main():
             res.append((f[2], f[3], n, f[5], frames))
             g.press("x"); g.advance(1.0)
         a, s, a2 = res
+        # the click (FireModeClick=1, the default): one asked for per X on the gun (3 X presses above)
+        c = g.plugin_call(ASI, "c47menu_fm_click")
+        tries, played = c & 0xffff, (c >> 16) & 0x7fff
+        print("click: %d asked for, %d started by PlaySoundA%s" % (tries, played, " (owner's wav)" if c >> 31 else ""))
         ok = (a[1] in (2, 3) and a[0] == 2 and a[2] > 3 and a[3] == 1 and a[4] > 0
               and s[0] == 1 and s[2] == 1 and s[3] == 2 and s[4] > 0
-              and a2[0] == 2 and a2[2] > 3 and a2[3] == 1 and a2[4] > 0)
+              and a2[0] == 2 and a2[2] > 3 and a2[3] == 1 and a2[4] > 0
+              and tries >= 2)
     finally:
         g.close()
         print("PASS" if ok else "FAIL")

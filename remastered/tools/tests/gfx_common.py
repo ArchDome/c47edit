@@ -6,7 +6,7 @@ DisableLight); +0xe7 = the Resolution slider's position in the renderer's mode t
 `mov eax, table` at 0xfb9be70 - stock 0xfba6d28, with c47gfx the plugin's table). The object is found by scanning the
 game's private memory for its vtable, so the tests work the same with and without the plugin.
 """
-import os, struct, sys, time
+import contextlib, os, shutil, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless, mem
@@ -23,6 +23,14 @@ KNOB_Y, TRACK = 147, (31, 229)              # Resolution slider (640x480 menu co
 BOX_X, BOX_ROWS = 267, (245, 265, 285, 305, 325, 345)
 BOX_NAMES = ("anisotropic", "antialias/trilinear", "texture comp./uncompressed", "palette comp./full-colour",
              "vertex light/light maps", "full screen")
+
+def wait_opt(opt, want, secs=2.0):
+    """c47menu finds an Options screen on the wall clock (options.rs op_tick: a scan every 250 ms, plus pointer()'s
+    300 ms miss gate), while lockstep runs game time far faster than real time: right after a click the stock screen
+    can be up before the plugin has looked (the "X screen did not open" flakes). Wait real time for it; True if up."""
+    t_end = time.time() + secs
+    while opt() & 0xf != want and time.time() < t_end: time.sleep(0.05)
+    return opt() & 0xf == want
 
 def offset(wide):
     """Menu coordinates in a 1280x720 widescreen-fix run are the stock ones moved by (320, 120) (measured:
@@ -153,3 +161,52 @@ def drag_resolution(g, obj, target, wide=False, tries=3):
         if cur == want: return True
         g.menu_drag(int(round(xs(cur))) + ox, KNOB_Y + oy, int(round(xs(want))) + ox, KNOB_Y + oy); g.advance(0.5)
     return screen_state(g, obj)["index"] == want
+
+
+def start_early(level, plug, stock, **kw):
+    """headless.Game whose c47gfx is loaded the way the real game does it: by the install's ASI loader (dsound.dll, needs sound=True) at process
+    start, BEFORE the renderer makes its window and uploads textures (the harness's own plugin injection comes after, so pixel-format and
+    texture-upload hooks would see nothing). `plug` is only a key for plugin_call (it is mapped to the loader's copy: build/.../scripts/c47gfx.asi);
+    its log files land in scripts/ of the test install. stock = no plugin (the old path)."""
+    if stock: return headless.Game(level, plugins=[], **kw)
+    for attempt in range(3):          # the early start races the harness's module polling now and then (KeyError kernel32 / write failed): retry
+        try: g = headless.Game(level, sound=True, **kw); break
+        except (KeyError, OSError, RuntimeError):
+            if attempt == 2: raise
+            time.sleep(2)
+    from pe_util import Bin
+    if not hasattr(headless.Game, "_k32"):
+        kb = Bin(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "SysWOW64", "kernel32.dll"))
+        headless.Game._k32 = {n: kb.exports[n] - kb.base for n in ("LoadLibraryA", "GetProcAddress")}
+    g.plugin_handles[plug] = g.p.modules()["c47gfx.asi"]
+    return g
+
+SCRIPTS = os.path.join(headless.GAME, "scripts")
+
+# The values build_mod writes into the install's c47gfx.ini (every feature that changes the picture off). A test that compares a plugin feature
+# against "without it" must not inherit whatever a previous run left in TEST's c47gfx.ini: in the 2026-12-06 ship it was the graphics preset
+# (MSAA=4, TextureReplace=1, Bloom / AO / FXAA, CharLight 3; left by a test_graphics_preset run the runner had killed before its restore), so the
+# MSAA and texture-replacement baselines already had MSAA / the replaced textures and measured no difference.
+BASELINE = dict(MSAA="0", TextureReplace="0", BetterDepth="0", Preset="0", Bloom="0", AmbientOcclusion="0", Antialias="0", Sharpen="0",
+                Vignette="0", FilmGrain="0", DepthHaze="0", Tonemap="0", CharLight="0", ShadowVolume="0", ShadowSoft="0")
+
+@contextlib.contextmanager
+def baseline_ini(**extra):
+    """TEST's scripts/c47gfx.ini with the BASELINE keys (+ extra) set for the duration of a test, restored afterwards (a backup a killed
+    earlier run left behind is restored first). Prints the keys that differed: TEST's ini was not the build's."""
+    ini = os.path.join(SCRIPTS, "c47gfx.ini"); bak = ini + ".baseline_bak"
+    if os.path.exists(bak): shutil.copy2(bak, ini)
+    shutil.copy2(ini, bak)
+    keys = dict(BASELINE, **extra); out = []; changed = []
+    for line in open(ini, newline="").read().splitlines(True):
+        k = line.split("=", 1)[0].strip()
+        if "=" in line and not line.lstrip().startswith(";") and k in keys:
+            v = line.split("=", 1)[1].strip()
+            if v != keys[k]: changed.append("%s=%s" % (k, v))
+            line = "%s=%s%s" % (k, keys[k], line[len(line.rstrip("\r\n")):])
+        out.append(line)
+    with open(ini, "w", newline="") as f: f.write("".join(out))
+    if changed: print("baseline_ini: TEST's c47gfx.ini had %s - set to the build's values for this test" % ", ".join(changed))
+    try: yield
+    finally:
+        shutil.copy2(bak, ini); os.remove(bak)

@@ -8,7 +8,8 @@ in Setup/locale.zip - but no script plays it:
 Those levels have no intro script object, so a script that runs from level start hosts it: a new start state RRIntro
 (the first instance plays the line once, gated by scene int RR_Intro; every instance then goes on to its original
 start state). Hosts: C1_1 Pedestrian.sdl (street pedestrians, start state walk), C4_1 C4_1_IndianChief.sdl
-(start state Initialize).
+(start state Initialize). The line starts 2 s into the level (not 0.2 s like C2_1 / C3_1): the screen has faded in,
+and the headless test's log capture is attached by then (A2's first run saw no line at 0.2 s).
 """
 import re
 
@@ -22,7 +23,7 @@ STATE = """	// R&R intro_lines: 47's cut mission-start line (once per level, whi
 	state RRIntro() {
 		if (Com.GetSceneInt("RR_Intro") == 0) {
 			Com.SetSceneInt("RR_Intro", 1);
-			sleep(0.2);
+			sleep(2.0);
 			System.print("RRSAY %(res)s");
 			Dialog.OneLiner("%(res)s");
 		}

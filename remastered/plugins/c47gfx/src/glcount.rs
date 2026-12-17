@@ -108,7 +108,7 @@ pub(crate) unsafe fn tick() {
         (b"opengl32.dll", b"glTexCoordPointer", w_tptr as usize, 4), (b"opengl32.dll", b"glEnableClientState", w_en as usize, 5),
         (b"opengl32.dll", b"glDisableClientState", w_dis as usize, 6), (b"opengl32.dll", b"glBindTexture", w_bind as usize, 7),
         (b"opengl32.dll", b"glColor4ub", w_c4ub as usize, 8), (b"gdi32.dll", b"SwapBuffers", w_swap as usize, 9)];
-    let vp = VPROT.unwrap();
+    let Some(vp) = VPROT else { return };
     for (dll, func, wrap, idx) in items {
         let slot = iat_slot(b, dll, func);
         if slot == 0 { continue; }

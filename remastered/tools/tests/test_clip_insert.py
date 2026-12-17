@@ -4,7 +4,7 @@ Two C1_4 variants, each booted headless for 10 s of game time:
           every main-tree id shifts)
   early - an empty group as the FIRST child of MainSetup's Camera group (shifts MouseConCam / CameraControlList)
 Both crashed in camera code (HitmanDlc CamFollowGeom routine) until insert_object also renumbered the ZDEF scene
-globals and the Pack.LGT records.  exit 0 = pass"""
+globals. (Pack.LGT is lightmap textures, not object records: it must stay unchanged - verified 2026-12-06, both run.)  exit 0 = pass"""
 import copy, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)

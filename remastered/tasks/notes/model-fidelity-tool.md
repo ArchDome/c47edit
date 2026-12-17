@@ -44,6 +44,9 @@ Follows `tasks/notes/re-model-fidelity.md` (branch re-objectives). Two tools and
 ## Risks that only the game can settle (all queued below)
 1. `w0 = 0` as the own weight of a new target relies on the engine multiplying the old value by it (0x0fe776c0 is an FPU helper): if it
    instead replaces / ignores it the new points would still be the right sum, so low risk.
+   **SETTLED 2026-12-05 (branch charpoly, tasks/notes/char-poly.md section 5): 0x0fe776c0 scales IN PLACE, and the HPVD loop (0xfdb4a1f)
+   calls it on every SOURCE too. The first in-game run lost 47's whole skull (the live head points used as sources were multiplied by the
+   butterfly weights every frame). Fixed with restore groups; simulate() now models it, and test_smooth_head_ingame.py checks the head pixels.**
 2. The extension chunk was appended to CXEP (the engine reads it by header offset): c47_transplant never grew CXEP.
 3. Hit detection / ragdoll: bone ranges (+m points) shift but HPRE is untouched. Headshot hit boxes are separate objects (not checked).
 4. Face texture mapping on split quads (UV averaged: very slight bilinear vs linear difference on non-planar quads).

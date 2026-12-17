@@ -8,6 +8,7 @@ Expected after the load (the fresh level has the R93 lying there again and 47 th
   - no R93Tactical in the world, one in 47's inventory (picked up before the save);
   - exactly one Hardballer in the world, none in 47's inventory (dropped before the save);
   - the plugin's world-item counters show it made or moved >= 1 and took >= 1.
+  - the re-drop makes no drop sound (drop_spot.rs SILENT: its DropSound zeroed; playtest 020's phantom drop);
   - the Hardballer lies within 1 m of where it lay at the save (drop_spot.rs: the load's re-drop sets the saved
     world position in 47's drop at 0xfd9e5c9, before its rigid body wakes); before that it landed at 47's feet.
 `--stock`: without the plugin (expected to FAIL).
@@ -30,6 +31,7 @@ def world(g):
     chars = set(tc.chars(g)); out = []
     for o, holder, model, pname, pos, ppos, mpos, mparn, ref in wrappers(g):
         if pname in ("ROOT", "Hero") or pname in chars: continue
+        if struct.unpack("<I", g.p.read(o + 0x3c, 4))[0] & 0x400: continue   # hidden (flag 0x400: not drawn, no pickup offer, as the level's own hidden items)
         out.append((model, np.array(pos, float) + np.array(ppos, float)))
     return out
 
@@ -41,6 +43,7 @@ def main():
     checks = {}
     try:
         tc.to_mission(g)
+        tc.wait_limo(g)                                      # C1_2's limo window: F5/F6 saves are refused until the passengers left the car
         call("c47menu_sv_set_difficulty", 0)
         ds_addr = None
         if not stock:
@@ -66,7 +69,7 @@ def main():
         for i in range(240):
             tc.run(g, 0.25); seen += [l for l in g.take_log() if "cene" in l]
             if any("Prescene push C1_HongKong" in l for l in seen) and any(l.rstrip().endswith("C1_2_Laptop") for l in seen[-3:]): break
-        g.advance(3); g.press("esc"); g.advance(1)
+        tc.power_briefing(g)
         end = time.time() + 60
         while not stock and time.time() < end:
             if ((call("c47menu_sv_dbg") >> 8) & 0xff) > loads0 and (call("c47menu_sv_state") >> 28) == 0: break
@@ -75,16 +78,21 @@ def main():
         g._hero = 0
         w1 = world(g); items = sorted(m for _, m in inv(g)); dbg = call("c47menu_sv_items")
         print("after the load: world", [(m, p.round()) for m, p in w1], "; inventory", items)
+        r93 = [(hex(o), hex(struct.unpack("<I", g.p.read(o + 0x3c, 4))[0])) for o, _h, model, *_r in wrappers(g) if model == "R93Tactical"]
+        print("R93 wrappers (address, flags; 0x400 = hidden):", r93)
         print("plugin world items %#x (kept %d, moved %d, made %d, taken %d)" % (dbg, dbg & 0xff, (dbg >> 8) & 0xff, (dbg >> 16) & 0xff, dbg >> 24))
         hb1 = [p for m, p in w1 if m == "Hardballer"]
-        ds = struct.unpack("<4I", g.p.read(ds_addr, 16)) if ds_addr else None
+        ds = struct.unpack("<6I", g.p.read(ds_addr, 24)) if ds_addr else None
         off = float(np.linalg.norm(hb1[0] - hb_at[0])) if hb1 and hb_at else None
-        print("drop_spot (installed, drops seen, placed, registered) %s; the Hardballer is %s cm from where it lay at the "
+        print("drop_spot (installed, drops seen, placed, registered, silenced, sound hook) %s; the Hardballer is %s cm from where it lay at the "
               "save (47 was 6 m away)" % (ds, None if off is None else round(off)))
         checks["Hardballer at its spot"] = off is not None and off < 100.0
         checks["R93 not in the world"] = not any(m == "R93Tactical" for m, _ in w1)
         checks["R93 in inventory"] = items.count("R93Tactical") == 1
         checks["Hardballer in the world"] = len(hb1) == 1 and "Hardballer" not in items
+        # playtest 020: "after a load 47 seems to drop something - a drop sound, nothing visible": the load's re-drops
+        # land without their DropSound (drop_spot.rs SILENT) - every drop placed at a saved spot was silenced
+        checks["re-drop silent"] = bool(ds) and ds[5] == 1 and ds[4] >= 1 and ds[4] == ds[2]
         checks["plugin restored"] = ((dbg >> 8) & 0xff) + ((dbg >> 16) & 0xff) >= 1 and dbg >> 24 >= 1
     except (OSError, RuntimeError) as e:
         print("the test stopped early:", e)
@@ -93,7 +101,7 @@ def main():
         except Exception: pass
         shutil.rmtree(ts.SAVES, ignore_errors=True)
     for k, v in checks.items(): print("  %-24s %s" % (k, "ok" if v else "FAIL"))
-    ok = len(checks) == 6 and all(checks.values())
+    ok = len(checks) == 7 and all(checks.values())
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

@@ -4,6 +4,7 @@ C1_2 test copy: 47 starts 9 m from the door guard (RedDragonMember#door0), invis
 guard cannot see him), Silverballer (silenced) drawn, first person (c47menu, V twice), turned to face the guard and
 looking down so the shot hits the street ~4.5 m ahead - about 4.5 m from the guard. One shot. Expected: the guard's
 script logs RRLURE and he walks toward the impact (gets >= 1.5 m closer to it within 8 s).
+One investigator per sound: exactly one guard within 15 m walks over (not necessarily the nearest).
 """
 import math, os, struct, subprocess, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -77,11 +78,19 @@ def main():
             # where did the bullet hit? ~4.5 m ahead: estimate from 47 towards the guard
             fwd = (gp0 - h)[[0, 2]]; fwd /= np.linalg.norm(fwd)
             impact = h[[0, 2]] + fwd * 450
-            d0 = float(np.linalg.norm(gp0[[0, 2]] - impact)); lured = False; dmin = d0
+            # one investigator per sound (rr_lure RRLureFree): any one guard may take it, the others stay
+            chars = [c for c in g.characters() if np.linalg.norm(np.array(g.char_pos(c)) - h) > 100]
+            dist = lambda c: float(np.linalg.norm(np.array(g.char_pos(c))[[0, 2]] - impact))
+            start = {c: dist(c) for c in chars}; best = dict(start); lured = False
+            post = {c: np.array(g.char_pos(c)) for c in chars}
             for _ in range(16):
                 g.advance(0.5)
                 lured |= any("RRLURE" in l for l in g.take_log())
-                dmin = min(dmin, float(np.linalg.norm(np.array(g.char_pos(guard))[[0, 2]] - impact)))
+                for c in chars: best[c] = min(best[c], dist(c))
+            walkers = [c for c in chars if start[c] < 1500 and start[c] - best[c] >= 150]
+            if walkers: guard = max(walkers, key=lambda c: start[c] - best[c]); gp0 = post[guard]
+            d0 = start.get(guard, float(np.linalg.norm(gp0[[0, 2]] - impact))); dmin = best.get(guard, d0)
+            print("guards walking to the impact: %d" % len(walkers))
             g.shot(os.path.join(TOOLS, "test-results", "lure_at_spot.png"))
             # he stands down after ~10 s and goes back to his post
             back = None
@@ -92,7 +101,7 @@ def main():
             g.shot(os.path.join(TOOLS, "test-results", "lure_back.png"))
             print("guard to the impact: %.0f cm at the shot, closest %.0f cm; RRLURE logged %s; back at his post: %s"
                   % (d0, dmin, lured, "%.0f cm away" % back if back is not None else "NO (30 s)"))
-            ok = lured and d0 - dmin >= 150 and back is not None
+            ok = lured and len(walkers) == 1 and d0 - dmin >= 150 and back is not None
         finally:
             g.close()
     finally:

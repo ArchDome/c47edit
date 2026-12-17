@@ -6,6 +6,36 @@ import struct, hashlib
 
 def has_mesh(lv, o): return bool(lv.header(o.hoff)[5] >> 16 & 0x20)
 
+def uv2_slots(faces):
+    """Lightmap UV slots of a face list (6-u16 face records): the engine (EngineData level loader, 2026-12-03) gives
+    EVERY face whose lightmap field f[3] is nonzero 8 floats at the mesh's uv2 offset - a real lightmap id (lit, flag
+    0xC0) reads them, 0xFFFF ("default lightmap") gets 0,0 1,0 1,1 0,1 WRITTEN there. The hi-res weapon models are all
+    0xFFFF faces without the lit flag: a mesh appended with no uv2 space for them had the engine write past the UV
+    buffer into the PEXC copy behind it (C1_1's briefing laptop crashed on the negotiator's skin) or over the next
+    mesh's UVs."""
+    return sum(1 for f in faces if f[3])
+
+def uv2_overruns(lv):
+    """[text] for each mesh whose lightmap UV slots (uv2_slots) run past PUVC's end or over another mesh's uv1."""
+    R = lambda t: lv.root.find(t).maindata
+    x = R("XTFP"); u = len(R("CVUP")); seen = {}; bad = []
+    for o in lv.objects:
+        if not has_mesh(lv, o): continue
+        f0 = lv.header(o.hoff)[9]
+        if f0 & 0x80000000: f0 = struct.unpack_from("<I", R("TADP"), f0 & 0x7FFFFFFF)[0]
+        if not f0 or f0 in seen: continue
+        uv1, uv2, nf = struct.unpack_from("<III", x, f0 - 1)
+        fs = [struct.unpack_from("<6H", x, f0 - 1 + 12 + 12 * i) for i in range(nf)]
+        n1 = sum(1 for f in fs if f[0] & 0x30)
+        seen[f0] = (o, uv1 * 4, uv1 * 4 + n1 * 32, uv2 * 4, uv2 * 4 + uv2_slots(fs) * 32)
+    for f0, (o, a1, b1, a2, b2) in seen.items():
+        name = "/".join(o.path[-1:] + [o.name])
+        if b2 > u: bad.append("%s: lightmap UVs %d..%d past the UV buffer's end %d" % (name, a2, b2, u))
+        for g0, (q, c1, d1, c2, d2) in seen.items():
+            if g0 != f0 and b2 > a2 and d1 > c1 and a2 < d1 and c1 < b2:
+                bad.append("%s: lightmap UVs over %s's UVs" % (name, q.name))
+    return bad
+
 def mesh_raw(lv, o):
     p = lv.header(o.hoff)
     R = lambda t: lv.root.find(t).maindata
@@ -21,7 +51,7 @@ def mesh_raw(lv, o):
         uv1off, uv2off, nf = struct.unpack_from("<III", x, o0)
         ftx = x[o0 + 12: o0 + 12 + nf * 12]
         faces = [struct.unpack_from("<6H", ftx, i * 12) for i in range(nf)]
-        ntex = sum(1 for f in faces if f[0] & 0x30); nlit = sum(1 for f in faces if f[0] & 0xC0)
+        ntex = sum(1 for f in faces if f[0] & 0x30); nlit = uv2_slots(faces)
         u = R("CVUP")
         uv1 = u[uv1off * 4: uv1off * 4 + ntex * 32]; uv2 = u[uv2off * 4: uv2off * 4 + nlit * 32]
     return {"p": p, "verts": verts, "quads": quads, "tris": tris, "ftx": ftx, "uv1": uv1, "uv2": uv2}

@@ -184,6 +184,9 @@ def check(mods):
         # boundary are the only expected differences
         o1, o2 = g.off(va), s.off(va + d)
         eq8 = o1 is not None and o2 is not None and g.d[o1:o1 + 8] == s.d[o2:o2 + 8]
+        # no file bytes to compare outside .text (the zero-filled tail of .data, e.g. RenderOpenGL 0x0fbb2df8 VBUF_PTR):
+        # the data layout is the same in both builds (see the header), so the address carries over unchanged
+        if status is None and tot == 0 and sec != ".text": status = "ok"
         if status is None: status = "ok" if sc >= 0.999 else ("ok~" if sc >= 0.9 else "MISMATCH")
         cnt[status] += 1; bad += status not in ("ok", "ok~")
         if status != "ok" or "-v" in sys.argv:

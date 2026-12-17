@@ -1,0 +1,27 @@
+{
+ "1": {
+  "choice": "warmgreen",
+  "strength": 80,
+  "text": ""
+ },
+ "2": {
+  "choice": "current",
+  "strength": 60,
+  "text": ""
+ },
+ "3": {
+  "choice": "sunny",
+  "strength": 70,
+  "text": ""
+ },
+ "4": {
+  "choice": "greenorange",
+  "strength": 85,
+  "text": ""
+ },
+ "5": {
+  "choice": "current",
+  "strength": 70,
+  "text": ""
+ }
+}

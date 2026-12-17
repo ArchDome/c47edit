@@ -2,9 +2,9 @@
 
 C1_2 with c47menu. The plugin draws its own text in the SwapBuffers hook (RenderOpenGL's import): a band across the
 upper middle of the screen changes far more than the rest of the picture when a message appears, and no more than the rest once it is gone:
-  1. a quick key with nothing of its kind ("Nothing of that kind"; shown through c47menu_toast(1), wall-clock 1.5 s)
+  1. a message shown through c47menu_toast(7) ("Checkpoint saved", wall-clock 1.5 s)
   2. holding Left Alt ("Fast forward x4"; FastForwardKey since playtest 006, WM_SYSKEYDOWN) - gone after the key-up
-  3. V (camera view names; counted as frames drawn, since the camera moves too)
+  3. V (camera view): since playtest 015 it shows NO message (counted as frames drawn, since the camera moves too)
 `--wide`: with the widescreen fix at 1280x720. `--stock`: without the plugin (expected to FAIL).
 """
 import os, sys, time
@@ -51,7 +51,7 @@ def main():
         best = None
         for _ in range(3):
             p1 = g.shot()
-            if not stock: g.plugin_call(ASI, "c47menu_toast", (1,))
+            if not stock: g.plugin_call(ASI, "c47menu_toast", (7,))
             g.step(3); toast = g.shot()
             time.sleep(1.7); g.step(3); c0 = g.shot(); g.step(2); c1 = g.shot()
             d = diff(p1, toast)
@@ -72,8 +72,9 @@ def main():
         for _ in range(3): g.press("v"); g.step(4)
         vshot = g.shot()
         n1 = g.plugin_call(ASI, "c47menu_toast", (0,)) if not stock else 0
-        print("V x3: message frames drawn %d" % (n1 - n0))
-        ok = shown and gone and n1 - n0 >= 6
+        # owner, playtest 015: the camera keys no longer show a status text (test_camera_no_status_text), so V draws none
+        print("V x3: message frames drawn %d (expected 0 since playtest 015)" % (n1 - n0))
+        ok = shown and gone and n1 - n0 == 0
         vshot.save(os.path.join(TOOLS, "test-results", "messages_view%s.png" % ("_wide" if wide else "")))
         os.makedirs(os.path.join(TOOLS, "test-results"), exist_ok=True)
         ff.save(os.path.join(TOOLS, "test-results", "messages_ff%s.png" % ("_wide" if wide else "")))

@@ -8,8 +8,9 @@ frames after a 12-frame start (the run-strafe ~3.5 m to his left meets something
   run + left / right  -> runs straight sideways (stock: diagonally, 44 deg, the picker adds "forward")
   run + forward+left  -> runs diagonally (as stock)
   run + back          -> the game's own run backward (its back-pedal animation; no faster backward run exists)
-Dragging (the real fibre-wire kill set-up of test_garrote_real): run + left must stay at drag speed with the body
-still in hand (stock: 560 cm/s, the body sliding along at 267 cm/s - the playtest bug).
+Dragging (the real fibre-wire kill set-up of test_garrote_real): left alone keeps the body in hand; run + left lets
+go of it (playtest 007: "holding sprint breaks out of dragging a body"; c47turn [Move] SprintBreaksDrag, 10 frames of
+run) and the body stays put instead of sliding along (stock: 47 at 560 cm/s, the body sliding along at 267 cm/s).
 --stock: without c47turn (expected FAIL).   exit 0 = pass
 """
 import math, os, struct, sys
@@ -54,7 +55,7 @@ def drag(keys):
         try:
             u32 = headless.u32; lines = []
             g.capture_log(); g.advance(1.0)
-            for _ in range(T.WIRE_INDEX): g.press("pagedown"); g.step(3)
+            T.to_wire(g)
             r = headless.wintypes.RECT(); u32.GetClientRect(g.hwnd, headless.ctypes.byref(r))
             centre = ((r.bottom // 2) << 16) | (r.right // 2)
             u32.PostMessageW(g.hwnd, 0x0201, 1, centre); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, centre)
@@ -102,9 +103,10 @@ def main():
     if dl is None or dr is None:
         print("drag set-up failed (no strangle / drag)"); ok = False; wrong.append("drag set-up")
     else:
-        print("dragging, 30 frames: left 47 %.0f cm body %.0f cm; left+run 47 %.0f cm body %.0f cm, still dragging %s"
-              % (dl[0], dl[1], dr[0], dr[1], dr[2]))
-        if not (dr[0] < max(1.5 * dl[0], 60) and dr[2]): ok = False; wrong.append("drag+run %.0f cm" % dr[0])
+        print("dragging, 30 frames: left 47 %.0f cm body %.0f cm, still dragging %s; left+run 47 %.0f cm body %.0f cm, still dragging %s"
+              % (dl[0], dl[1], dl[2], dr[0], dr[1], dr[2]))
+        if not dl[2]: ok = False; wrong.append("drag alone let go of the body")
+        if dr[2] or dr[1] > 60: ok = False; wrong.append("drag+run: still dragging %s, body slid %.0f cm" % (dr[2], dr[1]))
     print("PASS" if ok else "FAIL: " + ", ".join(wrong))
     sys.exit(0 if ok else 1)
 

@@ -37,12 +37,18 @@ use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 #[path = "../../common/build_map.rs"] mod build_map;          // per-build address shifts (GOG / Steam), generated
 pub(crate) use build_map::rb;
 mod focus;
+mod startlog;                                        // Feedback\startup_<hhmmss>.txt start-up stages (startlog.rs)
+mod borderless;                                      // DisplayMode=1: borderless window (borderless.rs)
 mod sway;
+mod cloud;
 mod post;
 mod pixfmt;
 mod png;
 mod glcount;                                          // dev probe (env C47GFX_GLCOUNT)
 mod texrep;
+mod rast;
+mod smooth;                                          // smooth shading of the CPU-lit character polygons (default off)
+mod stencil;                                         // stencil shadow volumes (P3, default off)
 mod trace;                                           // dev aid for post.rs (env C47GFX_TRACE)
 static mut INI: [u8; 300] = [0; 300];                // c47gfx.ini next to this plugin (focus.rs settings)
 
@@ -62,6 +68,14 @@ fn panic(_: &PanicInfo) -> ! { loop {} }
 // ---------------------------------------------------------------- Windows API without an import table
 unsafe fn peb() -> *const u8 { let p: usize; asm!("mov {}, fs:[0x30]", out(reg) p); p as *const u8 }
 unsafe fn rd32(p: *const u8) -> u32 { (p as *const u32).read_unaligned() }
+
+/// The loader has finished with this module: its DllMain was called (LDR_DATA_TABLE_ENTRY +0x34 Flags bit 19,
+/// ProcessAttachCalled; checked on a running game: every game DLL has it), or it has no entry point (+0x1c). A module is
+/// in the PEB list as soon as it is MAPPED, before the loader binds its imports and restores page protection: playtests
+/// 016 / 016b / 017 crashed on their first (cold, slow) launch in c47gfx sysi (HitmanDlc's g_pSysInterface import slot
+/// still unbound) and c47menu write (VirtualProtect ok, then the loader re-protected the page) - no crash file, since
+/// the crash logger installs later. Windows event log 1000, 2026-12-06.
+unsafe fn loader_done(e: *const u8) -> bool { rd32(e.add(0x34)) & 0x8_0000 != 0 || rd32(e.add(0x1c)) == 0 }
 unsafe fn rd16(p: *const u8) -> u16 { (p as *const u16).read_unaligned() }
 
 unsafe fn module(name: &[u8]) -> usize {
@@ -75,7 +89,7 @@ unsafe fn module(name: &[u8]) -> usize {
         if len == name.len() {
             let mut ok = true;
             for i in 0..len { if (*buf.add(i) as u8).to_ascii_lowercase() != name[i].to_ascii_lowercase() { ok = false; break; } }
-            if ok { return base; }
+            if ok { if !name.ends_with(b".asi") && !loader_done(e) { break; } return base; }   // still loading: not there yet
         }
         e = rd32(e) as *const u8;
     }
@@ -84,6 +98,7 @@ unsafe fn module(name: &[u8]) -> usize {
 
 unsafe fn export(base: usize, name: &[u8]) -> usize {
     if base == 0 { return 0; }
+    let name = if name.last() == Some(&0) { &name[..name.len() - 1] } else { name };      // callers may pass a C string
     let base = base as *const u8;
     let pe = base.add(rd32(base.add(0x3C)) as usize);
     let dir = base.add(rd32(pe.add(0x78)) as usize);
@@ -199,7 +214,7 @@ unsafe fn api() -> bool {
     true
 }
 
-unsafe fn ok(p: usize, n: usize) -> bool { p > 0x10000 && (BADPTR.unwrap())(p as *const u8, n) == 0 }
+unsafe fn ok(p: usize, n: usize) -> bool { p > 0x10000 && BADPTR.map_or(false, |bp| bp(p as *const u8, n) == 0) }
 unsafe fn u32at(p: usize) -> usize { (p as *const u32).read_unaligned() as usize }
 unsafe fn i32at(p: usize) -> i32 { (p as *const i32).read_unaligned() }
 unsafe fn put32(p: usize, v: i32) { (p as *mut i32).write_unaligned(v) }
@@ -213,7 +228,7 @@ unsafe fn patch(site: usize, orig: &[u8], new: &[u8]) -> bool {
     if done { return true; }
     if !same { return false; }
     let mut old = 0u32;
-    let vp = VPROT.unwrap();
+    let Some(vp) = VPROT else { return false };
     if vp(p, new.len(), 0x40, &mut old) == 0 { return false; }
     for i in 0..new.len() { *p.add(i) = new[i]; }
     vp(p, new.len(), old, &mut old);
@@ -260,7 +275,8 @@ unsafe fn sysi() -> usize {
     let d = DLC.load(SeqCst);
     if d == 0 { return 0; }
     let p = u32at(rl(SYS_IAT, DLC_PREF, d));          // &g_pSysInterface
-    if p == 0 { return 0; }
+    // an unbound import slot holds an RVA (< HitmanDlc's size) - the playtest 016/017 first-launch crash read it
+    if p < 0x0040_0000 || !ok(p, 4) { return 0; }
     let si = u32at(p);
     if ok(si, 0x3910) { si } else { 0 }
 }
@@ -494,24 +510,18 @@ unsafe extern "thiscall" fn apply_hook(this: usize, p: usize) {
 // ---------------------------------------------------------------- "Restart now?"
 // Playtest 003: a new display driver (or, with the widescreen fix, a new size) silently waited for the next start.
 // After Ok has saved Hitman.ini the plugin asks (Windows Yes/No box, on the game thread so the game waits). Yes =
-// start the game again the same way and end this one. hitman.exe refuses a second copy (CreateMutexA "Hitboy" at
-// the top of WinMain, long before any plugin loads), so the new copy is started by a helper that waits for this
-// process to exit first: 32-bit rundll32 running this plugin's export c47gfx_relaunch "<pid> <command line>".
-// Env C47GFX_RELAUNCH_DRY=1 (tests): answer recorded, nothing started, the game keeps running.
+// quit the game (the player starts it again). Until 2026-12-14 Yes restarted it through a rundll32 helper running
+// this plugin; Windows Defender's ML model then flagged c47gfx as a trojan (Bearfoos.A!ml), so no helper any more.
+// Env C47GFX_RELAUNCH_DRY=1 (tests): answer recorded, the game keeps running.
 static SELF: AtomicUsize = AtomicUsize::new(0);        // this plugin's module handle
 static RESTART_WHY: AtomicUsize = AtomicUsize::new(0);   // 1 driver, 2 size (h1w)
 static RESTART_ASKED: AtomicUsize = AtomicUsize::new(0); // test export, answers so far: 1 No, 2 Yes (dry run), 4 Yes (relaunch failed); 8 = left fullscreen for the box, 16 = back (topmost, not minimised) after No
 type FnMessageBoxA = unsafe extern "system" fn(usize, *const u8, *const u8, u32) -> i32;
 type FnGetEnvA = unsafe extern "system" fn(*const u8, *mut u8, u32) -> u32;
-type FnCreateProcessA = unsafe extern "system" fn(*const u8, *mut u8, usize, usize, i32, u32, usize, *const u8, *mut u8, *mut u8) -> i32;
-type FnGetDirA = unsafe extern "system" fn(*mut u8, u32) -> u32;
 type FnU32 = unsafe extern "system" fn() -> u32;
-type FnOpenProcess = unsafe extern "system" fn(u32, i32, u32) -> isize;
-type FnWait = unsafe extern "system" fn(isize, u32) -> u32;
 type FnTerminate = unsafe extern "system" fn(isize, u32) -> i32;
 type FnCurProc = unsafe extern "system" fn() -> isize;
 
-static mut CMD: [u8; 2400] = [0; 2400];
 unsafe fn push(out: &mut [u8], n: &mut usize, s: &[u8]) { for &c in s { if c == 0 { break; } if *n + 1 < out.len() { out[*n] = c; *n += 1; } } }
 unsafe fn cstr(p: *const u8, max: usize) -> &'static [u8] {
     if p.is_null() { return &[]; }
@@ -697,9 +707,9 @@ unsafe fn ask_restart(from_writer: bool) {
     let mb = export(u, b"MessageBoxA");
     if mb == 0 { return; }
     let text: &[u8] = if why & 1 != 0 {
-        b"The new display driver is used after a restart.\n\nRestart the game now?\0"
+        b"The new display driver is used the next time you start the game.\n\nQuit the game now?\0"
     } else {
-        b"The new screen size is used after a restart.\n\nRestart the game now?\0"
+        b"The new screen size is used the next time you start the game.\n\nQuit the game now?\0"
     };
     // Playtest 004: the box (no owner) opened BEHIND the game - in fullscreen the game window is WS_EX_TOPMOST too
     // (RenderOpenGL window setup 0xfb9bb..: ex style 0x208 when sysinterface+0x12) and stayed in front. Owned by the
@@ -726,69 +736,14 @@ unsafe fn ask_restart(from_writer: bool) {
     }
     RESTART_ASKED.fetch_or(4, SeqCst);
     if !from_writer { write_ini_now(); if why & 1 != 0 { save_drawdll(); } }   // Apply: save the other settings too
-    relaunch_now(k);                                                 // does not return when the new copy started
-    if let Some(st) = fs { back_to_fullscreen(u, &st); }             // it failed: the game goes on
-}
-
-/// Start the helper that restarts the game after this process ends, then end this process.
-unsafe fn relaunch_now(k: usize) {
-    // "<SysWOW64>\rundll32.exe" "<this plugin>",c47gfx_relaunch <pid> <our command line>
-    let (wow, sysd, gcl, cp, pid) = (export(k, b"GetSystemWow64DirectoryA"), export(k, b"GetSystemDirectoryA"),
-        export(k, b"GetCommandLineA"), export(k, b"CreateProcessA"), export(k, b"GetCurrentProcessId"));
-    if gcl == 0 || cp == 0 || pid == 0 || GMFN.is_none() { return; }
-    let mut dir = [0u8; 300];
-    let mut dn = if wow != 0 { (core::mem::transmute::<usize, FnGetDirA>(wow))(dir.as_mut_ptr(), 260) } else { 0 };
-    if dn == 0 && sysd != 0 { dn = (core::mem::transmute::<usize, FnGetDirA>(sysd))(dir.as_mut_ptr(), 260); }
-    if dn == 0 || dn >= 260 { return; }
-    let mut me = [0u8; 300];
-    let mn = (GMFN.unwrap())(SELF.load(SeqCst), me.as_mut_ptr(), 260);
-    if mn == 0 || mn >= 260 { return; }
-    let out = &mut *core::ptr::addr_of_mut!(CMD);
-    let mut n = 0;
-    push(out, &mut n, b"\""); push(out, &mut n, &dir[..dn as usize]); push(out, &mut n, b"\\rundll32.exe\" \"");
-    push(out, &mut n, &me[..mn as usize]); push(out, &mut n, b"\",c47gfx_relaunch ");
-    let mut pb = [0u8; 12]; let mut pn = 0;
-    fmt_int(&mut pb, &mut pn, (core::mem::transmute::<usize, FnU32>(pid))() as i32);
-    push(out, &mut n, &pb[..pn]); push(out, &mut n, b" ");
-    push(out, &mut n, cstr((core::mem::transmute::<usize, FnGetCommandLineA>(gcl))(), 2000));
-    out[n] = 0;
-    let mut si = [0u8; 68]; si[0] = 68;
-    let mut pi = [0u8; 16];
-    // CREATE_NO_WINDOW; current directory inherited (the game folder)
-    if (core::mem::transmute::<usize, FnCreateProcessA>(cp))(core::ptr::null(), out.as_mut_ptr(), 0, 0, 0, 0x0800_0000, 0,
-        core::ptr::null(), si.as_mut_ptr(), pi.as_mut_ptr()) == 0 { return; }
     // Hitman.ini is saved: end here (no DLL teardown mid-frame); Windows restores the display mode
     let (tp, gcp) = (export(k, b"TerminateProcess"), export(k, b"GetCurrentProcess"));
     if tp != 0 && gcp != 0 {
         (core::mem::transmute::<usize, FnTerminate>(tp))((core::mem::transmute::<usize, FnCurProc>(gcp))(), 0);
     }
+    if let Some(st) = fs { back_to_fullscreen(u, &st); }             // it failed: the game goes on
 }
 
-/// rundll32 entry (see ask_restart): "<pid> <command line>" - wait (up to 30 s) for that game to exit, then start
-/// the command line again (same folder).
-#[no_mangle]
-pub unsafe extern "system" fn c47gfx_relaunch(_hwnd: usize, _inst: usize, args: *const u8, _show: i32) {
-    let k = module(b"kernel32.dll");
-    let (op, wt, cp, ch) = (export(k, b"OpenProcess"), export(k, b"WaitForSingleObject"), export(k, b"CreateProcessA"),
-        export(k, b"CloseHandle"));
-    if op == 0 || wt == 0 || cp == 0 || args.is_null() { return; }
-    let a = cstr(args, 2300);
-    let mut i = 0; while i < a.len() && a[i] == b' ' { i += 1; }
-    let mut pid = 0u32; while i < a.len() && a[i].is_ascii_digit() { pid = pid * 10 + (a[i] - b'0') as u32; i += 1; }
-    while i < a.len() && a[i] == b' ' { i += 1; }
-    if pid == 0 || i >= a.len() { return; }
-    let h = (core::mem::transmute::<usize, FnOpenProcess>(op))(0x0010_0000, 0, pid);   // SYNCHRONIZE
-    if h != 0 {
-        (core::mem::transmute::<usize, FnWait>(wt))(h, 30_000);
-        if ch != 0 { (core::mem::transmute::<usize, FnCloseHandle>(ch))(h); }
-    }
-    let out = &mut *core::ptr::addr_of_mut!(CMD);
-    let mut n = 0; push(out, &mut n, &a[i..]); out[n] = 0;
-    let mut si = [0u8; 68]; si[0] = 68;
-    let mut pi = [0u8; 16];
-    (core::mem::transmute::<usize, FnCreateProcessA>(cp))(core::ptr::null(), out.as_mut_ptr(), 0, 0, 0, 0, 0,
-        core::ptr::null(), si.as_mut_ptr(), pi.as_mut_ptr());
-}
 /// Test export: the restart question's answers so far (bits: 1 No, 2 Yes in a dry run, 4 Yes) | pending reason << 8.
 #[no_mangle]
 pub extern "system" fn c47gfx_restart() -> usize { RESTART_ASKED.load(SeqCst) | (RESTART_WHY.load(SeqCst) << 8) }
@@ -867,9 +822,12 @@ unsafe fn repoint(site: usize, op: &[u8], orig: usize, new: usize) -> bool {
 
 /// HitmanDlc: the screen's vtable, checkbox meanings and labels. Bits: 1 vtable hooks, 2 checkboxes, 4 labels,
 /// 8 antialias -> trilinear.
-unsafe fn install_dlc(d: usize, gl: bool) -> usize {
+/// The screen's vtable hooks (bit 1). Under the real ASI loader the slots can still hold HitmanDlc's PREFERRED-base
+/// addresses when the module is already listed as loaded (3 of 6 starts, 2026-12-12, A2 probe_h1w_state.py: slot
+/// 0x0fd29eb0 with the module at 0x166b0000; later the stock relocated value): then nothing matches, so the worker
+/// retries this every pass until the slots hold the relocated originals (SCREEN_TRIES counts the passes).
+unsafe fn hook_screen(d: usize) -> usize {
     let r = |va: usize| rl(va, DLC_PREF, d);
-    let mut bits = 0;
     let vt = r(VT_CFG);
     if u32at(vt + 0xe0) == r(0x0fd2_9eb0) || u32at(vt + 0xe0) == fill_hook as usize {
         O_FILL = hook_slot(vt + 0xe0, r(0x0fd2_9eb0), fill_hook as usize);
@@ -877,8 +835,25 @@ unsafe fn install_dlc(d: usize, gl: bool) -> usize {
         O_APPLY = hook_slot(vt + 0xd4, r(0x0fd2_9c30), apply_hook as usize);
         O_DEFAULT = hook_slot(vt + 0xd8, r(0x0fd2_b830), default_hook as usize);
         O_SLIDER = hook_slot(vt + 0x90, r(0x0fd2_b420), slider_hook as usize);
-        if O_FILL != 0 && O_REFRESH != 0 && O_APPLY != 0 && O_DEFAULT != 0 && O_SLIDER != 0 { bits |= 1; }
+        if O_FILL != 0 && O_REFRESH != 0 && O_APPLY != 0 && O_DEFAULT != 0 && O_SLIDER != 0 { return 1; }
     }
+    0
+}
+/// HitmanDlc is relocated far enough to patch: the screen's vtable slot holds the relocated original (or our hook).
+/// install_dlc's other patches compare relocated immediates too (labels, antialias box, driver label): with them done
+/// against a half-relocated module the start-up state was 0x173 instead of 0x3ff (2 of 6 real-loader starts).
+unsafe fn dlc_ready(d: usize) -> bool {
+    let v = u32at(rl(VT_CFG, DLC_PREF, d) + 0xe0);
+    v == rl(0x0fd2_9eb0, DLC_PREF, d) || v == fill_hook as usize
+}
+static SCREEN_TRIES: AtomicUsize = AtomicUsize::new(0);
+/// Test export: worker passes (2 ms) until the Graphics screen was hooked (1 = at once; 0 = not hooked yet).
+#[no_mangle]
+pub extern "system" fn c47gfx_screen_tries() -> usize { SCREEN_TRIES.load(SeqCst) }
+
+unsafe fn install_dlc(d: usize, gl: bool) -> usize {
+    let r = |va: usize| rl(va, DLC_PREF, d);
+    let mut bits = hook_screen(d);
     // inverted checkboxes: shown ticked when the quality option is ON (the state bytes keep their meaning)
     let mut cb = true;
     cb &= patch(r(0x0fd2_ae5a), &[0x6a, 0x01], &[0x6a, 0x08]);                // texture compression: show
@@ -958,14 +933,20 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let sl = export(k, b"Sleep");
     if sl == 0 { return 1; }
     let sleep: FnSleep = core::mem::transmute(sl);
+    RGL0.store((module(b"renderopengl.dll") != 0) as usize | ((module(b"hitmandlc.dlc") != 0) as usize) << 1 | ((module(b"system.dll") != 0) as usize) << 2, core::sync::atomic::Ordering::SeqCst);
     let mut t = 0u32;
-    while module(b"hitmandlc.dlc") == 0 { sleep(2); t += 2; if t > 300_000 { return 1; } }
+    while module(b"hitmandlc.dlc") == 0 && module(b"renderopengl.dll") == 0 { sleep(1); t += 1; if t > 300_000 { return 1; } }
     if !api() { return 1; }
+    if startlog::init() { startlog::stage(b"c47gfx loaded (worker running), game DLLs mapped:", Some(RGL0.load(SeqCst))); }
     focus::setup(core::ptr::addr_of!(INI) as *const u8);   // window focus / background (focus.rs)
     post::setup(core::ptr::addr_of!(INI) as *const u8);    // post-processing settings (post.rs)
     pixfmt::setup(core::ptr::addr_of!(INI) as *const u8);  // [Render] BetterDepth (pixfmt.rs)
     texrep::setup(core::ptr::addr_of!(INI) as *const u8);  // [Render] TextureReplace (texrep.rs)
+    rast::setup(core::ptr::addr_of!(INI) as *const u8);    // [Light] rasteriser table probe / character light / shadow softening (rast.rs)
     glcount::setup();                                      // env C47GFX_GLCOUNT
+    // hooks that must be in before the renderer makes its window / first uploads: poll fast right now (the 10 ms watcher is too late)
+    { let mut n = 0u32; while n < 3000 && module(b"renderopengl.dll") == 0 { sleep(0); n += 1; if n > 200 { sleep(1); } }
+      for _ in 0..50 { pixfmt::tick(); texrep::tick(); sleep(0); } }
     let ct = export(k, b"CreateThread");
     if ct != 0 {
         let ct: FnCreateThread = core::mem::transmute(ct);
@@ -975,7 +956,8 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     // the widescreen fix's ini sits next to h1w.asi
     let mut waited = 0u32;
     let (mut dlc_done, mut rgl_done, mut ed_done) = (false, false, false);
-    while waited < 120_000 && !(dlc_done && ed_done) {
+    let mut tries = 0usize;
+    while waited < 120_000 && !(dlc_done && ed_done && STATE.load(SeqCst) & 1 != 0) {
         let h1 = module(b"h1w.asi");
         if h1 != 0 && H47[0] == 0 {
             let p = core::ptr::addr_of_mut!(H47) as *mut u8;
@@ -984,15 +966,22 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
             if i > 0 { for (j, c) in b"h47.ini\0".iter().enumerate() { *p.add(i + j) = *c; } } else { *p = 0; }
         }
         let g = module(b"renderopengl.dll");
-        if g != 0 && !rgl_done { STATE.fetch_or(install_rgl(g), SeqCst); rgl_done = true; GL.store(1, SeqCst); }
+        if g != 0 && !rgl_done { startlog::stage(b"renderopengl.dll loader ready, patching", None); STATE.fetch_or(install_rgl(g), SeqCst); rgl_done = true; GL.store(1, SeqCst); startlog::stage(b"renderopengl patches done, state", Some(STATE.load(SeqCst))); }
         let d = module(b"hitmandlc.dlc");
-        if d != 0 && !dlc_done {
+        if d != 0 && !dlc_done && tries < 2500 && !dlc_ready(d) { tries += 1; }   // not relocated yet: wait (5 s, then as before)
+        else if d != 0 && !dlc_done {
             DLC.store(d, SeqCst);
+            startlog::stage(b"hitmandlc.dlc loader ready, patching", None);
             STATE.fetch_or(install_dlc(d, g != 0 && STATE.load(SeqCst) & 32 != 0), SeqCst);
-            dlc_done = true;
+            dlc_done = true; tries += 1;
+            if STATE.load(SeqCst) & 1 != 0 { SCREEN_TRIES.store(tries, SeqCst); }
+            startlog::stage(b"hitmandlc patches done, state", Some(STATE.load(SeqCst)));
+        } else if d != 0 && STATE.load(SeqCst) & 1 == 0 {
+            tries += 1;                                       // the screen's slots were not relocated yet: again
+            if hook_screen(d) != 0 { STATE.fetch_or(1, SeqCst); SCREEN_TRIES.store(tries, SeqCst); startlog::stage(b"screen hooks in after retries", Some(tries)); }
         }
         let e = module(b"enginedata.dll");
-        if e != 0 && !ed_done && dlc_done { STATE.fetch_or(install_ed(e, GL.load(SeqCst) != 0 && STATE.load(SeqCst) & 8 != 0), SeqCst); ed_done = true; }
+        if e != 0 && !ed_done && dlc_done { startlog::stage(b"enginedata.dll loader ready, patching", None); STATE.fetch_or(install_ed(e, GL.load(SeqCst) != 0 && STATE.load(SeqCst) & 8 != 0), SeqCst); ed_done = true; startlog::stage(b"enginedata patches done, state", Some(STATE.load(SeqCst))); }
         sleep(2); waited += 2;
     }
     0
@@ -1074,3 +1063,8 @@ pub extern "system" fn DllMainCRTStartup(h: usize, reason: u32, _r: *mut u8) -> 
     }
     1
 }
+
+static RGL0: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(9);
+/// Test export: at worker start bit0 renderopengl.dll, bit1 hitmandlc.dlc, bit2 system.dll already mapped (9 = worker not started).
+#[no_mangle]
+pub extern "system" fn c47gfx_started() -> usize { RGL0.load(core::sync::atomic::Ordering::SeqCst) }

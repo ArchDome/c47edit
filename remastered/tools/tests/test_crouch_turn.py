@@ -59,7 +59,12 @@ def run(mode, rel):
                 if h <= cur < h + 0x4000 and cur - h in (0x20a9, 0x214d):
                     nm = name(g.p.u32(cur)); playing[nm] = playing.get(nm, 0) + 1
             slots.add((name(g.p.u32(h + 0x20a9)), name(g.p.u32(h + 0x214d))))
-            if k == 7: turned = abs((g.hero_yaw() - y0 + 180) % 360 - 180)
+            if k == 7:                                                 # HeadFollow (owner 020): the body turns after
+                for _ in range(45):                                    # the camera at <= 120 deg/s - let it catch up
+                    g.step(1); cur = g.p.u32(h + 0x945)
+                    if h <= cur < h + 0x4000 and cur - h in (0x20a9, 0x214d):
+                        nm = name(g.p.u32(cur)); playing[nm] = playing.get(nm, 0) + 1
+                turned = abs((g.hero_yaw() - y0 + 180) % 360 - 180)
         if mode == "crouch": g.key_up("ctrl")
         g.step(3)
     finally:

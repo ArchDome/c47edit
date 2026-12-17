@@ -250,16 +250,28 @@ pub(crate) unsafe fn menu_up_worker(now: u32) -> bool {
     up
 }
 
+/// F12 snapshot (playtest.rs, owner 2026-12-16 "left stick still doesn't let me move"; not reproduced headless): the
+/// pad's state as the worker last saw it: [source on, debug bits (PAD_DBG), gameplay stage on, worker's "menu up",
+/// gameplay controls held, menu actions posted, left stick x, y, buttons].
+static PAD_LAST: [AtomicIsize; 4] = [const { AtomicIsize::new(0) }; 4];   // lx, ly, buttons, in_menu
+pub(crate) unsafe fn pad_diag() -> [i64; 9] {
+    [PAD_ON.load(SeqCst) as i64, PAD_DBG.load(SeqCst) as i64, PADG_ON.load(SeqCst) as i64, PAD_LAST[3].load(SeqCst) as i64,
+     PADG_HELD as i64, PAD_POSTED as i64, PAD_LAST[0].load(SeqCst) as i64, PAD_LAST[1].load(SeqCst) as i64,
+     PAD_LAST[2].load(SeqCst) as i64]
+}
+
 /// Worker, every ~10 ms: turn the pad's state into action presses / repeats / releases for the game window.
 pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
     if PAD_ON.load(SeqCst) == 0 || h == 0 { return; }
     let (b, lx, ly) = match pad_read(now) { Some(v) => v, None => { padg_release(h); (0, 0, 0) } };
+    PAD_LAST[0].store(lx as isize, SeqCst); PAD_LAST[1].store(ly as isize, SeqCst); PAD_LAST[2].store(b as isize, SeqCst);
     if b != 0 || lx.abs() > PAD_DEAD || ly.abs() > PAD_DEAD || PAD_RX.abs() > PAD_DEAD || PAD_RY.abs() > PAD_DEAD
         || PAD_LT > 100 || PAD_RT > 100 { note_pad(now); PAD_USED.store(1, SeqCst); }      // last device = the pad (pad_game.rs)
     if b != 0 { cs_press(); }
     // no menu pointer and no laptop = a mission: the gameplay stage drives the game (pad_game.rs); the menu
     // actions below only run with a menu up (their presses were only ever sent then)
     let in_menu = laptop_up() || sv_up() || menu_up_worker(now);    // sv_up: the save screen (saves.rs)
+    PAD_LAST[3].store(in_menu as isize, SeqCst);
     if !in_menu && PADG_ON.load(SeqCst) != 0 && PAD_POSTED == 0 {
         padg_tick(h, b, lx, ly);
         // buttons held now must not count as menu presses when a menu comes up (e.g. Start = Esc opens the options);
@@ -268,6 +280,10 @@ pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
         return;
     }
     if in_menu { padg_release(h); }
+    if in_menu {                                                 // laptop map: right stick pans, triggers zoom (laptop.rs)
+        let live = PAD_DBG.load(SeqCst) & 4 != 0 || FAKE_ON.load(SeqCst) != 0;   // no pad now: its last values are stale
+        if live { map_pad(lx, ly, PAD_RX, PAD_RY, PAD_LT, PAD_RT, PAD_DEAD); } else { map_pad(0, 0, 0, 0, 0, 0, PAD_DEAD); }
+    }
     if PADG_CAP.load(SeqCst) != 0 {
         // the "Controller buttons" page waits for a button (pad_game.rs padg_capture): no menu actions meanwhile;
         // presses already sent get their release (the A that started the capture), and buttons still held when it
@@ -285,7 +301,7 @@ pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
     }
     let mut act = 0u16;
     for i in 0..9 { if PAD_MAP[i] != 0 && b & PAD_MAP[i] != 0 { act |= 1 << i; } }
-    if PAD_STICK {                                               // left stick: its dominant axis past the dead zone
+    if PAD_STICK && !map_up() {                                  // left stick: its dominant axis past the dead zone (the map pans with it)
         let (ax, ay) = (lx.abs(), ly.abs());
         if ax > PAD_DEAD && ax >= ay { act |= 1 << if lx < 0 { Action::Left as u8 } else { Action::Right as u8 }; }
         else if ay > PAD_DEAD { act |= 1 << if ly > 0 { Action::Up as u8 } else { Action::Down as u8 }; }
@@ -325,6 +341,7 @@ pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
 
 /// Game thread: a WM_PAD message (from pad_tick). Always eaten.
 pub(crate) unsafe fn pad_message(h: usize, wp: usize) {
+    if wp & crate::pad_game::PAD_CAM != 0 { cam_pad(wp & 0xff); return; }   // the pad's camera buttons (camera.rs)
     let i = wp & 0xff;
     if i >= 9 || CONSOLE.load(SeqCst) == 1 { return; }
     let a = ACTIONS[i];

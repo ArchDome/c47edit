@@ -23,7 +23,30 @@ pub(crate) static mut NAV: Option<Nav> = None;
 pub(crate) static EAT_ENTER_UP: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) unsafe fn ok(p: usize, n: usize) -> bool {
-    match &NAV { Some(nv) => p >= 0x10000 && p < 0x8000_0000 && (nv.bad.unwrap())(p as *const u8, n) == 0, None => false }
+    let nv = match &NAV { Some(nv) => nv, None => return false };
+    if !(p >= 0x10000 && p < 0x8000_0000) { return false; }
+    // Pages that failed before are asked with VirtualQuery first (no exception). Name scans meet ~1900 objects whose +0x34
+    // is not a readable pointer in every level; each one was an access violation inside IsBadReadPtr (~+8 ms frames about
+    // once a second, 2026-12-14 hitch probe; a crawl under a debugger). Exact: a page that became readable is dropped.
+    let pg = p >> 12; let slot = &BAD_PG[pg & (BAD_PG.len() - 1)];
+    if slot.load(SeqCst) == pg {
+        if !vq_readable(p) { return false; }
+        slot.store(0, SeqCst);
+    }
+    let r = (nv.bad.unwrap())(p as *const u8, n) == 0;
+    if !r && !vq_readable(p) { slot.store(pg, SeqCst); }
+    r
+}
+static BAD_PG: [AtomicUsize; 1024] = [const { AtomicUsize::new(0) }; 1024];
+static VQ_FN: AtomicUsize = AtomicUsize::new(0);
+/// The page holding `p` is committed and readable (VirtualQuery; true when it can't be asked, so IsBadReadPtr decides).
+unsafe fn vq_readable(p: usize) -> bool {
+    let mut f = VQ_FN.load(SeqCst);
+    if f == 0 { f = export(module(b"kernel32.dll"), b"VirtualQuery"); if f == 0 { return true; } VQ_FN.store(f, SeqCst); }
+    let mut mbi = [0u32; 7];   // BaseAddress, AllocationBase, AllocationProtect, RegionSize, State, Protect, Type
+    let q: unsafe extern "system" fn(usize, *mut u32, usize) -> usize = core::mem::transmute(f);
+    if q(p, mbi.as_mut_ptr(), 28) == 0 { return true; }
+    mbi[4] == 0x1000 && mbi[5] & 0x101 == 0 && mbi[5] & 0xee != 0     // MEM_COMMIT; not NOACCESS / GUARD; some read access
 }
 pub(crate) unsafe fn u32at(p: usize) -> usize { (p as *const u32).read_unaligned() as usize }
 pub(crate) unsafe fn f32at(p: usize) -> f32 { (p as *const f32).read_unaligned() }
@@ -83,6 +106,15 @@ pub(crate) unsafe fn pointer(nv: &Nav) -> Option<(usize, f32, f32, usize)> {
     match found { Some(f) => { PTR_CACHE.store(f.0, SeqCst); PTR_MISS_AT.store(0, SeqCst); }
                   None => { if let Some(t) = TICKS { PTR_MISS_AT.store(t() as usize | 1, SeqCst); } } }
     found
+}
+
+/// A key press (arrow / Enter): look the pointer up again, without the cache. A new screen (Enter on Options,
+/// Esc back) frees the old MousePointer; its memory can still pass is_ptr (vtable + name intact), so the cached
+/// object would steer a dead cursor while the new screen's pointer sits at (0,0) (test_menu_keys: Down x2 lost on
+/// Options, ~4 of 6 runs). Key presses are rare, so the scan costs nothing that matters.
+pub(crate) unsafe fn pointer_fresh(nv: &Nav) -> Option<(usize, f32, f32, usize)> {
+    PTR_CACHE.store(0, SeqCst); PTR_MISS_AT.store(0, SeqCst);
+    pointer(nv)
 }
 
 pub(crate) unsafe fn pointer_scan(nv: &Nav, vt: usize) -> Option<(usize, f32, f32, usize)> {
@@ -195,12 +227,13 @@ pub extern "system" fn c47menu_navdbg() -> usize { NAV_DBG.load(SeqCst) }
 pub(crate) unsafe fn nav_step(h: usize, dx: f32, dy: f32, repeat: bool) -> bool {
     let nv = match &mut NAV { Some(n) => n, None => return false };
     NAV_DBG.store(0, SeqCst);
-    let (_, px, py, root) = match pointer(nv) { Some(v) => v, None => return false };
+    let (_, px, py, root) = match pointer_fresh(nv) { Some(v) => v, None => return false };
     NAV_DBG.store(1, SeqCst);
     if dx != 0.0 && slide(h, dx, repeat, px, py, root) { return true; }
     if SLIDE_ROOT.load(SeqCst) != 0 { return true; }                 // mid-drag: ignore Up/Down
     let nv = match &mut NAV { Some(n) => n, None => return false };
-    let (sx, sy) = if nv.valid { (nv.tx, nv.ty) } else { (px, py) };
+    // unmoved since mouse_start.rs put it on Start game / Ok: start from where it was before (same picks as before)
+    let (sx, sy) = if nv.valid { (nv.tx, nv.ty) } else { crate::mouse_start::ms_arrow_from(root).unwrap_or((px, py)) };
     let vt = rl(nv, VT_BUTTON);
     // the layout's size = the logical screen (640x480 stock; e.g. 1280x720 with the widescreen fix)
     let si = u32at(nv.sysi_var);
@@ -278,7 +311,7 @@ pub(crate) unsafe fn click_lparam(nv: &Nav, h: usize, _x: f32, _y: f32) -> isize
 pub(crate) unsafe fn nav_click(h: usize) -> bool {
     let nv = match &mut NAV { Some(n) => n, None => return false };
     if !nv.valid { return false; }
-    let (_, px, py, _) = match pointer(nv) { Some(v) => v, None => { nv.valid = false; return false } };
+    let (_, px, py, _) = match pointer_fresh(nv) { Some(v) => v, None => { nv.valid = false; return false } };
     if (px - nv.tx) * (px - nv.tx) + (py - nv.ty) * (py - nv.ty) > 16.0 { nv.valid = false; return false; }
     let c = click_lparam(nv, h, nv.tx, nv.ty);
     (nv.post.unwrap())(h, 0x0201, 1, c);                         // button down now, up with Enter's key-up

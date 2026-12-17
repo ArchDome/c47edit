@@ -176,7 +176,7 @@ Keyboard > More settings > Controller buttons (Xbox / PlayStation pictures: "But
 | X (Square) | reload | |
 | Y (Triangle) | - (unbound) | |
 | D-pad left / right | lean left / right (`Lean_Left` / `Lean_Right`: lean.rs from re-weapons dc1ab76, held) | feature `lean`; with it off the D-pad sends the Hitman.cfg LeanOutLeft / LeanOutRight keys directly |
-| D-pad up / down | one step up / down in the open context menu, else the item list | a mouse-wheel notch; with the pad last, small arrows above / below the item list |
+| D-pad up / down | one step up / down in the open context menu, else the item list | a mouse-wheel notch; with the pad last, small arrows above / below the item list, or an up-over-down pair just left of the open context menu's anchor (CrossHairSelection +0x70 / +0x74) |
 | LS click (L3) | drag body | |
 | RS click (R3) | camera view | |
 | Start (Options) | Esc (pause menu) | |
@@ -192,7 +192,7 @@ LaptopRemember=1`, lappage.rs: sStateOverride, the engine's own "open on this pa
   `python tools/tests/run_all.py controller_map controller_rebind controller_hints weapon_wheel`.
   controller_map now also checks the owner's defaults (Run RB, Crouch LT full, lean D-pad) and LT half / full.
 - Regression for the touched files: `controller_game pad_game controller_menus options_pad options_pages
-  rebind_hints quick_items wheel_items death_wait rating_screen laptop_keys` (pad_game.rs map + taps + LT analog +
+  rebind_hints quick_items wheel_items death_wait rating_screen laptop_keys lean` (pad_game.rs map + taps + LT analog +
   shared LB, input.rs pad_tick, options.rs pages (32-row arrays, page 3 at 16-unit rows), menu.rs nav rows, hints.rs,
   window.rs hook line, overlay.rs draw lines, death.rs / rating.rs prompts, lappage.rs). controller_game binds
   Quick2 = D-pad up in its own ini (no quick keys in the default map).
@@ -201,3 +201,6 @@ LaptopRemember=1`, lappage.rs: sStateOverride, the engine's own "open on this pa
   close, reopen: c47menu_laptop_page export + the shown state); lean keys reaching the game.
 - Build check: `python tools/build_mod.py` writes `WeaponWheel=0` and `RunAt=0` into c47menu.ini.
 - Look at `tools/test-results/controller_rebind_page.png` (PlayStation pictures) and `weapon_wheel.png` (the ring).
+- Context-menu arrows (wheel.rs `ctx_anchor`, compile-checked only): with the pad last, open a context menu (hold A on a
+  door / body) and screenshot: an up-over-down arrow pair should sit just left of the menu's top-left corner. If it is
+  off, the anchor is not the box's corner: c47menu_ctx gives the CUI; read CrossHairSelection +0x70 / +0x74 there.

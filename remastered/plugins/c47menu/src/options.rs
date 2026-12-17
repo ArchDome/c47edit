@@ -1,8 +1,8 @@
 //! c47menu: the stock Options screens show the mod's settings (owner's playtest 005 notes, 007;
 //! tasks/SPEC_OPTIONS_AND_HUD.md sections 1-3, the parts that fit the stock screens):
 //!   Sound & Music        "Subtitles" checkbox under "Enable speech"            c47menu.ini [Menu] Subtitles
-//!   Graphics             "HUD size" (Auto, 1.00 .. 3.00), "HUD" (Auto-hide /    c47hud.ini [HUD] Scale (c47hud_set_scale)
-//!                        Always on), "Centre dot" (On / Off) under Texture quality   c47menu.ini [HUD] HUDMode, CenterDot
+//!   Graphics             "HUD size" (Auto, 1.00 .. 3.00), "HUD" (Shown /        c47hud.ini [HUD] Scale (c47hud_set_scale)
+//!                        Hidden = F4, this session), "Centre dot" (On / Off)        c47menu.ini [HUD] CenterDot
 //!   Mouse & Keyboard     "Item keys" panel right of the key list: the quick-key  c47menu.ini [Menu] Quick1Key..Quick7Key,
 //!                        slots 1-7, Drag body, Take clothes (hints.rs follows)   DragKey, TakeClothesKey
 //!                        slots 1-7; click one, press a key (Esc = keep, Backspace = none); a key another slot has is swapped
@@ -47,17 +47,21 @@ const R_SUBS: usize = 1;
 const R_HUDSIZE: usize = 2;
 const R_HUDMODE: usize = 3;
 const R_DOT: usize = 4;
-const R_SLOT0: usize = 10;                                          // 10..25: quick-key slots 0..6, Drag, Take clothes, FF, restart, camera keys
-const SLOTS_SHOWN: usize = 16;
-const E_DRAG: usize = 7;
-const E_TAKE: usize = 8;
-const E_FF: usize = 9;
-const E_RESTART: usize = 10;
-const E_CAM0: usize = 11;                                           // 11..15: first person, camera mode, distance, shoulder, laptop (camera.rs)
+const R_SLOT0: usize = 10;                                          // 10..26: quick-key slots 0..6, Drag, Take clothes, FF, restart, camera keys, binoculars
+const SLOTS_SHOWN: usize = 17;                                      // rebindable entries (the swap rule runs over all)
+const PANEL_SHOWN: usize = 11;                                      // the Item keys panel: slots, Drag, Take, FF, restart
+                                                                    // (16 rows ran over the stock Ok / Cancel; the camera keys
+                                                                    // are rebound on the All mod keys page, keys_page.rs)
+pub(crate) const E_DRAG: usize = 7;
+pub(crate) const E_TAKE: usize = 8;
+pub(crate) const E_FF: usize = 9;
+pub(crate) const E_RESTART: usize = 10;
+pub(crate) const E_CAM0: usize = 11;                                           // 11..15: first person, camera mode, distance, shoulder, laptop (camera.rs)
+pub(crate) const E_BINO: usize = 16;                                           // binoculars = quick slot 8 (Quick8Key; playtest 018)
 const SLOT_NAMES: [&[u8]; SLOTS_SHOWN] = [b"Melee\0", b"Pistols\0", b"SMGs\0", b"Shotguns\0", b"Rifles\0",
                                          b"Sniper rifles\0", b"Other items\0", b"Drag body\0", b"Take clothes\0",
                                          b"Fast forward\0", b"Restart (twice)\0", b"First person\0", b"Camera mode\0",
-                                         b"Camera distance\0", b"Switch shoulder\0", b"Laptop\0"];
+                                         b"Camera distance\0", b"Switch shoulder\0", b"Laptop\0", b"Binoculars\0"];
 const CAM_INI: [&[u8]; 5] = [b"FirstPersonKey\0", b"CameraModeKey\0", b"CameraDistanceKey\0", b"ShoulderSwapKey\0",
                              b"LaptopInventoryKey\0"];
 fn cam_key_var(i: usize) -> &'static AtomicUsize {
@@ -79,24 +83,28 @@ const R_MODPAGE: usize = 30;                                        // Mouse & K
 const R_BACK: usize = 99;
 const R_ITEM0: usize = 100;                                         // 100.. the page's items
 const R_PADPAGE: usize = 31;                                        // Mod & controller: "Controller buttons >"
+const R_KEYSPAGE: usize = 32;                                       // Mod & controller: "All mod keys >" (keys_page.rs)
+const R_KEY0: usize = 200;                                          // 200..: the All mod keys page's rows (read-only)
 const R_PAD0: usize = 60;                                           // 60..74: the controls of the Controller buttons page
-static OP_PAGE: AtomicUsize = AtomicUsize::new(0);                  // 0 none, 1 Post FX & camera, 2 Mod & controller, 3 Controller buttons
+static OP_PAGE: AtomicUsize = AtomicUsize::new(0);                  // 0 none, 1 Post FX & camera, 2 Mod & controller, 3 Controller buttons, 4 All mod keys
 static OP_PADCAP: AtomicUsize = AtomicUsize::new(0);                // control + 1 waiting for a pad button (pad_game.rs PADG_CAP)
 static OP_PADCAP_AT: AtomicUsize = AtomicUsize::new(0);             // when the capture started (GetTickCount)
 const PADCAP_MS: u32 = 6000;                                        // no button within this: keep the old one
 const F_MENU: u8 = 0; const F_GFX: u8 = 1; const F_TURN: u8 = 2;
 // live: how a change applies now (0 = from the next start)
 const L_START: u8 = 0; const L_POST: u8 = 1; const L_SWAY: u8 = 2; const L_SUSMETER: u8 = 3; const L_QUICKTAKE: u8 = 4;
-const L_RTSCR: u8 = 10; const L_RTCIR: u8 = 11; const L_PRESET: u8 = 12;
+const L_RTSCR: u8 = 10; const L_RTCIR: u8 = 11; const L_PRESET: u8 = 12; const L_CHARLIGHT: u8 = 14; const L_SHADOW: u8 = 15;
 const L_WHEEL: u8 = 5; const L_SQUARES: u8 = 6; const L_LOOK: u8 = 7; const L_DEAD: u8 = 8; const L_RUMBLE: u8 = 9;
-const L_GLYPH: u8 = 10;
+const L_LIVETIME: u8 = 16; const L_LIVESTATS: u8 = 17; const L_SLOWMO: u8 = 18;   // badass.rs live HUD, slowmo.rs
+const L_CRTHUD: u8 = 19;                                 // c47gfx CrtOnHud (playtest 022)
+const L_GLYPH: u8 = 13;                                  // (was 10 = L_RTSCR after the controller + rating merges: the row set the rating screen)
 #[derive(Clone, Copy)]
 struct Opt {
     label: &'static [u8], file: u8, sec: &'static [u8], key: &'static [u8], key2: &'static [u8], def: (i32, i32),
     ch: &'static [(&'static [u8], i32, i32)], live: u8, bit: usize, param: isize, col: u8,
 }
 const OFF_ON: &[(&[u8], i32, i32)] = &[(b"Off\0", 0, 0), (b"On\0", 1, 0)];
-const PAGE_POST: [Opt; 11] = [
+const PAGE_POST: [Opt; 17] = [
     Opt { label: b"Graphics preset\0", file: F_GFX, sec: b"Post\0", key: b"Preset\0", key2: b"", def: (0, 0),
           ch: &[(b"Original\0", 0, 0), (b"Modern\0", 1, 0), (b"Custom\0", 2, 0)], live: L_PRESET, bit: 0, param: -1, col: 0 },
     Opt { label: b"Antialiasing (FXAA)\0", file: F_GFX, sec: b"Post\0", key: b"Antialias\0", key2: b"", def: (0, 0),
@@ -117,10 +125,22 @@ const PAGE_POST: [Opt; 11] = [
           ch: &[(b"Off\0", 0, 50), (b"Light\0", 1, 25), (b"Medium\0", 1, 50), (b"Heavy\0", 1, 90)], live: L_POST, bit: 0x200, param: 9, col: 0 },
     Opt { label: b"Tonemap (test)\0", file: F_GFX, sec: b"Post\0", key: b"Tonemap\0", key2: b"TonemapStrength\0", def: (0, 50),
           ch: &[(b"Off\0", 0, 50), (b"Soft\0", 1, 30), (b"Medium\0", 1, 50), (b"Strong\0", 1, 80)], live: L_POST, bit: 0x400, param: 10, col: 0 },
+    Opt { label: b"Character light (test)\0", file: F_GFX, sec: b"Light\0", key: b"CharLight\0", key2: b"", def: (0, 0),
+          ch: &[(b"Original\0", 0, 0), (b"Soft\0", 1, 0), (b"Bright\0", 2, 0)], live: L_CHARLIGHT, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Character shadows (test)\0", file: F_GFX, sec: b"Light\0", key: b"ShadowSoft\0", key2: b"ShadowAlpha\0", def: (0, 60),
+          ch: &[(b"Original\0", 0, 60), (b"Lighter\0", 1, 60), (b"Faint\0", 1, 30)], live: L_SHADOW, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Display mode (restart)\0", file: F_GFX, sec: b"Window\0", key: b"DisplayMode\0", key2: b"", def: (0, 0),
+          ch: &[(b"Fullscreen\0", 0, 0), (b"Borderless window\0", 1, 0)], live: L_START, bit: 0, param: -1, col: 1 },
+    Opt { label: b"CRT on HUD\0", file: F_GFX, sec: b"Post\0", key: b"CrtOnHud\0", key2: b"", def: (1, 0),
+          ch: OFF_ON, live: L_CRTHUD, bit: 0, param: -1, col: 1 },
     Opt { label: b"Camera sway\0", file: F_GFX, sec: b"Window\0", key: b"ScreenSway\0", key2: b"SwayStrength\0", def: (1, 50),
           ch: &[(b"Off\0", 0, 50), (b"25%\0", 1, 25), (b"50%\0", 1, 50), (b"75%\0", 1, 75), (b"Full\0", 1, 100)], live: L_SWAY, bit: 0, param: -1, col: 0 },
+    Opt { label: b"First-person eye back\0", file: F_MENU, sec: b"Menu\0", key: b"FirstPersonBack\0", key2: b"", def: (0, 0),
+          ch: &[(b"Stock\0", 0, 0), (b"5 cm\0", 5, 0), (b"10 cm\0", 10, 0), (b"15 cm\0", 15, 0)], live: L_START, bit: 0, param: -1, col: 1 },
+    Opt { label: b"First-person view width\0", file: F_MENU, sec: b"Menu\0", key: b"FirstPersonFov\0", key2: b"", def: (100, 0),
+          ch: &[(b"Stock\0", 100, 0), (b"Wide\0", 110, 0), (b"Wider\0", 120, 0)], live: L_START, bit: 0, param: -1, col: 1 },
 ];
-const PAGE_MOD: [Opt; 17] = [
+const PAGE_MOD: [Opt; 23] = [
     Opt { label: b"First-shot accuracy\0", file: F_MENU, sec: b"Menu\0", key: b"FirstShotAccurate\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
     Opt { label: b"Suspicion system\0", file: F_MENU, sec: b"Menu\0", key: b"Suspicion\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
     Opt { label: b"Suspicion meter\0", file: F_MENU, sec: b"Menu\0", key: b"SuspicionMeter\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_SUSMETER, bit: 0, param: -1, col: 0 },
@@ -140,15 +160,32 @@ const PAGE_MOD: [Opt; 17] = [
     Opt { label: b"Rumble\0", file: F_MENU, sec: b"Controller\0", key: b"Rumble\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_RUMBLE, bit: 0, param: -1, col: 1 },
     Opt { label: b"Rating stats screen\0", file: F_MENU, sec: b"Menu\0", key: b"RatingScreen\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_RTSCR, bit: 0, param: -1, col: 1 },
     Opt { label: b"Silent Assassin circle\0", file: F_MENU, sec: b"Menu\0", key: b"RatingCircle\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_RTCIR, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Live mission timer\0", file: F_MENU, sec: b"Menu\0", key: b"LiveTimer\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_LIVETIME, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Live mission stats\0", file: F_MENU, sec: b"Menu\0", key: b"LiveStats\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_LIVESTATS, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Slow-mo meter\0", file: F_MENU, sec: b"SlowMo\0", key: b"Meter\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_SLOWMO, bit: 0, param: -1, col: 1 },
     Opt { label: b"Button pictures\0", file: F_MENU, sec: b"Controller\0", key: b"GlyphStyle\0", key2: b"", def: (0, 0),
           ch: &[(b"Xbox\0", 0, 0), (b"PlayStation\0", 1, 0), (b"Names\0", 2, 0)], live: L_GLYPH, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Cinematic cursor aim\0", file: F_MENU, sec: b"Menu\0", key: b"CinematicCursor\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Steady turn (body holds)\0", file: F_TURN, sec: b"Camera\0", key: b"HeadFollow\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
+    Opt { label: b"Head follows camera (pickup)\0", file: F_TURN, sec: b"Camera\0", key: b"PickupHeadFollow\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
 ];
-static mut PG_IDX: [usize; 16] = [0; 16];
+static mut PG_IDX: [usize; 32] = [0; 32];                          // >= the longest page (PAGE_MOD has 23 items; 16 here panicked = hung the game on opening it)
 static mut PG_FILE: [[u8; 300]; 3] = [[0; 300]; 3];                 // c47menu.ini, c47gfx.ini, c47turn.ini
 static mut PG_GPI: usize = 0;
 static mut PG_GMFN: usize = 0;
-const PG_ROW: f32 = 21.0;
-const PG_TOP: f32 = 132.0;                                          // first row (menu coordinates)
+const PG_ROW: f32 = 16.0;                                           // (21: the GAMEPLAY column ran into Back)
+const PG_L: f32 = 6.0;                                              // the page's left / right edge: wide enough to cover the
+const PG_R: f32 = 634.0;                                            // stock slider knobs (x 14) and Apply (to 627), not cut them
+const PG_FOOT: f32 = 308.0;                                         // Back / the footer line (row top); the page ends 30 below,
+                                                                    // clear of the stock Apply / Ok / Cancel (y 405+)
+const PG_TOP: f32 = 90.0;                                           // first row (menu coordinates)
+const PG_Y0: f32 = 38.0;                                            // the page's top: over the big OPTIONS logo (the page
+                                                                    // has its own title); its bottom PG_FOOT + 24 = 332 stays
+                                                                    // clear of the stock controls below it (Graphics' Full
+                                                                    // screen box 335, Apply 350, Ok, Cancel, Load default,
+                                                                    // Suggest settings: owner, playtest 016). The stock
+                                                                    // controls under the page are hidden while it is up
+                                                                    // (op_hide_under): nothing peeks out at its edges.
 
 fn page_items(p: usize) -> &'static [Opt] { match p { 1 => &PAGE_POST, 2 => &PAGE_MOD, _ => &[] } }
 
@@ -171,6 +208,58 @@ unsafe fn pg_file(f: u8) -> *const u8 {
 unsafe fn pg_avail(o: &Opt) -> bool { o.file == F_MENU || PG_FILE[o.file as usize][0] != 0 }
 
 /// Open page p: read every item's value from its ini, the pointer onto the first row.
+// ---------------------------------------------------------------- the stock controls under an open page
+// The page is opaque, but a stock control larger than it (the key list's scrollbar, 150..360) showed below its edge.
+// While a page is up, every shown direct child of the screen's window whose box meets the page is hidden with its own
+// vfunc 0x214(1) (the Sound page's Sliders / Labels groups, Graphics' sliders and boxes, the key list) and shown
+// again (0x214(0)) when the page closes. The stock bottom bar (y 330 down) never meets the page.
+static mut OP_HID: [(usize, usize); 48] = [(0, 0); 48];             // (object, its vtable)
+static OP_HID_N: AtomicUsize = AtomicUsize::new(0);
+unsafe fn op_hide_under(hide: bool) {
+    let Some(nv) = &NAV else { return };
+    let hid = &mut *core::ptr::addr_of_mut!(OP_HID);
+    if !hide {
+        for i in 0..OP_HID_N.swap(0, SeqCst).min(48) {
+            let (o, vt) = hid[i];
+            if o == 0 || !ok(o, 0x48) || u32at(o) != vt { continue; }
+            let f: unsafe extern "thiscall" fn(usize, u32) = core::mem::transmute(u32at(vt + 0x214));
+            f(o, 0);
+        }
+        return;
+    }
+    if OP_HID_N.load(SeqCst) != 0 { return; }                          // (already: page 3 / 4 -> back to page 2)
+    let a = OP_SLIDER.load(SeqCst);
+    if a == 0 || !ok(a, 0x48) { return; }
+    // the screen's window: up from its anchor slider to the first "State..." window
+    let (mut win, mut n) = (u32at(a + 0x44), 0);
+    while win != 0 && n < 6 && ok(win, 0x48) && !{ let nm = u32at(win + 0x34); ok(nm, 5) && core::slice::from_raw_parts(nm as *const u8, 5) == b"State" } {
+        win = u32at(win + 0x44); n += 1;
+    }
+    if win == 0 || !ok(win, 0x48) { return; }
+    let (y0, y1) = (PG_Y0, PG_FOOT + 24.0);
+    let mut k = 0usize;
+    // a direct child of the window, or a child of a direct child that has no shown flag of its own (the key list's
+    // rows in "ControlsScroller" (flags 0x80000): hiding that container did nothing, its rows peeked out below the page)
+    for_objects(nv, &mut |o| {
+        if k >= 48 || !ok(o, 0x48) || u32at(o + 0x3c) & SHOWN == 0 { return; }
+        let p = u32at(o + 0x44);
+        let (mut x, mut y, hx, hy) = (f32at(o + 8), f32at(o + 0xc), f32at(o + 0x20), f32at(o + 0x24));
+        if p != win {
+            if p == 0 || !ok(p, 0x48) || u32at(p + 0x44) != win || u32at(p + 0x3c) & SHOWN != 0 { return; }
+            x += f32at(p + 8); y += f32at(p + 0xc);
+        }
+        if !(x < PG_R && x + 2.0 * hx > PG_L && y < y1 && y + 2.0 * hy > y0) || y >= 330.0 { return; }
+        if hx > 300.0 && hy > 220.0 { return; }                       // the page's own backdrop picture
+        hid[k] = (o, u32at(o)); k += 1;
+    });
+    for i in 0..k {
+        let (o, vt) = hid[i];
+        let f: unsafe extern "thiscall" fn(usize, u32) = core::mem::transmute(u32at(vt + 0x214));
+        f(o, 1);
+    }
+    OP_HID_N.store(k, SeqCst);
+}
+
 unsafe fn page_open(p: usize) {
     PG_FILE[1][0] = 0; PG_FILE[2][0] = 0;
     if !pg_path(F_GFX) { PG_FILE[1][0] = 0; }
@@ -178,6 +267,7 @@ unsafe fn page_open(p: usize) {
     page_load_values(p);
     OP_PAGE.store(p, SeqCst);
     OP_CAPTURE.store(0, SeqCst);
+    op_hide_under(true);
     op_jump(true);
 }
 
@@ -205,12 +295,13 @@ unsafe fn page_load_values(p: usize) {
 
 unsafe fn page_close() {
     pad_cap_cancel();
-    if OP_PAGE.load(SeqCst) == 3 { page_open(2); return; }          // Controller buttons: back to Mod & controller
+    if matches!(OP_PAGE.load(SeqCst), 3 | 4) { page_open(2); return; }   // Controller buttons / All mod keys: back to Mod & controller
     let p = OP_PAGE.swap(0, SeqCst);
+    op_hide_under(false);
     let Some(nv) = &mut NAV else { return };
     let Some((_, px, py, root)) = pointer(nv) else { return };
     // back onto the row that opened the page
-    let (tx, ty) = if p == 1 { (131.0, 373.0) } else { (547.0, KP.2 + 26.0 + KROW * SLOTS_SHOWN as f32 + 11.0) };
+    let (tx, ty) = if p == 1 { (131.0, 373.0) } else { (547.0, KP.2 + 26.0 + KROW * PANEL_SHOWN as f32 + 11.0) };
     put_cursor(nv, root, px, py, tx + OP_OFF.0, ty + OP_OFF.1);
 }
 
@@ -258,6 +349,12 @@ unsafe fn page_change(i: usize, dir: isize) {
                 set(if v1 != 0 { m | o.bit } else { m & !o.bit });
             }
         }
+        L_CRTHUD => { let f = gfx_fn(b"c47gfx_post_crt_hud");
+            if f != 0 { (core::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(f))((v1 != 0) as usize); } }
+        L_CHARLIGHT => { let f = gfx_fn(b"c47gfx_rast_set");
+                    if f != 0 { let f: unsafe extern "system" fn(usize, usize) -> usize = core::mem::transmute(f); f(1, v1 as usize); } }
+        L_SHADOW => { let f = gfx_fn(b"c47gfx_rast_set");
+                    if f != 0 { let f: unsafe extern "system" fn(usize, usize) -> usize = core::mem::transmute(f); f(7, v2 as usize); f(2, v1 as usize); } }
         L_SWAY => { let f = gfx_fn(b"c47gfx_sway_set");
                     if f != 0 { let f: unsafe extern "system" fn(usize, usize) -> usize = core::mem::transmute(f); f(v1 as usize, v2 as usize); } }
         L_SUSMETER => SUS_METER.store(v1 as usize, SeqCst),
@@ -266,6 +363,9 @@ unsafe fn page_change(i: usize, dir: isize) {
         L_SQUARES => SQ_ON.store(v1 as usize, SeqCst),
         L_RTSCR => RT_SCREEN.store(v1 as usize, SeqCst),
         L_RTCIR => RT_CIRCLE.store(v1 as usize, SeqCst),
+        L_LIVETIME => BA_LIVE_TIME.store(v1 as usize, SeqCst),
+        L_LIVESTATS => BA_LIVE_STATS.store(v1 as usize, SeqCst),
+        L_SLOWMO => SM_ON.store(v1 as usize, SeqCst),
         L_LOOK => PADG_LOOK = v1 as f32,
         L_DEAD => PAD_DEAD = v1,
         L_RUMBLE => PADG_RUMBLE = v1 != 0,
@@ -304,11 +404,23 @@ fn page_rows(p: usize, out: &mut [(usize, f32, f32, f32, f32); 32]) -> usize {
         let (x0, x1) = if c == 0 { (36.0, 312.0) } else { (332.0, 604.0) };
         out[n] = (R_ITEM0 + i, x0, y, x1, y + PG_ROW); n += 1; per[c] += 1;
     }
-    if p == 2 {                                                      // under the controller column: the buttons page
+    if p == 2 {                                                      // under the controller column: the buttons page, the keys
         let y = PG_TOP + PG_ROW * per[1] as f32;
         out[n] = (R_PADPAGE, 332.0, y, 604.0, y + PG_ROW); n += 1;
+        out[n] = (R_KEYSPAGE, 332.0, y + PG_ROW, 604.0, y + 2.0 * PG_ROW); n += 1;
     }
-    out[n] = (R_BACK, 520.0, 346.0, 604.0, 368.0); n + 1
+    if p == 4 {                                                      // All mod keys: two columns, read-only
+        let mut rows: [KeyRow; KP_MAX] = [(b"\0", [0; 16], usize::MAX); KP_MAX];
+        let k = unsafe { kp_rows(&mut rows) };
+        let half = (k + 1) / 2;
+        for i in 0..k {
+            let c = if i < half { 0 } else { 1 };
+            let y = PG_TOP + 16.0 * (if c == 0 { i } else { i - half }) as f32;
+            let (x0, x1) = if c == 0 { (36.0, 312.0) } else { (332.0, 604.0) };
+            out[n] = (R_KEY0 + i, x0, y, x1, y + 16.0); n += 1;
+        }
+    }
+    out[n] = (R_BACK, 520.0, PG_FOOT, 604.0, PG_FOOT + 22.0); n + 1
 }
 
 /// menu.rs nav_step: a page is up (only its rows are targets).
@@ -332,6 +444,8 @@ fn rows(screen: usize, out: &mut [(usize, f32, f32, f32, f32); 32]) -> usize {
     let p = OP_PAGE.load(SeqCst);
     if p != 0 && screen != 0 { return page_rows(p, out); }
     match screen {
+        1 if op_native_subs() => 0,                                  // the native row (native_rows.rs) instead
+        2 if OP_NATIVE_GFX.load(SeqCst) != 0 => 0,                   // the native rows (native_rows.rs) instead
         1 => { out[0] = (R_SUBS, 258.0, 217.0, 420.0, 237.0); 1 }
         2 => {
             out[0] = (R_HUDSIZE, 28.0, 288.0, 234.0, 310.0);
@@ -341,13 +455,13 @@ fn rows(screen: usize, out: &mut [(usize, f32, f32, f32, f32); 32]) -> usize {
             4
         }
         3 => {
-            for i in 0..SLOTS_SHOWN {
+            for i in 0..PANEL_SHOWN {
                 let y = KP.2 + 26.0 + KROW * i as f32;
                 out[i] = (R_SLOT0 + i, KP.0, y, KP.1, y + KROW);
             }
-            let y = KP.2 + 26.0 + KROW * SLOTS_SHOWN as f32;
-            out[SLOTS_SHOWN] = (R_MODPAGE, KP.0, y, KP.1, y + KROW);
-            SLOTS_SHOWN + 1
+            let y = KP.2 + 26.0 + KROW * PANEL_SHOWN as f32;
+            out[PANEL_SHOWN] = (R_MODPAGE, KP.0, y, KP.1, y + KROW);
+            PANEL_SHOWN + 1
         }
         _ => 0,
     }
@@ -360,7 +474,7 @@ pub(crate) unsafe fn op_tick(now: u32) {
     let Some(nv) = &NAV else { return };
     let vt = rl(nv, VT_SLIDER);
     let cur = OP_SLIDER.load(SeqCst);
-    if cur != 0 && ok(cur, 0x120) && u32at(cur) == vt && u32at(cur + 0x3c) & SHOWN != 0 {
+    if cur != 0 && ok(cur, 0x120) && u32at(cur) == vt && (u32at(cur + 0x3c) & SHOWN != 0 || OP_HID_N.load(SeqCst) != 0) {   // (hidden by us under a page)
         let s = OP_SCREEN.load(SeqCst);
         if s != 0 { let (ox, oy, _) = ancestry(nv, cur); let a = ANCHORS[s - 1];
                     OP_OFF = (ox + f32at(cur + 8) - a.1, oy + f32at(cur + 0xc) - a.2); }
@@ -406,6 +520,34 @@ unsafe fn row_at_pointer() -> usize {
     0
 }
 
+// ---------------------------------------------------------------- Graphics: the native rows' side (native_rows.rs)
+/// The Graphics page's mod rows, now native ZBUTTON rows: (native command id, overlay row id, label, y on the page).
+pub(crate) const GFX_ROWS: [(usize, usize, &[u8], f32); 4] = [(0x5247, R_HUDSIZE, b"HUD size\0", 291.0),
+    (0x5248, R_HUDMODE, b"HUD\0", 316.0), (0x5249, R_DOT, b"Centre dot\0", 341.0), (0x524a, R_POSTPAGE, b"Post FX & camera\0", 366.0)];
+/// The native rows are up: the overlay draws none on the Graphics screen.
+pub(crate) static OP_NATIVE_GFX: AtomicUsize = AtomicUsize::new(0);
+/// A row's value text (zero-terminated) into `out`.
+pub(crate) unsafe fn op_gfx_value(r: usize, out: &mut [u8; 16]) {
+    *out = [0; 16];
+    let mut v = [0u8; 12];
+    let t: &[u8] = match r {
+        R_HUDSIZE => { let sc = OP_SCALE.load(SeqCst);
+                       if sc == -1 { v[..3].copy_from_slice(b"n/a"); } else { scale_name(sc, &mut v); } &v }
+        R_HUDMODE => if HUD_OFF.load(SeqCst) == 1 { b"Hidden" } else { b"Shown" },
+        R_DOT => if HUD_DOT.load(SeqCst) == 1 { b"On" } else { b"Off" },
+        _ => b">",
+    };
+    let n = t.iter().position(|&c| c == 0).unwrap_or(t.len()).min(15);
+    out[..n].copy_from_slice(&t[..n]);
+}
+/// Before the rows are made: the HUD size shown is c47hud's (the overlay read it when the screen came up).
+pub(crate) unsafe fn op_gfx_prepare() { if OP_SCALE.load(SeqCst) == -2 { OP_SCALE.store(hud_scale_read(), SeqCst); } }
+/// A native row clicked (Enter / A too): what the overlay row did (left click = next value / open the page).
+pub(crate) unsafe fn op_gfx_click(r: usize) { act(r, 1); }
+
+/// Subtitles on <-> off, saved (the overlay row's click; native_rows.rs' native row).
+pub(crate) unsafe fn op_toggle_subs() { let v = SUBS_ON.load(SeqCst) ^ 1; SUBS_ON.store(v, SeqCst); write_ini(b"Menu\0", b"Subtitles\0", v); }
+
 unsafe fn write_ini(sec: &[u8], key: &[u8], v: usize) {
     if OP_WPPS == 0 { return; }
     let mut s = [0u8; 12]; let mut n = 0; let mut t = [0u8; 12]; let mut k = 0; let mut x = v;
@@ -421,8 +563,10 @@ const QKEYS: [&[u8]; 8] = [b"Quick1Key\0", b"Quick2Key\0", b"Quick3Key\0", b"Qui
 /// A row clicked (dir +1 left button, -1 right button).
 unsafe fn act(id: usize, dir: isize) {
     match id {
-        R_SUBS => { let v = SUBS_ON.load(SeqCst) ^ 1; SUBS_ON.store(v, SeqCst); write_ini(b"Menu\0", b"Subtitles\0", v); }
-        R_HUDMODE => { let v = HUD_MODE.load(SeqCst) ^ 1; HUD_MODE.store(v, SeqCst); write_ini(b"HUD\0", b"HUDMode\0", v); }
+        R_SUBS => { op_toggle_subs(); }
+        R_HUDMODE => {                                              // "HUD: Shown / Hidden" = F4 (hud_hide.rs HUD_OFF);
+            HUD_OFF.fetch_xor(1, SeqCst);
+        }
         R_DOT => { let v = HUD_DOT.load(SeqCst) ^ 1; HUD_DOT.store(v, SeqCst); write_ini(b"HUD\0", b"CenterDot\0", v); }
         R_HUDSIZE => {
             let f = hud_fn(b"c47hud_set_scale");
@@ -438,9 +582,17 @@ unsafe fn act(id: usize, dir: isize) {
         R_POSTPAGE => { page_open(1); return; }
         R_MODPAGE => { page_open(2); return; }
         R_PADPAGE => { page_open(3); return; }
+        R_KEYSPAGE => { page_open(4); return; }
+        _ if (R_KEY0..R_KEY0 + KP_MAX).contains(&id) => {             // a rebindable row: wait for its key; others read-only
+            let mut rows: [KeyRow; KP_MAX] = [(b"\0", [0; 16], usize::MAX); KP_MAX];
+            let k = kp_rows(&mut rows);
+            let i = id - R_KEY0;
+            if i < k && rows[i].2 < SLOTS_SHOWN { OP_CAPTURE.store(rows[i].2 + 1, SeqCst); }
+            return;
+        }
         _ if id >= R_PAD0 && id < R_PAD0 + NCTRL => { pad_cap_start(id - R_PAD0); return; }
         R_BACK => { page_close(); return; }
-        _ if id >= R_ITEM0 => { page_change(id - R_ITEM0, dir); return; }
+        _ if (R_ITEM0..R_KEY0).contains(&id) => { page_change(id - R_ITEM0, dir); return; }
         _ => return,
     }
     OP_CHANGES.fetch_add(1, SeqCst);
@@ -460,7 +612,7 @@ unsafe fn set_slot_key(s: usize, vk: usize) {
 /// share its key with FastForwardKey, which is not in the panel: that key holds fast forward where no take is offered).
 unsafe fn entry_key(e: usize) -> usize {
     match e { E_DRAG => DRAG_KEY.load(SeqCst), E_TAKE => TAKE_KEY.load(SeqCst), E_FF => FF_KEY.load(SeqCst),
-              E_RESTART => RS_KEY.load(SeqCst), _ if e >= E_CAM0 => cam_key_var(e - E_CAM0).load(SeqCst), _ => QI_KEY[e] }
+              E_RESTART => RS_KEY.load(SeqCst), E_BINO => QI_KEY[7], _ if e >= E_CAM0 => cam_key_var(e - E_CAM0).load(SeqCst), _ => QI_KEY[e] }
 }
 unsafe fn put_entry_key(e: usize, vk: usize) {
     match e {
@@ -472,6 +624,7 @@ unsafe fn put_entry_key(e: usize, vk: usize) {
             if vk == 0 { FF_ON.store(0, SeqCst); }
         }
         E_RESTART => { RS_KEY.store(vk, SeqCst); write_ini(b"Menu\0", b"QuickRestartKey\0", vk); }
+        E_BINO => { QI_KEY[7] = vk; write_ini(b"Menu\0", QKEYS[7], vk); }
         _ if e >= E_CAM0 => { cam_key_var(e - E_CAM0).store(vk, SeqCst); write_ini(b"Menu\0", CAM_INI[e - E_CAM0], vk); }
         _ => { QI_KEY[e] = vk; write_ini(b"Menu\0", QKEYS[e], vk); }
     }
@@ -562,6 +715,28 @@ fn sin_approx(a: f32) -> f32 {                                         // no lib
     x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0 * (1.0 - x2 / 72.0))))
 }
 fn cos_approx(a: f32) -> f32 { sin_approx(a + 1.5707963) }
+/// Playtest 007: "More settings: mouse pointer not visible when hovering" - the page panel is drawn over the game's pointer
+/// (which was drawn before our SwapBuffers pass), so a page draws a pointer of its own on top: a white arrow with a black
+/// edge at the pointer's tip (x, y in screen pixels), `s` = pixels per layout unit.
+unsafe fn gl_arrow(x: f32, y: f32, s: f32, g: &Gl) {
+    if OP_GLBEGIN == 0 { return; }
+    let begin: FnGl1 = core::mem::transmute(OP_GLBEGIN);
+    let end: unsafe extern "system" fn() = core::mem::transmute(OP_GLEND);
+    let v: unsafe extern "system" fn(f32, f32) = core::mem::transmute(OP_GLVERTEX);
+    let tri: [(f32, f32); 6] = [(0.0, 0.0), (0.0, 16.0), (11.0, 11.5),      // the head
+                                (3.5, 12.0), (7.0, 20.0), (9.5, 18.8)];     // the tail (with the head's corner it makes the notch)
+    let shape = |ox: f32, oy: f32| {
+        begin(4);                                                          // GL_TRIANGLES
+        for k in 0..6 { v(x + (tri[k].0 + ox) * s, y + (tri[k].1 + oy) * s); }
+        // the tail's third corner closes onto the head's edge
+        v(x + (3.5 + ox) * s, y + (12.0 + oy) * s); v(x + (9.5 + ox) * s, y + (18.8 + oy) * s); v(x + (6.0 + ox) * s, y + (11.8 + oy) * s);
+        end();
+    };
+    (g.color)(0.0, 0.0, 0.0, 1.0);
+    for (ox, oy) in [(-1.2f32, 0.0f32), (1.2, 0.0), (0.0, -1.2), (0.0, 1.2), (-0.9, -0.9), (0.9, 0.9), (-0.9, 0.9), (0.9, -0.9)] { shape(ox, oy); }
+    (g.color)(1.0, 1.0, 1.0, 1.0);
+    shape(0.0, 0.0);
+}
 /// One button's picture centred at (cx, cy), height h (pixels). `rect` = glRectf.
 unsafe fn glyph(g: &Gl, hdc: usize, cx: f32, cy: f32, h: f32, bit: u32, style: usize,
                 rect: unsafe extern "system" fn(f32, f32, f32, f32)) {
@@ -653,7 +828,7 @@ pub(crate) unsafe fn op_action(a: Action, repeat: bool) -> bool {
             Action::PageNext | Action::PagePrev => { if !repeat { op_jump(true); } return true; }
             Action::Left | Action::Right => {
                 let id = row_at_pointer();
-                if id >= R_ITEM0 { if !repeat { page_change(id - R_ITEM0, if a == Action::Right { 1 } else { -1 }); } return true; }
+                if (R_ITEM0..R_KEY0).contains(&id) { if !repeat { page_change(id - R_ITEM0, if a == Action::Right { 1 } else { -1 }); } return true; }
                 return id != 0;                                     // on Back: nothing sideways
             }
             _ => return false,
@@ -664,6 +839,17 @@ pub(crate) unsafe fn op_action(a: Action, repeat: bool) -> bool {
         return true;
     }
     if !matches!(a, Action::Left | Action::Right) { return false; }
+    // a native Graphics row under the pointer (native_rows.rs): Left / Right = previous / next value, as before
+    if OP_SCREEN.load(SeqCst) == 2 && OP_NATIVE_GFX.load(SeqCst) != 0 {
+        if let Some(nv) = &NAV {
+            if let Some((_, px, py, _)) = pointer(nv) {
+                if let Some(r) = nr_gfx_at(px - OP_OFF.0, py - OP_OFF.1) {
+                    if r != R_POSTPAGE && (!repeat || r == R_HUDSIZE) { act(r, if a == Action::Right { 1 } else { -1 }); nr_gfx_retext(); }
+                    return r != R_POSTPAGE;
+                }
+            }
+        }
+    }
     let id = row_at_pointer();
     if !matches!(id, R_SUBS | R_HUDSIZE | R_HUDMODE | R_DOT) { return false; }
     if !repeat || id == R_HUDSIZE { act(id, if a == Action::Right { 1 } else { -1 }); }
@@ -738,6 +924,28 @@ pub(crate) unsafe fn op_msg(_h: usize, msg: u32, wp: usize, _lp: isize) -> Optio
         return Some(0);
     }
     if (msg == 0x0202 || msg == 0x0205) && OP_EAT_UP.load(SeqCst) == msg as usize { OP_EAT_UP.store(0, SeqCst); return Some(0); }
+    // the native Subtitles row (native_rows.rs): the engine's own click never reaches it on the Sound page, so the
+    // click (a pad A / Enter posts one at the pointer too) is tested here against the row's box
+    // the native Graphics rows (native_rows.rs): the stock groups' boxes on that page catch the engine's click above
+    // y ~360 (only Post FX & camera and the FOV row got theirs), so the click is tested here too
+    if (msg == 0x0201 || msg == 0x0204) && OP_SCREEN.load(SeqCst) == 2 && OP_NATIVE_GFX.load(SeqCst) != 0 {
+        if let Some(nv) = &NAV {
+            if let Some((_, px, py, _)) = pointer(nv) {
+                if let Some(r) = nr_gfx_at(px - OP_OFF.0, py - OP_OFF.1) {
+                    // left click = next value, right click = previous (as the overlay rows did)
+                    act(r, if msg == 0x0201 { 1 } else { -1 }); nr_gfx_retext(); nr_gfx_count();
+                    OP_EAT_UP.store(msg as usize + 1, SeqCst); return Some(0);
+                }
+            }
+        }
+    }
+    if msg == 0x0201 && OP_SCREEN.load(SeqCst) == 1 && op_native_subs() {
+        if let Some(nv) = &NAV {
+            if let Some((_, px, py, _)) = pointer(nv) {
+                if ns_click(px - OP_OFF.0, py - OP_OFF.1) { OP_EAT_UP.store(0x0202, SeqCst); return Some(0); }
+            }
+        }
+    }
     if msg == 0x0201 || msg == 0x0204 {
         let id = row_at_pointer();
         if id != 0 {
@@ -770,6 +978,19 @@ unsafe fn font(g: &Gl, hdc: usize, fh: i32) -> bool {
 }
 
 fn clen(t: &[u8]) -> usize { t.iter().position(|&b| b == 0).unwrap_or(t.len()) }
+
+/// Tests (overlap check): rows whose drawn label runs into its value (less than 6 px apart at the real screen size),
+/// counted per frame drawn; OP_OVF_LAST = the last frame's count, OP_OVF_ROW = the last such row's id.
+static OP_OVF: AtomicUsize = AtomicUsize::new(0);
+static OP_OVF_LAST: AtomicUsize = AtomicUsize::new(0);
+static OP_OVF_ROW: AtomicUsize = AtomicUsize::new(0);
+/// A label at x0 (px) and a value right-aligned at x1 (px) on one row: drawn, and checked for a collision.
+unsafe fn lv(g: &Gl, hdc: usize, id: usize, x0: f32, yb: f32, label: &[u8], cl: (f32, f32, f32), x1: f32, val: &[u8], cv: (f32, f32, f32)) {
+    let (lw, vw) = (width(g, hdc, label), width(g, hdc, val));
+    text(g, x0, yb, label, cl);
+    text(g, x1 - vw, yb, val, cv);
+    if vw > 0.0 && x0 + lw + 6.0 > x1 - vw { OP_OVF.fetch_add(1, SeqCst); OP_OVF_ROW.store(id, SeqCst); }
+}
 
 unsafe fn width(g: &Gl, hdc: usize, t: &[u8]) -> f32 {
     let n = clen(t);
@@ -820,6 +1041,7 @@ fn scale_name(v: isize, out: &mut [u8; 12]) {
 pub(crate) unsafe fn op_draw(g: &Gl, hdc: usize) {
     let s = OP_SCREEN.load(SeqCst);
     if s == 0 { return; }
+    OP_OVF_LAST.store(OP_OVF.swap(0, SeqCst), SeqCst);              // the previous frame's collisions (tests)
     let Some(nv) = &NAV else { return };
     if OP_GLRECT == 0 {
         let gl = module(b"opengl32.dll");
@@ -864,31 +1086,36 @@ pub(crate) unsafe fn op_draw(g: &Gl, hdc: usize) {
     let cap = OP_CAPTURE.load(SeqCst);
     let page = OP_PAGE.load(SeqCst);
     if page != 0 {                                                   // a page over the screen
-        (g.color)(0.97, 0.97, 0.97, 1.0); rect(px(20.0), py(82.0), px(620.0), py(376.0));
-        (g.color)(0.72, 0.10, 0.10, 1.0); rect(px(20.0), py(82.0), px(620.0), py(84.0));
-        let title: &[u8] = match page { 1 => b"Post FX & camera\0", 3 => b"Controller buttons\0", _ => b"Mod & controller\0" };
-        text(g, px(36.0), base(88.0, 110.0), title, dark);
-        if page == 3 {
-            text(g, px(36.0), base(110.0, 130.0), b"A / click a row, then press the new button (sticks: walk / look)\0", grey);
+        (g.color)(0.97, 0.97, 0.97, 1.0); rect(px(PG_L), py(PG_Y0), px(PG_R), py(PG_FOOT + 24.0));
+        (g.color)(0.72, 0.10, 0.10, 1.0); rect(px(PG_L), py(PG_Y0), px(PG_R), py(PG_Y0 + 2.0));
+        let title: &[u8] = match page { 1 => b"Post FX & camera\0", 3 => b"Controller buttons\0", 4 => b"All mod keys\0", _ => b"Mod & controller\0" };
+        text(g, px(36.0), base(PG_Y0 + 6.0, PG_Y0 + 28.0), title, dark);
+        if page == 4 {
+            text(g, px(36.0), base(PG_Y0 + 28.0, PG_Y0 + 48.0), b"Click a key to change it (Esc: keep, Backspace: none); the game's own keys: its list\0", grey);
+        } else if page == 3 {
+            text(g, px(36.0), base(PG_Y0 + 28.0, PG_Y0 + 48.0), b"A / click a row, then press the new button (sticks: walk / look)\0", grey);
         } else if page == 2 {
-            text(g, px(36.0), base(110.0, 130.0), b"GAMEPLAY\0", red);
-            text(g, px(332.0), base(110.0, 130.0), b"CONTROLLER\0", red);
+            text(g, px(36.0), base(PG_Y0 + 28.0, PG_Y0 + 48.0), b"GAMEPLAY\0", red);
+            text(g, px(332.0), base(PG_Y0 + 28.0, PG_Y0 + 48.0), b"CONTROLLER\0", red);
         } else {
-            text(g, px(36.0), base(110.0, 130.0), b"OpenGL only - all off = the original look\0", grey);
+            text(g, px(36.0), base(PG_Y0 + 28.0, PG_Y0 + 48.0), b"OpenGL only - all off = the original look\0", grey);
         }
         let items = page_items(page);
-        if page == 3 {
+        if page == 4 {
+            let f: &[u8] = if cap != 0 { b"Press a key (Esc: keep)\0" } else { b"Esc / B: back\0" };
+            text(g, px(36.0), base(PG_FOOT, PG_FOOT + 22.0), f, if cap != 0 { red } else { grey });
+        } else if page == 3 {
             let f: &[u8] = if OP_PADCAP.load(SeqCst) != 0 { b"Press a button (Esc: keep, Backspace: none)\0" }
                            else { b"Applies at once      Esc / B: back\0" };
-            text(g, px(36.0), base(346.0, 368.0), f, if OP_PADCAP.load(SeqCst) != 0 { red } else { grey });
+            text(g, px(36.0), base(PG_FOOT, PG_FOOT + 22.0), f, if OP_PADCAP.load(SeqCst) != 0 { red } else { grey });
         } else if items.iter().any(|o| o.live == L_START) {
-            text(g, px(36.0), base(346.0, 368.0), b"* from the next start      Esc / B: back\0", grey);
+            text(g, px(36.0), base(PG_FOOT, PG_FOOT + 22.0), b"* from the next start      Esc / B: back\0", grey);
         } else {
-            text(g, px(36.0), base(346.0, 368.0), b"Applies at once      Esc / B: back\0", grey);
+            text(g, px(36.0), base(PG_FOOT, PG_FOOT + 22.0), b"Applies at once      Esc / B: back\0", grey);
         }
     } else if s == 3 {                                               // the item-keys panel
         let (l, rr, t) = KP;
-        let bottom = t + 26.0 + KROW * (SLOTS_SHOWN + 1) as f32 + 24.0;
+        let bottom = t + 26.0 + KROW * (PANEL_SHOWN + 1) as f32 + 24.0;
         (g.color)(1.0, 1.0, 1.0, 0.82); rect(px(l - 6.0), py(t - 4.0), px(rr + 4.0), py(bottom));
         (g.color)(0.72, 0.10, 0.10, 1.0); rect(px(l - 6.0), py(t - 4.0), px(rr + 4.0), py(t - 2.0));
         text(g, px(l), base(t, t + 22.0), b"Item keys\0", dark);
@@ -900,9 +1127,10 @@ pub(crate) unsafe fn op_draw(g: &Gl, hdc: usize) {
         let c = if hover == id { dark } else { grey };
         let yb = base(y0, y1);
         match id {
-            R_POSTPAGE | R_MODPAGE | R_PADPAGE => {
-                let t: &[u8] = match id { R_POSTPAGE => b"Post FX & camera\0", R_PADPAGE => b"Controller buttons\0", _ => b"More settings\0" };
-                text(g, px(if id == R_PADPAGE { x0 } else { x0 + 2.0 }), yb, t, c);
+            R_POSTPAGE | R_MODPAGE | R_PADPAGE | R_KEYSPAGE => {
+                let t: &[u8] = match id { R_POSTPAGE => b"Post FX & camera\0", R_PADPAGE => b"Controller buttons\0",
+                                          R_KEYSPAGE => b"All mod keys\0", _ => b"More settings\0" };
+                text(g, px(if id == R_PADPAGE || id == R_KEYSPAGE { x0 } else { x0 + 2.0 }), yb, t, c);
                 text(g, px(x1 - 4.0) - width(g, hdc, b">\0"), yb, b">\0", c);
             }
             _ if id >= R_PAD0 && id < R_PAD0 + NCTRL => {
@@ -917,18 +1145,28 @@ pub(crate) unsafe fn op_draw(g: &Gl, hdc: usize) {
                     glyph(g, hdc, px(x1 - 4.0) - h * 0.75, (py(y0) + py(y1)) * 0.5, h, m, style, rect);
                 } else {
                     if waiting { v[..3].copy_from_slice(b"..."); } else { btn_text(m, &mut v); }
+                    if px(x0) + width(g, hdc, CTRLS[i].1) + 6.0 > px(x1 - 4.0) - width(g, hdc, &v) { OP_OVF.fetch_add(1, SeqCst); OP_OVF_ROW.store(id, SeqCst); }
                     text(g, px(x1 - 4.0) - width(g, hdc, &v), yb, &v, if waiting { red } else { c });
                 }
             }
             R_BACK => { text(g, px(x1 - 4.0) - width(g, hdc, b"Back\0"), yb, b"Back\0", c); }
-            _ if id >= R_ITEM0 => {
+            _ if (R_KEY0..R_KEY0 + KP_MAX).contains(&id) => {
+                let mut rows: [KeyRow; KP_MAX] = [(b"\0", [0; 16], usize::MAX); KP_MAX];
+                let k = kp_rows(&mut rows);
+                if id - R_KEY0 < k {
+                    let (lab, mut key, e) = rows[id - R_KEY0];
+                    let waiting = e < SLOTS_SHOWN && cap == e + 1;
+                    if waiting { key = [0; 16]; key[..3].copy_from_slice(b"..."); }
+                    lv(g, hdc, id, px(x0), yb, lab, c, px(x1 - 4.0), &key, if waiting { red } else { c });
+                }
+            }
+            _ if (R_ITEM0..R_KEY0).contains(&id) => {
                 let o = &page_items(page)[id - R_ITEM0];
                 let mut lab = [0u8; 40];
                 let ln = clen(o.label); lab[..ln].copy_from_slice(&o.label[..ln]);
                 if o.live == L_START && ln + 2 < 40 { lab[ln] = b' '; lab[ln + 1] = b'*'; }
                 let val: &[u8] = if pg_avail(o) { o.ch[PG_IDX[id - R_ITEM0]].0 } else { b"n/a\0" };
-                text(g, px(x0), yb, &lab, c);
-                text(g, px(x1 - 4.0) - width(g, hdc, val), yb, val, c);
+                lv(g, hdc, id, px(x0), yb, &lab, c, px(x1 - 4.0), val, c);
             }
             R_SUBS => {
                 let (bx, by) = (px(260.0), py(219.0)); let (bw, bh) = (16.0 * kx, 16.0 * ky);
@@ -943,20 +1181,21 @@ pub(crate) unsafe fn op_draw(g: &Gl, hdc: usize) {
                     R_HUDSIZE => { let sc = OP_SCALE.load(SeqCst);
                                    if sc == -1 { v[..3].copy_from_slice(b"n/a"); } else { scale_name(sc, &mut v); }
                                    (b"HUD size\0", &v) }
-                    R_HUDMODE => (b"HUD\0", if HUD_MODE.load(SeqCst) == 1 { b"Auto-hide\0" } else { b"Always on\0" }),
+                    R_HUDMODE => (b"HUD\0", if HUD_OFF.load(SeqCst) == 1 { b"Hidden\0" } else { b"Shown\0" }),
                     _ => (b"Centre dot\0", if HUD_DOT.load(SeqCst) == 1 { b"On\0" } else { b"Off\0" }),
                 };
-                text(g, px(x0 + 2.0), yb, label, c);
-                text(g, px(x1 - 4.0) - width(g, hdc, val), yb, val, c);
+                lv(g, hdc, id, px(x0 + 2.0), yb, label, c, px(x1 - 4.0), val, c);
             }
             _ => {
                 let slot = id - R_SLOT0;
                 let mut v = [0u8; 12];
                 if cap == slot + 1 { v[..3].copy_from_slice(b"..."); } else { vk_name(entry_key(slot), &mut v); }
-                text(g, px(x0), yb, SLOT_NAMES[slot], c);
-                text(g, px(x1 - 4.0) - width(g, hdc, &v), yb, &v, if cap == slot + 1 { red } else { c });
+                lv(g, hdc, id, px(x0), yb, SLOT_NAMES[slot], c, px(x1 - 4.0), &v, if cap == slot + 1 { red } else { c });
             }
         }
+    }
+    if page != 0 {                                                   // the page hides the game's own pointer: draw one on top
+        if let Some((_, ptx, pty, _)) = pointer(nv) { gl_arrow(ptx * kx, pty * ky, ky, g); }
     }
     (g.matrix_mode)(0x1700); (g.pop_matrix)();
     (g.matrix_mode)(0x1701); (g.pop_matrix)();
@@ -972,13 +1211,37 @@ pub extern "system" fn c47menu_options() -> usize {
     OP_SCREEN.load(SeqCst) | (OP_HOVER.load(SeqCst) & 0xff) << 4 | (OP_CAPTURE.load(SeqCst) & 0xf) << 12
         | (OP_CHANGES.load(SeqCst) & 0xff) << 16 | (OP_FRAMES.load(SeqCst) & 0xff) << 24
 }
+/// Test export (overlap check): the overlay's rows now, as (id, x0, y0, x1, y1) in menu 640x480 units, 5 floats each
+/// (the id as a float) into `out` (`cap` rows); then the backgrounds: id 1000 = a page's panel, 1001 = the Item keys
+/// panel. Returns the count. `ovf` (2 u32): [0] the last frame's label / value collisions, [1] the last such row id.
+#[no_mangle]
+pub extern "system" fn c47menu_op_rows(out: *mut f32, cap: usize, ovf: *mut u32) -> usize {
+    unsafe {
+        let s = OP_SCREEN.load(SeqCst);
+        let mut r = [(0usize, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 32];
+        let mut n = if s != 0 { rows(s, &mut r) } else { 0 };
+        let mut all = [(0usize, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 34];
+        all[..n].copy_from_slice(&r[..n]);
+        if s != 0 && OP_PAGE.load(SeqCst) != 0 { all[n] = (1000, PG_L, PG_Y0, PG_R, PG_FOOT + 24.0); n += 1; }
+        else if s == 3 { let (l, rr, t) = KP; all[n] = (1001, l - 6.0, t - 4.0, rr + 4.0, t + 26.0 + KROW * (PANEL_SHOWN + 1) as f32 + 24.0); n += 1; }
+        if !out.is_null() {
+            for i in 0..n.min(cap) {
+                let (id, a, b, c, d) = all[i];
+                for (k, v) in [id as f32, a, b, c, d].iter().enumerate() { *out.add(i * 5 + k) = *v; }
+            }
+        }
+        if !ovf.is_null() { *ovf = OP_OVF_LAST.load(SeqCst) as u32; *ovf.add(1) = OP_OVF_ROW.load(SeqCst) as u32; }
+        n
+    }
+}
 /// Test export: quick-key slot i's key.
 #[no_mangle]
 pub extern "system" fn c47menu_quick_key(i: usize) -> usize { unsafe { if i < QI_SLOTS { QI_KEY[i] } else { 0 } } }
-/// Test export: Subtitles | HUDMode << 1 | CenterDot << 2 | the HUD scale shown (x100) << 8.
+/// Test export: Subtitles | HUD hidden (F4 / the Graphics "HUD" row) << 1 | CenterDot << 2 | the HUD
+/// scale shown (x100) << 8.
 #[no_mangle]
 pub extern "system" fn c47menu_mod_settings() -> usize {
-    SUBS_ON.load(SeqCst) | HUD_MODE.load(SeqCst) << 1 | HUD_DOT.load(SeqCst) << 2 | (OP_SCALE.load(SeqCst).max(0) as usize) << 8
+    SUBS_ON.load(SeqCst) | HUD_OFF.load(SeqCst) << 1 | HUD_DOT.load(SeqCst) << 2 | (OP_SCALE.load(SeqCst).max(0) as usize) << 8
 }
 /// Test export: the game's menu pointer (x << 16 | y, layout units; 0 = none shown).
 #[no_mangle]

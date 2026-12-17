@@ -11,6 +11,8 @@ All test tools below run against the TEST install (override with env var `C47_GA
 - `../mod/features.ini`: on/off for every scripted feature; `build_mod.py --features other.ini` builds a variant.
 - `python package_nexus.py`: Nexus package in `../build/nexus/` (installer exe + features.ini + loose level data,
   no nested zips). Installer source: `installer/c47rr_install.py` (reuses build_mod.py on the user's own files).
+- `python build_launcher.py`: the settings window (`launcher/c47_settings.py`) -> `../mod/assets/launcher/C47Settings.exe`;
+  build_mod ships it as the game's `Setup.exe` (switch settings_launcher). package_nexus runs it. Test: `tests/test_settings_launcher.py`.
 - `c47_fence.py`: applies the broken-fence shortcut to any C4_3. `c47_transplant.py`: copies meshes + textures
   between levels. `c47spk.Level.append_object()`: adds a new object safely (raises the TORP object count).
 
@@ -34,6 +36,8 @@ Shortcuts (2026-12-02, `--full` turns both off): tests whose inputs are unchange
 (`tests/testdeps.py`, listed in the output), and a re-run on the same git tree resumes at the step that failed
 (`test-results/ship_state.json`). A 15 s `re/sanity.py` step after the build fails a plugin that faults every frame.
 Live progress for a dashboard: `test-results/status.json` (`shipstatus.py`). Details: `tasks/notes/ship-speed.md`.
+Since 2026-12-03: a tree changed only in notes / tests / playtest presets keeps the build steps; the test step runs in
+the background beside package + install-check (`--serial`: one after the other).
 
 ## Playtest copy
 `python make_playtest.py new "<title>" [--check]`: fresh GOG copy + `../mod/setup` (widescreen fix, your ini/cfg) +
@@ -42,6 +46,14 @@ gets. Carries over the previous playtest's save, key bindings and checkpoint; wr
 what to check + changes since the last playtest) and the index `../playtests/README.md`; `../Play latest playtest.lnk`
 starts the newest. Old playtests stay as history.
 `--check` boots every level from it headless. Nothing automated touches this folder otherwise.
+`python make_playtest.py quick "<title>" [--preset <name>]`: the same without a full ship when the build inputs are
+unchanged since the last green ship (its package + a 15 s sanity check; else `ship.py --no-backup` with only the
+changed tests first, `--known-fail a,b` ones not run, no test started after 900 s; not run = NOT FULLY GREEN in the
+notes). Presets (`presets/playtest/*.ini`: suspicion[.forgiving|.harder|.stock], controller, graphics,
+saves) flip feature switches + plugin keys; every playtest has `playtest-preset.txt` + `Apply preset.bat` to switch
+on the same build (`playtest_preset.py`). Details: `tasks/notes/quick-playtest.md`.
+`playtest_companion/Playtest Companion.bat`: a window for the owner during a playtest - live event log from the newest
+playtest's `Feedback/` (read-only) + local-Whisper voice notes saved to `Feedback/voice_notes_<date>.md`. See its README.
 
 ## Fast testing
 **Headless (preferred):** `re/headless.py` runs the game off-screen, no focus or mouse grabbing, several at once,
@@ -101,6 +113,12 @@ Only picking a level in the list needs the mouse.
 | Tool | What it does |
 |---|---|
 | `c47spk.py` | Library: load a level, list objects (`lv.objects`, `lv.find(name, cls)`), read/write properties by name (`o.get/set`), save. Rebuilds the scene byte-identically when nothing changes. |
+| `c47lvl.py` | Level editor operations on top of c47spk: position / rotation (`get_pos/set_pos`, `get_rot/set_rot`, `euler_to_rows`), `duplicate`, `delete` (refuses while referenced), `import_subtree` from another level (meshes, textures, lightmaps, texture animations, sounds / messages by name), `save(lv, out, base=)` = writes only if the gate passes. |
+| `c47lvl_check.py` | The save gate, also a CLI: `python tools/c47lvl_check.py LEVEL.zip [--base FRESH.zip]` - face count, tree counts, refs, Pack.LGT lightmaps, mesh ranges, textures, sounds; with --base, refs still hit the same objects and no lightmap went missing. |
+| `c47ed.py` | Level editor journal + CLI: a level = a clean base level + `mod/levels/<name>.json` (ops: move, rotate, duplicate, delete, import, set). `new / list / add / undo / ops / build / boot / bisect [--boot]`; run with no arguments for the full usage. Builds go through the gate. |
+| `c47ed_server.py` | Level editor in the browser: `python tools/c47ed_server.py <journal>` then open http://127.0.0.1:8747/ (local only). 3D view (free camera / top-down), object tree + search, properties; edits go into the journal (page: `tools/c47ed_web/`). |
+| `c47pf.py` | Read a level's pathfinder data (rooms, walkable cells; format from c47edit): `python tools/c47pf.py LEVEL.zip [x z ...]` lists rooms and which contain each point. |
+| `rr_street_civilians.py` | C1_4 street civilians (WIP, feature street_civilians): writes the journal mod/levels/c1_4_street_civilians.json (`--write`); build_mod applies it. |
 | `python c47_set.py LEVEL.zip --show GunHardBaller` | Show an object's properties. |
 | `python c47_set.py IN.zip OUT.zip GunHardBaller ProjectilesPerMagazine=9 DamageMul=1.6` | Change properties (verified after saving). |
 | `python c47_fix_item_crosshair.py IN.zip OUT.zip` | Point items at the small-crosshair mod picture. |

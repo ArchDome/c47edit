@@ -74,3 +74,20 @@ def apply(lv, tag):
         elif deep_bed(tag, o) and o.get("Background") == 1:
             own_dbl(lv, o); o.set("Background", 0)
     return n
+
+def harbour_floor(tag, o):
+    """C2_2's harbour water: WaterTop_NN / WaterBottom_NN (the two sheets of each water tile, under the HarbourSection_ and
+    Pier_ groups) are Background 1 = solid, a floor 3.7 m under the quay: items and bodies stop on the water (playtest 007).
+    C2_1's tiles are Background 0 already (things fall through)."""
+    return (tag == "C2_2" and o.classname == "ZSTDOBJ" and o.name.startswith(("WaterTop_", "WaterBottom_"))
+            and o.path[-1:] and o.path[-1].startswith(("C2-2_HarbourSection_", "C2-2_Pier_")) and o.get("Background") == 1)
+
+def open_floor(lv, tag):
+    """Switch water_splash (data half): the C2_2 harbour water is no floor any more (Background 0, own DBL each: the tiles
+    share their property blocks). Everything dropped, thrown or knocked into the harbour sinks through it like in C2_1 and the
+    sea / rivers of the other levels; 47 falling in is ended by c47menu's Drown. Returns how many sheets changed."""
+    n = 0
+    for o in lv.objects:
+        if harbour_floor(tag, o):
+            own_dbl(lv, o); o.set("Background", 0); n += 1
+    return n

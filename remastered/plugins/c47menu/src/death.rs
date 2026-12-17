@@ -108,9 +108,57 @@ pub(crate) unsafe fn dh_release() -> bool {
     true
 }
 
+// ---------------------------------------------------------------- shorter death camera (load-speed lane, 2026-12-08)
+// The engine films the body ~19 s before TerminateLevel (playtest 019 log: death 09:14:37, Terminatelevel 09:14:57), and
+// only then does the hold above show "press Enter to respawn". ini [Menu] DeathCamSecs (default 4; 0 = the game's own):
+// after that much game time with 47 dead - or at once on Enter / Space / E / a click during the camera - the plugin runs
+// the failed end itself through dh_terminate (game thread, ov_swap -> dh_frame), so the hold and its prompt come up
+// then. The mission object is the one the mission event handler last ran on (respawn.rs RP_ANY_MISSION). When the
+// engine's own TerminateLevel comes later it finds the same object held (dh_hold_now is idempotent).
+pub(crate) static DH_CAM_SECS: AtomicUsize = AtomicUsize::new(0);
+static DH_CUTS: AtomicUsize = AtomicUsize::new(0);                  // tests: death cameras cut short
+const LOAD_CAM_S: f32 = 0.5;                                        // a load's / QuickRestart's death camera (game s)
+static mut DH_DEAD_HERO: usize = 0;                                 // the dead 47 being filmed (0 = none)
+static mut DH_DEAD_T: f32 = 0.0;                                    // game time he was first seen dead
+static mut DH_CUT_DONE: bool = false;
+static mut DH_CUT_NOW: bool = false;                                // Accept pressed during the camera
+
+/// Game thread, every swap.
+pub(crate) unsafe fn dh_frame() {
+    let secs = DH_CAM_SECS.load(SeqCst);
+    // our own restart / load (restart.rs dying, state 1): the camera is cut after LOAD_CAM_S whatever DeathCamSecs
+    // says (playtest 020 "load speed": hands off it filmed the body ~19 s - 48 s on the test PC - and posted keys do
+    // not skip it; the owner's real Esc did). Its end goes straight on (dh_terminate: ours -> the original).
+    let ours = RS_STATE.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0;
+    if ours && RS_STATE.load(SeqCst) != 1 { DH_DEAD_HERO = 0; return; }
+    if (secs == 0 && !ours) || DH_ON.load(SeqCst) != 1 || DH_HELD.load(SeqCst) != 0 { return; }
+    let secs = if ours { LOAD_CAM_S } else { secs as f32 };
+    let m = crate::respawn::RP_ANY_MISSION.load(SeqCst);
+    if m == 0 { return; }
+    let nv = match &NAV { Some(n) => n, None => return };
+    let h = sus_hero_ptr(nv);
+    if h == 0 || !ok(h, 0x3030) || ((h + 0x3024) as *const i32).read_unaligned() > 0 { DH_DEAD_HERO = 0; DH_CUT_NOW = false; return; }
+    let now = sus_now(nv);
+    if DH_DEAD_HERO != h { DH_DEAD_HERO = h; DH_DEAD_T = now; DH_CUT_DONE = false; DH_CUT_NOW = false; return; }
+    if DH_CUT_DONE || (!DH_CUT_NOW && !(now - DH_DEAD_T >= secs)) { return; }
+    DH_CUT_DONE = true;
+    // only a live mission object whose end would be a FAILED one (the same test dh_terminate makes)
+    if !still_ours(m) || *((m + 0x1d0) as *const u8) != 0 || ((m + 0x144) as *const i32).read_unaligned() >= 4 { return; }
+    DH_CUTS.fetch_add(1, SeqCst);
+    dh_terminate(m);
+}
+/// Test export: death cameras cut short.
+#[no_mangle]
+pub extern "system" fn c47menu_death_cuts() -> usize { DH_CUTS.load(SeqCst) }
+
 /// Window hook: while a failed end waits, Enter / Space / E / the left click = Accept (keys go no further).
 pub(crate) unsafe fn dh_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
-    if DH_HELD.load(SeqCst) == 0 { return None; }
+    if DH_HELD.load(SeqCst) == 0 {
+        // the death camera is running: Accept cuts it short (dh_frame ends the mission at the next swap)
+        let accept = match msg { 0x0100 => lp & (1 << 30) == 0 && matches!(wp, 0x0D | 0x20 | 0x45), 0x0201 => true, _ => false };
+        if accept && DH_DEAD_HERO != 0 && !DH_CUT_DONE && DH_CAM_SECS.load(SeqCst) != 0 { DH_CUT_NOW = true; return Some(0); }
+        return None;
+    }
     // a menu over the death screen (Esc -> Options: "Exit to main menu"): its clicks / Enter work the menu
     if let Some(nv) = &NAV { if pointer(nv).is_some() { return None; } }
     let accept = match msg {
@@ -127,10 +175,6 @@ pub(crate) unsafe fn dh_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<
 pub(crate) fn dh_text() -> Option<&'static [u8]> {
     if DH_HELD.load(SeqCst) == 0 || rt_showing() { return None; }
     if let Some(t) = unsafe { sv_death_text() } { return Some(t); }  // saves.rs: respawn = load the newest save
-    if unsafe { rp_left() } == Some(0) {
-        return Some(unsafe { press_text(0, b"No respawns left - mission failed. Press Enter (or click) to continue\0",
-                                        b"No respawns left - mission failed. Press ", b" to continue") });
-    }
     Some(unsafe { press_text(1, b"Mission failed - press Enter (or click) to continue\0", b"Mission failed - press ", b" to continue") })
 }
 

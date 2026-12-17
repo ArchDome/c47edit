@@ -3,6 +3,41 @@
 Research: `tasks/notes/re-nonlethal.md` (branch `re-objectives`): the syringe's engine path, shop table, Contracts
 takedowns, staged plan.
 
+## 2026-12-02 (evening) - takedown playback (plugin) + installer step - compile-checked / static test, NOT run
+
+**Plugin: `plugins/c47menu/src/takedown.rs`** ([Takedowns] Enabled=1 Knife=0; build_mod writes Enabled from
+`takedown_anims`). Decoded statically (HitmanDlc):
+- 47's close-kill handles (set up by 0xfdddc60): +0x2e25 Poison, +0x2e21 Carrot, +0x2e41 Cut_Throat, +0x2e1d
+  Carrot_Dummy, +0x2e29 Stabbing. (The earlier note had +0x2e25 / +0x2e21 right; Cut_Throat is +0x2e41.)
+- Strike +0x8b4 (0xfde7db0): "*Poison*" item -> Poison + `push 40.0f` (0xfde817b), else (wire) Carrot + `push 100.0f`
+  (0xfde8198); the float = the frame at which 0xfdb2800 calls vfunc 0x894 (0xfde7d70: clears busy 0x8000000) = the
+  LOCK-OUT end. Knife strike = player vfunc +0x8a8 (0xfde8750): Cut_Throat + `push 30.0f` (0xfde88a9), callback 0x8a4.
+- Victim clip: hit chooser 0xfd9c1f0 (thiscall(victim, 3 args) ret 0xc; vtable slots 0xfec67a8 / 0xfeca578 /
+  0xfecb05c) returns "Die_Poison" (hands 5 + *Poison*) or "Die_Carrot" (hands 6). Die_Throat_Cut is NOT in the DLL
+  (comes from level data): knife / cleaver victims keep the stock clip -> those are behind Knife=0.
+- Per strike: pick a random variant whose RR_ clip exists in 47's clip array (crouch.rs find_clip), write its record
+  into the handle, patch the unlock immediate to frames - 4, call the original (chained through the syringe stub
+  when that is on), restore both. The chooser wrapper returns the matching RR_Die_ name within 1.5 s of a swapped
+  strike only if the victim's own lookup (vfunc 0x47c) finds it - else the stock pair. Export `c47menu_takedown`
+  (swaps | victim swaps << 8 | victim misses << 16 | no clip << 24 | on << 31). Every patch site / slot is checked
+  against this game version first; anything unexpected = stays off.
+- Still open: the pair's relative placement on screen (C47 moves the victim 50-60 units in front; the Contracts root
+  motion ends ~75 cm forward-left); the victim clips only exist on Skeleton_07 (other NPC skeletons -> victim
+  misses, the stock die clip plays with 47's new clip: copy them to the other skeletons the rr_frisk_anim way).
+
+**Installer:** `c47rr_install.py takedown_step` (after crouch_step; features.ini takedown_anims, missing = no; the
+player's own Contracts via find_contracts; every pair; "already in" = done). package_nexus hidden imports +
+anm_takedown_port, c47spk. Note (Antigravity 2026-12-01, not fixed here): the installer's work folder is
+tempfile.mkdtemp on C: - both the crouch and takedown steps write there.
+
+### Tests to run
+- Static (PASS here): `python tools/tests/test_takedown_install.py` (scratch copy of C1_1: off = unchanged, on = all
+  20 clips, second run unchanged), `test_takedown_port.py`.
+- With the game (to write when slots are free; RUN_ALONE): install with takedown_anims = yes on a TEST copy, C1_1:
+  give 47 the wire, strangle a guard (Skeleton_07) -> c47menu_takedown swaps 1 + victim swaps 1, 47 free again at the
+  clip's end (busy bit clear), screenshot mid-kill; same with the syringe (with and without [Syringe] Enabled: the
+  chain); a non-guard victim -> victim misses 1, no crash; feature off -> export 0, stock kill.
+
 ## 2026-12-02 (latest) - sedated targets: decision + implementation (compile-checked, not run)
 
 **Decision: [Syringe] TargetPolicy=0 (default) = the syringe is refused on a mission target** (toast "A target must be
@@ -88,8 +123,18 @@ shop step.
 4. The `Die_Poison` clip exists only for Skeleton 07 / 10: copy it to the other NPC skeletons (rr_frisk_anim technique).
 
 ### Tests to run (game slots needed; RUN_ALONE)
-- New: `python tools/tests/run_all.py syringe` (`--stock` = the main checkout's c47menu.asi, must FAIL). The
-  placement behind the C5_1 bathroom attendant may need `--behind N` / `--forward` tuning on the first run.
+- New: `python tools/tests/run_all.py syringe` (`--stock` = the main checkout's c47menu.asi, must FAIL).
+  **PASS 2026-12-02** on main + nonlethal (hit, 1 dose left, victim sedated). The first runs failed on the test, not
+  the plugin:
+  - C5_1's intro cutscene ate the menu input and put 47 back at the start.
+  - The bathroom attendant walks his rounds.
+  The test now skips the intro and moves 47 live next to the still TV-room patient ("Madman - Tv2"), trying 8
+  sides.
+  - **Plugin fix found by it:** a run that hit but never counted the victim. The "sedated" pick waited a hard-coded
+    4 s of wall-clock time for the first death, but the death animation runs in game time, slower when frames drop.
+  - Now the character in front at the hit (`nearest_in_front`, the same 110 cm pick as the target check) is the only
+    one that counts. The window is `[Syringe] SedateMs` (default 10000), and the full scan is used only if nobody
+    was found.
 - Regression for the touched files: `garrote_real garrote_action quick_items` (the same hero close-kill path, now
   through the stubs) and any toast test (overlay.rs toast list).
 - Build check: `python tools/build_mod.py` with `syringe = yes` logs "syringe in the shop" for C5_1_LapTop.zip and

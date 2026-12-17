@@ -70,7 +70,7 @@ def strangle(stock, on_frame, frames=330, pre=None, quick=False, text=False):
             g.press("3"); t_end = time.time() + 2.0
             while time.time() < t_end: g.step(1); time.sleep(0.015)
         else:
-            for _ in range(T.WIRE_INDEX): g.press("pagedown"); g.step(3)
+            T.to_wire(g)
             u32.PostMessageW(g.hwnd, 0x0201, 1, centre); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, centre)
         g.advance(0.8)
         if os.environ.get("RR_DEBUG"): print("before the hold: 47 yaw %.1f pos %s" % (g.hero_yaw(), g.hero_pos()))

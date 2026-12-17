@@ -3,7 +3,7 @@
 Main menu, c47menu + c47hud copied to a test folder with their own inis (the test writes them).
 1. Options > Sound & Music: the Subtitles checkbox; a click turns subtitles off (live + c47menu.ini Subtitles=0),
    another click on again.
-2. Options > Graphics: "HUD" click = Always on (HUDMode=0), "Centre dot" click = Off (CenterDot=0), "HUD size"
+2. Options > Graphics: "HUD" click = Hidden (the F4 state), again = Shown, "Centre dot" click = Off (CenterDot=0), "HUD size"
    click = Auto -> 1.00x (c47hud.ini Scale=1.00), right click = back to Auto.
 3. Options > Mouse & Keyboard: the item-keys panel; click "Pistols", press 7 -> slot 2 = 7 (Quick2Key=55); click
    "Melee", press 7 -> swapped (slot 1 = 7, slot 2 = 1); click "SMGs", Esc -> kept, and the screen is still up.
@@ -30,7 +30,7 @@ def main():
     stock = "--stock" in sys.argv
     os.makedirs(PLUG, exist_ok=True)
     for n in ("c47menu.asi", "c47hud.asi"): shutil.copy2(os.path.join(G.PLUGINS, n), os.path.join(PLUG, n))
-    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nSubtitles=1\n[HUD]\nHUDMode=1\nCenterDot=1\n")
+    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nSubtitles=1\n[HUD]\nCenterDot=1\n")
     with open(os.path.join(PLUG, "c47hud.ini"), "w") as f: f.write("[HUD]\nScale=auto\n")
     asi = os.path.join(PLUG, "c47menu.asi")
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, text=True,
@@ -41,7 +41,7 @@ def main():
     def go(xy, want):
         for _ in range(3):
             g.menu_click(*G.OPTIONS); g.advance(1.5); g.menu_click(*xy); g.advance(1.5)
-            if opt() & 0xf == want: return True
+            if G.wait_opt(opt, want): return True
             g.press("esc"); g.advance(1.0); g.press("esc"); g.advance(1.0)
         return False
     def back(): g.press("esc"); g.advance(1.2); g.press("esc"); g.advance(1.2)
@@ -50,15 +50,17 @@ def main():
         if stock: raise SystemExit("stock run: no plugin - FAIL")
         # 1. sound
         res["sound up"] = go(SOUND, 1); g.shot(os.path.join(OUT, "options_menus_sound.png"))
-        g.menu_click(300, 227); g.advance(0.5); m1 = mods()
+        g.menu_click(130, 352); g.advance(0.5); m1 = mods()
         res["subs off"] = m1 & 1 == 0 and "Subtitles=0" in ini("c47menu.ini")
-        g.menu_click(300, 227); g.advance(0.5)
+        g.menu_click(130, 352); g.advance(0.5)
         res["subs on"] = mods() & 1 == 1 and "Subtitles=1" in ini("c47menu.ini")
         back()
         # 2. graphics
         res["graphics up"] = go(G.GRAPHICS, 2); g.advance(0.5); g.shot(os.path.join(OUT, "options_menus_graphics.png"))
+        g.menu_click(100, 324); g.advance(0.5)                  # "HUD: Shown / Hidden" (= F4); auto-hide gone
+        res["hud hidden"] = (mods() >> 1) & 1 == 1
         g.menu_click(100, 324); g.advance(0.5)
-        res["hud always"] = (mods() >> 1) & 1 == 0 and "HUDMode=0" in ini("c47menu.ini")
+        res["hud shown"] = (mods() >> 1) & 1 == 0
         g.menu_click(100, 349); g.advance(0.5)
         res["dot off"] = (mods() >> 2) & 1 == 0 and "CenterDot=0" in ini("c47menu.ini")
         g.menu_click(100, 299); g.advance(0.8)

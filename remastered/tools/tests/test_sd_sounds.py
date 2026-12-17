@@ -7,7 +7,10 @@ ClipIn / Chamber / Empty (SNDC), each sound's wave is an RR_SD_* wave (WAVC) who
 their stock sounds (shared property lists were copied, not changed).
 Live part: C1_2 (an SD level) starts headless with the new Pack.WAV, 47 gets every weapon (giveall), fires 3 times
 and the game is still running (the engine read the new waves).
-`--stock`: the clean install's levels (expected to FAIL: no RR_SD sounds).   exit 0 = pass
+Gun choice "original" (mod/features.ini [silverballer] silverballer = no, the default; owner, playtest 021: "Beretta
+SD and the hardballer back their original sound effects"): the owner's sounds are NOT applied - in every level the
+Beretta SD / Hardballer / loud Beretta / UZI states name the same sounds as the clean install's level.
+`--stock`: the clean install's levels (expected to FAIL with silverballer = yes: no RR_SD sounds).   exit 0 = pass
 """
 import glob, os, struct, sys, time, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -32,11 +35,35 @@ def item_states(lv, gun):
         if i is not None and len(pr) > i + 11: out[o.name] = (pr[i + 10][2], pr[i + 11][2])
     return out
 
-def check_level(z, fresh):
-    lv = S.Level(z); _, types, sndr = R.audio(lv)
+def silverballer_build():
+    import configparser
+    c = configparser.ConfigParser(inline_comment_prefixes=(";",)); c.read(os.path.join(os.path.dirname(TOOLS), "mod", "features.ini"))
+    return c.get("silverballer", "silverballer", fallback="no").strip().lower() == "yes"
+
+def sound_names(lv):
+    _, types, sndr = R.audio(lv)
     names = {}
     for k in range(0, len(sndr.multidata), 2):
         names[struct.unpack("<I", sndr.multidata[k])[0]] = sndr.multidata[k + 1].split(b"\0")[0].decode("latin-1")
+    return names
+
+def check_original(z, fresh):
+    """Gun choice "original": every pistol / UZI state names the same sound (and event) as the clean level."""
+    lv, fl = S.Level(z), S.Level(fresh)
+    na, nb = sound_names(lv), sound_names(fl)
+    bad = []
+    for g in (R.GUN,) + LOUD:
+        a, b = item_states(lv, g), item_states(fl, g)
+        for st in sorted(set(a) | set(b)):
+            sa, sb_ = a.get(st, (0, 0)), b.get(st, (0, 0))
+            if (na.get(sa[0]), sa[1]) != (nb.get(sb_[0]), sb_[1]): bad.append("%s %s: %s vs stock %s" % (g, st, na.get(sa[0]), nb.get(sb_[0])))
+    rr = sorted(n for n in na.values() if n.startswith(("RR_SD_", "RR_SB_")))
+    print("  %-14s original sounds: %s%s" % (os.path.basename(z), "ok" if not bad and not rr else "FAIL", "".join("\n    " + x for x in bad + rr)))
+    return not bad and not rr
+
+def check_level(z, fresh):
+    lv = S.Level(z); _, types, sndr = R.audio(lv)
+    names = sound_names(lv)
     snds = {i: m for i, n, m in R.parse(types["SNDC"], 5)}
     waves = sorted(i for i, n, m in R.parse(types["WAVC"], 0))
     zr = zipfile.ZipFile(z)
@@ -72,7 +99,9 @@ def main():
     stock = "--stock" in sys.argv
     fresh_root = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH")
     root = fresh_root if stock else headless.GAME
-    ok = R.available()
+    sb = silverballer_build()
+    ok = R.available() if sb else True
+    print("gun choice: %s" % ("Silverballer (the owner's sounds)" if sb else "original (the game's sounds)"))
     print("owner samples:", [os.path.basename(p) if p else None for p in R.sources()])
     n = 0
     for z in sorted(glob.glob(os.path.join(root, "C*", "C*_*.zip"))):
@@ -81,7 +110,7 @@ def main():
         try:
             if not item_states(S.Level(z), R.GUN): continue
         except Exception: continue
-        n += 1; ok = check_level(z, fz) and ok
+        n += 1; ok = (check_level(z, fz) if sb else check_original(z, fz)) and ok
     ok = ok and n > 0
     print("levels with the SD:", n)
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1", "giveall"], plugins=[] if stock else [ASI])

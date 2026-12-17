@@ -3,14 +3,14 @@
 Playtest 003. A new display driver only takes effect at the next start. Main menu -> Options -> Graphics:
   1. the OpenGL driver box is labelled "OpenGL (recommended)" (the label string the screen built - read from the
      game's memory through the push the plugin repointed)
-  2. tick Direct3D -> Ok: Hitman.ini gets "DrawDll RenderD3D.dll" and a Windows Yes/No box "...Restart the game
+  2. tick Direct3D -> Ok: Hitman.ini gets "DrawDll RenderD3D.dll" and a Windows Yes/No box "...Quit the game
      now?" appears (a watcher thread finds it on the test desktop, reads its text and answers No): the game keeps
      running, the plugin records No. Playtest 004: the box must be owned by the game window and lie above it in
      the z-order (it opened behind the game). The box is modal on the game thread, so frames run freely from the Ok on
      (a lockstep frame holding it would never end).
-  3. a second game, answer Yes with env C47GFX_RELAUNCH_DRY=1: the plugin records "Yes" instead of starting a new copy
-  4. the relaunch helper itself (no game): 32-bit rundll32 runs c47gfx_relaunch "<pid> <command>" for a process
-     that ends after 2 s; the command (cmd writing a marker file) must run only after that process is gone.
+  3. a second game, answer Yes with env C47GFX_RELAUNCH_DRY=1: the plugin records "Yes" instead of quitting the game
+  4. no restart helper: Yes only quits (the player starts the game again). The old rundll32 helper that restarted
+     the game made Windows Defender flag c47gfx as a trojan (2026-12-14): the plugin must not export c47gfx_relaunch.
   5. Playtest 005: the box also appears on Apply (not only Ok), and in real fullscreen it came up BEHIND the game
      (the game window is WS_EX_TOPMOST there; the display mode may be switched). The plugin now steps the game aside
      for the box: window non-topmost + minimised, display mode back to the desktop's, box without owner. Headless
@@ -93,24 +93,11 @@ def driver_round(g, answer, tag, out, via=None, topmost=False):
     time.sleep(3)                                      # frames keep running freely from here (no lockstep again:
     return G.ini_lines(g.ini), seen                    # re-entering it after a free-run stretch hangs the harness)
 
-def relaunch_helper(out):
-    """c47gfx_relaunch: waits for the pid, then runs the command."""
-    marker = os.path.join(out, "relaunch_marker.txt")
-    if os.path.exists(marker): os.remove(marker)
-    victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(2)"])
-    rundll = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "SysWOW64", "rundll32.exe")
-    cmd = 'cmd.exe /c type nul > "%s"' % marker
-    t0 = time.time()                                   # one string: list quoting would escape the inner quotes
-    subprocess.Popen('"%s" "%s",c47gfx_relaunch %d %s' % (rundll, G.GFX, victim.pid, cmd))
-    victim.wait(); t_end = time.time() - t0
-    early = os.path.exists(marker)
-    for _ in range(100):
-        if os.path.exists(marker): break
-        time.sleep(0.1)
-    t_mark = time.time() - t0
-    print("  relaunch helper: waited process ended at %.1f s, command ran: %s (%.1f s), not before: %s" % (
-        t_end, os.path.exists(marker), t_mark, not early))
-    return os.path.exists(marker) and not early
+def no_helper():
+    """Yes only quits since 2026-12-14: the rundll32 restart helper (export c47gfx_relaunch) made Windows Defender's ML
+    model flag c47gfx as a trojan (Bearfoos.A!ml) - it must not come back."""
+    from pe_util import Bin
+    return "c47gfx_relaunch" not in Bin(G.GFX).exports
 
 def one_game(stock, answer, tag, out, checks, first, via=None, topmost=False):
     """Boot, Options > Graphics, tick Direct3D, Ok, answer the box (6 Yes / 7 No). One answer per game."""
@@ -144,7 +131,7 @@ def one_game(stock, answer, tag, out, checks, first, via=None, topmost=False):
                                              and (back or answer == 6))
         else:
             checks["box on top, " + word] = bool(seen) and owner == g.hwnd and above
-        checks["asked, " + word] = (bool(seen) and "Restart the game now?" in seen[0] and g.alive()
+        checks["asked, " + word] = (bool(seen) and "Quit the game now?" in seen[0] and g.alive()
                                     and ans == (1 if answer == 7 else 2))
     finally:
         g.close()
@@ -165,7 +152,7 @@ def main():
     one_game(stock, 7, tag + "4_fullscreen", out, checks, False, topmost=True)
     for k in [k for k in ("box on top, No", "asked, No")]:
         checks[k + " (fullscreen-like)"] = checks.pop(k)
-    checks["relaunch helper"] = (not stock) and relaunch_helper(out)
+    checks["no restart helper"] = (not stock) and no_helper()
     for k, v in checks.items(): print("%-24s %s" % (k, "ok" if v else "FAIL"))
     ok = bool(checks) and all(checks.values())
     print("PASS" if ok else "FAIL")

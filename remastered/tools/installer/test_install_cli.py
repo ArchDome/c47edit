@@ -45,6 +45,7 @@ def main():
         inst = tree(TMP)
         for rel, p in tree(RELEASE).items():
             if rel.startswith("README") or rel == "BUILD_LOG.txt": continue
+            if rel.replace("\\", "/") in ("Sounds/DeathJingle.wav", "Sounds/LoadScreen.wav"): continue   # the owner's own file (HitmanAudioTool Cool Sounds): build_mod ships it into build/release when it exists on this machine, the packaged installer never bundles it; same for LoadScreen.wav (load_theme: rendered from the game's Music/Main)
             if rel not in inst: problems.append("missing " + rel)
             elif digest(p) != digest(inst[rel]): problems.append("differs " + rel)
         n_checked = len(tree(RELEASE))

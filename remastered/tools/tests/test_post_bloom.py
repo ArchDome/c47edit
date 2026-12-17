@@ -38,9 +38,15 @@ def main():
     lo, ln = lum(off), lum(on)
     br = ln.mean() / max(lo.mean(), 1e-3)
     darker = float((ln < lo - 3).mean())
-    bright = lo > np.percentile(lo, 99.5)
-    ring = dilate(bright, 12) & ~dilate(bright, 2)
-    far = ~dilate(bright, 40)
+    # Bloom sources = the brightest 0.5 % at least 16 px from the frame edge (glow there spills off screen), "far" = 40 px from
+    # anything in the top 2 %. Before: one global top 0.5 % for both, so a sub-pixel camera change (seen with smooth_head on; cause
+    # not traced) put a strip of white sky at the right edge into the bright set, and the glow round 47's head and the
+    # window sills then counted as "far" (gain ring 1.72 / far 0.63, FAIL; with these masks 1.79 / 0.07; stock head 1.55 / 0.07).
+    H, W = lo.shape
+    inner = np.zeros_like(lo, bool); inner[16:H - 16, 16:W - 16] = True
+    bright = (lo > np.percentile(lo[inner], 99.5)) & inner
+    ring = dilate(bright, 12) & ~dilate(bright, 2) & inner
+    far = ~dilate(bright | (lo > np.percentile(lo, 98)), 40)
     gain = ln - lo
     g_ring, g_far = float(gain[ring].mean()), float(gain[far].mean())
     hud = max(hud_change(on, off), hud_change(dflt, off))

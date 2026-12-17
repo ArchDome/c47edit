@@ -113,7 +113,7 @@ def apply(rel, enabled, src_zip, out_zip, log=print):
         meshes = [k for grp in enabled for k in g[grp]["meshes"]]
         if meshes:
             nxt = os.path.join(tmpdir, "b.zip"); q = []
-            c47_transplant.transplant(donor, cur, nxt, meshes, log=q.append, reuse_textures=True); cur = nxt
+            c47_transplant.transplant(donor, cur, nxt, meshes, log=q.append, reuse_textures=True, bake_slide=True); cur = nxt
         texs = sorted({t for grp in enabled for t in g[grp].get("textures", [])})
         if texs:
             zd, zc = zipfile.ZipFile(donor), zipfile.ZipFile(cur); new = {}

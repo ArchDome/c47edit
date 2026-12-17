@@ -17,7 +17,8 @@ import headless
 import numpy as np
 
 ASI = os.path.join(C47, "mod", "assets", "plugins", "c47menu.asi")
-CONTRACTS = os.path.join(C47, "other hitman titles", "Hitman Contracts", "Scenes", "C02-1", "C02-1_MAIN.ZIP")
+sys.path.insert(0, TOOLS)
+from anm_crouch_port import CONTRACTS   # "other ioi games" (was "other hitman titles": the test SKIPped since the rename)
 OUT = os.path.join(TOOLS, "test-results")
 SLOTS = {0x1001: ("Sneak_Ambient", "RR_Crouch_Ambient"), 0x2711: ("Sneak_Forward*", "RR_Crouch_Forward"),
          0x27b5: ("Sneak_Backward*", "RR_Crouch_Backwards"), 0x2859: ("Sneak_Left*", "RR_Crouch_Strafe_Left"),

@@ -30,7 +30,10 @@ pub(crate) unsafe fn keys_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Optio
     if msg == 0x0204 || msg == 0x0205 { return drag_rmb(msg); }
     if !matches!(msg, 0x0100 | 0x0101 | 0x0104 | 0x0105) { return None; }
     if CONSOLE.load(SeqCst) != 0 || wp == 0 { return None; }
+    crate::knives::kn_key(msg, wp, lp);                                 // the knife throw key (knives.rs): seen, never eaten
+    crate::coin::co_key(msg, wp, lp);                                   // the coin key (coin.rs): seen, never eaten
     if lp & crate::pad_game::PAD_TAG != 0 { return None; }               // the pad's own keys (pad_game.rs): as they are
+    if let Some(r) = crate::throw_any::ta_key(msg, wp, lp) { return Some(r); }   // hold G = throw (throw_any.rs)
     // a key bound by its left / right form (L Alt ... from the options page; Alt comes as WM_SYSKEYDOWN): as its
     // plain key message from here on (Antigravity review: such a binding showed but never fired)
     let (dk0, bk0, wk0) = (DRAG_KEY.load(SeqCst), BT_KEY.load(SeqCst), DUAL_KEY.load(SeqCst));

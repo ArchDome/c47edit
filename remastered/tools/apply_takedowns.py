@@ -8,7 +8,7 @@ For every mission level zip (not the laptops): tools/anm_takedown_port.py (expan
 Repeat.ANM, appends RR_* clips to 47's set and the guards' Skeleton 07 set, writes a full Pack.ANM) into
 tools/_tmp_takedown/, its static checks must pass, then the level zip is replaced. Levels that already have the clips
 are left alone. The installer's uninstall restores the originals from its backup. Never run it on the GOG FRESH copy.
-Playing the clips needs the plugin side (not done yet: the hero handle / victim clip swap and the strike lock-out)."""
+The installer does the same (c47rr_install.py takedown_step). Playing them: c47menu takedown.rs ([Takedowns] Enabled=1)."""
 import glob, os, shutil, subprocess, sys, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "_tmp_takedown")

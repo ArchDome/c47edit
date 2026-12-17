@@ -8,7 +8,9 @@ to his next waypoint), RRChatPoll() runs first:
   - only relaxed (iStatus 0) soldiers in a Colombian outfit, 47 within 15 m (someone to overhear it), no other in-world
     line running, level-wide gap of 60-120 s between exchanges, each exchange once (scene int RR_ChatSet = last used);
   - a soldier with nobody to talk to advertises himself (scene int RR_ChatSeek = his ref, RR_ChatSeekT = time); a
-    second soldier within 5 m of a fresh (< 10 s) advertiser takes him as partner and starts the exchange.
+    second soldier within 5 m of a fresh (< 10 s) advertiser answers (RR_ChatReply = his ref); at his next poll the
+    advertiser starts the exchange with whoever answered last. Only the advertiser starts: 2026-12-03 in game, when
+    the answerer started it, two soldiers answered the same advertiser in one frame and both said line 1.
 State RRChat: he stops and looks at his partner, says line 1 (in-world, no dialog camera), the partner says line 2
 (the partner is only the dialog actor - he goes on with whatever he was doing), then back to his Guard state.
 """
@@ -40,6 +42,20 @@ FUNCTION = """
 			return;
 		int iRRSeek = Com.GetSceneInt("RR_ChatSeek");
 		float fRRSeekT = Com.GetSceneFloat("RR_ChatSeekT");
+		int iRRReply = Com.GetSceneInt("RR_ChatReply");
+		if (iRRSeek == iRefThis && iRRReply != 0 && iRRReply != iRefThis && fRRNow - fRRSeekT < 10.0) {
+			// I advertised and someone answered: I start (only the advertiser starts, so one exchange at a time)
+			Com.SetSceneInt("RR_ChatSeek", 0);
+			Com.SetSceneInt("RR_ChatReply", 0);
+			if (TrackLinkObj.IsDeadBody(iRRReply))
+				return;
+			if (TrackLinkObj.GetDistanceToObject(iRRReply) > 5.0)
+				return;
+			float fRRNext = fRRNow + 60.0 + System.random() * 60.0;
+			Com.SetSceneFloat("RR_ChatNext", fRRNext);
+			iRRChatPartner = iRRReply;
+			switchAbsDerivedState(RRChat);
+		}
 		bool bRRFresh = false;
 		if (iRRSeek != 0 && iRRSeek != iRefThis && fRRNow - fRRSeekT < 10.0)
 			bRRFresh = true;
@@ -48,17 +64,16 @@ FUNCTION = """
 				bRRFresh = false;
 		}
 		if (!bRRFresh) {
+			if (iRRSeek != iRefThis)
+				Com.SetSceneInt("RR_ChatReply", 0);
 			Com.SetSceneInt("RR_ChatSeek", iRefThis);
 			Com.SetSceneFloat("RR_ChatSeekT", fRRNow);
 			return;
 		}
 		if (TrackLinkObj.GetDistanceToObject(iRRSeek) > 5.0)
 			return;
-		Com.SetSceneInt("RR_ChatSeek", 0);
-		float fRRNext = fRRNow + 60.0 + System.random() * 60.0;
-		Com.SetSceneFloat("RR_ChatNext", fRRNext);
-		iRRChatPartner = iRRSeek;
-		switchAbsDerivedState(RRChat);
+		// answer the advertiser (several may answer in one frame: the last write wins, he starts with that one)
+		Com.SetSceneInt("RR_ChatReply", iRefThis);
 	}
 """ % {"sets": SETS}
 
@@ -83,8 +98,8 @@ STATE = """	// R&R guard_chat: one exchange, in-world
 		sleep(fRRT);
 		sleep(0.3);
 		if (!TrackLinkObj.IsDeadBody(iRRYou)) {
-			Dialog.SetActorA(iRRYou);
-			Dialog.SetActorB(0);
+			Dialog.SetActorA(0);
+			Dialog.SetActorB(iRRYou);	// a ...B line is spoken by dialog actor B (DialogScript: "Unable to locate actor B")
 			System.print("RRSAY " # sRRB);
 			fRRT = Dialog.ShowText(sRRB);
 			fRRU = System.GetTime() + fRRT;

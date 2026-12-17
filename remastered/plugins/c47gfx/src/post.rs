@@ -3,7 +3,8 @@
 //! Where (1), the pass: device vtable slot 0x30 BeginView(camera, clear) 0xfb98a40 is hooked (one aligned store in
 //! the vtable 0xfb9f340). The pass runs at the first top-level view whose camera has no depth test (camera +0xbd: the
 //! HUD) after a 3D view: the scene and its depth buffer are complete, no HUD / text yet, so they stay ungraded.
-//! Frames with no 3D view (menus, loading) get no pass. See begin_view.
+//! Frames with no 3D view (laptop, loading) get no pass, nor does the main menu (its scene draws a depth-tested 3D
+//! view; c47menu reports "no level": c47gfx_post_menu). See begin_view.
 //! Where (2), the fallback + frame end: RenderOpenGL's present function 0xfb748f0 does
 //!   call [eax+0x90] (make the device context current) ; call [glFinish] (0xfb74902, ff 15 <IAT 0xfb9f1b0>) ;
 //!   SwapBuffers(device+0x12d) ; call [edx+0x94].
@@ -31,8 +32,20 @@
 //!   Sharpen=0|1 (SharpenStrength 0..100, 40: after FXAA), Vignette=0|1 (VignetteStrength 0..100, 35),
 //!   LevelGrade=0|1 (the built-in grade follows the chapter c47menu reports: modern.rs -> c47gfx_post_level),
 //!   Preset=0|1|2 (1 = Modern: grade + FXAA + sharpen + vignette + LevelGrade; 2 = Custom, written by the options page).
+//!   LutFile0..LutFile5=<bmp> (per chapter: 0 Training, 1 Hong Kong, 2 Rotterdam, 3 Budapest, 4 Colombia, 5 Sanitarium;
+//!   used with LevelGrade / Modern, relative to the plugin's folder, e.g. grades\c1.bmp). With LevelGrade the chapter's
+//!   file wins, then LutFile, then the built-in per-chapter tones(). Made by tools/grade/ (tasks/notes/color-grade.md).
 //!   LutFile: an uncompressed 24/32-bit .bmp in the usual "LUT strip" layout (ReShade LUT.png saved as BMP): N slices
 //!   of N x N side by side (width N*N, height N, N = 2..32), red across a slice, green down, blue across slices.
+//!   CRT=0|1|2|3 (experiment, default 0 = off): 1 Clean monitor (scanlines), 2 Arcade (scanlines + aperture mask +
+//!   slight curvature + glow), 3 Old TV (stronger curve, mask and glow). Mask bit 0x800; FXAA is skipped while it is
+//!   on (it would smear the mask); the glow reuses the bloom blur. Scanlines: a virtual ~270-line raster, at least
+//!   3 screen pixels a line. Test / tuning: c47gfx_post_crt(n) (preset), c47gfx_post_crt_param(i, v) (0..100).
+//!   CrtOnHud=0|1 (default 1, owner playtest 022): with a CRT preset on, the CRT runs on the WHOLE finished frame -
+//!   HUD and c47menu's overlays included - instead of before the HUD: the pre-HUD pass leaves the CRT out, and a
+//!   CRT-only pass runs at the frame's end. c47menu calls c47gfx_post_crt_frame() from its SwapBuffers hook after its
+//!   overlays are drawn; without c47menu (never called) it runs at present (glFinish) instead. Laptop / menu frames
+//!   (no 3D view) get none, as before. Runtime: c47gfx_post_crt_hud(0|1).
 //! Test hooks: env C47GFX_POST=<mask> (1 grade, 2 grain, 4 bloom, 8 FXAA, 16 AO, 0x40 show the AO buffer, 0x80 run at
 //! present) overrides the ini and patches even with mask 0; exports c47gfx_post() (state), c47gfx_post_count(i),
 //! c47gfx_post_set(mask) and c47gfx_post_param(i, v) (tools/tests/test_post_*.py).
@@ -65,15 +78,28 @@ static mut SHARP_K: f32 = 0.40;                  // SharpenStrength 40 -> k
 static mut VIG_K: f32 = 0.35;
 static mut HAZE_K: f32 = 0.50;                   // DepthHaze strength (mask 0x200)
 static mut TONE_K: f32 = 0.50;                   // Tonemap strength (mask 0x400)
+const CRT_BIT: usize = 0x800;
+static mut CRT_P: [f32; 4] = [0.0; 4];           // CRT: scanlines, aperture mask, curvature, glow (0..1)
+static CRT_N: AtomicUsize = AtomicUsize::new(0);   // the CRT preset in use (0 off; c47menu's Ctrl+F8 cycles)
+static CRT_HUD: AtomicUsize = AtomicUsize::new(1);        // ini [Post] CrtOnHud (default on): the CRT after the HUD
+static CRT_PENDING: AtomicUsize = AtomicUsize::new(0);    // this frame wants its CRT-only pass at the frame's end
+static CRT_MENU: AtomicUsize = AtomicUsize::new(0);       // c47menu calls c47gfx_post_crt_frame (it runs the end pass)
+static CRT_END: AtomicUsize = AtomicUsize::new(0);        // tests: end-of-frame CRT passes run
+// CRT presets (ini [Post] CRT=1..3): Clean monitor, Arcade, Old TV
+const CRT_PRESETS: [[f32; 4]; 3] = [[0.35, 0.0, 0.0, 0.10], [0.55, 0.30, 0.10, 0.30], [0.45, 0.25, 0.22, 0.45]];
 static LEVEL_MODE: AtomicUsize = AtomicUsize::new(0);   // LevelGrade: the built-in grade follows the chapter (c47menu reports it)
 static CH_WANT: AtomicUsize = AtomicUsize::new(0);      // chapter 1..5 of the running level, 0 = unknown
 static CH_BUILT: AtomicUsize = AtomicUsize::new(0);     // chapter the built-in LUT was filled for
 static mut AO_CONTACT: f32 = 0.0;                 // AOContact 0..100: extra darkening right where things touch (the nearest AO samples)
 static mut AO_R: f32 = 64.0;                     // view-space units at AORadius=100 (world units ~ cm: near 5, far 12000)
 static AO_RAN: AtomicUsize = AtomicUsize::new(0);    // the last pass drew AO
+static NO_LEVEL: AtomicUsize = AtomicUsize::new(0);  // c47menu: no level running (main menu): no pass, like the other 2D UI
 static mut FINISH_SLOT: usize = 0;
 static mut ENTRY_CELL: usize = 0;                // the call's new operand points here
-static mut LUT_PATH: [u8; 300] = [0; 300];
+// LUT files: 0..5 = LutFile0..LutFile5 (per chapter, used with LevelGrade), 6 = LutFile (every level). Empty = none.
+const LUT_ANY: usize = 6;
+static mut LUT_PATHS: [[u8; 300]; 7] = [[0; 300]; 7];
+static LUT_RELOAD: AtomicUsize = AtomicUsize::new(0);  // a path changed at run time (c47gfx_post_lut): upload again
 
 // ---------------------------------------------------------------- GL entry points
 const NAMES11: [&[u8]; 23] = [b"glPushAttrib\0", b"glPopAttrib\0", b"glPushClientAttrib\0", b"glPopClientAttrib\0",
@@ -206,6 +232,35 @@ uniform float showao;
 uniform sampler2D depth;
 uniform float hazek;
 uniform float tonek;
+uniform vec4 crt;                /* CRT: x scanlines, y aperture mask, z curvature, w glow (0 = off) */
+/* barrel curvature: the screen bulges, the corners round off; returns the uv to sample (outside -> < 0) */
+vec2 crt_warp(vec2 t) {
+    if (crt.z <= 0.0) return t;
+    vec2 q = (t - vp.xy) / vp.zw * 2.0 - 1.0;
+    q *= 1.0 + crt.z * 0.5 * vec2(q.y * q.y, q.x * q.x);
+    if (abs(q.x) > 1.0 || abs(q.y) > 1.0) return vec2(-1.0);
+    return (q * 0.5 + 0.5) * vp.zw + vp.xy;
+}
+vec3 crt_apply(vec3 c, vec2 t) {
+    vec2 q = (t - vp.xy) / vp.zw;
+    if (crt.x > 0.0) {
+        float lines = min(270.0, vp.w / px.y / 3.0);
+        float s = 0.5 + 0.5 * cos(6.2831853 * (q.y * lines));
+        s = pow(s, mix(2.2, 0.7, clamp(luma(c) * 1.4, 0.0, 1.0)));     /* bright lines bloom wider, like a real beam */
+        c *= mix(1.0, s, crt.x) * (1.0 + 0.55 * crt.x);
+    }
+    if (crt.y > 0.0) {
+        float k = mod(floor(gl_FragCoord.x), 3.0);
+        vec3 m = vec3(1.0 - crt.y);
+        if (k < 0.5) m.r = 1.0; else if (k < 1.5) m.g = 1.0; else m.b = 1.0;
+        c *= m / (1.0 - 2.0 * crt.y / 3.0);
+    }
+    if (crt.z > 0.0) {                                   /* the tube's dark rounded corners */
+        vec2 e = min(q, 1.0 - q) * vp.zw / max(vp.z, vp.w);
+        c *= smoothstep(0.0, 0.02 + 0.05 * crt.z, min(e.x, e.y));
+    }
+    return c;
+}
 /* depth haze: distance fades toward a cool grey-blue (units ~ cm: it starts at 5 m, strength 1 = 50% at about 30 m); the sky (depth 1) is left alone */
 vec3 haze(vec3 c) {
     if (hazek <= 0.0) return c;
@@ -216,13 +271,13 @@ vec3 haze(vec3 c) {
     vec3 col = mix(vec3(luma(c)), vec3(0.62, 0.69, 0.79), 0.65) * 0.55 + vec3(0.30, 0.32, 0.36);
     return mix(c, col, f);
 }
-/* tonemap: a soft highlight shoulder (1 stays 1) and a gentle S-curve for contrast, both scaled by tonek */
+/* tonemap: Reinhard-style highlight compression, strength tonek (0.5 = default). The curve c*(1+k/2)/(1+k*c) leaves the
+   mid-tones (about 0.5) where they are and pulls the highlights down (1 -> (1+k/2)/(1+k)); black stays black. */
 vec3 tonemap(vec3 c) {
     if (tonek <= 0.0) return c;
-    float k = 1.2 * tonek;
+    float k = 0.8 * tonek;
     c = clamp(c, 0.0, 1.0);
-    vec3 s = c * (1.0 + k) / (1.0 + k * c);
-    return mix(s, s * s * (3.0 - 2.0 * s), 0.45 * tonek);
+    return c * (1.0 + 0.5 * k) / (1.0 + k * c);
 }
 vec3 lookup(vec3 c) {
     float b = c.b * (n - 1.0);
@@ -235,15 +290,19 @@ vec3 lookup(vec3 c) {
     return mix(a, d, b - s0);
 }
 void main() {
-    vec3 c = sharpen(scene, texture2D(scene, uv).rgb);
+    vec2 t = crt_warp(uv);
+    if (t.x < 0.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    vec3 c = crt.z > 0.0 ? texture2D(scene, t).rgb : sharpen(scene, texture2D(scene, uv).rgb);
     if (aok > 0.0) {
-        float o = texture2D(ao, uv).r;
+        float o = texture2D(ao, t).r;
         if (showao > 0.0) c = vec3(o); else c *= mix(1.0, o, aok);
     }
-    if (bloomk > 0.0) c = 1.0 - (1.0 - c) * (1.0 - clamp(texture2D(bloom, uv).rgb * bloomk, 0.0, 1.0));
+    if (bloomk > 0.0) c = 1.0 - (1.0 - c) * (1.0 - clamp(texture2D(bloom, t).rgb * bloomk, 0.0, 1.0));
+    if (crt.w > 0.0) c += texture2D(bloom, t).rgb * crt.w;                    /* CRT glow: phosphor halo */
     c = haze(c);
     c = tonemap(c);
     if (grade > 0.0) c = mix(c, lookup(clamp(c, 0.0, 1.0)), grade);
+    if (crt.x > 0.0 || crt.y > 0.0 || crt.z > 0.0) c = crt_apply(c, t);
     gl_FragColor = vec4(clamp(add_grain(vignette(c)), 0.0, 1.0), 1.0);
 }
 \0";
@@ -258,12 +317,17 @@ vec3 pos(vec2 t) {
     return vec3(((t - vp.xy) / vp.zw * 2.0 - 1.0) * z / proj.xy, z);
 }
 void main() {
-    float d = texture2D(depth, uv).r;
-    vec2 q = (uv - vp.xy) / vp.zw;
+    /* this pass is half size: its pixel centre uv lies exactly on the border of two full-size depth texels, and the
+       nearest-filtered depth then rounds to either side by row / column (float error), so p and a neighbour could be
+       the same texel (slope 0): wrong normals in regular screen-fixed lines (playtest 016: dark horizontal bands).
+       c = the centre of full-size texel 2i: p and its neighbours are always distinct, exact texels. */
+    vec2 c = (floor(gl_FragCoord.xy) * 2.0 + 0.5) * px;
+    float d = texture2D(depth, c).r;
+    vec2 q = (c - vp.xy) / vp.zw;
     if (d > 0.99995 || q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) { gl_FragColor = vec4(1.0); return; }
-    vec3 p = pos(uv);
-    vec3 r = pos(uv + vec2(px.x, 0.0)) - p, l = p - pos(uv - vec2(px.x, 0.0));
-    vec3 u = pos(uv + vec2(0.0, px.y)) - p, w = p - pos(uv - vec2(0.0, px.y));
+    vec3 p = pos(c);
+    vec3 r = pos(c + vec2(px.x, 0.0)) - p, l = p - pos(c - vec2(px.x, 0.0));
+    vec3 u = pos(c + vec2(0.0, px.y)) - p, w = p - pos(c - vec2(0.0, px.y));
     vec3 dx = abs(r.z) < abs(l.z) ? r : l;
     vec3 dy = abs(u.z) < abs(w.z) ? u : w;
     vec3 nrm = normalize(cross(dx, dy));
@@ -277,7 +341,7 @@ void main() {
         float a = a0 + fi * 2.39996;
         float k = (fi + 0.5) / 12.0;
         vec2 o = vec2(cos(a), sin(a) * px.y / px.x) * sr * k;
-        vec3 v = pos(uv + o) - p;
+        vec3 v = pos(c + o) - p;
         float vv = dot(v, v);
         float fall = clamp(1.0 - vv / (radius * radius), 0.0, 1.0);
         float term = max(0.0, dot(nrm, v) * inversesqrt(vv + 1e-6) - 0.15) * fall;
@@ -293,11 +357,12 @@ static FS_AOBLUR: &[u8] = b"uniform sampler2D src;
 uniform sampler2D depth;
 uniform vec2 dir;
 void main() {
-    float z = lin(texture2D(depth, uv).r);
+    vec2 c = (floor(gl_FragCoord.xy) * 2.0 + 0.5) * px;     /* the full-size depth texel the AO pass used (see there) */
+    float z = lin(texture2D(depth, c).r);
     float s = 0.0, ws = 0.0;
     for (int i = -4; i <= 4; i++) {
         vec2 t = uv + dir * float(i);
-        float zi = lin(texture2D(depth, t).r);
+        float zi = lin(texture2D(depth, c + dir * float(i)).r);
         float w = exp(-float(i * i) / 8.0) * max(0.0, 1.0 - abs(zi - z) / (0.04 * z + 1e-4));
         s += texture2D(src, t).r * w; ws += w;
     }
@@ -459,7 +524,9 @@ type FnCloseHandle = unsafe extern "system" fn(isize) -> i32;
 
 /// LutFile (.bmp, uncompressed 24/32-bit, width N*N, height N) into LUT. False = not usable (built-in stays).
 unsafe fn load_bmp() -> bool {
-    let path = core::ptr::addr_of!(LUT_PATH) as *const u8;
+    let paths = &*core::ptr::addr_of!(LUT_PATHS);
+    let ch = CH_WANT.load(SeqCst).min(5);
+    let path = if LEVEL_MODE.load(SeqCst) != 0 && paths[ch][0] != 0 { paths[ch].as_ptr() } else { paths[LUT_ANY].as_ptr() };
     if *path == 0 { return false; }
     let k = module(b"kernel32.dll");
     let (cf, rf, ch) = (export(k, b"CreateFileA"), export(k, b"ReadFile"), export(k, b"CloseHandle"));
@@ -492,7 +559,8 @@ unsafe fn load_bmp() -> bool {
 }
 
 unsafe fn upload_lut() {
-    if load_bmp() { LUT_FILE.store(1, SeqCst); } else { fill_builtin(); }
+    CH_BUILT.store(CH_WANT.load(SeqCst), SeqCst);
+    if load_bmp() { LUT_FILE.store(1, SeqCst); } else { LUT_FILE.store(0, SeqCst); fill_builtin(); }
     let n = LUT_N;
     call!(BINDTEX, T2, 0x0DE1, LUT_TEX);
     call!(TEXIMG, TImg, 0x0DE1, 0, 0x1908, n * n, n, 0, 0x1908, 0x1401, core::ptr::addr_of!(LUT) as *const u8);
@@ -624,8 +692,10 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
     let proj_ok = fbo && pre_hud && mask & 0x210 != 0 && read_proj();
     let ao = proj_ok && mask & 16 != 0;
     let haze = proj_ok && mask & 0x200 != 0;
-    let bloom = fbo && mask & 4 != 0;
-    let fxaa = fbo && mask & 8 != 0;
+    let crt = mask & CRT_BIT != 0;
+    let glow = fbo && crt && CRT_P[3] > 0.0;
+    let bloom = fbo && (mask & 4 != 0 || glow);       // the CRT glow reuses the bloom blur
+    let fxaa = fbo && mask & 8 != 0 && !crt;          // FXAA would smear the CRT mask
     AO_RAN.store(ao as usize, SeqCst);
 
     bind(0, TEX[0]);
@@ -663,8 +733,9 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
             }
         }
     }
-    if LEVEL_MODE.load(SeqCst) != 0 && LUT_FILE.load(SeqCst) == 0 && CH_BUILT.load(SeqCst) != CH_WANT.load(SeqCst) {
-        upload_lut();                                // the chapter changed: its grade (built-in only; a LutFile wins)
+    if LUT_RELOAD.swap(0, SeqCst) != 0
+        || (LEVEL_MODE.load(SeqCst) != 0 && CH_BUILT.load(SeqCst) != CH_WANT.load(SeqCst)) {
+        upload_lut();                                // the chapter (or a LUT path) changed: its grade
     }
     // composite -> back buffer (or the FXAA input)
     if fxaa { target(2, w, h); } else if fbo { target(usize::MAX, w, h); } else { call!(VIEWPORT, T4, 0, 0, w as u32, h as u32); }
@@ -673,7 +744,8 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
     u1f(p, b"grade\0", if mask & 1 != 0 { GRADE_K } else { 0.0 });
     u1f(p, b"grain\0", if mask & 2 != 0 && !fxaa { GRAIN_K } else { 0.0 });
     u1f(p, b"n\0", LUT_N as f32);
-    u1f(p, b"bloomk\0", if bloom { BLOOM_K } else { 0.0 });
+    u1f(p, b"bloomk\0", if bloom && mask & 4 != 0 { BLOOM_K } else { 0.0 });
+    { let c = if crt { CRT_P } else { [0.0; 4] }; let l = loc(p, b"crt\0"); if l >= 0 { call!(U4F, TU4f, l, c[0], c[1], c[2], if glow { c[3] } else { 0.0 }); } }
     u1f(p, b"aok\0", if ao { AO_K } else { 0.0 });
     u1f(p, b"showao\0", if mask & 0x40 != 0 { 1.0 } else { 0.0 });
     u1f(p, b"sharpk\0", if mask & 0x20 != 0 && !fxaa { SHARP_K } else { 0.0 });
@@ -709,21 +781,60 @@ const MODERN: usize = 1 | 8 | 0x20 | 0x100;
 /// that follows a 3D view: the scene (and its depth buffer) is complete, nothing 2D is drawn yet. Frames without a 3D
 /// view (menus, loading screens) get no pass; frames without a HUD view get it at present (post_entry).
 unsafe extern "thiscall" fn begin_view(this: usize, cam: usize, clear: u32) {
+    crate::smooth::flush();                      // held character polygons (smooth.rs, default off) are drawn before any view change
+    crate::rast::note_device(this);              // the device pointer (rast.rs finds the rasteriser lookup array through it)
+    if u32at(this + 0xa7) == 0 { crate::rast::view_tick(); crate::focus::console_font(); }   // lookup-array wrappers, console text size: on this (the render) thread
     if u32at(this + 0xa7) == 0 && cam != 0 {
-        if *((cam + 0xbd) as *const u8) == 0 { SCENE = true; }
+        crate::pixfmt::view(*((cam + 0xbd) as *const u8) != 0);   // 2D views without multisampling (pixfmt.rs)
+        if *((cam + 0xbd) as *const u8) == 0 { if !SCENE { crate::stencil::new_frame(); } SCENE = true; }
         else if SCENE && !DONE {
+            crate::stencil::draw();                  // stencil shadow volumes (default off), before the post pass
             let m = MASK.load(SeqCst);
-            if m != 0 && m & AT_PRESENT == 0 && g(GPA) != 0 { DONE = true; pass(m, true); PRE_HUD.fetch_add(1, SeqCst); }
+            if m != 0 && m & AT_PRESENT == 0 && g(GPA) != 0 && NO_LEVEL.load(SeqCst) == 0 {
+                DONE = true;
+                let mp = crt_split(m);
+                if mp != 0 { pass(mp, true); }
+                PRE_HUD.fetch_add(1, SeqCst);
+            }
         }
     }
     (core::mem::transmute::<usize, unsafe extern "thiscall" fn(usize, usize, u32)>(ORIG_BV))(this, cam, clear);
 }
 
+/// The mask for the scene pass: with CrtOnHud and a CRT preset on, without the CRT (it runs at the frame's end, see
+/// c47gfx_post_crt_frame) - and that end pass is asked for.
+unsafe fn crt_split(m: usize) -> usize {
+    if m & CRT_BIT != 0 && CRT_HUD.load(SeqCst) != 0 { CRT_PENDING.store(1, SeqCst); m & !CRT_BIT } else { m }
+}
+/// c47menu's SwapBuffers hook, after its overlays: the CRT-only pass on the finished frame (HUD + overlays), if this
+/// frame's scene pass asked for it. Returns 1 when it ran.
+#[no_mangle]
+pub extern "system" fn c47gfx_post_crt_frame(_a: usize) -> usize {
+    CRT_MENU.store(1, SeqCst);
+    unsafe {
+        if CRT_PENDING.swap(0, SeqCst) == 0 || g(GPA) == 0 || MASK.load(SeqCst) & CRT_BIT == 0 { return 0; }
+        pass(CRT_BIT, false);
+    }
+    CRT_END.fetch_add(1, SeqCst);
+    1
+}
+/// CrtOnHud at run time (the Options row): 0 = the CRT before the HUD (as before), 1 = over everything. Returns the
+/// old value | end passes run so far << 8 (tests).
+#[no_mangle]
+pub extern "system" fn c47gfx_post_crt_hud(on: usize) -> usize {
+    let old = CRT_HUD.load(SeqCst);
+    if on <= 1 { CRT_HUD.store(on, SeqCst); if on == 0 { CRT_PENDING.store(0, SeqCst); } }
+    old | (CRT_END.load(SeqCst) & 0xffffff) << 8
+}
+
 /// Replaces the present function's glFinish (stdcall, no arguments): the pass if it hasn't run this frame (3D frames
 /// without a HUD view, or the AT_PRESENT test mode), then the real glFinish.
 unsafe extern "system" fn post_entry() {
+    crate::smooth::flush();
     let m = MASK.load(SeqCst);
-    if m != 0 && g(GPA) != 0 && SCENE && !DONE { pass(m, false); }
+    if m != 0 && g(GPA) != 0 && SCENE && !DONE && NO_LEVEL.load(SeqCst) == 0 { let mp = crt_split(m); if mp != 0 { pass(mp, false); } }
+    // CrtOnHud without c47menu: the CRT-only pass here, on the frame with its HUD (c47menu's overlays come later)
+    if CRT_MENU.load(SeqCst) == 0 && CRT_PENDING.swap(0, SeqCst) != 0 && g(GPA) != 0 { pass(CRT_BIT, false); CRT_END.fetch_add(1, SeqCst); }
     SCENE = HOOKED.load(SeqCst) == 0;            // no BeginView hook (unknown build): every frame at present
     DONE = false;
     let f = u32at(FINISH_SLOT);
@@ -758,6 +869,9 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             if gp(s, b"Vignette\0".as_ptr(), 0, ini) != 0 { mask |= 0x100; }
             if gp(s, b"DepthHaze\0".as_ptr(), 0, ini) != 0 { mask |= 0x200; }
             if gp(s, b"Tonemap\0".as_ptr(), 0, ini) != 0 { mask |= 0x400; }
+            let crt = gp(s, b"CRT\0".as_ptr(), 0, ini);
+            if (1..=3).contains(&crt) { CRT_P = CRT_PRESETS[crt as usize - 1]; mask |= CRT_BIT; CRT_N.store(crt as usize, SeqCst); }
+            CRT_HUD.store((gp(s, b"CrtOnHud\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
             HAZE_K = (gp(s, b"HazeStrength\0".as_ptr(), 50, ini).min(100)) as f32 / 100.0;
             TONE_K = (gp(s, b"TonemapStrength\0".as_ptr(), 50, ini).min(100)) as f32 / 100.0;
             if gp(s, b"LevelGrade\0".as_ptr(), 0, ini) != 0 { LEVEL_MODE.store(1, SeqCst); }
@@ -773,28 +887,39 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             GRAIN_K = (gp(s, b"GrainStrength\0".as_ptr(), 30, ini).min(100)) as f32 / 400.0;
             let gs = export(module(b"kernel32.dll"), b"GetPrivateProfileStringA");
             if gs != 0 {
-                let mut name = [0u8; 120];
-                let n = (core::mem::transmute::<usize, FnGetPrivateProfileStringA>(gs))(s, b"LutFile\0".as_ptr(),
-                    b"\0".as_ptr(), name.as_mut_ptr(), 119, ini) as usize;
-                if n > 0 {                               // relative to the plugin's folder
-                    let p = core::ptr::addr_of_mut!(LUT_PATH) as *mut u8;
-                    let mut i = 0usize; while i < 299 && *ini.add(i) != 0 { *p.add(i) = *ini.add(i); i += 1; }
-                    while i > 0 && *p.add(i - 1) != b'\\' && *p.add(i - 1) != b'/' { i -= 1; }
-                    for j in 0..n { if i + j < 298 { *p.add(i + j) = name[j]; } }
-                    *p.add((i + n).min(298)) = 0;
+                let keys: [&[u8]; 7] = [b"LutFile0\0", b"LutFile1\0", b"LutFile2\0", b"LutFile3\0", b"LutFile4\0",
+                    b"LutFile5\0", b"LutFile\0"];
+                for (k, key) in keys.iter().enumerate() {
+                    let mut name = [0u8; 120];
+                    let n = (core::mem::transmute::<usize, FnGetPrivateProfileStringA>(gs))(s, key.as_ptr(),
+                        b"\0".as_ptr(), name.as_mut_ptr(), 119, ini) as usize;
+                    if n > 0 { set_lut_path(k, ini, &name[..n]); }  // relative to the plugin's folder
                 }
             }
         }
     }
     let mut want = mask != 0;
-    if let Some(v) = env_num(b"C47GFX_POST\0") { mask = v & 0x7ff; want = true; }
+    if let Some(v) = env_num(b"C47GFX_POST\0") { mask = v & 0xfff; want = true; }
     MASK.store(mask, SeqCst); WANT.store(want as usize, SeqCst);
     crate::trace::setup();
     let u = module(b"user32.dll");
     WFDC = export(u, b"WindowFromDC"); GCR = export(u, b"GetClientRect");
 }
 
+/// LUT_PATHS[k] = the folder of `dir` (a path ending in a file name: the ini) + `name`; an empty name clears it.
+unsafe fn set_lut_path(k: usize, dir: *const u8, name: &[u8]) {
+    let p = (*core::ptr::addr_of_mut!(LUT_PATHS))[k].as_mut_ptr();
+    if name.is_empty() { *p = 0; return; }
+    let mut i = 0usize; while i < 299 && *dir.add(i) != 0 { *p.add(i) = *dir.add(i); i += 1; }
+    while i > 0 && *p.add(i - 1) != b'\\' && *p.add(i - 1) != b'/' { i -= 1; }
+    for (j, &c) in name.iter().enumerate() { if i + j < 298 { *p.add(i + j) = c; } }
+    *p.add((i + name.len()).min(298)) = 0;
+}
+
 /// Watcher tick (focus.rs, every 10 ms): patch each new copy of RenderOpenGL.
+/// Ask for the BeginView hook without any effect on (rast.rs needs the device pointer it passes by).
+pub(crate) fn want_hook() { WANT.store(1, SeqCst); }
+
 pub(crate) unsafe fn tick() {
     crate::trace::tick();
     if WANT.load(SeqCst) == 0 { return; }
@@ -810,7 +935,7 @@ pub(crate) unsafe fn tick() {
     FINISH_SLOT = iat;
     ENTRY_CELL = post_entry as usize;
     let mut old = 0u32;
-    let vp = VPROT.unwrap();
+    let Some(vp) = VPROT else { return };
     if vp((site + 2) as *mut u8, 4, 0x40, &mut old) == 0 { return; }
     ((site + 2) as *mut u32).write_volatile(core::ptr::addr_of!(ENTRY_CELL) as u32);   // aligned: one atomic store
     vp((site + 2) as *mut u8, 4, old, &mut old);
@@ -840,21 +965,22 @@ pub extern "system" fn c47gfx_post() -> usize {
     }
 }
 /// Test export: 0 mask, 1 frames drawn, 2 frames drawn before the HUD, 3 shader error text address, 4 FBOs usable,
-/// 5 the last pass drew AO, 6..9 the 3D view's projection P0, P5, P10, P14 (f32 bits).
+/// 5 the last pass drew AO, 6..9 the 3D view's projection P0, P5, P10, P14 (f32 bits), 10 LevelGrade on, 11 chapter
+/// wanted, 12 chapter built, 13 no level running (c47gfx_post_menu).
 #[no_mangle]
 pub extern "system" fn c47gfx_post_count(i: usize) -> usize {
     unsafe { match i {
         0 => MASK.load(SeqCst), 1 => FRAMES.load(SeqCst), 2 => PRE_HUD.load(SeqCst),
         3 => core::ptr::addr_of!(SHADER_LOG) as usize, 4 => FBO_OK as usize, 5 => AO_RAN.load(SeqCst),
         6..=9 => PROJ[i - 6].to_bits() as usize, 10 => LEVEL_MODE.load(SeqCst), 11 => CH_WANT.load(SeqCst),
-        12 => CH_BUILT.load(SeqCst), _ => 0 } }
+        12 => CH_BUILT.load(SeqCst), 13 => NO_LEVEL.load(SeqCst), _ => 0 } }
 }
 /// Set the effect mask (see the header) at run time; returns the old one. An effect on = the pass is wanted: the
 /// watcher patches RenderOpenGL now if it had nothing on at start (c47menu's Options > Graphics > Post FX page).
 #[no_mangle]
 pub extern "system" fn c47gfx_post_set(mask: usize) -> usize {
-    if mask & 0x7ff != 0 { WANT.store(1, SeqCst); }
-    MASK.swap(mask & 0x7ff, SeqCst)
+    if mask & 0xfff != 0 { WANT.store(1, SeqCst); }
+    MASK.swap(mask & 0xfff, SeqCst)
 }
 /// Preset: 0 Original (every effect off), 1 Modern (MODERN bits + the per-chapter grade). Returns the old mask.
 #[no_mangle]
@@ -862,9 +988,72 @@ pub extern "system" fn c47gfx_preset(n: usize) -> usize {
     if n == 1 { LEVEL_MODE.store(1, SeqCst); WANT.store(1, SeqCst); MASK.swap(MODERN, SeqCst) }
     else { LEVEL_MODE.store(0, SeqCst); MASK.swap(0, SeqCst) }
 }
+/// c47menu reports whether a level is running (on = 1: no hero, i.e. the main menu). The main menu scene draws a
+/// depth-tested 3D view, so it used to get the whole pass (grade, vignette, bloom) and lost it on Start game, when
+/// the briefing / laptop screens (no 3D view) came up (playtest 016). Now it stays ungraded like the rest of the 2D UI.
+/// Without c47menu nothing reports: the old behaviour. Returns the old value.
+#[no_mangle]
+pub extern "system" fn c47gfx_post_menu(on: usize) -> usize { NO_LEVEL.swap((on != 0) as usize, SeqCst) }
+/// A menu is up (c47menu: main menu, laptop, pause / options): pixfmt.rs draws it without MSAA.
+pub(crate) fn menu_up() -> bool { NO_LEVEL.load(SeqCst) != 0 }
 /// c47menu reports the running level's chapter (1..5, 0 = unknown); only used with LevelGrade / Modern.
 #[no_mangle]
 pub extern "system" fn c47gfx_post_level(ch: usize) -> usize { CH_WANT.swap(ch.min(5), SeqCst) }
+/// Set LUT file k (0..5 = LutFile0..5 per chapter, 6 = LutFile) to `path` (absolute, NUL-terminated; null or "" clears
+/// it); the next pass uploads the LUT again. tools/grade/ (review frames, test_post_grade_match). Returns 1 if k is known.
+#[no_mangle]
+pub unsafe extern "system" fn c47gfx_post_lut(k: usize, path: *const u8) -> usize {
+    if k > LUT_ANY { return 0; }
+    let mut n = 0usize;
+    if !path.is_null() { while n < 298 && *path.add(n) != 0 { n += 1; } }
+    let name = if n == 0 { &[][..] } else { core::slice::from_raw_parts(path, n) };
+    set_lut_path(k, b"\0".as_ptr(), name);              // no folder: the path as given
+    LUT_RELOAD.store(1, SeqCst);
+    1
+}
+/// CRT preset at run time: 0 off, 1..3 the presets (ini CRT=). Returns the old mask.
+#[no_mangle]
+pub extern "system" fn c47gfx_post_crt(n: usize) -> usize {
+    unsafe {
+        if (1..=3).contains(&n) { CRT_N.store(n, SeqCst); CRT_P = CRT_PRESETS[n - 1]; WANT.store(1, SeqCst); MASK.fetch_or(CRT_BIT, SeqCst) }
+        else { CRT_N.store(0, SeqCst); MASK.fetch_and(!CRT_BIT, SeqCst) }
+    }
+}
+/// c47menu's CRT debug key: cmd 1 = the next preset (off -> 1 -> 2 -> 3 -> off), 0 = only read. Not saved.
+/// Returns the preset now in use (0 off).
+#[no_mangle]
+pub extern "system" fn c47gfx_post_crt_cycle(cmd: usize) -> usize {
+    let on = MASK.load(SeqCst) & CRT_BIT != 0;
+    let cur = if on { CRT_N.load(SeqCst) } else { 0 };
+    if cmd == 1 { c47gfx_post_crt((cur + 1) % 4); }
+    if MASK.load(SeqCst) & CRT_BIT != 0 { CRT_N.load(SeqCst) } else { 0 }
+}
+/// CRT tuning: i 0 scanlines, 1 aperture mask, 2 curvature, 3 glow; v 0..100. Returns 1 if i is known.
+#[no_mangle]
+pub extern "system" fn c47gfx_post_crt_param(i: usize, v: usize) -> usize {
+    if i > 3 { return 0; }
+    unsafe { CRT_P[i] = (v.min(100)) as f32 / 100.0; }
+    1
+}
+/// The colour grade's in-game debug keys (c47menu grade_keys: F7 / F8, playtest 021 "debug toggle + intensity").
+/// cmd 1 = grade on / off (mask bit 1; on also asks for the pass), 2 = strength +10, 3 = strength -10 (0..100, the
+/// ini's GradeStrength scale), 4 = LevelGrade (the chapter's grade) on / off; 0 = only read. Nothing is written to
+/// the ini. Returns on | strength << 8 | LevelGrade << 16 | chapter << 20.
+#[no_mangle]
+pub extern "system" fn c47gfx_post_grade(cmd: usize) -> usize {
+    unsafe {
+        let step = |d: i32| { GRADE_K = ((((GRADE_K * 100.0 + 0.5) as i32 + d).clamp(0, 100)) as f32) / 100.0; };
+        match cmd {
+            1 => { let old = MASK.fetch_xor(1, SeqCst); if old & 1 == 0 { WANT.store(1, SeqCst); } }
+            2 => step(10),
+            3 => step(-10),
+            4 => { LEVEL_MODE.fetch_xor(1, SeqCst); LUT_RELOAD.store(1, SeqCst); }
+            _ => {}
+        }
+        (MASK.load(SeqCst) & 1) | (((GRADE_K * 100.0 + 0.5) as usize) << 8) | (LEVEL_MODE.load(SeqCst) << 16)
+            | (CH_WANT.load(SeqCst) << 20)
+    }
+}
 /// Test export: set a strength like the ini does (0 GradeStrength, 1 GrainStrength, 2 BloomStrength,
 /// 3 BloomThreshold, 4 AOStrength, 5 AORadius, 6 SharpenStrength, 7 VignetteStrength; v in the ini's 0..100 scale);
 /// returns 1 if i is known.

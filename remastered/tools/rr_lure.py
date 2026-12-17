@@ -18,6 +18,7 @@ LURE = """								// R&R lure: an impact 4-12 m away, shooter unseen, guard idle
 										if (!bHitmanVisible) {
 											if (iStatus == 0) {
 												if (!IsTarget(iRefHitman)) {
+												if (RRLureFree(ev.fx, ev.fz) == 1) {
 													tLastSuspectPos.fx = ev.fx;
 													tLastSuspectPos.fy = ev.fy;
 													tLastSuspectPos.fz = ev.fz;
@@ -25,6 +26,9 @@ LURE = """								// R&R lure: an impact 4-12 m away, shooter unseen, guard idle
 													System.print("RRLURE");
 													switchAbsDerivedState(Alert.SlowApproachAiming);
 													musthandle = true;
+												} else {
+													musthandle = true;   // sound taken by another guard (or already ours): no stock reaction
+												}
 												}
 											}
 										}
@@ -32,8 +36,44 @@ LURE = """								// R&R lure: an impact 4-12 m away, shooter unseen, guard idle
 								}
 """
 
+# One investigator per sound (owner, playtests 029 F12 009 / 030: "many guards still investigate the same thrown
+# object sound"): the first guard claims the spot for 12 s; another guard's sound within 3 m of it is left alone.
+CLAIM = """
+	// R&R lure: 1 = this sound is free to investigate (and is now claimed), 0 = another guard took it
+	function int RRLureFree(float fRRx, float fRRz) {
+		float fRRNow = System.GetTime();
+		float fRRdx = fRRx - Com.GetSceneFloat("RR_LureX");
+		float fRRdz = fRRz - Com.GetSceneFloat("RR_LureZ");
+		float fRRAt = Com.GetSceneFloat("RR_LureAt");
+		if (fRRAt > 0.0) {
+			if (fRRNow - fRRAt < 12.0) {
+				if (fRRdx * fRRdx + fRRdz * fRRdz < 90000.0) {
+					return 0;
+				}
+			}
+		}
+		Com.SetSceneFloat("RR_LureAt", fRRNow);
+		Com.SetSceneFloat("RR_LureX", fRRx);
+		Com.SetSceneFloat("RR_LureZ", fRRz);
+		return 1;
+	}
+"""
+
+def add_claim(text):
+    """RRLureFree once per Guard.sdl, after the constructor (rr_coin shares it)."""
+    if "function int RRLureFree" in text: return text
+    nl = "\r\n" if "\r\n" in text else "\n"
+    c = text.index("constructor()"); i = text.index("{", c); depth = 0
+    for j in range(i, len(text)):
+        if text[j] == "{": depth += 1
+        elif text[j] == "}":
+            depth -= 1
+            if depth == 0: break
+    return text[:j + 1] + CLAIM.replace("\n", nl) + text[j + 1:]
+
 def patch_guard(text):
     nl = "\r\n" if "\r\n" in text else "\n"
+    text = add_claim(text)
     hs = list(rr_small_talk.MAIN_HANDLER.finditer(text)); assert hs, "Guard handleEvent"
     h = hs[-1].start()
     m = re.search(r"case 6:\s*\{[^\n]*\n", text[h:]); assert m, "bullet impact case"

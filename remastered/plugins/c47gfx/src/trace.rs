@@ -47,7 +47,7 @@ pub(crate) unsafe fn tick() {
     if code.is_null() { return; }
     let vt = rl(VTBL, RGL_PREF, base);
     let mut old = 0u32;
-    let vp = VPROT.unwrap();
+    let Some(vp) = VPROT else { return };
     if vp(vt as *mut u8, SLOTS * 4, 0x40, &mut old) == 0 { return; }
     for s in 0..SLOTS {
         let o = core::ptr::addr_of_mut!(ORIG) as *mut usize;

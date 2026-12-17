@@ -30,9 +30,19 @@ pub(crate) const WM_CK: u32 = 0x8000 + 0x0c48;          // WM_APP + x: wParam 1 
 // A wrapper's first child (+0x70) is the item's model ("Uzi"); its template is the Items_Group child that has a child
 // of that name ("SubUzi"). Reserve ammo per wrapper: hero vfunc 0x7d8(w) / 0x7dc(w, n). Clip ammo is not kept.
 const LIST_INIT: usize = 0x0fe7_e8f0;
-pub(crate) const MAX_ITEMS: usize = 24;
+// Playtest 018 ("died with a knife in hand, the knife was gone after the respawn"): 24 dropped every item past the 24th
+// - and picked-up items are at the end of 47's list (test_saves_many_items: 27 items -> M16, Deagle, kitchen knife lost).
+// 64 = what inventory() reads. Ck is written raw: saves / c47_checkpoint.bin from older builds fail their size check
+// (head_ok / ck_file: not loaded, never misread).
+pub(crate) const MAX_ITEMS: usize = 64;
 pub(crate) struct Item { pub(crate) tmpl: [u8; 48], pub(crate) ammo: i32 }
 pub(crate) struct Dead { pub(crate) name: [u8; 48], pub(crate) pos: [f32; 3], pub(crate) mtx: [u8; 36] }
+/// Dead.name[STRIPPED_AT] = 1: 47 had taken this body's clothes (see ck_capture).
+pub(crate) const STRIPPED_AT: usize = 47;
+static CK_NUDE: AtomicUsize = AtomicUsize::new(0);
+/// Tests: stripped bodies saved | stripped again by the last load << 16.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_nude() -> usize { CK_NUDE.load(SeqCst) }
 pub(crate) struct Ck {
     pub(crate) valid: bool, pub(crate) pos: [f32; 3], pub(crate) mtx: [u8; 36], pub(crate) hp: i32, pub(crate) ar: i32,
     pub(crate) dress: [u8; 48],                        // 47's outfit (vfunc 0x508: "Hero" = his own suit)
@@ -48,6 +58,27 @@ pub(crate) static CK_PHASE: AtomicUsize = AtomicUsize::new(0);  // 0 idle, 1 res
                                                                 // 3 replayed 47 + kills (bodies due), 4 done
 pub(crate) static CK_AT: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static CK_OLD_HERO: AtomicUsize = AtomicUsize::new(0);
+/// soak bug A (2026-12-09): the fresh mission's 47 can be built at the SAME address as the old one (the heap reuses
+/// the block; in the soak from the 3rd-4th load of a session on, and then every load). Phases 1 / 2 / 5 waited for a
+/// 47 at another address, never saw one, gave up after 120 s, and the load ended at a fresh mission start (start
+/// items, start spot, the dead alive). 1 = the old 47 has been seen gone or dead since this load started: from then
+/// on a living 47 at the old address is the new one.
+static CK_HERO_GONE: AtomicUsize = AtomicUsize::new(0);
+static CK_REUSE: AtomicUsize = AtomicUsize::new(0);
+/// Tests: loads whose new 47 had the old 47's address.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_reuse() -> usize { CK_REUSE.load(SeqCst) }
+static CK_WHY: AtomicUsize = AtomicUsize::new(0);
+/// Tests (soak bug A): why phase 2 of the last load waited - every reason seen (1 no 47, 2 47 at the old address and
+/// not seen gone, 4 no health block, 8 dead, 16 laptop up, 32 menu up, 64 cutscene) | the last one << 8 | waiting ticks << 16.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_why() -> usize { CK_WHY.load(SeqCst) }
+/// `hr` is the restarted mission's 47 (not the one the load started with).
+unsafe fn new_hero(hr: usize) -> bool {
+    if hr == 0 { return false; }
+    if hr != CK_OLD_HERO.load(SeqCst) { return true; }
+    CK_HERO_GONE.load(SeqCst) != 0
+}
 static CK_STEP1: AtomicUsize = AtomicUsize::new(0);             // this load's step 1 (WM_CK 1) is done
 pub(crate) static CK_DEFER: AtomicUsize = AtomicUsize::new(0);  // for tests: replay steps put off (hero_ids_ok)
 #[no_mangle]
@@ -125,14 +156,75 @@ unsafe fn ck_file(write: bool) -> bool {
     ok_
 }
 
-pub(crate) unsafe fn group_name(tlo: usize) -> usize { let p = u32at(tlo + 0x44); if ok(p, 0x40) { u32at(p + 0x34) } else { 0 } }
+pub(crate) unsafe fn group_name(tlo: usize) -> usize { if tlo < 0x10000 { return 0; } let p = u32at(tlo + 0x44); if ok(p, 0x40) { u32at(p + 0x34) } else { 0 } }
 pub(crate) unsafe fn same_name(a: usize, b: &[u8; 48]) -> bool {
     if !ok(a, 1) { return false; }
     for i in 0..48 { let c = *((a + i) as *const u8); if c != b[i] { return false; } if c == 0 { return true; } }
     false
 }
 
-unsafe fn cstr_eq(a: usize, b: usize) -> bool {
+// ---------------------------------------------------------------- characters that share a group name
+// A level may give several characters one group name - C4_1's 23 "ColumbianSoldier_01" (the vehicle crew; 2026-12-11).
+// Bodies used to be matched by name alone, so a load killed and stacked every one of them at the single saved body
+// spot. A saved body now also keeps WHICH of them it was: its place among the characters of that name in the object
+// table's order (the order a fresh copy of the level builds them in; saves.rs matches the living the same way).
+// Stored after the name's NUL (no format change): name[ORD_AT] = ORD_MARK, name[ORD_AT + 1] = the ordinal - only for
+// names of up to 44 characters (name[46] / [47] stay as before: the length test, STRIPPED_AT). A save without it (an
+// older file, a longer name) is matched to the NEAREST living character of that name - one body, one character.
+const ORD_AT: usize = 45;
+const ORD_MARK: u8 = 0xa7;
+fn name_len(n: &[u8; 48]) -> usize { n.iter().position(|&c| c == 0).unwrap_or(48) }
+pub(crate) fn ord_set(n: &mut [u8; 48], ord: usize) { if name_len(n) <= 44 && ord < 255 { n[ORD_AT] = ORD_MARK; n[ORD_AT + 1] = ord as u8; } }
+pub(crate) fn ord_get(n: &[u8; 48]) -> Option<usize> { if name_len(n) <= 44 && n[ORD_AT] == ORD_MARK { Some(n[ORD_AT + 1] as usize) } else { None } }
+pub(crate) const MAX_CHARS: usize = 1024;
+static mut CHR_T: [usize; MAX_CHARS] = [0; MAX_CHARS];
+/// Every character's track-link object, in the object table's order (one shared buffer: valid until the next call).
+pub(crate) unsafe fn chars_list(nv: &Nav) -> &'static [usize] {
+    let vt = rl(nv, VT_TLO);
+    let l = &mut *core::ptr::addr_of_mut!(CHR_T); let mut n = 0usize;
+    for_objects(nv, &mut |t| { if n < MAX_CHARS && u32at(t) == vt && ok(t, 0x900) { l[n] = t; n += 1; } });
+    &(&*core::ptr::addr_of!(CHR_T))[..n]
+}
+/// t's place among the characters of its group name (0 = the first in the list).
+pub(crate) unsafe fn ordinal(list: &[usize], t: usize) -> Option<usize> {
+    let nm = group_name(t);
+    if !ok(nm, 1) { return None; }
+    let mut k = 0usize;
+    for &u in list { if u == t { return Some(k); } if cstr_eq(group_name(u), nm) { k += 1; } }
+    None
+}
+/// A character's world spot the way saves take it (vfunc 0x190(&matrix, &pos)).
+unsafe fn own_spot(t: usize) -> [f32; 3] {
+    let mut m = [0u8; 52]; let mut q = [0f32; 4];
+    let get: unsafe extern "thiscall" fn(usize, *mut u8, *mut f32) = core::mem::transmute(u32at(u32at(t) + 0x190));
+    get(t, m.as_mut_ptr(), q.as_mut_ptr());
+    [q[0], q[1], q[2]]
+}
+/// The character a saved body belongs to: its name and saved ordinal; without one (or that one taken / dead) the
+/// living character of that name nearest the saved spot. `used`: already given a body. 0 = none.
+pub(crate) unsafe fn body_target(list: &[usize], name: &[u8; 48], pos: &[f32; 3], used: &[usize]) -> usize {
+    let mut cand = [0usize; 256]; let mut n = 0usize;
+    for &u in list { if n < cand.len() && same_name(group_name(u), name) { cand[n] = u; n += 1; } }
+    let free = |t: usize| !used.contains(&t) && *((t + 0x76e) as *const u8) == 0;
+    if let Some(o) = ord_get(name) { if o < n && free(cand[o]) { return cand[o]; } }
+    let (mut best, mut bd) = (0usize, f32::MAX);
+    for &t in &cand[..n] {
+        if !free(t) { continue; }
+        let p = own_spot(t); let (x, y, z) = (p[0] - pos[0], p[1] - pos[1], p[2] - pos[2]);
+        let d = x * x + y * y + z * z;
+        if best == 0 || d < bd { best = t; bd = d; }
+    }
+    best
+}
+/// The load's body -> character map (index = the save's dead list), set in step 1, used by step 2 and the report.
+pub(crate) static mut CK_BODY: [usize; MAX_DEAD] = [0; MAX_DEAD];
+static CK_SHARED: AtomicUsize = AtomicUsize::new(0);
+/// Test export: bodies saved with an ordinal | bodies whose name is shared in the level now << 8 | bodies the last
+/// load gave a character << 16 (one each) | characters it killed << 24.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_shared() -> usize { CK_SHARED.load(SeqCst) }
+
+pub(crate) unsafe fn cstr_eq(a: usize, b: usize) -> bool {
     if !ok(a, 1) || !ok(b, 1) { return false; }
     for i in 0..64 { let (x, y) = (*((a + i) as *const u8), *((b + i) as *const u8)); if x != y { return false; } if x == 0 { return true; } }
     false
@@ -161,8 +253,12 @@ pub(crate) unsafe fn msg_id(nv: &Nav, name: &[u8]) -> usize {
 /// is between scenes (the briefing laptop / the Pre scene coming up, a busy PC) msg_id answers from another table:
 /// the replay's MSG_REMOVEITEMFROMINVENTORY reached 47 as MSG_PUSHBUTTON with a bare ref for its parameter block
 /// and ended the game (HitmanDlc 0xfda5254; test_saves_alert, 3 games at once, 2026-12-02). No message to 47 then.
+/// Also: 47's skeleton block [h+0x1f6] must exist. Playtest 007 (C1_4, every load): the replay moved 47 (place ->
+/// vfunc 0x5a0) right after the mission started, before the level had given him his skeleton data; the IK matrix
+/// update then read through the null block (HitmanDlc 0xfdb4b3e, FUN_0fdb4b30 `[this+0x1f6]`) and ended the game.
 pub(crate) unsafe fn hero_ids_ok(nv: &Nav, h: usize) -> bool {
     if h == 0 || !ok(h, 0x3030) { return false; }
+    if !ok(u32at(h + 0x1f6), 0x20) { return false; }
     let id = msg_id(nv, b"MSG_PUSHBUTTON\0");
     id != 0 && id == u32at(h + 0x2f8)
 }
@@ -191,10 +287,7 @@ pub(crate) unsafe fn inventory(nv: &Nav, h: usize, out: &mut [usize; 64]) -> usi
 }
 /// The "Items_Group" object (item templates), 0 if the level has none.
 pub(crate) unsafe fn items_group(nv: &Nav) -> usize {
-    let mgr = msg_mgr(nv);
-    if mgr == 0 { return 0; }
-    let dbf: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(u32at(mgr) + 0x30));
-    let db = dbf(mgr);
+    let db = crate::saves::scene_db(nv);                          // the top scene's (or the mission's, sv_save over a menu)
     if !ok(db, 4) { return 0; }
     let mut r: u32 = 0;
     let find: unsafe extern "thiscall" fn(usize, *const u8, *mut u32) -> usize = core::mem::transmute(u32at(u32at(db) + 0x9c));
@@ -218,13 +311,20 @@ unsafe fn reserve(h: usize, w: usize) -> i32 {
     let f: unsafe extern "thiscall" fn(usize, usize) -> i32 = core::mem::transmute(u32at(u32at(h) + 0x7d8)); f(h, w)
 }
 
-pub(crate) static CK_ITEMS_DBG: AtomicUsize = AtomicUsize::new(0);  // for tests: saved items | added << 8 | removed << 16 | ammo set << 24
+pub(crate) static CK_ITEMS_DBG: AtomicUsize = AtomicUsize::new(0);  // for tests: saved items | added << 8 | removed << 16 | level items taken << 24 (then: ammo set << 24)
 #[no_mangle]
 pub extern "system" fn c47menu_ck_items() -> usize { CK_ITEMS_DBG.load(SeqCst) }
+/// Tests: the template name of the in-memory checkpoint's item i (0 = none) into buf[..48].
+#[no_mangle]
+pub unsafe extern "system" fn c47menu_ck_item_name(i: usize, buf: *mut u8) -> usize {
+    let ck = &*core::ptr::addr_of!(CK);
+    if ck.ni == usize::MAX || i >= ck.ni.min(MAX_ITEMS) { return 0; }
+    core::ptr::copy_nonoverlapping(ck.items[i].tmpl.as_ptr(), buf, 48); 1
+}
 
 /// Load step 1: make 47's items the saved ones - remove what the restart gave him that he didn't have, add what's
 /// missing from its template. Items with no template in this level's Items_Group are left alone.
-unsafe fn ck_items(nv: &Nav, h: usize, ck: &Ck) {
+pub(crate) unsafe fn ck_items(nv: &Nav, h: usize, ck: &Ck) {
     let ni = ck.ni.min(MAX_ITEMS);
     let grp = items_group(nv);
     if grp == 0 { return; }
@@ -243,12 +343,67 @@ unsafe fn ck_items(nv: &Nav, h: usize, ck: &Ck) {
     }
     let add = msg_id(nv, b"MSG_ADDITEMTOINVENTORY\0");
     let find: unsafe extern "thiscall" fn(usize, *const u8, usize) -> usize = core::mem::transmute(u32at(u32at(grp) + 0x3fc));
+    let mut orig = [0usize; 8];
     for i in 0..ni {
         if have[i] || ck.items[i].tmpl[0] == 0 { continue; }
+        let r = crate::saves::sv_level_instance(nv, h, grp, &ck.items[i].tmpl, &mut orig);   // the level's own (C1_4 jade, poison)
+        if r != 0 { send_hero(h, add, r); added += 1; continue; }
         let t = find(grp, ck.items[i].tmpl.as_ptr(), 0);
         if ok(t - 4, 8) { let r = u32at(t - 4); if r != 0 { send_hero(h, add, r); added += 1; } }
     }
-    CK_ITEMS_DBG.store(ni | (added << 8) | (removed << 16), SeqCst);
+    let taken = crate::saves::sv_take_level_items(nv, h, ck);   // unique level items no template makes (SoupBowl)
+    CK_ITEMS_DBG.store(ni | (added << 8) | (removed << 16) | (taken.min(0xff) << 24), SeqCst);
+}
+
+/// A second look a moment after the load's item steps: only REMOVE what 47 holds that the save did not (the start loadout's removal
+/// message can lose a race with the world-item drop; test_saves_double_load C1_4 cycle 2). Adds nothing - the first pass and the
+/// world-item steps own that (a level instance such as the R93 must not be made twice).
+pub(crate) unsafe fn ck_items_trim(nv: &Nav, h: usize, ck: &Ck) {
+    let ni = ck.ni.min(MAX_ITEMS);
+    let grp = items_group(nv);
+    if grp == 0 || ck.ni == usize::MAX { return; }
+    let mut ws = [0usize; 64];
+    let n = inventory(nv, h, &mut ws);
+    let mut have = [false; MAX_ITEMS];
+    let rm = msg_id(nv, b"MSG_REMOVEITEMFROMINVENTORY\0");
+    for &w in ws[..n].iter() {
+        let tn = obj_name(template_of(grp, w));
+        if tn == 0 { continue; }
+        match (0..ni).find(|&i| !have[i] && same_name(tn, &ck.items[i].tmpl)) {
+            Some(i) => have[i] = true,
+            None => { if ok(w - 4, 4) { let r = u32at(w - 4); if r != 0 { send_hero(h, rm, r); } } }
+        }
+    }
+}
+
+// saves-solid (test_saves_ammo): a gun's reserve is not in the gun but in its ammo item (AmmoSMG, AmmoRifle556,
+// AmmoRifle762, AmmoShotgun, AmmoSniperRifle ...), and those all share ONE Items_Group template, "Ammonition" (its
+// children are the ammo models). A save keeps template names, so the load's adds of "Ammonition" made nothing and
+// every SMG / rifle / shotgun / sniper came back with 0 reserve (setting it does nothing without the pool); pistols
+// kept theirs (PistolAmmo is in the laptop loadout). Probe (tools/scratch/ammo_pool_probe.py): MSG_ADDITEMTOINVENTORY
+// with the ref of the ammo MODEL (an "Ammonition" child), not the template, makes the pool again (not listed as an
+// item; the gun's reserve then takes its number). The save does not say which pool a gun uses: try each child until
+// the gun's reserve sticks. Later saves read the reserve through the gun, so nothing else changes.
+static CK_POOLS: AtomicUsize = AtomicUsize::new(0);           // tests: pools made | guns still wrong << 16
+/// Test export: ammo pools a load made again | guns whose reserve still did not stick << 16.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_pools() -> usize { CK_POOLS.load(SeqCst) }
+unsafe fn ammo_pool(nv: &Nav, h: usize, grp: usize, w: usize, want: i32, put: unsafe extern "thiscall" fn(usize, usize, i32)) {
+    let find: unsafe extern "thiscall" fn(usize, *const u8, usize) -> usize = core::mem::transmute(u32at(u32at(grp) + 0x3fc));
+    let t = find(grp, b"Ammonition\0".as_ptr(), 0);
+    let add = msg_id(nv, b"MSG_ADDITEMTOINVENTORY\0");
+    if !ok(t, 0x74) || add == 0 { CK_POOLS.fetch_add(1 << 16, SeqCst); return; }
+    let mut c = u32at(t + 0x70); let mut guard = 0;
+    while ok(c, 0x74) && guard < 32 {
+        let r = if ok(c - 4, 4) { u32at(c - 4) } else { 0 };
+        if r != 0 {
+            send_hero(h, add, r);
+            put(h, w, want);
+            if reserve(h, w) == want { CK_POOLS.fetch_add(1, SeqCst); return; }
+        }
+        c = u32at(c + 0x48); guard += 1;
+    }
+    CK_POOLS.fetch_add(1 << 16, SeqCst);
 }
 
 /// Load step 2 (half a second later): each item's reserve ammo as saved.
@@ -265,7 +420,9 @@ unsafe fn ck_ammo(nv: &Nav, h: usize, ck: &Ck) {
         if tn == 0 { continue; }
         if let Some(i) = (0..ni).find(|&i| !used[i] && same_name(tn, &ck.items[i].tmpl)) {
             used[i] = true;
-            if reserve(h, w) != ck.items[i].ammo { put(h, w, ck.items[i].ammo); }
+            let want = ck.items[i].ammo;
+            if reserve(h, w) != want { put(h, w, want); }
+            if want > 0 && reserve(h, w) != want { ammo_pool(nv, h, grp, w, want, put); }
             set += 1;
         }
     }
@@ -312,18 +469,43 @@ pub(crate) unsafe fn ck_capture(nv: &Nav, ck: &mut Ck) -> bool {
     }
     CK_ITEMS_DBG.store(if ck.ni == usize::MAX { 0xff } else { ck.ni }, SeqCst);
     ck.n = 0;
-    let vt = rl(nv, VT_TLO);
-    for_objects(nv, &mut |t| {
-        if ck.n >= MAX_DEAD || u32at(t) != vt || !ok(t, 0x900) || *((t + 0x76e) as *const u8) == 0 { return; }
+    let list = chars_list(nv);
+    let (mut with_ord, mut shared) = (0usize, 0usize);
+    for &t in list {
+        if ck.n >= MAX_DEAD || *((t + 0x76e) as *const u8) == 0 { continue; }
         let nm = group_name(t); let par = u32at(t + 0x44);
-        if nm == 0 || !ok(par, 0x20) { return; }
+        if nm == 0 || !ok(par, 0x20) { continue; }
         let d = &mut ck.dead[ck.n];
         d.name = [0; 48];
         for i in 0..47 { let c = *((nm + i) as *const u8); d.name[i] = c; if c == 0 { break; } }
-        for i in 0..3 { d.pos[i] = f32at(par + 8 + 4 * i); }
-        for i in 0..36 { d.mtx[i] = *((t + 0x8c4 + i) as *const u8); }
+        // owner, 2026-12-09: a body whose clothes 47 took (its dress "Nude", the engine's MSG_ChangeNude) is kept
+        // stripped - marked in the name's last byte (names end at 46 chars; same_name stops at the NUL), so the save
+        // format does not change. Old saves read 0 there: dressed, as before.
+        if d.name[46] == 0 && dress_is(t, b"Nude\0") { d.name[STRIPPED_AT] = 1; }
+        // which of the characters of this name it was (see ORD_AT)
+        if let Some(o) = ordinal(list, t) { ord_set(&mut d.name, o); if ord_get(&d.name).is_some() { with_ord += 1; } }
+        if list.iter().filter(|&&u| u != t && cstr_eq(group_name(u), nm)).count() > 0 { shared += 1; }
+        // the body's spot the way its placement (vfunc 0x5a0, place) takes it: vfunc 0x190(&matrix, &pos), as saves.rs
+        // reads the living. It used to be the group's +8 - its position in its PARENT group: right only under a
+        // parent at the origin. C1_4's AsianBodyguard_sf_strg_HallRoomCorr4 lies under CenterRoom (2000, 550, 800):
+        // saved at (401, -540, 145), placed there in world space after a load, 5.5 m under any floor - its post-load
+        // ragdoll found no faces and fell (saves-solid.md). Fallback (a non-finite answer): the old fields.
+        let mut m = [0u8; 52]; let mut q = [0f32; 4];
+        let get: unsafe extern "thiscall" fn(usize, *mut u8, *mut f32) = core::mem::transmute(u32at(u32at(t) + 0x190));
+        get(t, m.as_mut_ptr(), q.as_mut_ptr());
+        let mut mm = [0u8; 36]; mm.copy_from_slice(&m[..36]);
+        if q[..3].iter().all(|v| v.is_finite() && v.abs() < 1.0e7) && mtx_ok(&mm) {
+            for i in 0..3 { d.pos[i] = q[i]; }
+            d.mtx = mm;
+            CK_WORLD.fetch_add(1, SeqCst);
+        } else {
+            for i in 0..3 { d.pos[i] = f32at(par + 8 + 4 * i); }
+            for i in 0..36 { d.mtx[i] = *((t + 0x8c4 + i) as *const u8); }
+        }
         ck.n += 1;
-    });
+    }
+    CK_SHARED.store(with_ord.min(0xff) | shared.min(0xff) << 8, SeqCst);
+    CK_NUDE.store((CK_NUDE.load(SeqCst) & !0xffff) | (0..ck.n).filter(|&i| ck.dead[i].name[STRIPPED_AT] == 1).count().min(0xffff), SeqCst);
     ck.valid = true;
     true
 }
@@ -344,7 +526,38 @@ pub(crate) unsafe fn ck_available() -> bool {
 }
 
 /// vfunc 0x5a0(&matrix3x3 (+16 spare bytes), &pos (+4 spare)) - the scripts' SetAbsolutePosition / MoveHitman call.
+/// A saved 3x3 orientation (36 bytes from +0x8c4) a placement can use: finite, every row of length 0.5 .. 2.
+pub(crate) fn mtx_ok(mtx: &[u8; 36]) -> bool {
+    let f = |i: usize| f32::from_le_bytes([mtx[4 * i], mtx[4 * i + 1], mtx[4 * i + 2], mtx[4 * i + 3]]);
+    (0..3).all(|r| {
+        let (a, b, c) = (f(3 * r), f(3 * r + 1), f(3 * r + 2));
+        let l = a * a + b * b + c * c;
+        a.is_finite() && b.is_finite() && c.is_finite() && l > 0.25 && l < 4.0
+    })
+}
+static CK_BAD_MTX: AtomicUsize = AtomicUsize::new(0);
+/// Tests: placements whose saved matrix was no rotation (the object's own kept) | whose position was not finite
+/// (skipped) << 16.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_bad_place() -> usize { CK_BAD_MTX.load(SeqCst) }
+/// Owner, playtest 009 (C1_4, gun kills): bodies were GONE after a load. The snapshot listed them at x / z NaN
+/// ("0" in its JSON): a shot body is a ragdoll, its track-link object's +0x8c4 matrix is no rotation, and placing
+/// it with that matrix (vfunc 0x5a0) gave NaN coordinates - then the next save kept the NaN. A placement now keeps
+/// the object's own orientation when the saved one is no rotation, and never writes a non-finite position.
+static CK_WORLD: AtomicUsize = AtomicUsize::new(0);
+/// Tests: bodies captured with their world spot (vfunc 0x190), in all.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_world() -> usize { CK_WORLD.load(SeqCst) }
 pub(crate) unsafe fn place(obj: usize, mtx: &[u8; 36], pos: &[f32; 3]) {
+    if !pos.iter().all(|v| v.is_finite() && v.abs() < 1.0e7) { CK_BAD_MTX.fetch_add(1 << 16, SeqCst); return; }
+    let mut own = [0u8; 36];
+    let mtx = if mtx_ok(mtx) { mtx } else {
+        CK_BAD_MTX.fetch_add(1, SeqCst);
+        if !ok(obj + 0x8c4, 36) { return; }
+        for i in 0..36 { own[i] = *((obj + 0x8c4 + i) as *const u8); }
+        if !mtx_ok(&own) { own = [0; 36]; for (i, v) in [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0].iter().enumerate() { own[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes()); } }
+        &own
+    };
     let mut m = [0u8; 52]; m[..36].copy_from_slice(mtx);
     let p = [pos[0], pos[1], pos[2], 0.0f32];
     let f: unsafe extern "thiscall" fn(usize, *const u8, *const f32) = core::mem::transmute(u32at(u32at(obj) + 0x5a0));
@@ -359,34 +572,114 @@ pub(crate) unsafe fn ck_start(h: usize, kill: bool) -> bool {
     if !(*core::ptr::addr_of!(CK)).valid || RS_STATE.load(SeqCst) != 0 { return false; }
     let nv = match &NAV { Some(n) => n, None => return false };
     let old = hero(nv);
-    if kill && !rs_kill() { return false; }
+    // owner, 2026-12-09: the game's own Shift+Esc restart (restart.rs ql_start) - no death screen; the kill if not possible
+    crate::loadscreen::ls_load_start();                           // which level's loading screen the curtain shows
+    let ql = kill && crate::restart::ql_start(h, true);
+    if kill && !ql && !rs_kill() { return false; }
     let now = match TICKS { Some(t) => t(), None => return false };
-    CK_OLD_HERO.store(old, SeqCst);
+    CK_OLD_HERO.store(old, SeqCst); CK_HERO_GONE.store(0, SeqCst); CK_WHY.store(0, SeqCst);
+    CK_ROW.store(level_row(nv), SeqCst); CK_MR_N.store(0, SeqCst);
     RS_HWND.store(h, SeqCst); RS_AT.store(now.wrapping_add(2500) as usize, SeqCst);
-    RS_UNTIL.store(now.wrapping_add(60_000) as usize, SeqCst); RS_STATE.store(1, SeqCst);
+    // the restart route may take long: C1_4 on a busy PC needed 40 s of death screen, then the laptop (playtest 007)
+    RS_UNTIL.store(now.wrapping_add(RS_BUDGET_MS) as usize, SeqCst); RS_STATE.store(if ql { 0 } else { 1 }, SeqCst);
+    CK_QL_PRE0.store(if ql { crate::airport::am_pre_count() | 1 << 31 } else { 0 }, SeqCst);
     CK_PHASE.store(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store(now as usize | 1, SeqCst); CK_STEP1.store(0, SeqCst);
+    true
+}
+/// A QuitLevel load (bit 31) and the count of _Pre scenes pushed when it started. Playtest 022 checks (test_throw_repeat,
+/// C1_2): 47 died right as F9 went in - the game took its death route (pop, then the level's _Laptop: no _Pre), QuitLevel
+/// counted his going as done, and phase 2's briefing presses only toggled the death laptop's "restart?" box: no 47 for
+/// 130 s. A laptop with no _Pre pushed since = the death laptop: restart.rs's route (power, OK) takes it.
+static CK_QL_PRE0: AtomicUsize = AtomicUsize::new(0);
+static CK_QL_DEATH: AtomicUsize = AtomicUsize::new(0);
+/// Tests: QuitLevel loads that turned out to be the death route.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_ql_death() -> usize { CK_QL_DEATH.load(SeqCst) }
+
+// C0_1 (training) cannot be restarted: 47's death there leads nowhere (no death screen, no laptop, no menu - the level ignores it).
+// A load there is SOFT: no kill, no restart; the replay (47's spot / health / items / the saved bodies) and the restore run on the
+// running level (phase 2 sees 47 alive with no old hero to compare). Characters killed after the save stay dead.
+pub(crate) unsafe fn ck_soft_ok() -> bool { match &NAV { Some(nv) => level_row(nv) == 1 && hero(nv) != 0, None => false } }
+pub(crate) unsafe fn ck_soft_start(h: usize) -> bool {
+    if !(*core::ptr::addr_of!(CK)).valid || RS_STATE.load(SeqCst) != 0 { return false; }
+    let now = match TICKS { Some(t) => t(), None => return false };
+    crate::loadscreen::ls_load_start();
+    CK_OLD_HERO.store(0, SeqCst); CK_HERO_GONE.store(0, SeqCst); CK_ROW.store(1, SeqCst); CK_MR_N.store(0, SeqCst); RS_HWND.store(h, SeqCst);
+    CK_AT.store(now.wrapping_add(120_000) as usize, SeqCst); CK_RS2_SINCE.store(0, SeqCst);
+    CK_PHASE.store(2, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store(now as usize | 1, SeqCst); CK_STEP1.store(0, SeqCst);
     true
 }
 
 // ---- the curtain (playtest 004: "loading a checkpoint must skip the death screen - confusing"): the load still goes
 // the game's own way (47 dies -> death screen -> briefing laptop -> OK -> fresh level, see restart.rs: switching the
 // scene directly ends the process), but from F8 until the replay is done (phases 1-3, at most CURTAIN_MS) every frame
-// is cleared to black with "Loading the checkpoint" on it, drawn in the overlay's SwapBuffers hook (overlay.rs).
+// is cleared to black (the level's loading picture once seen; no text: owner, 2026-12-15), drawn in the overlay's SwapBuffers hook (overlay.rs).
 pub(crate) static CK_LOAD_AT: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static CK_CURTAIN_FRAMES: AtomicUsize = AtomicUsize::new(0);    // for tests
-const CURTAIN_MS: u32 = 75_000;
+const CURTAIN_MS: u32 = 200_000;
+/// How long a load's restart route (death screen, laptop, OK) may take before it gives up (was 60 s: too short in C1_4).
+pub(crate) const RS_BUDGET_MS: u32 = 180_000;
+static CK_RS2_SINCE: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static CK_AUTO_BRIEF: AtomicUsize = AtomicUsize::new(1);   // [Saves] AutoBriefing
+static CK_BRIEF_AT: AtomicUsize = AtomicUsize::new(0);
+static CK_BRIEFS: AtomicUsize = AtomicUsize::new(0);
+/// Test export: briefing-laptop power presses made by loads.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_briefs() -> usize { CK_BRIEFS.load(SeqCst) }
+static CK_CUT_AT: AtomicUsize = AtomicUsize::new(0);           // next skip press allowed (ticks)
+static CK_CUTSKIP: AtomicUsize = AtomicUsize::new(0);
+/// Test export: skip presses a load made for a skippable cutscene in the fresh mission (C5_1's intro).
+#[no_mangle]
+pub extern "system" fn c47menu_ck_cutskip() -> usize { CK_CUTSKIP.load(SeqCst) }
+static CK_REPOWER: AtomicUsize = AtomicUsize::new(0);
+/// Test export: power presses repeated because the laptop's "restart?" box did not open | restarts that went
+/// straight into the mission with no box (C5_1) << 16.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_repower() -> usize { CK_REPOWER.load(SeqCst) }
 static mut GL_CLEAR: usize = 0;
 static mut GL_CLEAR_COLOR: usize = 0;
 #[no_mangle]
 pub extern "system" fn c47menu_ck_curtain() -> usize { CK_CURTAIN_FRAMES.load(SeqCst) }
+static CK_NO_CURTAIN: AtomicUsize = AtomicUsize::new(0);
+/// Tests: 1 = no checkpoint curtain (screenshots of the restart route). Returns the previous value.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_no_curtain(on: usize) -> usize { CK_NO_CURTAIN.swap(on, SeqCst) }
+/// Tests / research: the shown buttons (menu items, level-list rows, laptop buttons) as "name x y" lines into
+/// buf[..len] (screen layout units, the button's centre). Returns the number of buttons.
+#[no_mangle]
+pub unsafe extern "system" fn c47menu_ck_buttons(buf: *mut u8, len: usize) -> usize {
+    let nv = match &NAV { Some(n) => n, None => return 0 };
+    let vt = rl(nv, VT_BUTTON);
+    let (mut n, mut w) = (0usize, 0usize);
+    for_objects(nv, &mut |b| {
+        if u32at(b) != vt || u32at(b + 0x3c) & SHOWN == 0 { return; }
+        n += 1;
+        let nm = u32at(b + 0x34);
+        let (ox, oy, _) = ancestry(nv, b);
+        let (x, y) = ((f32at(b + 8) + ox + f32at(b + 0x20)) as i32, (f32at(b + 0xc) + oy + f32at(b + 0x24)) as i32);
+        let mut put = |c: u8| { if w + 1 < len { *buf.add(w) = c; w += 1; } };
+        if ok(nm, 1) { for i in 0..48 { let c = *((nm + i) as *const u8); if c == 0 { break; } put(c); } }
+        for v in [x, y] {
+            put(b' ');
+            let mut s = [0u8; 12]; let mut k = 0; let neg = v < 0; let mut u = v.unsigned_abs();
+            loop { s[k] = b'0' + (u % 10) as u8; k += 1; u /= 10; if u == 0 { break; } }
+            if neg { put(b'-'); }
+            while k > 0 { k -= 1; put(s[k]); }
+        }
+        put(b'\n');
+    });
+    if len > 0 { *buf.add(w.min(len - 1)) = 0; }
+    n
+}
 
 /// SwapBuffers hook (render thread = game thread): true = the curtain was drawn (no other message this frame).
 pub(crate) unsafe fn ck_curtain(g: &Gl, hdc: usize) -> bool {
     let ph = CK_PHASE.load(SeqCst);
-    if ph == 0 || ph > 3 { return false; }
+    if ph == 0 || ph == 4 || CK_NO_CURTAIN.load(SeqCst) != 0 { return false; }   // 5: the menu route
     let now = match TICKS { Some(t) => t(), None => return false };
     let at = CK_LOAD_AT.load(SeqCst);
     if at == 0 || now.wrapping_sub(at as u32) > CURTAIN_MS { return false; }
+    if crate::loadscreen::ls_pre(g, hdc, !crate::loadscreen::ls_active()) { return false; }   // the level's own loading screen (loadscreen.rs)
     if GL_CLEAR == 0 || GL_CLEAR_COLOR == 0 {
         let gl = module(b"opengl32.dll");
         if gl.is_null() { return false; }
@@ -404,7 +697,7 @@ pub(crate) unsafe fn ck_curtain(g: &Gl, hdc: usize) -> bool {
     color(0.0, 0.0, 0.0, 1.0);
     clear(0x4000 | 0x100);                                         // colour + depth
     (g.pop_attrib)();
-    ov_draw(g, hdc, b"Loading\0");
+    crate::loadscreen::ls_backdrop(g, r[2], r[3]);                 // the level's loading screen once seen (else black)
     CK_CURTAIN_FRAMES.fetch_add(1, SeqCst);
     true
 }
@@ -415,36 +708,334 @@ pub(crate) unsafe fn ck_tick(now: u32) {
     if ph == 0 || ph == 4 { return; }
     let nv = match &NAV { Some(n) => n, None => { CK_PHASE.store(0, SeqCst); return } };
     let h = RS_HWND.load(SeqCst);
+    if CK_HERO_GONE.load(SeqCst) == 0 {
+        let old = CK_OLD_HERO.load(SeqCst);
+        let hr = hero(nv);
+        if hr != old || (hr != 0 && (!ok(hr, 0x3030) || ((hr + 0x3024) as *const i32).read_unaligned() <= 0)) { CK_HERO_GONE.store(1, SeqCst); }
+    }
     match ph {
-        1 => { if RS_STATE.load(SeqCst) == 0 { CK_PHASE.store(2, SeqCst); CK_AT.store(now.wrapping_add(120_000) as usize, SeqCst); } }
+        1 => {
+            let rs = RS_STATE.load(SeqCst);
+            // C0_1 / C5_2 have no laptop: the death screen goes back to the main menu, where restart.rs's Enter
+            // presses do nothing - the load goes back in through the menus itself (phase 5)
+            if rs == 1 && CK_ROW.load(SeqCst) != 0 && menu_screen(nv).0 == 1 {
+                RS_STATE.store(0, SeqCst); CK_PHASE.store(5, SeqCst); CK_MR_STEP.store(0, SeqCst);
+                CK_MR_AT.store(now.wrapping_add(500) as usize, SeqCst); CK_AT.store(now.wrapping_add(RS_BUDGET_MS) as usize, SeqCst);
+                CK_MENU_ROUTES.fetch_add(1, SeqCst);
+                return;
+            }
+            if rs == 0 { CK_PHASE.store(2, SeqCst); CK_AT.store(now.wrapping_add(120_000) as usize, SeqCst); CK_RS2_SINCE.store(0, SeqCst); }
+            else if rs == 2 && !button_shown(nv, b"ButtonOk") {
+                // saves-solid / C5_1: the power press went straight into the fresh mission with no "restart?" box
+                // (the laptop shown was already the new briefing one). restart.rs then waited for an OK that never
+                // came, the presses below landed in the running mission, and the replay never ran (stall at
+                // restart 0x..0102, or a crash). A new, living 47 with no laptop / menu up = restarted: go on.
+                let hr = hero(nv);
+                if new_hero(hr) && ok(hr, 0x3030)
+                    && ((hr + 0x3024) as *const i32).read_unaligned() > 0 && !laptop_up() && !menu_up_worker(now) {
+                    if hr == CK_OLD_HERO.load(SeqCst) { CK_REUSE.fetch_add(1, SeqCst); }
+                    RS_STATE.store(0, SeqCst); CK_RS2_SINCE.store(0, SeqCst); CK_REPOWER.fetch_add(1 << 16, SeqCst);
+                    CK_PHASE.store(2, SeqCst); CK_AT.store(now.wrapping_add(120_000) as usize, SeqCst);
+                    return;
+                }
+                if !laptop_buttons(nv) { CK_RS2_SINCE.store(0, SeqCst); return; }   // never press power into a mission
+                // playtest 007 / C1_4: the restart's power press came while the laptop was still coming up, so no
+                // "restart?" box opened and restart.rs waited for its OK until it gave up. Press power again after
+                // 1.5 s (was 4 s; playtest 020 load speed).
+                let since = CK_RS2_SINCE.load(SeqCst);
+                if since == 0 { CK_RS2_SINCE.store(now as usize | 1, SeqCst); }
+                else if now.wrapping_sub(since as u32) > 1500 {
+                    rs_press(h, 0x1b, 0x01); CK_RS2_SINCE.store(now as usize | 1, SeqCst); CK_REPOWER.fetch_add(1, SeqCst);
+                }
+            } else { CK_RS2_SINCE.store(0, SeqCst); }
+        }
         2 => {
             if now.wrapping_sub(CK_AT.load(SeqCst) as u32) < 0x8000_0000 { CK_PHASE.store(0, SeqCst); return; }   // gave up
+            // playtest 007 "no menuing through the laptop screens after a load": the fresh level's briefing laptop
+            // is powered by the load itself ([Saves] AutoBriefing=1; again every 1.5 s while it stays up). Seen by its
+            // buttons: laptop_up() missed it under the curtain and the load waited for the player (playtest 020).
+            let q = CK_QL_PRE0.load(SeqCst);
+            if q >> 31 != 0 && laptop_buttons(nv) && crate::airport::am_hooked() && crate::airport::am_pre_count() == q & 0x7fff_ffff {
+                CK_QL_PRE0.store(0, SeqCst); CK_QL_DEATH.fetch_add(1, SeqCst);
+                RS_HWND.store(h, SeqCst); RS_AT.store(now as usize, SeqCst);
+                RS_UNTIL.store(now.wrapping_add(RS_BUDGET_MS) as usize, SeqCst); RS_STATE.store(1, SeqCst);
+                CK_PHASE.store(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_BRIEF_AT.store(0, SeqCst);
+                return;
+            }
+            if CK_AUTO_BRIEF.load(SeqCst) != 0 && laptop_buttons(nv) {
+                let at = CK_BRIEF_AT.load(SeqCst);
+                if at == 0 { CK_BRIEF_AT.store(now.wrapping_sub(700) as usize | 1, SeqCst); }    // first press 800 ms after it shows
+                else if now.wrapping_sub(at as u32) > 1500 {
+                    rs_press(h, 0x1b, 0x01); CK_BRIEF_AT.store(now as usize | 1, SeqCst); CK_BRIEFS.fetch_add(1, SeqCst);   // (was now + 1500: wrapped - pressed every tick)
+                }
+            } else { CK_BRIEF_AT.store(0, SeqCst); }
+            // saves-solid / C5_1: the fresh mission's intro cutscene played over the load (input blocked, and it could
+            // move people after the replay). A skippable one is skipped (DropCutSequence, every 1 s) and the replay waits
+            // for it to end; a must-finish one (C1_2's arrival ...) is left as before.
+            crate::skip_hint::cs_skip_release(h);
+            let cut_at = CK_CUT_AT.load(SeqCst);
+            if cut_at == 0 || now.wrapping_sub(cut_at as u32) < 0x8000_0000 {
+                let (_, skipped) = crate::skip_hint::cs_skip_for_load(h);
+                if skipped { CK_CUT_AT.store(now.wrapping_add(1000) as usize | 1, SeqCst); CK_CUTSKIP.fetch_add(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst); return; }
+            } else if crate::skip_hint::cs_playing() { CK_RUN_SINCE.store(0, SeqCst); why(64); return; }   // just pressed: let it end
             let hr = hero(nv);
-            let running = hr != 0 && hr != CK_OLD_HERO.load(SeqCst) && ok(hr, 0x3030)
-                && ((hr + 0x3024) as *const i32).read_unaligned() > 0 && !laptop_up() && !menu_up_worker(now);
-            if !running { CK_RUN_SINCE.store(0, SeqCst); return; }
+            let why_ = if hr == 0 { 1 } else if !new_hero(hr) { 2 } else if !ok(hr, 0x3030) { 4 }
+                else if ((hr + 0x3024) as *const i32).read_unaligned() <= 0 { 8 } else if laptop_up() { 16 } else if menu_up_worker(now) { 32 } else { 0 };
+            if why_ != 0 { CK_RUN_SINCE.store(0, SeqCst); why(why_); return; }
             let since = CK_RUN_SINCE.load(SeqCst);
             if since == 0 { CK_RUN_SINCE.store(now as usize | 1, SeqCst); return; }
             if now.wrapping_sub(since as u32) < 1000 { return; }
+            if hr == CK_OLD_HERO.load(SeqCst) { CK_REUSE.fetch_add(1, SeqCst); }
             (nv.post.unwrap())(h, WM_CK, 1, 0);
             CK_PHASE.store(3, SeqCst); CK_AT.store(now.wrapping_add(500) as usize, SeqCst);
         }
         3 => {
+            crate::skip_hint::cs_skip_release(h);
             if now.wrapping_sub(CK_AT.load(SeqCst) as u32) < 0x8000_0000 {
                 (nv.post.unwrap())(h, WM_CK, 2, 0); CK_PHASE.store(4, SeqCst);
             }
         }
+        5 => menu_route(nv, h, now),
         _ => {}
     }
+}
+
+fn why(r: usize) {
+    let w = CK_WHY.load(SeqCst);
+    CK_WHY.store((w & 0xff | r) | r << 8 | ((w >> 16).saturating_add(1) & 0xffff) << 16, SeqCst);
+}
+
+/// 47 wears `want` (a NUL-terminated outfit name) now (vfunc 0x508).
+pub(crate) unsafe fn dress_is(h: usize, want: &[u8]) -> bool {
+    let get: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(u32at(h) + 0x508));
+    let d = get(h);
+    let n = want.iter().position(|&c| c == 0).unwrap_or(want.len());
+    ok(d, n + 1) && core::slice::from_raw_parts(d as *const u8, n) == &want[..n] && *((d + n) as *const u8) == 0
+}
+
+// ---- the dead after a load (playtest 019: "dead guards come back in a living state and play other animations";
+// F12 002 listed the two dead lobby guards in C1_4_PatrolBodyGuard.Patrol / C1_4_BodyGuardGuard.Guard).
+// A real death runs being.sdl's Killed -> CheckBecomeRagDoll -> Dead -> SleepForEver (the session log of the same
+// playtest: "SlowApproachAiming > SleepForever" at the kill). The load's re-kill used the scripts' Die native
+// (0xfe009c0: bookkeeping 0xfe00690 + a death clip, dead flag +0x76e) - no ragdoll, and the script stayed in the
+// fresh level's state: its patrol / guard routine kept giving the body animations and walks.
+// Now: step 1 kills as before at the placed spot, clears the script's path and puts it in Being.SleepForEver, the
+// state every real death ends in (it swallows all events). Optional (off, LAY_RAGDOLL): step 2 adds a ragdoll: BecomeRagDoll (0xfe009f0,
+// thiscall(tlo, float hit[6] = position, push), ret 4; the shot death, no bookkeeping for the dead) with no push.
+// ragdoll_pose.rs's saved pose (SavesRagdollPose=1) still comes first. Tests: SV_SKIP bit 512 = the old Die only.
+const BECOME_RAGDOLL: usize = 0x0fe0_09f0;
+static CK_LAID: AtomicUsize = AtomicUsize::new(0);           // tests: ragdolls made | script states set << 16
+#[no_mangle]
+pub extern "system" fn c47menu_ck_laid() -> usize { CK_LAID.load(SeqCst) }
+static mut LAY: [usize; MAX_DEAD] = [0; MAX_DEAD];          // step 1's re-killed bodies that still want their ragdoll (step 2)
+static LAY_N: AtomicUsize = AtomicUsize::new(0);
+/// The ragdoll for the re-killed bodies, LAY_RAGDOLL ms after step 2 (0 = none: the Die pose only, which 47 can grab
+/// but not move; test_saves_drag sets 3000). Default OFF since the playtest 020 ship: test_saves_uzis lost the game
+/// ~5 s after a load while C1_4's roof bodies' ragdolls fell, and 47's Uzi left his hand when the ragdolls formed. Right at the placement / at step 2 it tore (test_saves_dead: the basement body fell
+/// through the world, a lobby body slid 2.3 m) with the death clip still playing. Tests: c47menu_ck_lay_ragdoll(ms).
+static LAY_RAGDOLL: AtomicUsize = AtomicUsize::new(0);
+static LAY_AT: AtomicUsize = AtomicUsize::new(0);              // tick when the ragdolls are due (0 = none pending)
+pub(crate) const WM_CK_LAY: usize = 14;
+#[no_mangle]
+pub extern "system" fn c47menu_ck_lay_ragdoll(ms: usize) -> usize { LAY_RAGDOLL.swap(ms, SeqCst) }
+/// Worker tick (from ragdoll_pose.rs rg_tick): post WM_CK_LAY when the delayed ragdolls are due.
+pub(crate) unsafe fn lay_tick(t: u32) {
+    let at = LAY_AT.load(SeqCst);
+    if at == 0 || t.wrapping_sub(at as u32) >= 0x8000_0000 { return; }
+    LAY_AT.store(0, SeqCst);
+    let nv = match &NAV { Some(n) => n, None => return };
+    if let (Some(post), h) = (nv.post, RS_HWND.load(SeqCst)) { if h != 0 { post(h, WM_CK, WM_CK_LAY, 0); } }
+}
+unsafe fn lay_dead(nv: &Nav, t: usize, ord: Option<usize>) {
+    let die: unsafe extern "thiscall" fn(usize) = core::mem::transmute(rl(nv, DIE_NATIVE));
+    if rg_kill(nv, t, ord) { if crate::saves::SV_SKIP.load(SeqCst) & 512 != 0 { return; } }
+    else {
+        die(t);
+        if crate::saves::SV_SKIP.load(SeqCst) & 512 != 0 { return; }
+        let k = LAY_N.load(SeqCst);
+        if k < MAX_DEAD { (*core::ptr::addr_of_mut!(LAY))[k] = t; LAY_N.store(k + 1, SeqCst); }
+    }
+    crate::saves::remove_path(t);
+    if sleeper_state(t) { return; }
+    if set_state(t, b"Being.SleepForEver", true, b"") || set_state(t, b".SleepForEver", false, b"Being") { CK_LAID.fetch_add(1 << 16, SeqCst); }
+}
+/// A syringe sleeper (sedative.rs knows him by name once the load gave the list back) is put in rr_sleep's state
+/// RRSedated, not SleepForEver: SleepForEver's handler swallows every event, so 47's finishing shot never reached the
+/// script after a load (2026-12-09, test_syringe_sleep_saves) - and a sedated TARGET could then never be finished.
+/// RRSedated takes the hit when the plugin sets RR_SedFinish (sedative.rs sd_hit does for a sleeper known by name).
+/// Called from lay_dead and again from saves.rs after the sedated names are restored (whichever runs later).
+pub(crate) unsafe fn sleeper_state(t: usize) -> bool {
+    if !crate::sedative::sd_is_sedated_name(group_name(t)) { return false; }
+    if crate::saves::set_state(t, b"Being.RRSedated", true, b"") { CK_SLEEP.fetch_add(1, SeqCst); return true; }
+    false
+}
+pub(crate) static CK_SLEEP: AtomicUsize = AtomicUsize::new(0);
+/// Tests: sleepers put back in RRSedated by loads.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_sleepers() -> usize { CK_SLEEP.load(SeqCst) }
+/// Step 2 (after the body corrections): the ragdoll for each body step 1 killed with Die. BecomeRagDoll skips the
+/// death bookkeeping for the dead (+0x76e set), adds the routine and builds the particles from the skeleton as the
+/// death clip left it, at the body spot. No push.
+static LAY_STAGE: AtomicUsize = AtomicUsize::new(0);           // 0 = lift next, 1 = ragdolls next, 2 = the check next
+static LAY_LIFT: AtomicUsize = AtomicUsize::new(0);            // cm the Die-pose body is raised first (0 = not)
+static mut LAY_POS: [[f32; 3]; MAX_DEAD] = [[0.0; 3]; MAX_DEAD];
+const RESURRECT: usize = 0x0fe0_0bf0;                          // ResurrectFromRagDoll native: thiscall, no args (MSG_Resurrect, +0x76e = 0, ragdoll off)
+const LAY_DROP: f32 = 100.0;                                   // cm under its spot = falling through
+static mut LAY_WORLD: [[f32; 3]; MAX_DEAD] = [[0.0; 3]; MAX_DEAD];   // each body's world spot at stage 1 (the fallback's place)
+static LAY_DRAGGED: AtomicUsize = AtomicUsize::new(0);         // 47 dragged during this load's checks
+const LAY_LAST: usize = 7;                                     // stages 2..6: the check once a second; 7: the last, 4 s later
+#[no_mangle]
+pub extern "system" fn c47menu_ck_lay_lift(cm: usize) -> usize { LAY_LIFT.swap(cm, SeqCst) }
+/// Game thread (WM_CK_LAY), in stages: (optional: raise each body LAY_LIFT cm, 300 ms) - BecomeRagDoll, no push, no
+/// velocity (ragdoll_pose.rs rg_still) - then once a second for 6 s the check: a body more than LAY_DROP under its spot (or not finite)
+/// is falling through the world. Seen only at C1_4's basement body (HallRoomCorr4, y -540; test_saves_drag): there a
+/// post-load ragdoll always fell (58-120 m), whether made at once, after 0.5 s / 3 s, lifted 40 cm or with no
+/// velocity, while a ragdoll made there before the save lay fine. Cause open. Such a body gets the Die pose back:
+/// ResurrectFromRagDoll, placed at its spot again, Die - it lies still but can't be dragged. CK_LAID bits 8-15 count them.
+/// At the first check a ragdoll lying more than 30 cm (sideways) off the saved spot is moved back (bits 24-31); at the
+/// last one (4 s after the others) one more than 1 m off gets the Die pose there (counted with the fallen, bits 8-15).
+pub(crate) unsafe fn lay_ragdolls() {
+    let nv = match &NAV { Some(n) => n, None => return };
+    let k = LAY_N.load(SeqCst).min(MAX_DEAD);
+    let vt = rl(nv, VT_TLO);
+    let lift = LAY_LIFT.load(SeqCst) as f32;
+    let mut stage = LAY_STAGE.load(SeqCst);
+    if stage == 0 && lift <= 0.0 { stage = 1; }
+    let become_: unsafe extern "thiscall" fn(usize, *const f32) = core::mem::transmute(rl(nv, BECOME_RAGDOLL));
+    let die: unsafe extern "thiscall" fn(usize) = core::mem::transmute(rl(nv, DIE_NATIVE));
+    let res: unsafe extern "thiscall" fn(usize) = core::mem::transmute(rl(nv, RESURRECT));
+    let spots = &mut *core::ptr::addr_of_mut!(LAY_POS);
+    let hr = hero(nv);
+    let dragging = ok(hr, 0x3038) && u32at(hr + 0x3034) & 0x200000 != 0;
+    if dragging || stage <= 1 { LAY_DRAGGED.store(dragging as usize, SeqCst); }
+    for i in 0..k {
+        let t = (*core::ptr::addr_of!(LAY))[i];
+        if !ok(t, 0x900) || u32at(t) != vt { continue; }
+        let par = u32at(t + 0x44);
+        if !ok(par, 0x14) { continue; }
+        let p = [f32at(par + 8), f32at(par + 12), f32at(par + 16)];
+        match stage {
+            0 => { if p.iter().all(|v| v.is_finite()) { spots[i] = p; place(t, &[0; 36], &[p[0], p[1] + lift, p[2]]); } }   // no rotation given: its own
+            1 => {
+                if !p.iter().all(|v| v.is_finite()) { continue; }
+                if lift <= 0.0 { spots[i] = p; }
+                // the hit point in world space (vfunc 0x190: the group's +8 is in its parent's space - see ck_capture)
+                let mut m = [0u8; 52]; let mut w = [0f32; 4];
+                let get: unsafe extern "thiscall" fn(usize, *mut u8, *mut f32) = core::mem::transmute(u32at(u32at(t) + 0x190));
+                get(t, m.as_mut_ptr(), w.as_mut_ptr());
+                if !w[..3].iter().all(|v| v.is_finite()) { w = [p[0], p[1], p[2], 0.0]; }
+                let hit: [f32; 6] = [w[0], w[1] + 30.0, w[2], 0.0, 0.0, 0.0];
+                (*core::ptr::addr_of_mut!(LAY_WORLD))[i] = [w[0], w[1], w[2]];
+                become_(t, hit.as_ptr());
+                crate::ragdoll_pose::rg_still(t, w[1]);               // no velocity from where the skeleton last animated
+                CK_LAID.fetch_add(1, SeqCst);
+            }
+            _ => {
+                let s0 = spots[i];
+                if s0[1] == f32::MAX { continue; }                     // given the Die pose back already
+                if p.iter().all(|v| v.is_finite()) && p[1] > s0[1] - LAY_DROP {
+                    let (dx, dz) = (s0[0] - p[0], s0[2] - p[2]);
+                    let off2 = dx * dx + dz * dz;
+                    // the first check: the ragdoll lies where the Die pose put it, about a body length from the saved
+                    // root (1.9 m in test_saves_dead) - moved back by that, sideways only. Only once: shifting it at
+                    // every check woke C1_4's roof bodies (GuardQ16 / Q17, y 800) each time, they bounced (up to 61 cm
+                    // up) and two fell to the ground below after the checks ended (test_saves_uzis, saves-fix020).
+                    if stage == 2 && off2 > 30.0 * 30.0 && !dragging && crate::ragdoll_pose::rg_shift(t, [dx, 0.0, dz]) { CK_LAID.fetch_add(1 << 24, SeqCst); }
+                    // the last check (~4 s after the others): one that still slid more than 1 m off its spot (94 cm
+                    // seen in test_saves_drag) gets the Die pose there, unless 47 dragged during the checks
+                    if !(stage == LAY_LAST && off2 > 100.0 * 100.0 && LAY_DRAGGED.load(SeqCst) == 0) { continue; }
+                }
+                res(t);
+                place(t, &[0; 36], &(*core::ptr::addr_of!(LAY_WORLD))[i]);   // place takes WORLD space (s0 is in the parent's)
+                die(t);
+                spots[i][1] = f32::MAX;
+                CK_LAID.fetch_add(1 << 8, SeqCst);
+            }
+        }
+    }
+    if stage < LAY_LAST {
+        LAY_STAGE.store(stage + 1, SeqCst);
+        if let Some(t) = TICKS { LAY_AT.store((t().wrapping_add(if stage == 0 { 300 } else if stage + 1 == LAY_LAST { 4000 } else { 1000 }) | 1) as usize, SeqCst); }
+    } else { LAY_STAGE.store(0, SeqCst); LAY_N.store(0, SeqCst); }
+}
+
+// ---- the item in 47's hand (playtest 019; before: never saved, so a load gave whatever the restart / item steps
+// left in it). A save keeps it as an index into the checkpoint's items (saves.rs tail.spare[5]): HELD_TAG | index + 1,
+// HELD_TAG alone = empty hands, 0 = not known (an older save: hands left alone).
+// Taking it out: hero vfunc 0x5c8(item ref) (0xfda42e0, thiscall, ret 4) - what MSG_USEITEM (the item menu's pick,
+// ZIK item handler 0xfda51c0, lItemType != 2) ends in. It queues the put-away / take-out actions (vfunc 0x5b0); with
+// the item already in hand it puts it away, which is how an unsaved item in hand is holstered.
+pub(crate) const HELD_TAG: u32 = 0x484c_0000;                // "HL"
+const HERO_USE_ITEM: usize = 0x5c8;
+static CK_HELD: AtomicUsize = AtomicUsize::new(0);           // tests: last restore: 1 as saved already, 2 put away, 3 taken out, 4 not found
+#[no_mangle]
+pub extern "system" fn c47menu_ck_held() -> usize { CK_HELD.load(SeqCst) }
+pub(crate) fn held_result() -> usize { CK_HELD.load(SeqCst) }
+/// The item wrapper in 47's hand (0 = none). Usually hero +0x4c; in C5_1 that slot holds an "OutLine" object from the
+/// level start and the item in hand is a child of the "Hero" group (OutLine's parent; inventory items hang under ROOT):
+/// the soak (test_playthrough_messy, 2026-12-12) saw a held syringe come back in the inventory after every load.
+pub(crate) unsafe fn held_wrapper(grp: usize, h: usize) -> usize {
+    if !ok(h, 0x50) { return 0; }
+    let w = u32at(h + 0x4c);
+    if !ok(w, 0x74) { return 0; }
+    if u32at(w + 0x70) != 0 && template_of(grp, w) != 0 { return w; }
+    let par = u32at(w + 0x44);
+    if !ok(par, 0x74) { return 0; }
+    let mut c = u32at(par + 0x70); let mut n = 0;
+    while ok(c, 0x74) && n < 16 {
+        if c != w && u32at(c + 0x70) != 0 && template_of(grp, c) != 0 { return c; }
+        c = u32at(c + 0x48); n += 1;
+    }
+    0
+}
+pub(crate) unsafe fn held_capture(nv: &Nav, ck: &Ck) -> u32 {
+    let h = hero(nv);
+    let grp = items_group(nv);
+    if h == 0 || grp == 0 || ck.ni == usize::MAX || !ok(h, 0x50) { return 0; }
+    let w = held_wrapper(grp, h);
+    if !ok(w, 0x74) { return HELD_TAG; }
+    let tn = obj_name(template_of(grp, w));
+    if tn == 0 { return 0; }
+    match (0..ck.ni.min(MAX_ITEMS)).find(|&i| same_name(tn, &ck.items[i].tmpl)) { Some(i) => HELD_TAG | (i as u32 + 1), None => HELD_TAG }
+}
+pub(crate) unsafe fn held_restore(nv: &Nav, h: usize, ck: &Ck, v: u32) {
+    if v & 0xffff_0000 != HELD_TAG || !ok(h, 0x50) { return; }
+    let idx = (v & 0xffff) as usize;
+    let grp = items_group(nv);
+    if grp == 0 { return; }
+    let use_: unsafe extern "thiscall" fn(usize, usize) = core::mem::transmute(u32at(u32at(h) + HERO_USE_ITEM));
+    let cur = held_wrapper(grp, h);
+    let cur_tn = if ok(cur, 0x74) { obj_name(template_of(grp, cur)) } else { 0 };
+    let mut ws = [0usize; 64];
+    let n = inventory(nv, h, &mut ws);
+    let r = if idx == 0 || idx > ck.ni.min(MAX_ITEMS) {
+        // empty hands at the save: put away whatever he holds
+        if ok(cur, 0x74) && ok(cur - 4, 4) && u32at(cur - 4) != 0 { use_(h, u32at(cur - 4)); 2 } else { 1 }
+    } else {
+        let want = &ck.items[idx - 1].tmpl;
+        if cur_tn != 0 && same_name(cur_tn, want) { 1 }
+        else {
+            match ws[..n].iter().find(|&&w| same_name(obj_name(template_of(grp, w)), want)) {
+                Some(&w) if ok(w - 4, 4) && u32at(w - 4) != 0 => { use_(h, u32at(w - 4)); 3 }
+                _ => 4,
+            }
+        }
+    };
+    CK_HELD.store(r, SeqCst);
 }
 
 /// Game thread: WM_CK from the worker. 1 = 47 + kills, 2 = put the bodies back.
 pub(crate) unsafe fn ck_message(wp: usize) {
     if wp == 3 { sub_hide(); return; }                          // subtitles.rs: a stale line
+    if wp == WM_CK_SUBHOLD { sub_hold(); return; }             // subtitles.rs: a line taken off too early
     if wp == 5 { drown_now(); return; }
     if wp == 6 { map_hand_click(); return; }                    // laptop.rs: the map's pan hand                         // drown.rs: 47 in a fall out of the world
     if wp == 7 { hud_dot_hide(); return; }                      // hud_hide.rs: CenterDot=0
     if wp == 8 { hud_dot_show(); return; }                      // hud_hide.rs: CenterDot back on
+    if wp == WM_CK_RG { rg_check(); return; }
+    if wp == WM_CK_LAY { lay_ragdolls(); return; }               // the delayed ragdolls of a load's bodies
+    if wp == crate::restart::WM_CK_QL_UP || wp == crate::restart::WM_CK_QL_FALL { crate::restart::ql_message(RS_HWND.load(SeqCst), wp); return; }
+    if wp == WM_CK_PD { pd_message(); return; }                 // pause_diff.rs: the pause menu's difficulty row                   // ragdoll_pose.rs: a restored pose that went bad
     let nv = match &NAV { Some(n) => n, None => return };
     let ck = &*core::ptr::addr_of!(CK);
     if !ck.valid { CK_PHASE.store(0, SeqCst); return; }           // (phase 4 would otherwise stay set)
@@ -458,12 +1049,15 @@ pub(crate) unsafe fn ck_message(wp: usize) {
             return;
         }
         CK_STEP1.store(1, SeqCst);
-        if h != 0 && ok(h, 0x3030) {
-            place(h, &ck.mtx, &ck.pos);
+        let sk = crate::saves::SV_SKIP.load(SeqCst);
+        if h != 0 && ok(h, 0x3030) && sk & 32 == 0 {
+            if sk & 256 == 0 { place(h, &ck.mtx, &ck.pos); }     // (tests: bit 256 = not 47's placement)
             ((h + 0x3024) as *mut i32).write_unaligned(ck.hp); ((h + 0x3028) as *mut i32).write_unaligned(ck.ar);
             // a disguise: what the level start does with strHitmanDress (HitmanDlc 0xfd06840) - vfunc 0x504(dress,
             // "AllLevels/HitmanDress.zip\HitmanDress"), then the "Hitman_ChangedClothes" message for the scripts
-            if ck.dress[0] != 0 && &ck.dress[..5] != b"Hero\0" {
+            // ... only when he wears something else now (playtest 007: C1_4 starts 47 in a level outfit, which the
+            // dress call re-applied from HitmanDress.zip - his skeleton data went null and the next frame crashed)
+            if ck.dress[0] != 0 && &ck.dress[..5] != b"Hero\0" && !dress_is(h, &ck.dress) {
                 let set: unsafe extern "thiscall" fn(usize, *const u8, usize) -> u32 = core::mem::transmute(u32at(u32at(h) + 0x504));
                 if set(h, ck.dress.as_ptr(), rl(nv, DRESS_PATH)) != 0 {
                     // (signatures checked 2026-11-30 by their `ret n`: see msg_id / send_hero; the old call here
@@ -472,17 +1066,28 @@ pub(crate) unsafe fn ck_message(wp: usize) {
                 send_hero(h, msg_id(nv, core::slice::from_raw_parts(name, 22)), 0);
                 }
             }
-            if ck.ni != usize::MAX { ck_items(nv, h, ck); }
+            if ck.ni != usize::MAX && sk & 128 == 0 { ck_items(nv, h, ck); }   // (tests: bit 128 = not the items)
         }
-        let die: unsafe extern "thiscall" fn(usize) = core::mem::transmute(rl(nv, DIE_NATIVE));
         let mut killed = 0usize;
-        for_objects(nv, &mut |t| {
-            if u32at(t) != vt || !ok(t, 0x900) || *((t + 0x76e) as *const u8) != 0 { return; }
-            let nm = group_name(t);
-            if (0..ck.n).any(|i| same_name(nm, &ck.dead[i].name)) { die(t); killed += 1; }
-        });
+        LAY_N.store(0, SeqCst);
+        // each saved body -> ONE character of its name (body_target: its ordinal, else the nearest; see ORD_AT)
+        let list = chars_list(nv);
+        let body = &mut *core::ptr::addr_of_mut!(CK_BODY);
+        *body = [0; MAX_DEAD];
+        let mut mapped = 0usize;
+        for i in 0..ck.n.min(MAX_DEAD) {
+            let d = &ck.dead[i];
+            let t = body_target(list, &d.name, &d.pos, &body[..i]);
+            if t == 0 { continue; }
+            body[i] = t; mapped += 1;
+            // to the saved body spot FIRST, then the death: the ragdoll forms where the body belongs. Placing it after
+            // the death (step 2 alone, as before) moved a ragdoll that had formed at the fresh level's spot - on C1_4's
+            // roof its bones tore and the body went to NaN 5-15 s later: "bodies GONE after a load" (owner, playtest
+            // 009; test_saves_bodies)
+            place(t, &d.mtx, &d.pos); lay_dead(nv, t, ordinal(list, t)); killed += 1;
+        }
+        CK_SHARED.store((CK_SHARED.load(SeqCst) & 0xffff) | mapped.min(0xff) << 16 | killed.min(0xff) << 24, SeqCst);
         CK_DBG.fetch_add((1 << 8) | (killed << 16), SeqCst);
-        toast(TOAST_CK_LOADED);
     } else if wp == 2 {
         if CK_STEP1.load(SeqCst) == 0 { return; }                  // a step 2 posted before step 1 was put off
         let h = hero(nv);
@@ -492,12 +1097,135 @@ pub(crate) unsafe fn ck_message(wp: usize) {
             return;
         }
         CK_STEP1.store(0, SeqCst);
+        if crate::saves::SV_SKIP.load(SeqCst) & 64 != 0 { CK_PHASE.store(0, SeqCst); return; }
         if ck.ni != usize::MAX && h != 0 && ok(h, 0x3030) { ck_ammo(nv, h, ck); }
-        for_objects(nv, &mut |t| {
-            if u32at(t) != vt || !ok(t, 0x900) { return; }
-            let nm = group_name(t);
-            if let Some(i) = (0..ck.n).find(|&i| same_name(nm, &ck.dead[i].name)) { place(t, &ck.dead[i].mtx, &ck.dead[i].pos); }
-        });
+        let body = &*core::ptr::addr_of!(CK_BODY);
+        for i in 0..ck.n.min(MAX_DEAD) {
+            let t = body[i];
+            if t == 0 || u32at(t) != vt || !ok(t, 0x900) { continue; }
+            // only a body that is more than 1 m off (it fell / slid): a ragdoll moved far tears (see step 1)
+            let p = ck.dead[i].pos; let par = u32at(t + 0x44);
+            let far = !ok(par, 0x14) || { let (x, y, z) = (f32at(par + 8) - p[0], f32at(par + 12) - p[1], f32at(par + 16) - p[2]); !(x * x + y * y + z * z < 100.0 * 100.0) };
+            if far { place(t, &ck.dead[i].mtx, &p); }
+        }
+        // stripped bodies: the engine's own MSG_ChangeNude to the body (TLO vfunc 0x268(id, 0, 0); its handler
+        // HitmanDlc ~0fdf34d0 dresses it "Nude", takes its TakeClothes entry away, +0xc2 = 0) - before the saved poses
+        let nude = msg_id(nv, b"MSG_ChangeNude\0");
+        let mut stripped = 0usize;
+        if nude != 0 && h != 0 {
+            for i in 0..ck.n.min(MAX_DEAD) {
+                let t = body[i];
+                if t == 0 || u32at(t) != vt || !ok(t, 0x900) || *((t + 0x76e) as *const u8) == 0 || u32at(t + 0x85d) != nude { continue; }
+                if ck.dead[i].name[STRIPPED_AT] == 1 && !dress_is(t, b"Nude\0") {
+                    let f: unsafe extern "thiscall" fn(usize, usize, usize, usize) = core::mem::transmute(u32at(u32at(t) + 0x268));
+                    f(t, nude, 0, 0);
+                    if dress_is(t, b"Nude\0") { stripped += 1; }
+                }
+            }
+        }
+        CK_NUDE.store((CK_NUDE.load(SeqCst) & 0xffff) | (stripped.min(0xffff) << 16), SeqCst);
+        let ms = LAY_RAGDOLL.load(SeqCst);
+        if ms != 0 && LAY_N.load(SeqCst) != 0 { LAY_STAGE.store(0, SeqCst); if let Some(t) = TICKS { LAY_AT.store((t().wrapping_add(ms as u32) | 1) as usize, SeqCst); } } else { LAY_N.store(0, SeqCst); }
+        rg_restore(nv);                                          // ragdoll_pose.rs: the saved poses on the re-killed bodies
         CK_PHASE.store(0, SeqCst);
+    }
+}
+
+// ---- the menu route (2026-12-03, test_saves_all_levels): a load in a mission without a briefing laptop (C0_1, C5_2)
+// restarts the game's way too, but the death screen goes back to the main menu. From there the load clicks
+// Start game -> the profile -> the mission's row in the level list -> Ok, then phase 2 waits for the fresh 47 as
+// after a laptop restart. Menu items are all named "Button": the screens are told apart by their buttons' places
+// (640x480 layout: main menu 4 in a row at y ~408; profile 5, one row at y < 300; level list 13 rows at x < 300).
+static CK_ROW: AtomicUsize = AtomicUsize::new(0);          // the mission's row in the level list + 1 (0 = unknown)
+static CK_MR_AT: AtomicUsize = AtomicUsize::new(0);
+static CK_MR_STEP: AtomicUsize = AtomicUsize::new(0);      // 0 cursor to the target, 1 button down, 2 button up
+static CK_MR_N: AtomicUsize = AtomicUsize::new(0);         // screen kind << 8 | clicks made on it
+static CK_MENU_ROUTES: AtomicUsize = AtomicUsize::new(0);
+static CK_MR_CLICKS: AtomicUsize = AtomicUsize::new(0);
+/// Tests: loads that went back in through the menus | clicks made << 8 | the mission's row + 1 << 16.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_menu_route() -> usize {
+    CK_MENU_ROUTES.load(SeqCst) & 0xff | (CK_MR_CLICKS.load(SeqCst) & 0xff) << 8 | (CK_ROW.load(SeqCst) & 0xff) << 16
+}
+/// The level list's order (the game's mission order).
+const LEVEL_ROWS: [&[u8]; 13] = [b"C0_1", b"C1_1", b"C1_2", b"C1_3", b"C1_4", b"C4_1", b"C4_2", b"C4_3", b"C3_1", b"C2_1",
+    b"C2_2", b"C5_1", b"C5_2"];
+unsafe fn level_row(nv: &Nav) -> usize {
+    let mut lvl = [0u8; 24]; let mut have = false;
+    for_objects(nv, &mut |p| {
+        if have { return; }
+        let nm = u32at(p + 0x34);
+        if nm > 0x10000 && nm < 0x7fff_0000 && crate::playtest::level_from(nm, &mut lvl) { have = true; }
+    });
+    if !have { return 0; }
+    let n = lvl.iter().position(|&c| c == 0).unwrap_or(24);
+    LEVEL_ROWS.iter().position(|r| *r == &lvl[..n]).map(|i| i + 1).unwrap_or(0)
+}
+/// The menu screen up: (kind: 0 none / other, 1 main menu, 2 profile, 3 level list; target x, y in layout units).
+/// The target is the button the route clicks next on it (CK_MR_N counts the clicks made on this screen).
+unsafe fn menu_screen(nv: &Nav) -> (usize, f32, f32) {
+    let vt = rl(nv, VT_BUTTON);
+    let mut bs = [(0f32, 0f32); 32]; let mut n = 0usize;
+    for_objects(nv, &mut |b| {
+        if n >= 32 || u32at(b) != vt || u32at(b + 0x3c) & SHOWN == 0 { return; }
+        let (ox, oy, _) = ancestry(nv, b);
+        bs[n] = (f32at(b + 8) + ox + f32at(b + 0x20), f32at(b + 0xc) + oy + f32at(b + 0x24)); n += 1;
+    });
+    let bs = &mut bs[..n];
+    let bottom = bs.iter().filter(|b| b.1 > 395.0).count();
+    let is_row = |b: &(f32, f32)| b.0 < 300.0 && b.1 > 150.0 && b.1 < 395.0;
+    let rows = bs.iter().filter(|b| is_row(b)).count();
+    let ok_b = bs.iter().filter(|b| b.1 > 395.0).fold((0f32, 0f32), |m, b| if b.0 > m.0 { *b } else { m });
+    let clicks = CK_MR_N.load(SeqCst) & 0xff;
+    if n == 4 && bottom == 4 {
+        bs.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
+        return (1, bs[1].0, bs[1].1);                                  // Credits, Start game, Options, Quit game
+    }
+    if n == 5 && rows == 1 {
+        if clicks == 0 { if let Some(r) = bs.iter().find(|b| is_row(b)) { return (2, r.0, r.1); } }
+        return (2, ok_b.0, ok_b.1);                                    // the profile, then Ok (the rightmost)
+    }
+    if rows >= 12 {
+        let row = CK_ROW.load(SeqCst);
+        if clicks == 0 && row != 0 {
+            let mut r = [(0f32, 0f32); 32]; let mut k = 0;
+            for b in bs.iter() { if is_row(b) { r[k] = *b; k += 1; } }
+            let r = &mut r[..k];
+            r.sort_unstable_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(core::cmp::Ordering::Equal));
+            if row - 1 < k { return (3, r[row - 1].0, r[row - 1].1); }
+        }
+        return (3, ok_b.0, ok_b.1);                                    // the mission's row, then Ok
+    }
+    (0, 0.0, 0.0)
+}
+/// Worker, phase 5: one step of the menu route every few hundred ms.
+unsafe fn menu_route(nv: &Nav, h: usize, now: u32) {
+    if now.wrapping_sub(CK_AT.load(SeqCst) as u32) < 0x8000_0000 { CK_PHASE.store(0, SeqCst); return; }   // gave up
+    if now.wrapping_sub(CK_MR_AT.load(SeqCst) as u32) >= 0x8000_0000 { return; }
+    let step = CK_MR_STEP.load(SeqCst);
+    if step == 1 || step == 2 {                                        // the click, as restart.rs clicks its OK
+        let c = click_lparam(nv, h, 0.0, 0.0);
+        crate::load_lock::lk_post(h, if step == 1 { 0x0201 } else { 0x0202 }, if step == 1 { 1 } else { 0 }, c);
+        if step == 2 { CK_MR_CLICKS.fetch_add(1, SeqCst); CK_MR_N.fetch_add(1, SeqCst); }
+        CK_MR_STEP.store(if step == 1 { 2 } else { 0 }, SeqCst);
+        CK_MR_AT.store(now.wrapping_add(if step == 1 { 250 } else { 1200 }) as usize, SeqCst);
+        return;
+    }
+    // the fresh mission is coming: phase 2 waits for its 47 (and powers a briefing laptop, if any)
+    let hr = hero(nv);
+    if new_hero(hr) && ok(hr, 0x3030) && ((hr + 0x3024) as *const i32).read_unaligned() > 0 {
+        CK_PHASE.store(2, SeqCst); CK_AT.store(now.wrapping_add(120_000) as usize, SeqCst); CK_RUN_SINCE.store(0, SeqCst);
+        return;
+    }
+    let (kind, x, y) = menu_screen(nv);
+    if kind == 0 { CK_MR_AT.store(now.wrapping_add(400) as usize, SeqCst); return; }   // between screens / loading
+    if CK_MR_N.load(SeqCst) >> 8 != kind { CK_MR_N.store(kind << 8, SeqCst); }       // a new screen: no clicks on it yet
+    if CK_MR_N.load(SeqCst) & 0xff >= 4 { CK_PHASE.store(0, SeqCst); return; }      // the screen does not react
+    match pointer(nv) {
+        Some((_, px, py, root)) => {
+            if let Some(nvm) = &mut *core::ptr::addr_of_mut!(NAV) { put_cursor(nvm, root, px, py, x, y); nvm.valid = false; }
+            CK_MR_STEP.store(1, SeqCst); CK_MR_AT.store(now.wrapping_add(500) as usize, SeqCst);
+        }
+        None => { CK_MR_AT.store(now.wrapping_add(300) as usize, SeqCst); }
     }
 }

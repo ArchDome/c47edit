@@ -6,7 +6,7 @@
 //! comes back next frame: one rise sample per frame 47 is in that watcher's sight. At s = 1 the stock event goes
 //! through and the stock reactions run (warn / escort in trespass zones, attack when armed...). Without grounds
 //! (rate 0: walking in public) the event passes at once, as stock (bHitmanVisible, LookAt, the benign scripts).
-//! Rise per second = base x distance x view x stance x action x zone x disguise x difficulty (spec 2), decay
+//! Rise per second = base x distance x view x stance x action x zone x difficulty (spec 2), decay; in a disguise only guards in the same outfit examine 47 (Contracts, step 3)
 //! -0.15/s after 1.5 s without a rise; a full meter stays full while that watcher saw 47 within FULL_HOLD_MS.
 //! The meter (overlay.rs draws it) shows the top watcher: fill, the needle's bearing and the biggest factor (icon).
 #![allow(unused_imports)]
@@ -19,10 +19,8 @@ const SITE_BACK: usize = 0x0fdf_d594;                  // mov eax,[eax+0xa43] (t
 const SITE_SKIP: usize = 0x0fdf_d731;                  // the loop's "nothing to send" path (je at 0fdfd587)
 const RESOLVE: usize = 0x0fdf_3380;                    // ref -> object (ecx = ref)
 const N: usize = 48;
-const BASE: f32 = 0.5;
-const DECAY: f32 = 0.15;
-const DECAY_AFTER: f32 = 1.5;
-const FULL_HOLD: f32 = 10.0;                           // a full meter stays this long after the last sight
+// rise / decay / factors: detection.rs DT ([Detection], defaults = the old built-in BASE 0.5, DECAY 0.15 /s after 1.5 s,
+// a full meter held 10 s after the last sight)
 
 pub(crate) static SUS_ON: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static SUS_DIFF: AtomicUsize = AtomicUsize::new(1);   // 0 Easy, 1 Normal, 2 Professional
@@ -30,13 +28,34 @@ pub(crate) static SUS_METER: AtomicUsize = AtomicUsize::new(1);  // meter drawn 
 
 #[derive(Clone, Copy)]
 pub(crate) struct Watch { pub(crate) tlo: usize, pub(crate) s: f32, pub(crate) last_rise: f32, pub(crate) last_seen: f32,
-                          pub(crate) last_sample: f32, pub(crate) reason: u8, pub(crate) full: bool, pub(crate) pos: [f32; 3] }
-const EMPTY: Watch = Watch { tlo: 0, s: 0.0, last_rise: 0.0, last_seen: 0.0, last_sample: 0.0, reason: 0, full: false, pos: [0.0; 3] };
+                          pub(crate) last_sample: f32, pub(crate) reason: u8, pub(crate) full: bool, pub(crate) pos: [f32; 3],
+                          pub(crate) last_heard: f32, pub(crate) exam: f32, pub(crate) armed_t: f32, pub(crate) recog: bool }
+const EMPTY: Watch = Watch { tlo: 0, s: 0.0, last_rise: 0.0, last_seen: 0.0, last_sample: 0.0, reason: 0, full: false, pos: [0.0; 3], last_heard: -100.0, exam: -100.0, armed_t: 0.0, recog: false };
 pub(crate) static mut WATCH: [Watch; N] = [EMPTY; N];
 static mut SUS_HERO: usize = 0;
 static mut SUS_LAST_POS: [f32; 3] = [0.0; 3];
 static mut SUS_LAST_POS_T: f32 = -1.0;
 static mut SUS_SPEED: f32 = 0.0;
+static mut SUS_RUN: f32 = 0.0;          // Contracts' run input: ramps to 1 while running, back to 0 when not
+static mut SUS_RUN_T: f32 = -1.0;
+static mut BODY_NEAR: bool = false;     // 47 within body_cm of a body (dead or asleep), checked every 0.1 s
+static mut BODY_T: f32 = -1.0;
+
+/// 47 (at hp) stands within body_cm of a body: refreshed at most every 0.1 s of game time.
+unsafe fn near_body(nv: &Nav, hero: usize, hp: [f32; 3], now: f32) -> bool {
+    let lim = dt().body_cm;
+    if lim <= 0.0 { return false; }
+    if BODY_T >= 0.0 && now >= BODY_T && now - BODY_T < 0.1 { return BODY_NEAR; }
+    BODY_T = now; BODY_NEAR = false;
+    for &t in chars_list(nv) {
+        if t == hero || *((t + 0x76e) as *const u8) != 1 { continue; }
+        let ch = u32at(t + 0x44);
+        if !ok(ch, 0x14) { continue; }
+        let (dx, dy, dz) = (f32at(ch + 8) - hp[0], f32at(ch + 12) - hp[1], f32at(ch + 16) - hp[2]);
+        if dx * dx + dy * dy + dz * dz <= lim * lim { BODY_NEAR = true; break; }
+    }
+    BODY_NEAR
+}
 static mut LAST_DECAY: f32 = -1.0;
 
 // reasons (the icon): the biggest factor of the top watcher
@@ -46,6 +65,10 @@ pub(crate) const R_WEAPON: u8 = 2;
 pub(crate) const R_BODY: u8 = 3;
 pub(crate) const R_ACTION: u8 = 4;
 pub(crate) const R_DISGUISE: u8 = 5;
+/// rate(): no rise yet but hold the record (an examination's first look): released, the engine won't send it again
+const HOLD: u8 = 0xff;
+/// rate() for "spotted at once" (sus_seen fills the meter)
+pub(crate) const INSTANT: f32 = 1000.0;
 
 /// For tests: [0] calls, [1] held, [2] passed (no grounds), [3] passed (full), [4] top s x1000, [5] top watcher tlo,
 /// [6] reason, [7] last rate x1000, [8] last distance cm, [9] last angle deg, [10] zone (0 public 1 trespass 2 hostile),
@@ -97,6 +120,17 @@ pub(crate) unsafe fn suit(nv: &Nav, ch: usize) -> usize {
     if ok(o, 0x38) { let nm = u32at(o + 0x34); if ok(nm, 1) { return nm; } }
     0
 }
+/// 47's outfit `hd` is the watcher's own `wd`: an NPC's outfit name is its character name, and the dress 47 takes
+/// from it drops a `#...` or `_...` tail (RedDragonMember#NE2, RedDragonMember_sf_vip_... -> RedDragonMember).
+unsafe fn peer(hd: usize, wd: usize) -> bool {
+    if hd == 0 || wd == 0 { return false; }
+    for i in 0..64 {
+        let (x, y) = (*((hd + i) as *const u8), *((wd + i) as *const u8));
+        if x == 0 { return y == 0 || y == b'#' || y == b'_'; }
+        if x != y { return false; }
+    }
+    true
+}
 unsafe fn same_str(a: usize, b: usize) -> bool {
     if a == 0 || b == 0 { return false; }
     for i in 0..64 {
@@ -127,8 +161,20 @@ unsafe fn slot(tlo: usize, now: f32) -> usize {
     i
 }
 
+static mut RECOG_T: f32 = -100.0;      // when RR_Recognized was last set
+/// A guard in 47's outfit whose meter is full has "recognised" him (Contracts: Hint_Recognized -> hostile). Stock never
+/// attacks a same-outfit guard's sight of 47, so tell the script (patch tools/rr_recognize.py: Guard.sdl's
+/// ValidateAttackForGuard reads scene int RR_Recognized, clears it and attacks 47): set it as this guard's record goes
+/// through. A taken flag (the script cleared it) means he is on it; one nobody takes within 2 s is cleared and re-armed.
+unsafe fn recog(nv: &Nav, w: &mut Watch, now: f32) {
+    if w.recog { return; }
+    if scene_int(nv, b"RR_Recognized\0") != 0 { return; }                    // a flag is up (his or another's): wait
+    if w.armed_t > 0.0 { w.recog = true; return; }                            // his flag was taken: he is on it
+    crate::rating::set_scene_int(nv, b"RR_Recognized\0", 1); w.armed_t = now; RECOG_T = now;
+}
+
 /// The rise rate (per second) this watcher gives 47 now, with the biggest factor's reason.
-unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32) -> (f32, u8) {
+unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32, w: &mut Watch) -> (f32, u8) {
     let ch = u32at(tlo + 0x44);
     if !ok(ch, 0x14) { return (0.0, R_NONE); }
     let wp = [f32at(ch + 8), f32at(ch + 12), f32at(ch + 16)];
@@ -137,7 +183,8 @@ unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32) -> (f32,
     let dist = sqrt(dx * dx + dy * dy + dz * dz);
     *dbg(8) = dist as u32;
     // distance: 1 at <= 5 m, linear to 0 at 30 m
-    let fd = if dist <= 500.0 { 1.0 } else if dist >= 3000.0 { 0.0 } else { 1.0 - (dist - 500.0) / 2500.0 };
+    let t = dt();
+    let fd = if dist <= t.near { 1.0 } else if dist >= t.far { 0.0 } else { 1.0 - (dist - t.near) / (t.far - t.near) };
     // view: the angle off the watcher's view direction, as 0fdfcf00 gets it: the local forward tlo[1] (3 floats)
     // turned into world space by tlo vfunc 0x1a0(&dir)
     let vd = u32at(tlo + 4);
@@ -152,39 +199,70 @@ unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32) -> (f32,
             let c = (vx * dx + vz * dz) / (l1 * l2);
             let deg = acos_deg(c);
             *dbg(9) = deg as u32;
-            fv = if deg <= 30.0 { 1.0 } else if deg <= 60.0 { 0.3 } else { 0.0 };
+            fv = if deg <= t.cone_full { 1.0 } else if deg <= t.cone_edge { t.cone_edge_f } else { 0.0 };
         }
     }
     // stance: crouch (crouch.rs) 0.5
     // stance: crouch 0.5; the sneak walk (hero+0x3034 bit 0x40000) 0.7
     let sneak = ok(hero, 0x3040) && u32at(hero + 0x3034) & 0x40000 != 0;
-    let fs = if CROUCH_ON.load(SeqCst) != 0 { 0.5 } else if sneak { 0.7 } else { 1.0 };
+    let fs = if CROUCH_ON.load(SeqCst) != 0 { t.crouch } else if sneak { t.sneak } else { 1.0 };
     // action: from the record's flags and 47's speed
     if SUS_LAST_POS_T >= 0.0 && now > SUS_LAST_POS_T + 0.05 {
         let (ax, az) = (hp[0] - SUS_LAST_POS[0], hp[2] - SUS_LAST_POS[2]);
         SUS_SPEED = sqrt(ax * ax + az * az) / (now - SUS_LAST_POS_T);
+        if SUS_SPEED > 2000.0 { SUS_SPEED = 0.0; }                 // a teleport (a load, a test), not a run
         SUS_LAST_POS = hp; SUS_LAST_POS_T = now;
     } else if SUS_LAST_POS_T < 0.0 || now < SUS_LAST_POS_T { SUS_LAST_POS = hp; SUS_LAST_POS_T = now; }
     let armed = *((rec + 9) as *const u8) != 0;
     let dragging = *((rec + 7) as *const u8) != 0;
-    let running = SUS_SPEED > 350.0;
-    let (fa, act_reason) = if dragging { (3.0, R_BODY) } else if armed { (2.5, R_WEAPON) } else if running { (1.5, R_ACTION) }
-                           else if SUS_SPEED < 30.0 { (0.6, R_NONE) } else { (1.0, R_NONE) };
+    // reasons by priority with range gates (Blood Money, suspicion-port-plan.md step 2): a gun out close by or a body
+    // dragged in sight = spotted at once (INSTANT); a gun out further away counts as nothing; running only up close
+    let wrange = match SUS_DIFF.load(SeqCst) { 0 => t.weapon_easy, 2 => t.weapon_pro, _ => t.weapon_normal };
+    if fv > 0.0 && fd > 0.0 {
+        if dragging { *dbg(13) = 999; return (INSTANT, R_BODY); }
+        if near_body(nv, hero, hp, now) { *dbg(13) = 998; return (INSTANT, R_BODY); }   // seen beside a body
+        if armed && dist <= wrange { *dbg(13) = 999; return (INSTANT, R_WEAPON); }
+    }
+    // the run input (Contracts: ramps run_ramp per second in and out)
+    let fast = SUS_SPEED > t.run_speed;
+    if SUS_RUN_T >= 0.0 && now >= SUS_RUN_T {
+        let st = (now - SUS_RUN_T).min(0.1) * t.run_ramp;
+        SUS_RUN = if fast { (SUS_RUN + st).min(1.0) } else { (SUS_RUN - st).max(0.0) };
+    }
+    SUS_RUN_T = now;
+    let fdiff = match SUS_DIFF.load(SeqCst) { 0 => t.easy, 2 => t.pro, _ => 1.0 };
+    // disguise (Contracts, port plan step 3): in a disguise only a guard in the same outfit examines 47; everyone
+    // else reacts only to the gates above
+    let hd = suit(nv, hero); let wd = suit(nv, tlo);
+    let own = hd == 0 || same_str(hd, b"Hero\0".as_ptr() as usize) || same_str(hd, b"Hitman\0".as_ptr() as usize);
+    if !own {
+        *dbg(12) = 0;
+        if !peer(hd, wd) { return (0.0, R_NONE); }      // (sight = the engine sent the record: no extra cone)
+        // the examination window: opens within exam_cm, lasts exam_s; the meter fills only while it's open, or once
+        // past 0.75; a new window starts from 0
+        if w.exam < 0.0 || now < w.exam || now - w.exam > t.exam_s {
+            if dist <= t.exam_cm { w.exam = now; if w.s < 0.75 { w.s = 0.0; } }
+            else if w.s < 0.75 { return (0.0, R_NONE); }
+        }
+        if !fast && w.s < 0.75 && now - w.exam < t.exam_delay { return (0.0, HOLD); }   // walking: a moment's look first
+        let dm = (dist / 100.0).max(0.3);
+        let r = t.exam_rate / dm * (1.0 + 3.0 * SUS_RUN) * fdiff * al_suspicion_factor() * nt_suspicion_factor();
+        *dbg(12) = (r * 100.0) as u32;
+        return (r, R_DISGUISE);
+    }
+    *dbg(12) = 100;
+    let armed = false;                                            // beyond the gate: a gun out is no reason
+    let running = SUS_SPEED > t.run_speed && dist <= t.run_cm;
+    let (fa, act_reason) = if dragging { (t.drag, R_BODY) } else if armed { (t.armed, R_WEAPON) } else if running { (t.run, R_ACTION) }
+                           else if SUS_SPEED < t.still_speed { (t.still, R_NONE) } else { (1.0, R_NONE) };
     *dbg(13) = (fa * 100.0) as u32;
     // zone: scene ints (C1_4's NoGo boxes set HitmanNotAllowedHere; RR_HostileZone marks hostile areas)
     let zone = if scene_int(nv, b"RR_HostileZone\0") != 0 { 2 } else if scene_int(nv, b"HitmanNotAllowedHere\0") != 0 { 1 } else { 0 };
     *dbg(10) = zone;
-    let fz = match zone { 2 => 2.0, 1 => 1.0, _ => if act_reason != R_NONE { 1.0 } else { 0.0 } };
-    // disguise: his own suit 1.0; a disguise 0.25; the watcher's own outfit (peers) 1.0
-    let hd = suit(nv, hero); let wd = suit(nv, ch);
-    let own = hd == 0 || same_str(hd, b"Hero\0".as_ptr() as usize) || same_str(hd, b"Hitman\0".as_ptr() as usize);
-    let fg = if own { 1.0 } else if same_str(hd, wd) { 1.0 } else { 0.25 };
-    *dbg(12) = (fg * 100.0) as u32;
-    let fdiff = match SUS_DIFF.load(SeqCst) { 0 => 0.6, 2 => 1.4, _ => 1.0 };
-    let r = BASE * fd * fv * fs * fa * fz * fg * fdiff;
+    let fz = match zone { 2 => t.hostile, 1 => t.trespass, _ => if act_reason != R_NONE { 1.0 } else { 0.0 } };
+    let r = t.base * fd * fv * fs * fa * fz * fdiff * al_suspicion_factor() * nt_suspicion_factor();   // alert.rs: alert level / blown outfit
     // reason: the biggest contributor
-    let reason = if act_reason != R_NONE { act_reason } else if zone > 0 && !own && same_str(hd, wd) { R_DISGUISE }
-                 else if zone > 0 { R_ZONE } else { R_NONE };
+    let reason = if act_reason != R_NONE { act_reason } else if zone > 0 { R_ZONE } else { R_NONE };
     (r, reason)
 }
 
@@ -197,6 +275,10 @@ pub(crate) unsafe extern "stdcall" fn sus_seen(tlo: usize, rec: usize) -> u32 {
     if hero == 0 || resolve(nv, u32at(rec)) != hero { return 1; }
     let now = game_time(nv);
     sus_decay(now);
+    if RECOG_T > -50.0 && (now - RECOG_T > 2.0 || now < RECOG_T) {          // a flag nobody took (or a new level): clear it
+        RECOG_T = -100.0; crate::rating::set_scene_int(nv, b"RR_Recognized\0", 0);
+        for x in (*core::ptr::addr_of_mut!(WATCH)).iter_mut() { if !x.recog { x.armed_t = 0.0; } }       // (re-armed next sight)
+    }
     let i = slot(tlo, now);
     let w = &mut (*core::ptr::addr_of_mut!(WATCH))[i];
     // (a watcher's records aren't visited every frame: gaps up to 0.35 s count, longer ones = he lost sight)
@@ -206,15 +288,36 @@ pub(crate) unsafe extern "stdcall" fn sus_seen(tlo: usize, rec: usize) -> u32 {
     w.last_sample = now; w.last_seen = now;
     let ch = u32at(tlo + 0x44);
     if ok(ch, 0x14) { w.pos = [f32at(ch + 8), f32at(ch + 12), f32at(ch + 16)]; }
-    if w.full { *dbg(3) += 1; return 1; }
-    let (r, reason) = rate(nv, tlo, rec, hero, now);
+    if w.full { *dbg(3) += 1; if w.reason == R_DISGUISE { recog(nv, w, now); } return 1; }
+    let (r, reason) = rate(nv, tlo, rec, hero, now, w);
     *dbg(7) = (r * 1000.0) as u32;
-    if r <= 0.0 && w.s <= 0.0 { *dbg(2) += 1; return 1; }       // no grounds: stock
-    if r > 0.0 { w.s += r * dt; w.last_rise = now; w.reason = reason; }
-    if w.s >= 1.0 { w.s = 1.0; w.full = true; *dbg(3) += 1; return 1; }
+    if r <= 0.0 && w.s <= 0.0 && reason != HOLD { *dbg(2) += 1; return 1; }       // no grounds: stock
+    if r >= INSTANT { w.s = 1.0; w.last_rise = now; w.reason = reason; }
+    else if r > 0.0 { w.s += r * dt; w.last_rise = now; w.reason = reason; }
+    else if reason == HOLD { w.last_rise = now; }
+    if w.s >= 1.0 { w.s = 1.0; w.full = true; *dbg(3) += 1; if w.reason == R_DISGUISE { recog(nv, w, now); } return 1; }
     *((rec + 5) as *mut u8) = 0;                                  // held: the loop retries next frame
     *dbg(1) += 1;
     0
+}
+
+/// noise.rs (game thread, the sound loop): this watcher heard 47 - add `amt` to his suspicion (at most once per `gap`
+/// seconds). A full meter means the next sight of 47 goes straight to the stock reaction. true = added.
+pub(crate) unsafe fn sus_heard(nv: &Nav, tlo: usize, amt: f32, gap: f32) -> bool {
+    if SUS_ON.load(SeqCst) == 0 || amt <= 0.0 || !ok(tlo, 0xa50) { return false; }
+    if ok(tlo, 0x780) && u32at(tlo + 0x76e) == 1 { return false; }       // dead watcher
+    let now = game_time(nv);
+    sus_decay(now);
+    let i = slot(tlo, now);
+    let w = &mut (*core::ptr::addr_of_mut!(WATCH))[i];
+    if gap > 0.0 && now - w.last_heard < gap { return false; }
+    w.last_heard = now;
+    if w.full { return false; }
+    w.s = (w.s + amt).min(1.0); w.last_rise = now; w.reason = R_ACTION;
+    let ch = u32at(tlo + 0x44);
+    if ok(ch, 0x14) { w.pos = [f32at(ch + 8), f32at(ch + 12), f32at(ch + 16)]; }
+    if w.s >= 1.0 { w.full = true; w.last_seen = now; }
+    true
 }
 
 /// Decay every watcher (game thread: the hook and the overlay); keeps [4] [5] [6] [11] current.
@@ -232,9 +335,9 @@ pub(crate) unsafe fn sus_decay(now: f32) {
         if ok(x.tlo, 0x780) && u32at(x.tlo + 0x76e) == 1 { *x = EMPTY; continue; }
         n += 1;
         if x.full {
-            if now - x.last_seen > FULL_HOLD { x.full = false; x.last_rise = now; }
-        } else if now - x.last_rise > DECAY_AFTER {
-            x.s = (x.s - DECAY * step).max(0.0);
+            if now - x.last_seen > dt().full_hold { x.full = false; x.last_rise = now; x.armed_t = 0.0; x.recog = false; }
+        } else if now - x.last_rise > dt().decay_after {
+            x.s = (x.s - dt().decay * step).max(0.0);
             if x.s <= 0.0 && now - x.last_seen > 30.0 { *x = EMPTY; n -= 1; continue; }
         }
         if x.s > top { top = x.s; top_i = i; }

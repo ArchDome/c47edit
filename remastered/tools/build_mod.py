@@ -29,6 +29,7 @@ SETUP = os.path.join(C47, "mod", "setup")             # your preferred setup ("c
 TEST_SETUP = os.path.join(C47, "mod", "test-setup")   # test install only: windowed Hitman.ini + your save
 ASSETS = os.path.join(C47, "mod", "assets")
 FEATURES = os.path.join(C47, "mod", "features.ini")
+VERSION_FILE = os.path.join(C47, "mod", "VERSION")   # the main menu version text (installer: its data\VERSION)
 OUT = os.path.join(C47, "build")
 RELEASE = os.path.join(OUT, "release")
 TEST = os.path.join(OUT, "Hitman Codename 47 TEST")
@@ -50,6 +51,16 @@ def preview_donor():
         out = os.path.join(tempfile.gettempdir(), "c47_sb_preview_donor.zip")
         c47_glb.apply(SILVERBALLER_DONOR, out, SILVERBALLER_GLB, log=lambda m: None); _PREVIEW.append(out)
     return _PREVIEW[0]
+_SD_PREVIEW = []
+def sd_preview_donor():
+    """The same with the Silverballer's silencer kept (new_silverballers: the shop's Silverballer SD preview takes its
+    Hardballer parts - C1_3's own GunBeretta92_Silenced is the Beretta 92SD, playtest 030)."""
+    if not _SD_PREVIEW:
+        import c47_glb
+        out = os.path.join(tempfile.gettempdir(), "c47_sbsd_preview_donor.zip")
+        c47_glb.apply(SILVERBALLER_DONOR, out, [(n, g, None) for n, g, x in SILVERBALLER_GLB], log=lambda m: None)
+        _SD_PREVIEW.append(out)
+    return _SD_PREVIEW[0]
 SILVERBALLER_PARTS = ["Items/GunHardBaller/Hardballer", "Items/GunHardBaller/Hardballer_Slide",
                       "Items/GunHardBaller/Hardballer_Slide_MatPos_Activate",
                       "Items/GunBeretta92_Silenced/Beretta92Silenced", "Items/GunBeretta92_Silenced/Beretta92Silenced_Slide",
@@ -59,6 +70,23 @@ MODELS = os.path.join(ASSETS, "models")
 SILVERBALLER_GLB = [("Items/GunHardBaller/Hardballer", os.path.join(MODELS, "Silverballer.glb"), "Silencer"),
                     ("Items/GunHardBaller/Hardballer_Slide", os.path.join(MODELS, "Silverballer Slide.glb"), None),
                     ("Items/GunHardBaller/Hardballer_Slide_MatPos_Activate", os.path.join(MODELS, "Silverballer Slide.glb"), None)]
+# tzun_golden_deagle: the owner's golden Desert Eagle (source-art HiRes/Desert Eagle, modelled in the stock Deagle's
+# frame) on C1_4's Deagle item (Tzun's gun with tzun_deagle, also what 47 picks up from him) and on the poison cut
+# sequence's own copy (the gun Tzun draws on 47 there). Base model + slide as the moving part, like the Silverballer.
+GOLDEN_DEAGLE = os.path.join(MODELS, "Golden Deagle.glb"); GOLDEN_SLIDE = os.path.join(MODELS, "Golden Deagle Slide.glb")
+TZUN_GOLDEN_GLB = [("Items/GunDeserteagle/DesertEagle", GOLDEN_DEAGLE, None),
+                   ("Items/GunDeserteagle/DesertEagle_Slide", GOLDEN_SLIDE, None),
+                   ("Items/GunDeserteagle/DesertEagle_SlideMatPos", GOLDEN_SLIDE, None),
+                   ("C1_4_Poison_Zun/MatPos_DesertEagle", GOLDEN_DEAGLE, None),
+                   ("C1_4_Poison_Zun/MatPos_DesertEagle_Slide", GOLDEN_SLIDE, None)]
+def rebase_models():
+    """The installer moves ASSETS (its data/assets copy): the model paths above follow it (lists changed in place)."""
+    global MODELS, GOLDEN_DEAGLE, GOLDEN_SLIDE
+    MODELS = os.path.join(ASSETS, "models")
+    for lst in (SILVERBALLER_GLB, TZUN_GOLDEN_GLB):
+        lst[:] = [(n, os.path.join(MODELS, os.path.basename(p)), x) for n, p, x in lst]
+    GOLDEN_DEAGLE = os.path.join(MODELS, "Golden Deagle.glb"); GOLDEN_SLIDE = os.path.join(MODELS, "Golden Deagle Slide.glb")
+
 KNIVES = ("CloseCombatKnifeKitchen", "CloseCombatKnifeMeatCleaver", "CloseCombatKnifeOyabun", "CloseCombatKnifePentagon")
 
 F = {}
@@ -162,6 +190,60 @@ def split_base(rel, src, skip):
     tmp = os.path.join(tempfile.gettempdir(), "c47_split_%s" % os.path.basename(rel))
     return tmp, H.apply(rel, enabled, src, tmp, log=lambda m: None)
 
+_ARMORY = {}
+def armory_zip(dst):
+    """Armory stages 1 + 4 (rr_armory_groups.py) on a built level zip, in place. Donors: the clean install's missions."""
+    import rr_armory_groups as RA
+    if not _ARMORY:
+        _ARMORY["d"] = RA.donor_map(FRESH); _ARMORY["b"] = RA.button_donors(_ARMORY["d"])
+    src = dst[:-4] + "_armorysrc.zip"                      # c47lvl.save refuses to write the zip it read: read a copy (next to dst, not %TEMP% on C:)
+    shutil.copy2(dst, src)
+    try:
+        add = RA.apply_zip(src, dst, _ARMORY["d"], log=lambda m: None, buttons=_ARMORY["b"])
+    finally:
+        os.remove(src)
+    g = [a for a in add if a[0].isupper()]; b = [a for a in add if a.startswith("+button")]
+    return ("armory: %d weapon groups, %d buttons" % (len(g), len(b))) if add else ""
+
+def armory_previews(dst):
+    """Armory stage 4 (rr_armory_previews.py): the laptop (i) previews for the Derringer, the kitchen knife and the
+    Chinese sword, in place. The preview groups are made in a copy of the clean C1_3 laptop next to dst."""
+    import rr_armory_previews as RP
+    donor = dst[:-4] + "_armorypv.zip"; src = dst[:-4] + "_armorysrc.zip"
+    try:
+        RP.build_donor(FRESH, donor)
+        shutil.copy2(dst, src)
+        add = RP.apply_zip(src, dst, donor)
+    finally:
+        for f in (donor, src):
+            if os.path.exists(f): os.remove(f)
+    return ("armory previews: " + ", ".join(add)) if add else ""
+
+def armory_pistol_models(dst, tag):
+    """model_all_levels after the armory (in place): a pistol group the armory imported from the clean install (C1_1,
+    C4_1, C4_2, C5_1, C5_2, C0_1 had no Beretta 92SD: playtest 030 found the stock 41-vertex one there) gets the
+    hi-res parts the other levels got at the start (HARDBALLER_DONOR, as patch_level's first step). Parts that
+    already have the donor's vertex count are left alone."""
+    from c47_transplant import transplant, find_by_suffix
+    import c47mesh
+    D, T = S.Level(HARDBALLER_DONOR), S.Level(dst)
+    def nv(lv, suf):
+        try: o = find_by_suffix(lv, suf)
+        except SystemExit: return None
+        return lv.header(o.hoff)[10] if c47mesh.has_mesh(lv, o) else None
+    frames = {}                                          # item group -> its parts, if its frame is not the donor's
+    for suf in SILVERBALLER_PARTS:
+        frames.setdefault(suf.split("/")[1], []).append(suf)
+    parts = []
+    for grp, sufs in frames.items():
+        t = nv(T, sufs[0])
+        if t is not None and t != nv(D, sufs[0]) + (nv(D, sufs[1]) or 0) and t != nv(D, sufs[0]): parts += sufs
+    if not parts: return ""
+    tmp = os.path.join(tempfile.gettempdir(), "c47_armorypistol_%s.zip" % tag); quiet = []
+    if transplant(HARDBALLER_DONOR, dst, tmp, parts, log=quiet.append, skip_missing=True, bake_slide=True) is None: return ""
+    shutil.move(tmp, dst)
+    return "hi-res model on the armory's %s" % "+".join(sorted({p.split("/")[1] for p in parts}))
+
 def patch_level(src, dst, tag, from_handmade):
     notes = []
     sb = silverballer()
@@ -170,7 +252,7 @@ def patch_level(src, dst, tag, from_handmade):
         # one pistol set into every level: the Silverballer (+ SD), or the original hi-res Hardballer (+ Beretta 92SD)
         tmp = os.path.join(tempfile.gettempdir(), "c47_build_%s.zip" % tag); quiet = []
         if transplant(SILVERBALLER_DONOR if sb else HARDBALLER_DONOR, src, tmp, SILVERBALLER_PARTS, log=quiet.append,
-                      skip_missing=True) is not None:
+                      skip_missing=True, bake_slide=not sb) is not None:
             src = tmp; has_sb = sb
             notes.append("%s model (%d parts)" % ("Silverballer" if sb else "hi-res Hardballer", sum(1 for q in quiet if "verts" in q)))
     if on("final_model") and has_sb:
@@ -179,6 +261,11 @@ def patch_level(src, dst, tag, from_handmade):
         tmp = os.path.join(tempfile.gettempdir(), "c47_glb_%s.zip" % tag)
         c47_glb.apply(src, tmp, SILVERBALLER_GLB, log=lambda m: None)
         src = tmp; notes.append("final Silverballer model")
+    if tag == "C1_4" and on("tzun_golden_deagle"):
+        import c47_glb
+        tmp = os.path.join(tempfile.gettempdir(), "c47_golden_%s.zip" % tag)
+        c47_glb.apply(src, tmp, TZUN_GOLDEN_GLB, log=lambda m: None)
+        src = tmp; notes.append("golden Deagle")
     lv = S.Level(src)
     if on("icons") and has_sb:
         if replace_picture(lv, "Weapons_Monitor_Hardballer", LOUD_ICON): notes.append("loud icon")
@@ -210,21 +297,31 @@ def patch_level(src, dst, tag, from_handmade):
             for o in weapons(lv, r): o.set("DamageMul", 3.0); notes.append(r.replace("Rifle", "") + " x3")
     if on("one_hit_knives"):
         for k in KNIVES:
-            # x15: knife ammo 3 x 15 = 45 vs 20 hitpoints. Playtest 006: with x4 (12) a kill took 6-7 stabs = ~3 a
-            # stab, so stabs land on torso parts (factor 0.15-0.3), not the chest (0.6-1.2) -> x15: 6.75-13.5 a stab =
-            # 2-3 stabs, a chest stab kills
-            for o in weapons(lv, k): o.set("DamageMul", 15.0); notes.append(k.replace("CloseCombat", "") + " x15")
+            # x3 = knife damage 9 x body-part factor vs 20 hitpoints. A stab only counts its knife's damage with
+            # c47menu KnifeWeaponDamage=1 (damage.rs: the game gave knives the body-part factor alone, so x4 / x15 did
+            # nothing - 6-7 stabs). Measured 2026-12-02 (test_knife_damage): x15 = 1 stab, x3 = 2 stabs (1 sometimes)
+            for o in weapons(lv, k): o.set("DamageMul", 3.0); notes.append(k.replace("CloseCombat", "") + " x3")
     if tag == "C1_4" and on("tzun_deagle"):
         deagle = [o for o in lv.objects if o.classname == "ZITEMGROUPWEAPON" and o.name == "GunDeserteagle"]
         for o in lv.objects:
             if o.name == "Ground" and o.path[:1] == ["Characters"] and o.path[-1:] == ["ZunTheBodyguard"] and deagle:
                 o.set("Weapon", deagle[0].id); notes.append("Tzun Deagle")
+    if tag == "C1_2" and on("detonator_grip"):          # the car bomb detonator lies along 47's grip, not across his leg
+        import rr_detonator_grip
+        if rr_detonator_grip.apply(lv): notes.append("detonator grip")
+    if tag == "C1_4" and on("wide_sea"):               # the sea's open edges go 400 m further out (draw distance 250)
+        import rr_wide_sea
+        if rr_wide_sea.apply(lv): notes.append("wide sea")
     if tag == "C1_4" and on("skip_smith_cutscene"):     # Esc skips the free-the-agent cut sequence (MustFinish 0)
         import rr_skip_cutscene
         if rr_skip_cutscene.apply(lv): notes.append("skippable agent cutscene")
     if tag == "C1_4" and on("skip_lei_cutscenes"):      # Esc skips Lei Ling's ladder + goodbye sequences
         import rr_skip_cutscene
         if rr_skip_cutscene.apply(lv, rr_skip_cutscene.LEI) + rr_skip_cutscene.add_lei_refs(lv): notes.append("skippable Lei cutscenes")
+    if tag == "C1_4" and F.get("furniture_break", False) is True:   # stage 1: restaurant tables / chairs break into pieces when shot (default off; before furniture_physics)
+        import c47_furniture_break
+        fb = c47_furniture_break.apply(lv)
+        if fb: lv.dirty.add(lv.objects[0]); notes.append("breakable furniture x%d" % len(fb))
     if tag == "C1_4" and on("furniture_physics"):       # prototype: the dining-room chairs are physics bodies (default off)
         import rr_furniture_break
         nf = rr_furniture_break.apply(lv)
@@ -237,24 +334,70 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_water_walls
         nw = rr_water_walls.apply(lv, tag)
         if nw: notes.append("water walls x%d" % nw)
+    if F.get("eax_tuning", False) is True:             # EAX reverb numbers of every room: mod/eax_tuning.ini (default off; tools/c47_eax.py)
+        import c47_eax
+        ne = c47_eax.apply(lv, variant=os.environ.get("C47_EAX_VARIANT") or None)
+        if ne: lv.dirty.add(lv.objects[0]); notes.append("EAX rooms tuned x%d" % ne)
+    if tag == "C2_2" and F.get("water_splash", False) is True:   # harbour water is no floor: items and bodies sink (default off; splash: see notes)
+        import rr_water_walls
+        nf = rr_water_walls.open_floor(lv, tag)
+        if nf: notes.append("harbour water sheets opened x%d" % nf)
     if lv.dirty: lv.save(dst)
     else: shutil.copy2(src, dst)
     if tag == "C1_4" and on("brothel_patdown"):        # the pimp (Skeleton 03) gets the guards' Frisk_Search clips
         import rr_frisk_anim
         n = rr_frisk_anim.apply_zip(dst, REPEAT_DIR or FRESH)
         if n: notes.append(n)
-    if on("sd_sounds"):                                 # the silenced pistol: the owner's shot / reload / empty sounds
+    if tag == "C1_4" and on("street_civilians"):       # C1_1's brown-suit civilians walk C1_4's streets (level editor journal)
+        import rr_street_civilians
+        n = rr_street_civilians.apply_zip(dst, FRESH, REPEAT_DIR or FRESH)   # C1_1 from the clean install
+        if n: notes.append(n)
+    # the owner's Silverballer sounds only with the Silverballer (playtest 021: "Beretta SD and the hardballer back
+    # their original sound effects" - gun choice "original" keeps the game's own sounds)
+    if on("sd_sounds") and sb:                          # the silenced pistol: the owner's shot / reload / empty sounds
         import rr_sd_sounds
         d = os.path.join(ASSETS, "sounds", "sd")        # the installer's data/assets copy first
         if d not in rr_sd_sounds.SRC_DIRS: rr_sd_sounds.SRC_DIRS.insert(0, d)
         n = rr_sd_sounds.apply_zip(dst, REPEAT_DIR or FRESH)
         if n: notes.append(n)
-    if on("loud_shot_sound"):                           # the loud Silverballer / Hardballer: the owner's unsilenced shot
+    if on("loud_shot_sound") and sb:                    # the loud Silverballer / Hardballer: the owner's unsilenced shot
         import rr_sd_sounds
         d = os.path.join(ASSETS, "sounds", "sd")
         if d not in rr_sd_sounds.SRC_DIRS: rr_sd_sounds.SRC_DIRS.insert(0, d)
         n = rr_sd_sounds.apply_zip(dst, REPEAT_DIR or FRESH, gun=rr_sd_sounds.LOUD_GUN, sounds=rr_sd_sounds.LOUD_SOUNDS)
         if n: notes.append("loud pistol shot (%s)" % n.split("(", 1)[-1].rstrip(")"))
+    if on("armory"):                                    # Armory stage 1 + 4: every mission's weapon groups (+ item-menu
+        n = armory_zip(dst)                             # buttons) in every mission; the Taser / Blowpipe / sword pickable
+        if n: notes.append(n)
+        if on("model_all_levels") and not has_sb:       # a pistol the armory brought from the clean install has the
+            n = armory_pistol_models(dst, tag)          # stock model: the same hi-res one as everywhere else
+            if n: notes.append(n)
+    if on("new_silverballers"):                         # the Silverballer + SD as NEW items next to the originals,
+        # after the armory: it brings the Hardballer / Beretta SD they are cloned from into every mission (playtest 030)
+        import rr_new_pistols
+        n = rr_new_pistols.apply_zip(dst, dst, SILVERBALLER_DONOR, SILVERBALLER_GLB, REPEAT_DIR or FRESH,
+                                     icons={"GunSilverballer": LOUD_ICON, "GunSilverballerSD": SD_ICON})
+        if n: notes.append(n)
+    if on("derringer_sounds"):                          # the Derringer: shot, break-open reload, dry fire (rr_extra_sounds.py)
+        import rr_extra_sounds
+        n = rr_extra_sounds.apply_derringer(dst, REPEAT_DIR or FRESH)
+        if n: notes.append(n)
+    if on("dual_pistols"):                              # a hidden second copy of every pistol (the shop's 2x box),
+        import rr_second_pistols                        # after the new Silverballers and the Derringer sounds
+        n = rr_second_pistols.apply_zip(dst, dst)
+        if n: notes.append(n)
+    if on("hero_voice"):                                # 47 grunts when hit again in C1_1 / C1_4 / C2_1 / C4_3 / C5_1 (rr_extra_sounds.py)
+        import rr_extra_sounds
+        n = rr_extra_sounds.apply_hero(dst, REPEAT_DIR or FRESH, FRESH)
+        if n: notes.append(n)
+    if on("sleep_sounds") and on("syringe"):            # sedated bodies snore: the sound RR_Snore (played by rr_sleep's state)
+        import rr_extra_sounds
+        n = rr_extra_sounds.apply_snore(dst, REPEAT_DIR or FRESH)
+        if n: notes.append(n)
+    if on("disarm") and BIG_SCRIPTS:                    # 47's floor pick-up on every humanoid NPC skeleton (RR_PickUp_Gun)
+        import rr_pickup_anim
+        n = rr_pickup_anim.apply_zip(dst, REPEAT_DIR or FRESH)
+        if n: notes.append(n)
     # scripts: the game runs precompiled scripts (PSCR); a script missing from PSCR is compiled from the zip's .sdl
     swap = {}
     zr = zipfile.ZipFile(dst)
@@ -282,6 +425,9 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("waiter_chat"):            # the two waiters' cut gossip about the American in the basement
         import rr_waiter_chat
         swap.update(rr_waiter_chat.patch(read, zr.namelist())); notes.append("waiter chat")
+    if tag == "C1_4" and on("kitchen_doors_open"):     # the kitchen back-exit doors are never locked
+        import rr_kitchen_doors
+        swap.update(rr_kitchen_doors.patch(read)); notes.append("kitchen doors open")
     if tag == "C1_4" and on("smith_escape"):           # Agent Smith runs off before he disappears
         import rr_smith_escape
         swap.update(rr_smith_escape.patch(read)); notes.append("Smith escape")
@@ -308,6 +454,12 @@ def patch_level(src, dst, tag, from_handmade):
                 t, c = rr_free_speech.transform(read(n).decode("latin-1"), full=BIG_SCRIPTS)
                 if c: swap[n] = t.encode("latin-1"); k += 1
         if k: notes.append("free speech x%d" % k)
+    if tag == "C4_3" and on("druglord_taunts"):        # the drug lord's mocking lines while 47 shoots him: in the world
+        import rr_free_speech
+        dm = [n for n in zr.namelist() if os.path.basename(n).lower() == "druglord.sdl"]
+        if dm:
+            t, c = rr_free_speech.transform(read(dm[0]).decode("latin-1"), full=BIG_SCRIPTS)
+            if c: swap[dm[0]] = t.encode("latin-1"); notes.append("drug lord taunts in the world")
     if on("guard_small_talk") and BIG_SCRIPTS:         # cut guard barks (Provocation / Repel / GoAway)
         import rr_small_talk
         out = rr_small_talk.patch(tag, read, zr.namelist())
@@ -316,10 +468,38 @@ def patch_level(src, dst, tag, from_handmade):
             import rr_enforcers_all
             out2 = rr_enforcers_all.patch_texts({n: b.decode("latin-1") for n, b in out.items()})
             if out2: swap.update({n: t.encode("latin-1") for n, t in out2.items()}); notes.append("enforcers (all) x%d" % len(out2))
+        if on("alert_levels"):                         # alert levels: guards check disguises once bodies / alarms happened
+            import rr_alert_levels
+            out3 = rr_alert_levels.patch_texts({n: swap[n].decode("latin-1") for n in out})
+            if out3: swap.update({n: t.encode("latin-1") for n, t in out3.items()}); notes.append("alert levels x%d" % len(out3))
     if on("noise_lure") and BIG_SCRIPTS:               # silenced shot impacts lure idle guards over (WoA "coin")
         import rr_lure
         out = rr_lure.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("noise lure")
+    if (on("coin") or on("throw_any")) and BIG_SCRIPTS:  # the coin / a thrown item: guards who hear it land come to look (coin.rs, throw_any.rs)
+        import rr_coin
+        out = rr_coin.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("coin")
+        if on("hear_bark"):                              # the first guard who goes to look says "what was that?" (rr_hear_bark.py)
+            import rr_hear_bark
+            out = rr_hear_bark.patch(tag, read, zr.namelist())
+            if out: swap.update(out); notes.append("hear bark")
+        if on("throw_any"):                              # a loose gun in an idle guard's sight: he secures it (secure_gun.rs)
+            import rr_secure
+            out = rr_secure.patch(tag, read, zr.namelist())
+            if out: swap.update(out); notes.append("secure gun")
+    if on("door_notice") and BIG_SCRIPTS:             # guards check doors opened near them while 47 trespasses / alert
+        import rr_door_notice
+        out = rr_door_notice.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("door notice")
+    if on("witness_reports") and BIG_SCRIPTS:          # civilians report a gun in hand even in a disguise (BM)
+        import rr_witness_report
+        out = rr_witness_report.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("witness reports")
+    if on("recognise_disguise") and BIG_SCRIPTS:       # a same-outfit guard whose disguise meter is full attacks 47 (suspicion.rs recog)
+        import rr_recognize
+        out = rr_recognize.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("recognised")
     if on("body_blame") and BIG_SCRIPTS:               # 47 found standing by a body gets the blame; known targets cool down
         import rr_body_blame
         out = rr_body_blame.patch(tag, read, zr.namelist())
@@ -328,6 +508,10 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_stats
         out = rr_stats.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("rating stats")
+    if on("syringe") and BIG_SCRIPTS:                  # a syringe victim sleeps until shot (deaths reported then: objectives wait)
+        import rr_sleep
+        out = rr_sleep.patch(tag, read, zr.namelist(), snore=on("sleep_sounds"))
+        if out: swap.update(out); notes.append("syringe sleep")
     if on("garrote_drag") and BIG_SCRIPTS:             # fibre-wire kill -> 47 drags the body at once
         import rr_garrote_drag
         out = rr_garrote_drag.patch(tag, read, zr.namelist())
@@ -352,6 +536,10 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_guard_chat
         out = rr_guard_chat.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("guard chat x%d" % len(out))
+    if tag == "C1_4" and on("poison_cut_voice") and on("tzun_warnings") and on("guard_small_talk") and BIG_SCRIPTS:
+        import rr_poison_cut                           # a guard says the cut lines (Tzun is frozen in the cut sequence)
+        out = rr_poison_cut.patch_guards(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("poison cut lines x%d" % len(out))
     if on("intro_lines"):                              # C1_1 / C4_1: 47's cut mission-start monologue
         import rr_intro_lines
         out = rr_intro_lines.patch(tag, read, zr.namelist())
@@ -372,11 +560,31 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_hitman_oneliners
         out = rr_hitman_oneliners.patch(tag, read, zr.namelist(), pain=on("hitman_pain_voice"))
         if out: swap.update(out); notes.append("47 one-liners" + (" + pain" if on("hitman_pain_voice") else ""))
+    # disarm LAST of the guard-script edits: it inserts a line at the top of AttackTarget / Guard / GuardAlert /
+    # Attacked, which other patches use as anchors (rr_stats "guard AttackTarget" asserted, playtest 017); its own
+    # anchors ("state X() {", functions, members) don't care what the others added (tests/test_guard_patch_stack.py)
+    if on("disarm") and BIG_SCRIPTS:                   # an arm hit makes a guard drop his gun; he fetches it (c47menu disarm.rs)
+        import rr_disarm
+        out = rr_disarm.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("disarm")
+    if on("talk_anims") and swap:                      # prototype: in-world speakers play a talk animation (mouths move)
+        import rr_talk_anims
+        k = rr_talk_anims.patch_swap(swap)
+        if k: notes.append("talk animations x%d" % k)
     if swap or restore: notes.append("recompiled %d scripts" % replace_scripts(dst, swap, zr, restore))
     else: zr.close()
     if tag == "C4_3" and on("fence_shortcut"):          # adds an object, so done last on the saved file
         tmp = dst + ".tmp"; os.replace(dst, tmp)
         c47_fence.apply(FENCE_MOD, tmp, dst, log=lambda m: None); os.remove(tmp); notes.append("fence shortcut")
+    if on("inventory_rows"):                           # every weapon here gets an item menu row (C1_3 kitchen knife)
+        import rr_inventory_rows
+        n = rr_inventory_rows.apply_zip(dst, dst)
+        if n: notes.append(n)
+    if on("banana_cheat"):                             # the hidden banana model the "go bananas" cheat swaps in
+        import rr_banana
+        rr_banana.GLB = os.path.join(ASSETS, "models", "Banana.glb")   # the installer's assets copy (ASSETS is rebased)
+        n = rr_banana.apply_zip(dst, dst)
+        if n: notes.append(n)
     return notes
 
 # scripts whose compiled image is already at the compiler's size limit (~39.6 KB): recompiling them on top of the
@@ -479,6 +687,34 @@ def patch_locale(src, dst):
                       b'<resource id="GunBeretta92_Silenced">\n<string>Silverballer SD</string>'))
         edits.append((b"<string>Unsilenced Silverballer</string>", b"<string>Silverballer</string>"))
         edits.append((b"<string>Loud Silverballer</string>", b"<string>Silverballer</string>"))
+    if on("new_silverballers"):
+        # the new items (rr_new_pistols.py): a name next to each stock pistol's, in every folder that has one (the long
+        # names: inventory / shop, and the short ones: HUD)
+        import rr_new_pistols
+        for rid, new, name in rr_new_pistols.LOCALE:
+            pat = re.compile(rb'(<resource id="' + rid + rb'">.*?</resource>\n?)', re.S)
+            if b'<resource id="' + new + b'">' in x: continue
+            x2, n = pat.subn(lambda m: m.group(1) + b'<resource id="' + new + b'">\n<string>' + name + b'</string>\n</resource>\n', x)
+            if n: x = x2; log("  locale: %s x%d" % (new.decode(), n))
+    if on("armory"):
+        # the Chinese sword's name (rr_armory_groups.py LOCALE: its LocaleID, next to the cleaver's, long and short)
+        import rr_armory_groups
+        for rid, new, name in rr_armory_groups.LOCALE:
+            pat = re.compile(rb'(<resource id="' + rid + rb'">.*?</resource>\n?)', re.S)
+            if b'<resource id="' + new + b'">' in x: continue
+            x2, n = pat.subn(lambda m: m.group(1) + b'<resource id="' + new + b'">\n<string>' + name + b'</string>\n</resource>\n', x)
+            if n: x = x2; log("  locale: %s x%d" % (new.decode(), n))
+    if on("dual_pistols"):
+        # the second copies (rr_second_pistols.py): each resource of the first copy repeated as <id>2 with the same name (SUFFIX, empty since playtest 030)
+        import rr_second_pistols
+        for rid, new, _, _ in rr_second_pistols.SECOND:
+            rid, new = rid.encode(), new.encode()
+            if b'<resource id="' + new + b'">' in x: continue
+            # case-blind id: the Deagle's resource is "GunDesertEagle" (item group GunDeserteagle)
+            pat = re.compile(rb'(<resource id="' + rid + rb'">\s*<string>)(.*?)(</string>\s*</resource>\n?)', re.S | re.I)
+            x2, n = pat.subn(lambda m: m.group(0) + b'<resource id="' + new + b'">\n<string>' + m.group(2) +
+                             rr_second_pistols.SUFFIX + b'</string>\n</resource>\n', x)
+            if n: x = x2; log("  locale: %s x%d" % (new.decode(), n))
     if on("c4_1_typo"): edits.append((b"one of his planes crashed few days ago", b"one of his planes crashed a few days ago"))
     if on("tzun_warnings"):
         anchor = b'<resource id="Recievedsafecombination">'
@@ -508,6 +744,11 @@ def patch_locale(src, dst):
         anchor = rr_enforcers_all.LOCALE_ANCHOR
         extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_enforcers_all.LOCALE)
         if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
+    if on("alert_levels"):
+        import rr_alert_levels
+        anchor = rr_alert_levels.LOCALE_ANCHOR
+        extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_alert_levels.LOCALE)
+        if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
     if on("graphics_menu"):
         anchor = b'<folder id="Display">'
         extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in GFX_LOCALE)
@@ -516,10 +757,17 @@ def patch_locale(src, dst):
         import rr_voice
         x2 = rr_voice.locale_xml(x)
         if x2: x = x2; restored = True; log("  locale: Lee Hong's voice lines")
+    if on("hear_bark"):
+        import rr_hear_bark
+        if rr_hear_bark.available():
+            x2 = rr_hear_bark.locale_xml(x)
+            if x2: x = x2; restored = True; log("  locale: guards' hear barks")
     if on("training_tips"):
         import rr_training_tips
         x2 = rr_training_tips.locale_xml(x)
         if x2: x = x2; restored = True; log("  locale: training tips")
+    x2 = kill_labels(x)
+    if x2 != x: x = x2; restored = True; log("  locale: debrief kill labels (C1_4 guards)")
     for old, new in edits:
         n = x.count(old); x = x.replace(old, new); log("  locale: %d x %s" % (n, new.decode()[:60].replace(chr(10), " ")))
     if not edits and not restored: shutil.copy2(src, dst); return
@@ -527,6 +775,24 @@ def patch_locale(src, dst):
         for info in zin.infolist():
             zi = zipfile.ZipInfo(info.filename, info.date_time); zi.compress_type = info.compress_type
             zout.writestr(zi, x if info.filename == "resources.xml" else zin.read(info.filename))
+
+# Debrief "Unnecessary kills" labels the stock locale lacks: the laptop printed the raw key ("C1_4/Post_laptop/Kills/2")
+# for a guard (Guard.sdl DNACode 2) and charged the engine's default 3000. Same fee, now with a name (owner, playtest 031).
+KILL_LABELS = [("C1_4", "2", "Red Dragon members", "3000")]
+
+def kill_labels(x):
+    for level, rid, name, fee in KILL_LABELS:
+        i = x.find(b'<folder id="%s"' % level.encode())
+        j = x.find(b'<folder id="Post_laptop"', i) if i >= 0 else -1
+        k = x.find(b'<folder id="Kills">', j) if j >= 0 else -1
+        if k < 0: continue
+        end = x.find(b'</folder>', k)
+        if b'<resource id="%s">' % rid.encode() in x[k:end]: continue
+        nl = b"\r\n" if x[k:end].count(b"\r\n") else b"\n"
+        res = b'<resource id="%s">%s<string>%s</string>%s<metainfo>%s</metainfo>%s</resource>%s' % (
+            rid.encode(), nl, name.encode(), nl, fee.encode(), nl, nl)
+        x = x[:end] + res + x[end:]
+    return x
 
 def patch_intro(src, dst):
     import c47_menu_logo
@@ -572,7 +838,7 @@ def main():
             rel = os.path.relpath(os.path.join(d, f), FRESH).replace("\\", "/")
             if rel.count("/") == 1 and is_mission(rel): rels.add(rel)
     rels |= {"Intro.zip", "Setup/locale.zip"}
-    if on("laptop_hires_previews") or on("mercers_label") or on("silverballer_shop_model") or on("syringe"):   # laptops
+    if on("laptop_hires_previews") or on("mercers_label") or on("silverballer_shop_model") or on("syringe") or on("new_silverballers") or on("armory"):   # laptops
         rels |= {os.path.relpath(z, FRESH).replace("\\", "/") for z in glob.glob(os.path.join(FRESH, "C*", "*_Lap[tT]op.zip"))}
 
     for rel in sorted(rels):
@@ -587,10 +853,10 @@ def main():
             src, split_notes = split_base(rel, os.path.join(FRESH, rel), skip)     # fresh + hand-made groups
             notes = split_notes + patch_level(src, dst, os.path.basename(rel)[:4], False)
             os.remove(src); log("%s [fresh] %s" % (rel, ", ".join(notes) or "unchanged"))
-        elif is_laptop(rel) and (on("laptop_hires_previews") or on("mercers_label") or on("silverballer_shop_model") or on("syringe")):
+        elif is_laptop(rel) and (on("laptop_hires_previews") or on("mercers_label") or on("silverballer_shop_model") or on("syringe") or on("new_silverballers") or on("armory")):
             added = add_hires(src, dst, FRESH, log=lambda m: None) if on("laptop_hires_previews") else None
             notes = ["hi-res previews: " + ", ".join(added)] if added else []
-            if not added and (hm or on("mercers_label") or on("silverballer_shop_model") or on("syringe")): shutil.copy2(src, dst)
+            if not added and (hm or on("mercers_label") or on("silverballer_shop_model") or on("syringe") or on("new_silverballers") or on("armory")): shutil.copy2(src, dst)
             if on("silverballer_shop_model") and silverballer():  # the shop's (i) Silverballer = the in-game model
                 import rr_laptop_silverballer
                 if rr_laptop_silverballer.apply_zip(dst, dst, preview_donor(), FRESH): notes.append("Silverballer preview model")
@@ -603,9 +869,28 @@ def main():
                 import rr_syringe
                 r = rr_syringe.shop_zip(dst, dst)
                 if r == "set": notes.append("syringe in the shop")
+            if on("new_silverballers"):                          # the new pistols' item groups + shop bits (before
+                # the armory: preview_zip gives a Repeat-pack laptop its own packs, which the armory's imports need;
+                # the missions clone them after the armory, so every mission has whatever a shop sells)
+                import rr_new_pistols
+                n = rr_new_pistols.apply_zip(dst, dst)
+                if n: notes.append(n)
+                if n and rr_new_pistols.preview_zip(dst, preview_donor(), FRESH, sd_preview_donor()): notes.append("new pistols' previews")
+            if on("armory"):                                     # the weapon groups the laptop lacks (price, name, ammo)
+                n = armory_zip(dst)
+                if n: notes.append(n)
+                n = armory_previews(dst)                         # + the Derringer / kitchen knife / sword (i) previews
+                if n: notes.append(n)
             if notes or hm: log("%s [%s] %s" % (rel, base, ", ".join(notes) or "copied"))
         else:
             shutil.copy2(src, dst); log("%s [%s] copied" % (rel, base))
+    if on("settings_launcher"):                          # tools/launcher/c47_settings.py (owner 2026-12-12): the mod's own
+        exe = os.path.join(ASSETS, "launcher", "C47Settings.exe")   # settings window replaces Setup.exe, which Steam's
+        if os.path.exists(exe):                          # launch prompt opens; the installer backs up the original
+            shutil.copy2(exe, os.path.join(RELEASE, "Setup.exe"))
+            log("Setup.exe = C47 Settings window (resolution, display mode, effects, reset to safe defaults)")
+        else:
+            log("  settings_launcher: mod/assets/launcher/C47Settings.exe missing (run tools/build_launcher.py)")
     if on("hud_scale"):                                  # Rust plugin (plugins/c47hud), loaded by the ASI loader
         asi = os.path.join(ASSETS, "plugins", "c47hud.asi")
         if os.path.exists(asi):
@@ -625,13 +910,33 @@ def main():
             shutil.copy2(asi, os.path.join(RELEASE, "scripts", "c47turn.asi"))
             with open(os.path.join(RELEASE, "scripts", "c47turn.ini"), "w", newline="\r\n") as f:
                 f.write("; Remastered and Restored steady turning (needs the Ultimate ASI Loader)\n"
-                        "; SteadyHead=1: when 47 turns on the spot he keeps his standing pose - no head and shoulder\n"
-                        ";   rocking from the turn animation (0 = the original turn animation). While sneaking or crouching\n"
-                        ";   he turns in his sneak / crouch pose (Contracts' turn animations when ported, see CrouchKey).\n"
+                        "; SteadyHead=0 (owner: off from playtest 020): 47 turns on the spot with his own turn animation, his\n"
+                        ";   feet stepping round (1 = he spins round in his standing pose, no steps). While sneaking or crouching\n"
+                        ";   he turns in his sneak / crouch pose either way (Contracts' turn animations when ported, see CrouchKey).\n"
+                        "; SprintBreaksDrag=10: holding the run key this many frames while dragging a body lets go of it (0 = off)\n"
                         "; SprintModifier=1: the run key works like modern Hitman - hold it with forward, back, left or right\n"
                         ";   (or a diagonal) to run that way; on its own it does nothing (0 = the original: run key alone\n"
                         ";   runs forward). With Contracts' run animations ported (as for crouch) 47 really runs backwards,\n"
                         ";   back-diagonally and straight sideways. Dragging a body always stays at dragging speed.\n"
+                        "; WalkDirections=1 (owner: on from playtest 020): with Contracts' walks ported (as for crouch) 47 walks in 8 directions\n"
+                        ";   like Contracts - W+A / W+D / S+A / S+D turn his hips into the step, S is a real walk back, A / D\n"
+                        ";   Contracts' side steps (a little faster than the originals); the hold-Ctrl crouch walks its\n"
+                        ";   diagonals with Contracts' 45-degree crouch clips too (0 = the original walk clips).\n"
+                        "; ContractsSneak=1: the Space sneak plays Contracts' sneak walk in 8 directions instead of\n"
+                        ";   C47's (it is about as fast as walking: 160 cm/s against C47's 70) (0 = C47's slow sneak).\n"
+                        "; SlotRecalc=1: Contracts' side steps get the engine's own step analysis, so the feet stay put (0 =\n"
+                        ";   the stock clip's step data: the feet slid when strafing).\n"
+                        "; StrafeRight=1 (owner, 023): walking right with D alone plays Contracts' strafe LEFT mirrored, so both\n"
+                        ";   sides move alike (0 = Contracts' own strafe right). Strafe left is always Contracts' strafe left.\n"
+                        "; SneakFwdRight=1 (owner, 023): sneaking forward-right (Space + W+D) plays Contracts' forward-LEFT sneak\n"
+                        ";   mirrored, the same way (0 = Contracts' own forward-right sneak).\n"
+                        "; SideStep=0: 1 = a generated side-step both ways instead (lead foot reaches out, the other closes in,\n"
+                        ";   hips square; experimental, overrides StrafeRight); SideStepSpeed=110 = percent of its pace.\n"
+                        "; CrouchClipData=1: the Ctrl crouch walk moves at its Contracts clips' own pace, feet matching the\n"
+                        ";   ground (0 = the sneak's speed, feet sliding); CrouchSpeed=100 = percent of that pace (100 = Contracts,\n"
+                        ";   about 46 cm/s forward; 150 = about the old 70).\n"
+                        "; SneakLookAhead=1: sneaking forward, 47's head looks where he faces (Contracts' sneak clips turn it\n"
+                        ";   9-12 degrees aside, most on the front-right diagonal) (0 = the clips' own head).\n"
                         "; DisguiseNoSkip=1: taking clothes can't be cut short by walking until the suit is on (first half);\n"
                         "; DisguiseFull=1: ... and the pat-down after it can't be skipped until DisguiseHold percent of the\n"
                         ";   change has played (50 = about halfway, then moving ends it; 100 = the whole change plays out)\n"
@@ -648,16 +953,24 @@ def main():
                         "; [Camera] Unlocked=1: the UNLOCKED camera mode (c47menu.ini CameraMode=1):\n"
                         ";   the mouse orbits the camera round 47 (look at his face); while he walks he turns to face\n"
                         ";   the camera's way, so W walks into the screen like Blood Money (0 = the mode does nothing).\n"
+                        ";   UnlockedMove=1 (owner, 023): every key walks 47 FORWARD the camera's way - W away from the camera,\n"
+                        ";   S towards it, A / D to its left / right - turning him there at UnlockedTurnSpeed deg/s (360), no\n"
+                        ";   strafe or back-pedal (0 = Blood Money: he faces the camera's way, A / D strafe, S backs up).\n"
                         "; [Camera] FreeLook=1: in the CLASSIC mode and in first person the mouse always turns the camera at\n"
                         ";   once - during animations, falls, actions and bullet time too - and 47 turns to face that way as\n"
                         ";   soon as he can (0 = the original: the camera only follows 47's body).\n"
+                        "; [Camera] HeadFollow=1 (owner: on from playtest 020): standing, armed or not, 47's chest and legs hold still while\n"
+                        ";   the camera looks round and only his head turns to look; past HeadFollowAngle (40 deg) his body turns after\n"
+                        ";   it in one turn at BodyTurnSpeed (120 deg a second); his head never twists more than HeadNeckLimit (60 deg) off his\n"
+                        ";   chest - past it the body keeps up with the camera (moving, aiming or shooting he follows at once; 0 = off).\n"
+                        "; [Camera] PickupHeadFollow=0 (test, off): while 47 reaches down for an item his head keeps looking where the camera looks.\n"
                         "; [Physics] RagdollTime=1: falling bodies are simulated in game time - they fall the same at any frame\n"
                         ";   rate and in bullet time and come to rest on the ground, never frozen in mid-air (0 = the original:\n"
                         ";   tied to the frame rate). RagdollSmooth=1: they are drawn smoothly between simulation steps.\n"
                         "; [Physics] DecalSeconds=300: bullet holes stay that many seconds before they fade (the original: 5;\n"
                         ";   0 = the original). Up to 127 on one surface (was 50).\n"
-                        "[Turn]\nSteadyHead=1\nStayDown=1\n[Move]\nSprintModifier=1\nDisguiseNoSkip=1\nDisguiseFull=1\nDisguiseHold=50\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\nPlayThrough=1\n"
-                        "[Camera]\nUnlocked=1\nFreeLook=1\n[Physics]\nRagdollTime=1\nRagdollSmooth=1\nDecalSeconds=300\n")
+                        "[Turn]\nSteadyHead=0\nStayDown=1\n[Move]\nSprintModifier=1\nSprintBreaksDrag=10\nWalkDirections=1\nContractsSneak=1\nSneakLookAhead=1\nSlotRecalc=1\nStrafeRight=1\nSneakFwdRight=1\nSideStep=0\nSideStepSpeed=110\nCrouchClipData=1\nCrouchSpeed=100\nDisguiseNoSkip=1\nDisguiseFull=1\nDisguiseHold=50\n[Garrote]\nFreeCamera=1\nNoActionBreak=1\nPlayThrough=1\n"
+                        "[Camera]\nUnlocked=1\nUnlockedMove=1\nUnlockedTurnSpeed=360\nFreeLook=1\nHeadFollow=1\nHeadFollowAngle=40\nBodyTurnSpeed=120\nHeadNeckLimit=60\nPickupHeadFollow=0\n[Physics]\nRagdollTime=1\nRagdollSmooth=1\nDecalSeconds=300\n")
             log("scripts/c47turn.asi (steady turning on the spot, sprint modifier, disguise can't be skipped, fibre-wire camera + no break-out, unlocked camera orbit)")
         else:
             log("  steady_turn: mod/assets/plugins/c47turn.asi missing (run tools/build_plugins.py)")
@@ -666,6 +979,11 @@ def main():
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
             shutil.copy2(asi, os.path.join(RELEASE, "scripts", "c47gfx.asi"))
+            # per-chapter colour grades (tools/grade/apply_picks.py -> mod/assets/grades/c<ch>.bmp): scripts/grades/
+            gsrc = os.path.join(ASSETS, "grades"); gdst = os.path.join(RELEASE, "scripts", "grades")
+            if os.path.isdir(gdst): shutil.rmtree(gdst)
+            if os.path.isdir(gsrc): shutil.copytree(gsrc, gdst)
+            glut = lambda ch: ("grades\\c%d.bmp" % ch) if os.path.exists(os.path.join(gsrc, "c%d.bmp" % ch)) else ""
             with open(os.path.join(RELEASE, "scripts", "c47gfx.ini"), "w", newline="\r\n") as f:
                 f.write("; c47gfx (Remastered and Restored): window and screen settings. 1 = on, 0 = off.\n"
                         "; FocusFix=1: the game never pulls Windows focus or the mouse back while another program is in\n"
@@ -673,10 +991,18 @@ def main():
                         "; RunInBackground=1: keep playing and drawing while another program is in front, at most\n"
                         ";   BackgroundFps frames a second (30 = about 7 % of one CPU core; 0 = no limit).\n"
                         "; ConsoleScale: console text size (0 = by screen height: x2 at 1080p, x3 at 1440p; 1 = original).\n"
+                        "; MSAA2D (in [Render]): 0 = the HUD, menus and laptop are drawn without MSAA (clean text edges); 1 = MSAA on them too.\n"
+                        "; CloudSpeed (in [Render]): scrolling textures (the sky's clouds, water ...) as a percent of their original speed (50 = half, 100 = original).\n"
                         "; ScreenSway=1: the camera's gentle handheld sway (the \"screen shake\") at the same speed at any\n"
                         ";   frame rate (it ran faster the higher the frame rate); 0 = no sway at all.\n"
                         "; SwayStrength: its size, 0-100 % of the original (50 = half).\n"
-                        "[Window]\nFocusFix=1\nRunInBackground=1\nBackgroundFps=30\nConsoleScale=0\n"
+                        "; DisplayMode: 0 = the game's own (exclusive fullscreen: the monitor changes to the game's resolution),\n"
+                        ";   1 = borderless window (no display mode switch, the window centred on the monitor with a black\n"
+                        ";   surround when it is smaller; alt-tab like any window). Takes effect at the next start.\n"
+                        "; NoGhosting=1: a long level load never turns the window into Windows' \"Not responding\" copy (whose\n"
+                        ";   click offers to close the game). 0 = Windows' default.\n"
+                        "[Window]\nFocusFix=1\nRunInBackground=1\nBackgroundFps=30\nConsoleScale=0\nDisplayMode=0\n"
+                        "NoGhosting=1\n"
                         + "ScreenSway=%d\nSwayStrength=50\n" % on("camera_sway") +
                         "\n; Post-processing (OpenGL only; needs a graphics card with OpenGL 2.0). All 0 = original graphics.\n"
                         "; ColorGrade=1: a film-like colour grade (GradeStrength 0-100). LutFile: your own grade as a .bmp\n"
@@ -689,9 +1015,18 @@ def main():
                         ";   The HUD and menus are never changed by [Post].\n"
                         "; DepthHaze=1 (test): distant surfaces fade toward a cool grey-blue (HazeStrength 0-100; needs the post layer's FBO; the sky is left alone).\n"
                         "; Tonemap=1 (test): a soft highlight shoulder + gentle contrast curve (TonemapStrength 0-100). Both are opt-in looks, off in Original and Modern.\n"
+                        "; CRT=0|1|2|3 (experiment, 0 = off): 1 Clean monitor (scanlines), 2 Arcade (scanlines + RGB mask + slight curve +\n"
+                        ";   glow), 3 Old TV (more curve and glow). Antialias (FXAA) is skipped while it is on.\n"
+                        "; CrtOnHud=1: the CRT look covers the HUD and the in-game overlays too (0 = under the HUD only).\n"
+                        "; AlphaDepth=1: cut-out surfaces (hanging banners, fences) block what is behind them for AO / haze and\n"
+                        ";   for each other (0 = the original renderer: they can look see-through with AO on).\n"
+                        "; AlphaCoverage=1: with MSAA on, cut-out edges (tree leaves, banners, fences) are smoothed by the multisampling\n"
+                        ";   instead of flipping whole pixels on and off as the view sways (0 = hard cut-out edges).\n"
                         "; Sharpen=1: a light sharpen after the edge smoothing (SharpenStrength 0-100). Vignette=1: darker corners\n"
                         ";   (VignetteStrength 0-100). LevelGrade=1: the built-in colour grade follows the chapter (Hong Kong, Rotterdam,\n"
                         ";   Budapest, Colombia, Sanitarium; needs ColorGrade=1 and the menu plugin).\n"
+                        ";   LutFile0..LutFile5: the grade of each chapter as a LUT strip (0 Training, 1 Hong Kong, 2 Rotterdam,\n"
+                        ";   3 Budapest, 4 Colombia, 5 Sanitarium; the grades folder holds the mod's own); empty = built-in.\n"
                         "; Preset: 0 = Original (the switches above decide), 1 = Modern (grade per chapter + smoothing + sharpen + vignette),\n"
                         ";   2 = Custom (set by the Options > Graphics > Post FX page when you change a single effect).\n"
                         "[Post]\nColorGrade=0\nGradeStrength=100\nLutFile=\nFilmGrain=0\nGrainStrength=30\n"
@@ -701,7 +1036,13 @@ def main():
                         "Antialias=0\n"
                         "AmbientOcclusion=0\nAOStrength=70\nAORadius=100\nAOContact=0\n"
                         "Sharpen=0\nSharpenStrength=40\nVignette=0\nVignetteStrength=35\nLevelGrade=0\nPreset=0\n"
-                        "DepthHaze=0\nHazeStrength=50\nTonemap=0\nTonemapStrength=50\n"
+                        "DepthHaze=0\nHazeStrength=50\nTonemap=0\nTonemapStrength=50\nCRT=0\nCrtOnHud=1\nAlphaDepth=1\nAlphaCoverage=1\n"
+                        + "LutFile0=%s\n" % glut(0)
+                        + "LutFile1=%s\n" % glut(1)
+                        + "LutFile2=%s\n" % glut(2)
+                        + "LutFile3=%s\n" % glut(3)
+                        + "LutFile4=%s\n" % glut(4)
+                        + "LutFile5=%s\n" % glut(5) +
                         "\n; Rendering (OpenGL only). TextureReplace=1: textures found as <name>.png in TextureFolder (next to this file)\n"
                         ";   replace the game's own, at any power-of-two size (upscaled textures); the originals are used for the rest.\n"
                         "; BetterDepth=1: ask for a 24-bit depth + stencil pixel format when the driver has one (cleaner ambient occlusion).\n"
@@ -712,7 +1053,18 @@ def main():
                         ";   (stops shimmer on sharp high-resolution textures at a distance); 0 = the engine's own filtering.\n"
                         "; MSAA=2/4/8: real multisample edge smoothing (needs a restart; the driver's closest supported level is used;\n"
                         ";   0 = off). It also picks a 24-bit depth + stencil format. Costs speed on slow cards.\n"
-                        + "[Render]\nTextureReplace=%d\nTextureFolder=textures\nTextureLog=0\nBetterDepth=0\nMSAA=0\nSoftTextures=\nSoftRadius=2\nTextureFilter=1\nAniso=8\n" % on("hd_textures"))
+                        + "; TextureFilterAll=1: trilinear + anisotropy on EVERY world texture (feature texture_filter_all).\n"
+                        + "; TextureCache=1: each replacement PNG is decoded once and its pixels kept in TextureFolder\\cache\\*.c47t\n"
+                        + ";   (re-made when the PNG changes); later level loads read those instead (5-7 s faster per load). 0 = decode every time.\n"
+                        + "[Render]\nTextureCache=1\n"
+                        + "TextureReplace=%d\nTextureFolder=textures\nTextureLog=0\nBetterDepth=%d\nMSAA=0\nSoftTextures=\nSoftRadius=2\nTextureFilter=1\nTextureFilterAll=%d\nAniso=8\nCloudSpeed=50\n" % (on("hd_textures") or F.get("squid_head", False) is True, 1 if on("stencil_shadows") else 0, 1 if on("texture_filter_all") else 0)
+                        + "MSAA2D=0\n"
+                        + "\n; Rasteriser table (rast.rs; tasks/notes/graphics-research.md section 12). CharLight: how 47 and the guards (the CPU vertex-lit polygons) are lit:\n"
+                        "; 0 = the game's own, 1 = soft (flatter, lifted shadows), 2 = bright, 3 = custom from CharAmbient (0-90 %% floor), CharGain (30-300 %%),\n"
+                        "; CharSoften (0-100 %%: toward the polygon's mean), CharSaturation (0-200 %%). Probe=1 counts polygons per rasteriser key (dev only).\n"
+                        "; ShadowSoft=1 scales the vertex alpha of the projected character shadows (rasteriser key 0x2321) to ShadowAlpha %% (lighter shadows).\n"
+                        "[Light]\nCharLight=%d\nCharAmbient=%d\nCharGain=100\nCharSoften=0\nCharSaturation=100\nProbe=0\nShadowSoft=0\nShadowAlpha=60\nShadowVolume=%d\nShadowVolumeAlpha=45\n"
+                        % (3 if F.get("char_light", False) is True else 0, 15 if F.get("char_light", False) is True else 0, 1 if on("stencil_shadows") else 0))
             tex = os.path.join(ASSETS, "textures")           # tools/c47_textures.py fills it from the upscaled PNGs
             if on("hd_textures") and os.path.isdir(tex):
                 dst = os.path.join(RELEASE, "scripts", "textures")
@@ -723,12 +1075,16 @@ def main():
                 log("scripts/textures: %d upscaled textures (hd_textures; the original textures stay as the fallback)" % n)
             elif on("hd_textures"):
                 log("  hd_textures: mod/assets/textures missing (run tools/c47_textures.py)")
+            if F.get("squid_head", False) is True:           # JOKE for a video, not for release (default off): 47's skin light blue
+                import c47_squid_head
+                c47_squid_head.write(os.path.join(RELEASE, "scripts", "textures"))
+                log("scripts/textures/Hitman_Head_01.png: light-blue skin (squid_head joke; TextureReplace=1, OpenGL only)")
             log("scripts/c47gfx.asi + c47gfx.ini (graphics menu: all screen sizes, honest checkboxes, max-quality default,"
                 " OpenGL recommended, restart question on top, DPI aware; no focus grab, run in background,"
                 " bigger console text, camera sway half size + frame-rate independent (or off: camera_sway))")
         else:
             log("  graphics_menu: mod/assets/plugins/c47gfx.asi missing (run tools/build_plugins.py)")
-    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy") or on("debris_gravity") or on("water_walls") or on("suspicion") or on("rating") or on("playtest_debug"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
+    if on("ingame_graphics") or on("laptop_keys") or on("menu_keys") or on("first_person") or on("quick_items") or on("fast_forward") or on("first_shot_accuracy") or on("debris_gravity") or on("doors_stay_open") or on("water_walls") or on("suspicion") or on("detection_tuning") or on("noise_stance") or on("alert_levels") or on("notoriety") or on("rating") or on("second_wind") or on("midair_trophy") or on("playtest_debug"):     # Rust plugin (plugins/c47menu): menu + laptop tweaks
         asi = os.path.join(ASSETS, "plugins", "c47menu.asi")
         if os.path.exists(asi):
             os.makedirs(os.path.join(RELEASE, "scripts"), exist_ok=True)
@@ -754,23 +1110,42 @@ def main():
                         ";   fast as PitchSpeed's up/down; the game's own rate was 3.2 at mouse speed 4; 0 = the game's).\n"
                         "; KeepMouseControl=1: the mouse always turns 47, in every view (the game's ToggleMouseControl key,\n"
                         ";   F1 in some key set-ups, could switch it off for good - it is restored from the save).\n"
-                        "; CameraMode=1: the classic views are UNLOCKED (the mouse orbits the camera round 47; he turns to\n"
-                        ";   the camera's way when he walks). Needs c47turn.asi ([Camera] Unlocked=1).\n"
+                        "; CameraMode=1: the classic views are UNLOCKED (the mouse orbits the camera round 47; the keys walk\n"
+                        ";   him the camera's way: W away, S towards it, A / D left / right). Needs c47turn.asi ([Camera] Unlocked=1).\n"
                         "; ScopeWheel=1: binoculars - a wheel notch up zooms in until the next notch, a notch down zooms out;\n"
                         ";   sniper scope - one zoom step per notch. W / S no longer zoom (ZoomUp / ZoomDown keys still do).\n"
                         "; ScopeMove=1: WASD keeps moving 47 while looking through the binoculars or the scope.\n"
                         ";   FirstPersonPitch=1: mouse up/down looks up/down in first person (shots follow);\n"
-                        ";   PitchSpeed = degrees per 100 mouse counts, PitchMax = limit in degrees.\n"
+                        ";   PitchSpeed = degrees per 100 mouse counts; PitchMaxUp / PitchMaxDown = limits in degrees (60: further up\n"
+                        ";   shows the inside of 47's head, further down skews the view when turning); PitchMaxLadderDown = the\n"
+                        ";   down limit on a ladder (25: further swings the head through the ladder and the wall).\n"
                         ";   FirstPersonForward / FirstPersonDrop: camera cm ahead of / below the stock eye point\n"
                         ";   (less forward or drop can show the inside of 47's head while he walks).\n"
-                        ";   FirstPersonAnchor=1: the eye rides on 47 himself (the game's camera trails him by ~60 cm\n"
-                        ";   while he walks or runs, which put the eye inside his head).\n"
+                        "; CinematicCursor=1 (test, off): in the cinematic camera mode (F2) the mouse is a free cursor, 47 keeps facing and his\n"
+                        ";   shots go where the cursor points (Options > Mouse & Keyboard > More settings: Cinematic cursor aim).\n"
+                        ";   First person is playtest 006's again (owner, 013): the eye on the game's own smooth camera, stock view width.\n"
+                        ";   FirstPersonBack=0 / FirstPersonFov=100: eye cm further back / view width in %% (the reload animation shows up\n"
+                        ";   close with e.g. 5 / 110; but a wider view shows strips of the world flickering at the screen edges: the game\n"
+                        ";   only draws what its own narrower view sees).\n"
+                        ";   FirstPersonAnchor=0: 1 = the eye rides on 47 himself (the game's camera trails him by 25-50 cm walking, up to\n"
+                        ";   1 m running: in his head when sprinting), smoothed by FirstPersonSmooth=2: the eye moves with the game's camera\n"
+                        ";   and eases onto 47 over FirstPersonSmoothMs (1 = the older filter on his position, 0 = raw position).\n"
+                        ";   FirstPersonLadderBack=25: on a ladder the first-person eye sits this many cm further back from the rungs.\n"
+                        ";   FirstPersonLadderThirdPerson=0: 1 = switch to third person while on a ladder.\n"
+                        ";   FirstPersonThirdPerson=0: 1 = third person during a pickup (ThirdPersonPickupMs).\n"
+                        ";   FirstPersonAlwaysAim=1: in first person 47 holds a gun in the aim pose (0 = only after a shot).\n"
+                        ";   FirstPersonWireBack=35, FirstPersonWireDrop=-20: while the fibre wire is primed (fire held) the\n"
+                        ";   first-person eye moves this many cm back and down (negative = up) so the hands and wire show.\n"
+                        "; HolsterTwoHanded=0: Q / Holster on a rifle or other two-handed item does the game's own move (to the\n"
+                        ";   left hand, right hand free: a design choice, rifles stay visible); 1 = put them away too.\n"
                         ";   FirstPersonDownForward=15: looking down, the eye slides back to this many cm ahead of 47 so\n"
                         ";   you see his arms and body below you (less than ~8 looks out from inside his chest).\n"
-                        "; FireModeLabel=1: (auto) / (semi-auto) above the weapon box for FireModeLabelMs after X (the\n"
-                        ";   game's fire-mode key) or a weapon change, for guns that can fire auto (UZI, MP5, ...).\n"
-                        "; DrawDistance=150: how far you see, in percent of each level's camera range (100 = the game's;\n"
-                        ";   60 m in Hong Kong -> 90 m: distant buildings stop fading and popping down the street).\n"
+                        "; FireModeLabel=1: (auto) / (semi-auto) above the weapon box while a gun that can fire auto (UZI,\n"
+                        ";   MP5, ...) is in hand; X (the game's fire-mode key) switches it.\n"
+                        "; DrawDistance=250: how far you see, in percent of each level's camera range (100 = the game's;\n"
+                        ";   60 m in Hong Kong -> 150 m: far buildings fade into the fog instead of popping at a hard edge; owner 2026-12-07,\n"
+                        ";   no frame-time cost measured at 250 or 300). The widescreen fix's own far plane (h47.ini\n"
+                        ";   Draw_Distance, a fixed 82 m) is switched off so this one counts (playtest 022: far buildings popped when turning).\n"
                         "; QuickItems=1: number keys pick items in a mission like the later Hitman games: 1 melee / fibre\n"
                         ";   wire, 2 pistols, 3 SMGs, 4 shotguns, 5 assault rifles, 6 sniper rifles, 0 everything else.\n"
                         ";   The item menu opens with that item highlighted (again = the next one of that kind); click\n"
@@ -786,6 +1161,10 @@ def main():
                         "; DragKey (66 = B): drag the nearest body in reach, press again to let go (B no longer opens the\n"
                         ";   laptop; F1 does). BulletTimeKey (70 = F): bullet time on / off, like Scroll Lock. DualKey (9 =\n"
                         ";   Tab): hold it in the item menu and pick two pistols to dual wield (Ctrl still works too).\n"
+                        "; GradeToggleKey (118 = F7): colour grade on / off (Ctrl + it: LevelGrade, the chapter's own grade,\n"
+                        ";   on / off). GradeStrengthKey (119 = F8): grade strength +10 %%, Shift + it: -10 %%, Ctrl + it: the\n"
+                        ";   CRT filter experiment, next preset (off, Clean monitor, Arcade, Old TV). Debug keys for tuning\n"
+                        ";   the look (c47gfx [Post]); not saved, the ini values are back at the next start.\n"
                         ";   Windows virtual key codes, 0 = off.\n"
                         "; FirstShotAccurate=1: 47's first shot after FirstShotPauseMs (ms) without firing has no spread.\n"
                         "; Messages=1: short text on screen (\"Fast forward x4\" while held, a quick key with nothing of\n"
@@ -796,6 +1175,8 @@ def main():
                         ";   Living guards start their routines again. Saved in c47_checkpoint.bin (per mission). Needs LaptopKeys=1.\n"
                         "; CrouchKey (17 = Ctrl; 0 = off): HOLD to crouch-walk - separate from the stock sneak walk (Space).\n"
                         ";   Needs the crouch animations ported from your own Hitman: Contracts (no Contracts = the key does nothing).\n"
+                        "; CrouchSlotData=1: crouching also swaps the engine's measured foot data of each movement slot\n"
+                        ";   (measured from the crouch clips once per mission). 0 = only the clip handles (as before).\n"
                         "; QuickRestartKey: press it twice in a mission to restart the mission (Windows virtual key\n"
                         ";   code, 122 = F11; 0 = off). Needs LaptopKeys=1. Shift+Esc (the game's own level restart) is off.\n"
                         "; MouseTurn=1: mouse button 4 / 5 (the side buttons) turn 47 left / right like the TurnLeft /\n"
@@ -804,9 +1185,18 @@ def main():
                         ";   does not reach the game, so its pause menu does not open. 0 = off.\n"
                         "; WaitAfterDeath=1: when 47 dies the game waits for you (Enter, Space, E, a click or the pad's A)\n"
                         ";   instead of going to the mission-failed laptop by itself after ~20 s. 0 = the game's own timer.\n"
+                        "; DeathCamSecs=4: with WaitAfterDeath, the camera on 47's body runs this many seconds (Enter or a click ends\n"
+                        ";   it sooner), then the respawn / mission-failed prompt shows. 0 = the game's own ~19 s.\n"
+                        "; AirportMission=0: in airport mode, Budapest's scenes load C3_BudapestHotel\\Airport*.zip instead (work in\n"
+                        ";   progress; AirportMissionActive=1 = airport mode from the start, for tests). 0 = off.\n"
                         "; DeathJingle=1: 47\'s death plays Sounds\\DeathJingle.wav (stops when the mission is left). 0 = off.\n"
-                        "; Respawns=0: respawns per mission by difficulty (RespawnsEasy -1 = unlimited / RespawnsNormal 5 / RespawnsPro 0;\n"
-                        ";   Space on the death screen = 47 stands up again). Off: unfinished (a death after a respawn).\n"
+                        "; NativeVersionText=1: the main menu shows VersionText bottom left (a real engine text object, the\n"
+                        ";   menu's own font; 0 = off). VersionText comes from mod/VERSION at build time.\n"
+                        "; PauseDifficulty=1: Esc in a mission (the Options page) shows 'Difficulty: ...'; a click changes it\n"
+                        ";   at once (saves, suspicion, respawns) and in your profile. 0 = off.\n"
+                        "; FieldOfView=100: the view angle in %% of each level's own (80..140; third and first person, any\n"
+                        ";   renderer). Options > Graphics 'Field of view' sets it (a click = +5 %%). Replaces FirstPersonFov\n"
+                        ";   while not 100.\n"
                         "; NewGameRules=1: the new-game screen lists each difficulty's rules and has a Permadeath switch\n"
                         ";   (Tab, LB / RB or a click; kept in c47campaign.ini, its effect comes later).\n"
                         "; DifficultyFromProfile=1: each mission uses your profile's difficulty (saves, suspicion);\n"
@@ -818,6 +1208,8 @@ def main():
                         ";   applied them beyond a weapon's NearRange - why the sniper / knife buffs did nothing).\n"
                         "; DebrisGravity=1: broken glass / bottles / vases keep falling at high frame rates (the engine\n"
                         ";   counted their settle time in frames: at 60+ fps pieces froze in mid-air).\n"
+                        "; DoorsStayOpen=1: an open door stays open until someone closes it (the game shut most doors by\n"
+                        ";   themselves a few seconds after 47 or a guard opened them). 0 = as the game.\n"
                         "; Drown=1: 47 drowns in deep water (the walls along quays, rivers and the sea are gone; the game\n"
                         ";   had no water, he fell through the world). 0 = he keeps falling.\n"
                         "; Subtitles=0: no subtitles at all (voices still play). 1 = as the game shows them.\n"
@@ -837,8 +1229,10 @@ def main():
                         ";   Gameplay=1: in missions the controller plays too - left stick walk, right stick look, RT\n"
                         ";   fire, RB run (hold), LT half = sneak / full = crouch (LTSneakAt / LTCrouchAt, 0-255), A action,\n"
                         ";   X reload, B drop, LB tap = holster / hold = weapon wheel (HoldMs; WeaponWheel=1), D-pad\n"
-                        ";   left/right = lean, D-pad up/down = step the context menu / item list, LS click = drag, RS click\n"
-                        ";   = camera, Start = Esc, View = laptop. Every button: [ControllerMap] or Options > Controller\n"
+                        ";   left/right = lean, D-pad up/down = step the context menu / item list, LS click = drag, View\n"
+                        ";   tap = next camera zoom (close, medium, far, first person), View hold = unlocked camera, RS click\n"
+                        ";   = camera side (left, right, centred), Start = Esc (pause), laptop = none (I key).\n"
+                        ";   Every button: [ControllerMap] or Options > Controller\n"
                         ";   buttons. Keys follow your Hitman.cfg. LookSpeed (50) = turn speed, RunAt (0 = off) = run by\n"
                         ";   pushing the stick fully. Rumble=1: a short buzz on every shot.\n"
                         "[Menu]\nInGameGraphics=%d\nLaptopKeys=%d\nMenuKeys=%d\nFirstPerson=%d\n"
@@ -849,12 +1243,34 @@ def main():
                         "ShoulderDrop=40\n"
                         "FirstPersonPitch=1\n"
                         "PitchSpeed=8\n"
-                        "PitchMax=75\n"
-                        "FirstPersonAnchor=1\n"
+                        "PitchMaxUp=60\n"
+                        "PitchMaxDown=60\n"
+                        "PitchMaxLadderDown=25\n"
+                        "; Recoil=1: in first person each shot lifts the view RecoilDeg / 10 degrees (x0.5 Easy, x1.5 Pro).\n"
+                        "Recoil=@RECOIL@\n"
+                        "RecoilDeg=15\n"
+                        "FirstPersonAnchor=0\n"
+                        "FirstPersonSmooth=2\n"
+                        "FirstPersonSmoothMs=150\n"
+                        "FirstPersonBack=0\n"
+                        "FirstPersonFov=100\n"
+                        "FirstPersonLadderBack=25\n"
+                        "FirstPersonLadderThirdPerson=0\n"
+                        "FirstPersonThirdPerson=0\n"
+                        "FirstPersonAlwaysAim=1\n"
+                        "FirstPersonWireBack=35\n"
+                        "FirstPersonWireDrop=-20\n"
+                        "; HolsterDirect=1: Q holsters through the game's own Holster call, without opening the item bar.\n"
+                        "HolsterDirect=1\n"
+                        "HolsterTwoHanded=0\n"
+                        "CinematicCursor=0\n"
                         "FirstPersonDownForward=15\n"
                         "FireModeLabel=1\n"
-                        "FireModeLabelMs=3000\n"
-                        "DrawDistance=150\n"
+                        "; FireModeClick=1: a click when X switches the gun's mode (Sounds\\FireModeClick.wav if present,\n"
+                        ";   else a made one); FireModeClickVolume in percent.\n"
+                        "FireModeClick=1\n"
+                        "FireModeClickVolume=45\n"
+                        "DrawDistance=250\n"
                         "FirstPersonTurnSpeed=8\n"
                         "KeepMouseControl=1\n"
                         "FirstPersonKey=112\n"
@@ -888,6 +1304,8 @@ def main():
                         "Quick6=RifleR93*,RifleWalther*,RifleBlowgun*,SuitcaseSniper*\n"
                         "Quick7Key=48\n"
                         "Quick7=?\n"
+                        "Quick8Key=57\n"
+                        "Quick8=Binoculars*\n"
                         "WheelItems=1\n"
                         "WheelTakeMs=0\n"
                         "FastForwardKey=%d\n"
@@ -896,6 +1314,8 @@ def main():
                         "TakeClothesKey=84\n"
                         "BulletTimeKey=70\n"
                         "DualKey=9\n"
+                        "GradeToggleKey=118\n"
+                        "GradeStrengthKey=119\n"
                         "FirstShotAccurate=%d\n"
                         "FirstShotPauseMs=800\n"
                         "Messages=1\n"
@@ -903,6 +1323,7 @@ def main():
                         "CheckpointSaveKey=116\n"
                         "CheckpointLoadKey=120\n"
                         "CrouchKey=17\n"
+                        "CrouchSlotData=0\n"
                         "MouseTurn=1\n"
                         "HoldContext=1\n"
                         "HoldContextMs=200\n"
@@ -910,16 +1331,27 @@ def main():
                         "OptionsRows=1\n"
                         "FocusGraceMs=1500\n"
                         "WaitAfterDeath=1\n"
+                        "DeathCamSecs=4\n"
+                        "AirportMission=0\n"
+                        "AirportMissionActive=0\n"
                         "DeathJingle=1\n"
                         "NewGameRules=1\n"
+                        "NativeVersionText=1\n"
+                        "; PointerStart=1: the menu pointer starts over Start game on the main menu and over Ok in the profile\n"
+                        ";   box (only the game's own pointer moves). 0 = off (off since 031: it moved the keyboard selection in menus).\n"
+                        "PointerStart=0\n"
+                        "PauseDifficulty=1\n"
+                        "; PauseSaves=1: with saves on, a 'Save / Load' row under 'Exit to main menu' opens the save screen (F6)\n"
+                        "PauseSaves=1\n"
+                        "FieldOfView=100\n"
+                        "VersionText=@VERSION@\n"
                         "DifficultyFromProfile=1\n"
-                        "Respawns=0\n"
-                        "RespawnsEasy=-1\n"
-                        "RespawnsNormal=5\n"
-                        "RespawnsPro=0\n"
                         "MaxAnisotropy=16\n"
                         "DamageMulAllRanges=1\n"
+                        "; KnifeWeaponDamage=1: a knife stab = the knife's damage x body part, like a shot (the game: body part only = 6-7 stabs)\n"
+                        "KnifeWeaponDamage=1\n"
                         "DebrisGravity=%d\n"
+                        "DoorsStayOpen=%d\n"
                         "Subtitles=1\n"
                         "Drown=%d\n"
                         "Suspicion=%d\n"
@@ -932,8 +1364,25 @@ def main():
                         "LeanRoll=8\n"
                         "LeanMs=180\n"
                         "LeanStepSide=55\n"
+                        "; LeanWallCheck=1 (the Hitman 2 rule): no lean when a wall is within LeanWallDist cm on that side,\n"
+                        ";   measured LeanWallHeight cm over 47's feet - he only leans out past a corner, the gun never through a wall.\n"
+                        "LeanWallCheck=1\n"
+                        "LeanWallDist=75\n"
+                        "LeanWallHeight=120\n"
                         "Difficulty=1\n"
                         "SuspicionMeter=1\n"
+                        "; LoadScreen=1: loading a save (F9 / the save screen / respawn) hides the mission restart behind a black\n"
+                        ";   curtain with a spinning pistol and a quiet track (Sounds\\LoadScreen.wav, or LoadScreenTrack=path).\n"
+                        "LoadScreen=1\n"
+                        "; LoadBar=1: the load screen goes on with the game's red loading bar (bottom edge) after the level's\n"
+                        ";   loading picture. 0 = off.\n"
+                        "LoadBar=1\n"
+                        "; LoadSpin=1: the load screen's spinning object is a pre-rendered turntable, a random one of\n"
+                        ";   LoadScreen\\*.c47tt (LoadSpinDir=folder); LoadSpinMs = one turn in ms, LoadSpinSize = percent of the\n"
+                        ";   screen height. 0 (or no file) = the old spinning pistol shape.\n"
+                        "LoadSpin=1\n"
+                        "LoadSpinMs=4000\n"
+                        "LoadSpinSize=22\n"
                         "; Rating=1: mission statistics + the Silent Assassin circle (bottom left: green while you are a\n"
                         ";   Silent Assassin, red once lost - a non-target killed, a body found, a guard saw you, an alarm).\n"
                         ";   RatingCircle=0 hides the circle (the statistics still count); it stays on screen whatever the\n"
@@ -942,6 +1391,10 @@ def main():
                         "Rating=1\n"
                         "RatingCircle=1\n"
                         "RatingScreen=1\n"
+                        "; LiveTimer=1: the mission time live in game, top centre (Options: Live mission timer). LiveStats=1:\n"
+                        ";   the rating's numbers (kills, headshots, shots, accuracy, spotted, alarms, bodies) under it.\n"
+                        "LiveTimer=0\n"
+                        "LiveStats=0\n"
                         "; PlaytestDebug=1: playtest debug mode - F12 saves a snapshot (screenshot + state) to the Feedback folder,\n"
                         ";   Ctrl+F12 shows names / states above the characters, a session log is written next to them.\n"
                         "PlaytestDebug=%d\n"
@@ -953,11 +1406,9 @@ def main():
                         ";   camera' and Mouse & Keyboard > 'More settings' open pages for c47gfx.ini / the gameplay switches.\n"
                         "; TakeClothesKey=84 (T): at a body, opens the context menu and takes the clothes; elsewhere the key\n"
                         ";   does what it did.\n"
-                        "; [HUD] HUDMode=1: the HUD hides itself - in a mission only the centre dot is on screen. The\n"
-                        ";   health box shows while 47 is hurt or anyone fires, and CombatHoldMs (ms) after the last of it;\n"
-                        ";   the weapon box shows while the item menu is open and WeaponHoldMs after 47 changes the item in\n"
-                        ";   hand or fires. 0 = the game's own HUD, always up. CenterDot=0 hides the centre dot too.\n"
-                        "[HUD]\nHUDMode=1\nCenterDot=1\nCombatHoldMs=6000\nWeaponHoldMs=3000\n"
+                        "; [HUD] The game's own HUD is always up. HUDToggleKey=115 (F4) hides / shows the whole HUD in a\n"
+                        ";   mission (0 = no key); each start begins with it shown. CenterDot=0 hides the centre dot.\n"
+                        "[HUD]\nHUDToggleKey=115\nCenterDot=1\n"
                         "; [Saves] Enabled=1: save / load screen (SaveMenuKey, 117 = F6) in a mission (the game stands still\n"
                         ";   while it is up) - save the mission now, load any of its saves (the mission restarts behind a black\n"
                         ";   screen, then 47, his items, the dead and the living are put back). Saves per mission:\n"
@@ -971,6 +1422,10 @@ def main():
                         "Members=1\n"
                         "TimeRebase=1\n"
                         "ExactStates=1\n"
+                        "IntMembers=1\n"
+                        "AutoBriefing=1\n"
+                        "QuitLevelRestart=1\n"
+                        "SavesRagdollPose=1\n"
                         "[Controller]\nEnabled=1\nStick=1\nDeadZone=8000\nRepeatDelay=400\nRepeatRate=120\nGameplay=1\nLookSpeed=50\nRunAt=0\nRumble=1\n"
                         "Up=DpadUp\n"
                         "Down=DpadDown\n"
@@ -983,9 +1438,177 @@ def main():
                         "PagePrev=LB\n"
                         "%s"
                         % (on("ingame_graphics"), on("laptop_keys"), on("menu_keys"), on("first_person"), on("quick_items"),
-                           164 if on("fast_forward") else 0, on("first_shot_accuracy"), on("debris_gravity"), on("water_walls"), on("suspicion"), on("lean"),
+                           164 if on("fast_forward") else 0, on("first_shot_accuracy"), on("debris_gravity"), on("doors_stay_open"), on("water_walls"), on("suspicion"), on("lean"),
                            on("playtest_debug"), on("saves"), ("WeaponWheel=%d\n" % on("weapon_wheel")) + __import__("rating_targets").ini_text()
-                           + "[Syringe]\nEnabled=%d\nUses=2\nName=\nTargetPolicy=0\n" % on("syringe")))
+                           + ("[SecondWind]\n; a fatal gunshot in combat: time slows to TimeScalePercent, the screen fades red, Seconds to land Headshots on\n; NPCs; success = revived at ReviveHealth (once per mission), failure = dies. Enabled=0 by default.\nEnabled=%d\nSeconds=10\nHeadshots=3\nTimeScalePercent=25\nReviveHealth=25\nRedPercent=55\n" % on("second_wind"))
+                           + ("[Cheats]\n; typed cheats in the mission laptop (cheats.rs; feature cheats)\nEnabled=%d\n" % on("cheats"))
+                           + ("[Trophies]\n; MidairGrab: kill a guard and take his weapon before it lands (MidairMs = how long after it left his hand). Off by default.\nMidairGrab=%d\nMidairMs=900\n" % on("midair_trophy"))
+                           + "[Syringe]\nEnabled=%d\nUses=2\nName=\n; TargetPolicy: 2 = everyone can be put to sleep, a shot finishes him (a target's objective waits for that\n; shot; needs the level scripts from build_mod, rr_sleep.py); 0 = refuse the syringe on targets; 1 = sedating a target counts as killing him\nTargetPolicy=2\n; SedateMs: how long after a hit the victim may take to go down (ms)\nSedateMs=10000\n" % on("syringe")
+                           + "[Profiles]\n; player profiles = the game's own profile names (profiles.rs): data in C47Saves\\<name>\\, the profile\n"
+                             "; list first at game start (PickAtStart), best times + time trophies on the rating screen. Enabled also when\n"
+                             "; armory / notoriety are on (they store per profile; 028 shipped armory with no storage); PickAtStart only\n"
+                             "; with the profiles switch\nEnabled=%d\nPickAtStart=%d\n"
+                             "ListState=StateLoadGame\n" % (on("profiles") or on("armory") or on("notoriety"), on("profiles"))
+                           + __import__("profile_trophies").ini_text()
+                           + "[FightMusic]\n; fight / low-health music (c47menu fight_music.rs; feature fight_music): loops\n"
+                             "; Sounds\\FightMusic.wav (the unused Mellow Fighting track, pre-rendered) while 47's health is below\n"
+                             "; LowHealth percent of his most this life, or he was hit within HitSecs s (0 = low health only); stops\n"
+                             "; StopSecs s after. Plays over the level music.\nEnabled=%d\nLowHealth=35\nHitSecs=0\nStopSecs=4\n" % on("fight_music")
+                           + ("[Coin]\n; the coin (coin.rs): Key = virtual-key code (89 = Y), thrown ThrowCm ahead of 47, lands after FlightMs;\n"
+                              "; characters within RadiusCm of the spot hear it (guards: rr_coin.py)\nEnabled=%d\nKey=89\nThrowCm=900\nRadiusCm=1500\nFlightMs=700\n" % on("coin"))
+                           + ("[Knives]\n; throwing knives (knives.rs, tasks/notes/throwing-knives.md). Player: Key (VK, 84 = T) with a knife in hand\n"
+                              "; (NeedKnife=1) kills the character nearest 47's facing within RangeCm / ConeDeg after the flight (SpeedCmS).\n"
+                              "; Enemy: a level script sets scene int RR_KnifeThrower = iRefThis; he throws every CadenceMs while 47 is\n"
+                              "; EnemyMinCm..EnemyMaxCm away, Damage per hit, Count knives (-1 = endless), dodged by moving DodgeCm sideways\n"
+                              "Enabled=%d\n" % on("knives")
+                              + "Key=84\n"
+                              "NeedKnife=1\n"
+                              "RangeCm=1500\n"
+                              "ConeDeg=10\n"
+                              "SpeedCmS=2000\n"
+                              "EnemyMinCm=150\n"
+                              "EnemyMaxCm=1500\n"
+                              "CadenceMs=1600\n"
+                              "Damage=35\n"
+                              "Count=6\n"
+                              "DodgeCm=100\n"
+                              "; LineOfSight=1: no throw through walls (the scene ray, mask LosMask); DieFallback=1: a victim the\n"
+                              "; script event left standing dies by the engine's Die\n"
+                              "LineOfSight=1\n"
+                              "LosMask=2\n"
+                              "DieFallback=1\n"
+                              "; Visible=1: the thrown knife leaves 47's hand and lands at the victim (pick it up again);\n"
+                              "; ThrowAnim=1: 47's knife swing plays at the throw; Sound=1: the throw sound (actors with a sound list)\n"
+                              "Visible=1\n"
+                              "ThrowAnim=1\n"
+                              "Sound=1\n")
+                           + ("[Disarm]\n; disarm by shooting (disarm.rs + rr_disarm.py, tasks/notes/disarm-pickup.md): Chance = percent of\n"
+                              "; gun-arm hits on an armed character that make him drop his gun (LeftArm=1: the left arm counts too);\n"
+                              "; he gets it back if it is within PickupCm of him when he crouches for it\n"
+                              "Enabled=%d\n" % on("disarm")
+                              + "Chance=100\n"
+                              "LeftArm=0\n"
+                              "PickupCm=250\n")
+                           + ("[Throw]\n; Blood Money throwing (throw_any.rs, tasks/notes/bm-throw.md): hold Key (VK, 71 = G) to raise the item in hand,\n"
+                              "; release to throw it MinCm..MaxCm ahead (full after ChargeMs); a tap under TapMs is the stock drop.\n"
+                              "; WallBackCm: lands that far short of a wall. Anim=1: 47's knife-swing frames RaiseFrom..RaiseTo at RaisePct percent speed\n"
+                              "Enabled=%d\n" % on("throw_any")
+                              + "Key=71\n"
+                              "TapMs=200\n"
+                              "ChargeMs=800\n"
+                              "MinCm=150\n"
+                              "MaxCm=750\n"   # halved after playtest 019 (owner: too far by default)
+                              "WallBackCm=60\n"
+                              "LosMask=2\n"
+                              "Anim=1\n"
+                              "RaiseFrom=49\n"
+                              "RaiseTo=57\n"
+                              "RaisePct=25\n"
+                              "; the raise starts once the key is held TapMs (a tap = the stock drop only). HoldPose=1: the raised arm\n"
+                              "; stays while the key is held (its last HoldFrames frames replayed from HoldAfterMs after the raise).\n"
+                              "HoldPose=1\n"
+                              "HoldAfterMs=250\n"
+                              "HoldFrames=1\n"
+                              "; Pitch=1: the throw follows the camera's up/down look, LiftDeg above it (0 = always LiftDeg). The charge\n"
+                              "; sets the speed that carries MinCm..MaxCm on flat ground at LiftDeg; looking up lobs it higher and further.\n"
+                              "Pitch=1\n"
+                              "LiftDeg=12\n"
+                              "; a throw's drop 47 ignored (the item still in his hand) is sent again after DropRetryMs (0 = never)\n"
+                              "DropRetryMs=1200\n"
+                              "; hits: the first character within ArmCm of the throw line, up to ReachCm past the landing spot, after the\n"
+                              "; flight (SpeedCmS). A knife within ChestCm of his middle kills (the engine knife kill, it stays at the body);\n"
+                              "; further out = an arm, past LegPct percent of the throw = a leg: damage only. Other items: no damage.\n"
+                              "SpeedCmS=2000\n"
+                              "ReachCm=60\n"
+                              "ArmCm=60\n"
+                              "ChestCm=25\n"
+                              "LegPct=80\n"
+                              "; KnifeFlight=1 (playtest 019): a knife is not aimed at anyone; it flies the arc and hits the first\n"
+                              "; character it passes within HitRadiusCm of: at HeadCm or higher = head, LegCm..HeadCm = torso (an arm\n"
+                              "; when further than ChestCm from his middle), lower = a leg. Head / torso kill, limbs damage only.\n"
+                              "KnifeFlight=1\n"
+                              "HitRadiusCm=40\n"
+                              "HeadRadiusCm=20\n"
+                              "HeadCm=150\n"
+                              "LegCm=90\n"
+                              "; a chest kill the engine did not carry out within DieMs: the Die native (death clip; no ragdoll or kill\n"
+                              "; credit). 0 = never.\n"
+                              "DieMs=300\n"
+                              "; noise: when it lands, everyone within NoiseCm hears it (the coin's sound type 21: an idle guard who can't\n"
+                              "; see 47 walks over to look). 0 = silent.\n"
+                              "NoiseCm=1500\n"
+                              "; Sound=1: the landing / hit plays a 3D impact sound there (knife / gun = Impact_Metal, bottle = Impact_Glass_small,\n"
+                              "; other items = Impact_Wood, a hit on a person = Impact_Flesh)\n"
+                              "Sound=1\n"
+                              "NoiseType=21\n"
+                              "; secure the gun (secure_gun.rs + rr_secure.py): an idle guard with a gun of his own who sees a loose gun within\n"
+                              "; SeeCm walks to it, carries it to the level's storage spot (else his post) and puts it there. Secure=0 = off.\n"
+                              "; Off since playtest 018 (owner: guards crowd a gun but can't pick it up; revisit later).\n"
+                              "Secure=0\n"
+                              "SeeCm=800\n"
+                              "SecPickupCm=200\n"
+                              "CarryS=60\n"
+                              "SecCoolS=20\n"
+                              "SecWalkS=45\n")
+                           + ("[Elevator]\n; elevator.rs (feature elevator_body_ride, tasks/notes/elevator-drag.md): a body 47 drags comes over the car's\n"
+                              "; sill and rides the car with him (the panel press no longer drops it for good); no save while a car moves.\n"
+                              "; Off until played.\n"
+                              "BodyRide=%d\n" % on("elevator_body_ride")
+                              + "; feature elevator_knife_exit (re-elevator.md plan A): a knife thrown out of a resting car's door flies out\n"
+                              "; and lands outside (stock: it drops at his feet in the car). Needs throw_any. Off until played.\n"
+                              "KnifeExit=%d\n" % on("elevator_knife_exit"))
+                           + "[Noise]\n"
+                             "; noise by stance (c47menu noise.rs; feature noise_stance). Radii in cm per difficulty (easy,normal,pro; one\n"
+                             "; number = all): how far guards hear 47's footsteps (stock: 10 m whatever he does; Blood Money's walk 2 / 3 / 4 m,\n"
+                             "; run x1.5, crouch silent), his loud shots (Shot; stock: no limit) and strangling / silenced shots (stock 7 m).\n"
+                             "; Heard*: suspicion added to a guard who hears 47 (needs Suspicion=1), in thousandths of a full meter, at\n"
+                             "; distance 0 (30 %% at the edge of the radius); FootstepGapMs: at most one footstep rise per guard per that.\n"
+                             "Enabled=%d\nFootCrouch=0\nFootSneak=150\nFootWalk=200,300,400\nFootRun=300,450,600\nShot=2000,2500,3000\n"
+                             "Strangle=500,700,900\nSilentShot=500,700,900\n"
+                             "HeardFootstep=80\nHeardShot=1000\nHeardImpact=300\nHeardStrangle=600\nHeardSilentShot=500\nHeardDoor=0\n"
+                             "FootstepGapMs=500\n" % on("noise_stance")
+                           + "[Alert]\n"
+                             "; alert levels (c47menu alert.rs + guard scripts rr_alert_levels.py; feature alert_levels): 0 calm, 1 on edge\n"
+                             "; (bodies found / a disguise doubted / a shot heard), 2 alarm. LevelN* = the counts that raise it; LevelNCoolS =\n"
+                             "; seconds without a new event before it drops one step (0 = never). Range cm / SpotMs: a guard who sees 47 in a\n"
+                             "; disguise this close for this long sees through it (level 2 numbers only with Lockdown=1). Blown: an outfit a\n"
+                             "; guard saw through stays known all mission. *Suspicion: x1000 on the suspicion meter's rise (needs Suspicion=1).\n"
+                             "Enabled=%d\nLevel1Bodies=1\nLevel2Bodies=3\nLevel2Alarms=1\nLevel1HeardShots=1\nLevel2HeardShots=3\n"
+                             "Level2CoolS=120\nLevel1CoolS=300\nLockdown=1\nLevel1Range=500\nLevel1SpotMs=4000\nLevel2Range=800\n"
+                             "Level2SpotMs=1500\nBlownSpotMs=800\nBlowOnWitness=1\nLevel1Suspicion=1400\nLevel2Suspicion=2000\n"
+                             "BlownSuspicion=3000\nMessages=1\n"
+                             "; WitnessRange cm: a civilian who sees 47 with a gun out in a disguise this close reports him (witness_reports)\n"
+                             "WitnessRange=1200\n"
+                             "; DoorRange cm: an idle guard checks a door opened this close while 47 trespasses or the level is alert (door_notice)\n"
+                             "DoorRange=600\n"
+                             "; PatrolMissS: a patrol guard dead or asleep this many game seconds missed his round -> alert level 1 (0 = off; patrol_checkin)\n"
+                             "PatrolMissS=%d\n" % (on("alert_levels"), 90 if on("patrol_checkin") else 0)
+                                                      + "[Notoriety]\n"
+                             "; notoriety carried between missions (c47menu notoriety.rs; feature notoriety; needs profiles): per profile and\n"
+                             "; difficulty, 0..Max. A mission that ends well adds bodies x WBody + alarms x WAlarm + witnesses x WWitness +\n"
+                             "; spotted x WSpotted + civilians killed x WCivKill + guards killed x WGuardKill - DecayPerMission; a Silent\n"
+                             "; Assassin mission takes CleanDecay off. Next missions: suspicion rises x (1 + value x SusPerPoint / 1000);\n"
+                             "; the alert level (alert_levels) starts at 1 from Level1At, at 2 from Level2At. Show=1: on the rating screen.\n"
+                             "Enabled=%d\nWBody=10\nWAlarm=15\nWWitness=5\nWSpotted=3\nWCivKill=8\nWGuardKill=2\nCleanDecay=15\n"
+                             "DecayPerMission=5\nMax=100\nSusPerPoint=5\nLevel1At=50\nLevel2At=90\nShow=1\n" % on("notoriety")
+                           + "[Takedowns]\n; Contracts takedown clips per close kill (installer's takedown step; Knife=1 also the knife /\n"
+                             "; cleaver - their victims keep the stock death clip)\nEnabled=%d\nKnife=0\n" % on("takedown_anims")
+                           + __import__("detection_tuning").ini_text(on("detection_tuning"))))
+            # the version shown on the main menu (native_ui.rs) comes from ONE place: mod/VERSION (e.g. "0.14"; packaged as data\VERSION)
+            ini_p = os.path.join(RELEASE, "scripts", "c47menu.ini")
+            ver = open(VERSION_FILE, encoding="ascii").read().strip() if os.path.exists(VERSION_FILE) else ""
+            txt = open(ini_p, encoding="latin-1", newline="").read()
+            open(ini_p, "w", encoding="latin-1", newline="").write(
+                txt.replace("@VERSION@", ("Remastered and Restored v" + ver) if ver else "Remastered and Restored")
+                .replace("@RECOIL@", "%d" % on("recoil"))
+                .replace("[Menu]\r\n", "[Menu]\r\n; the new Silverballer / SD rows in the laptop shop (shop_rows.rs; feature new_silverballers)\r\n"
+                         "ShopSilverballers=%d\r\nDualBuy=%d\r\n" % (on("new_silverballers"), on("dual_pistols")), 1))
+            log("  main menu version text: v%s (mod/VERSION)" % (ver or "?"))
+            if on("armory"):                           # Armory (armory.rs): weapons carried out of a mission unlock in later shops
+                import armory_lists                    # [Armory] <mission tag> = the BUILT mission zip's weapon groups (the shop only
+                txt = open(ini_p, encoding="latin-1", newline="").read()   # adds an unlocked weapon the mission can hand over)
+                open(ini_p, "w", encoding="latin-1", newline="").write(txt.rstrip("\r\n") + "\r\n" + armory_lists.ini_text(RELEASE))
+                log("  [Armory] Enabled=1 + weapon lists for %d missions" % armory_lists.LAST_COUNT)
             log("scripts/c47menu.asi + c47menu.ini (%s)" % ", ".join(
                 n for n, k in (("in-game graphics", "ingame_graphics"), ("laptop keys", "laptop_keys"), ("menu keys", "menu_keys"), ("first person", "first_person"), ("quick items", "quick_items"), ("fast forward", "fast_forward")) if on(k)))
         else:
@@ -994,12 +1617,45 @@ def main():
         import rr_voice
         n = rr_voice.pack_speech(FRESH, RELEASE)
         log("Sounds/Speech/English.idx + .bin: %d Lee Hong lines added" % n if n else "Sounds/Speech: Lee Hong lines already there or no source")
+    if on("hear_bark"):                                  # after rr_voice: appends to the release's English.bin if it made one
+        import rr_hear_bark
+        n = rr_hear_bark.pack_speech(FRESH, RELEASE)
+        log("Sounds/Speech/English.idx + .bin: %d hear-bark lines added" % n if n else "Sounds/Speech: hear-bark lines already there or no source (Blood Money audio)")
     if on("death_jingle") and voice_ready():
         import rr_voice
         jp = rr_voice.jingle_path()
         if jp:
             os.makedirs(os.path.join(RELEASE, "Sounds"), exist_ok=True)
             shutil.copy2(jp, os.path.join(RELEASE, "Sounds", "DeathJingle.wav")); log("Sounds/DeathJingle.wav (death jingle)")
+    if on("fight_music"):                              # prototype: the pre-rendered Mellow Fighting (music-preview/, not in git)
+        src = os.path.join(C47, "music-preview", "Romania", "Mellow Fighting.wav")
+        if not os.path.exists(src):                    # a worktree: music-preview/ only lives in the main checkout
+            src = os.path.join(os.path.dirname(os.path.dirname(C47)), "C47", "music-preview", "Romania", "Mellow Fighting.wav")
+        if os.path.exists(src):
+            os.makedirs(os.path.join(RELEASE, "Sounds"), exist_ok=True)
+            shutil.copy2(src, os.path.join(RELEASE, "Sounds", "FightMusic.wav")); log("Sounds/FightMusic.wav (fight music prototype)")
+        else:
+            log("  fight_music: music-preview/Romania/Mellow Fighting.wav missing (render the .sgt there) - no fight music")
+    # owner 2026-12-10 (playtest 022): the load screen's spinning object = pre-rendered turntables (tools/blender_turntable.py
+    # + tools/turntable_pack.py), one picked at random per load from LoadScreen\*.c47tt; shipped: the owner's Silverballer
+    tt = os.path.join(ASSETS, "turntables")          # ASSETS: the installer points it at its own data copy
+    if os.path.isdir(tt):
+        os.makedirs(os.path.join(RELEASE, "LoadScreen"), exist_ok=True)
+        for f in sorted(os.listdir(tt)):
+            if f.lower().endswith(".c47tt"):
+                shutil.copy2(os.path.join(tt, f), os.path.join(RELEASE, "LoadScreen", f)); log("LoadScreen/%s (load screen turntable)" % f)
+    if on("load_theme"):                               # owner 2026-12-10: the main menu theme plays during a load, fades out as play starts
+        src = os.path.join(C47, "music-preview", "Main", "Main.wav")
+        if not os.path.exists(src):                    # a worktree: music-preview/ only lives in the main checkout
+            src = os.path.join(os.path.dirname(os.path.dirname(C47)), "C47", "music-preview", "Main", "Main.wav")
+        if os.path.exists(src):
+            os.makedirs(os.path.join(RELEASE, "Sounds"), exist_ok=True)
+            shutil.copy2(src, os.path.join(RELEASE, "Sounds", "LoadScreen.wav")); log("Sounds/LoadScreen.wav (the main menu theme for loads)")
+        else:
+            log("  load_theme: music-preview/Main/Main.wav missing (render Music/Main's .sgt there) - loads play no track")
+    if on("attract_demos"):                            # the menu's demo playback: our own recordings, if any (rr_demos.py)
+        import rr_demos
+        rr_demos.ship(RELEASE, log)
     # drop files identical to fresh (nothing to ship)
     for d, ds, fs in os.walk(RELEASE):
         for f in fs:

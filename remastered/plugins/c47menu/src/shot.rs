@@ -31,6 +31,9 @@ pub(crate) unsafe fn fs_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, 
     let code = d + 16;
     let mut c = Code { b: [0; 512], n: 0 };
     c.put(&[0xff, 0x05]); c.u32(SHOT_ANY.as_ptr() as usize);         // inc dword [SHOT_ANY]  (hud_hide.rs: a fight)
+    c.put(&[0x3b, 0x1d]); c.u32(DA_WATCH.as_ptr() as usize);         // cmp ebx,[DA_WATCH]  (disarm.rs: this gun fired?)
+    c.put(&[0x75, 0x06]);                                            // jne +6
+    c.put(&[0xff, 0x05]); c.u32(DA_WATCH_SHOTS.as_ptr() as usize);   // inc dword [DA_WATCH_SHOTS]
     c.put(&[0x8b, 0x43, 0x48, 0x85, 0xc0]);                          // mov eax,[ebx+0x48] ; test eax,eax
     c.put(&[0x74, 0x00]); let j1 = c.n;                              // jz orig
     c.put(&[0x81, 0x38]); c.u32(rb(HERO_VT, PREF_BASE, dlc));           // cmp dword [eax],HERO_VT

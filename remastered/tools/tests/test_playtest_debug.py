@@ -10,6 +10,9 @@ C1_2 (real game, OpenGL, c47menu with PlaytestDebug=1), then:
   4. Ctrl+F12 = the overlay: frames drawn, and 47's screen position (the game's camera through the glFrustum /
      glMultMatrixf hooks) lands inside the window; a screenshot with the overlay is kept for the owner
   5. session_<date>.jsonl exists with position lines about once a second, no crash logged
+  6. the launch timer (playtest 018): c47menu_pt_uptime = seconds since the game process started (within 5 s of the
+     game process's age from Windows GetProcessTimes); snapshot 1's "since_launch" (HH:MM:SS) matches it, and
+     every session log line has an "up" time that never goes back. The overlay draws it as "since launch HH:MM:SS".
 `--stock`: PlaytestDebug=0 (expected to FAIL: no Feedback files).
 """
 import os, sys, json, glob, shutil, struct, time, zlib
@@ -56,6 +59,14 @@ def newest(feed, ext, n):
 
 PLUG_ASI = os.path.join(PLUG, "c47menu.asi")
 
+def proc_age(g):
+    """Seconds since the test game's process was created (Windows GetProcessTimes on its handle)."""
+    import ctypes
+    k = ctypes.windll.kernel32; c, e, kt, ut, now = (ctypes.c_uint64() for _ in range(5))
+    k.GetProcessTimes(ctypes.c_void_p(int(g.hproc)), ctypes.byref(c), ctypes.byref(e), ctypes.byref(kt), ctypes.byref(ut))
+    k.GetSystemTimeAsFileTime(ctypes.byref(now))
+    return (now.value - c.value) / 1e7
+
 def main():
     stock = "--stock" in sys.argv
     os.makedirs(PLUG, exist_ok=True); os.makedirs(OUT, exist_ok=True)
@@ -72,6 +83,9 @@ def main():
         h = g.hero(); hp0 = np.array(g.hero_pos())
         # 1. F12
         g.press("f12"); settle(g, 1.0)
+        up_now = g.plugin_call(os.path.join(PLUG, "c47menu.asi"), "c47menu_pt_uptime", ()); wall_now = proc_age(g)
+        print("  launch timer: plugin %d s, test clock %.1f s" % (up_now, wall_now))
+        checks["launch timer counts from the game's start"] = up_now > 5 and abs(up_now - wall_now) < 5
         pj = newest(feed, "json", 1); pp = newest(feed, "png", 1)
         checks["snapshot files written"] = bool(pj and pp)
         if pj and pp:
@@ -86,6 +100,14 @@ def main():
                                                             and j["hero"]["health"] == 150)
             checks["JSON: inventory, characters, mods, wall clock"] = ("inventory" in j["hero"] and len(j["characters_within_30m"]) > 0
                                                                        and any("PlaytestDebug" in s for s in j["mods"]["c47menu_ini"]) and "wall_clock" in j)
+            sl = j.get("since_launch", ""); hms = sl.split(":")
+            secs = int(hms[0]) * 3600 + int(hms[1]) * 60 + int(hms[2]) if len(hms) == 3 and all(x.isdigit() for x in hms) else -99
+            print("  snapshot 1 since_launch %r (%d s)" % (sl, secs))
+            checks["JSON: since_launch HH:MM:SS matches the timer"] = abs(secs - up_now) <= 3
+            lk = j.get("look_last_2s", {})                                   # per-frame view deltas (jitter evidence for the owner)
+            print("  look_last_2s: %s frames, %s fps, dt %s..%s ms, max dyaw %s cdeg, eye step %s cm" % (lk.get("frames"), lk.get("fps"), lk.get("dt_ms_min"), lk.get("dt_ms_max"), lk.get("max_dyaw_cdeg"), lk.get("max_eye_step_cm")))
+            checks["JSON: look_last_2s per-frame deltas"] = (lk.get("frames", 0) > 5 and len(lk.get("per_frame", [])) == lk["frames"] - 1
+                                                            and all(len(e) == 4 for e in lk["per_frame"]))
             checks["on-screen toast counter"] = rd(0) == 1
         # 2. a kill and a hit
         tl = [t for t in g.characters() if t != h]
@@ -114,6 +136,13 @@ def main():
             print("  snapshot 3 (pause menu): menu flag %s, frame age %s ms, png %s" % (j3["menu_or_laptop_up"], j3["frame_age_ms"], im3))
             shutil.copy2(pp3, os.path.join(OUT, "snapshot_003_menu.png"))
             checks["menu flagged, the clean (undimmed) frame kept"] = j3["menu_or_laptop_up"] is True and im3 is not None and 0 < j3["frame_age_ms"] < 6000 and im3[2] > 44
+        # 3b. a menu up for long (the debrief laptop): the old clean frame is stale, so the screen as it is now (playtest 031)
+        settle(g, 9.0); g.press("f12"); settle(g, 1.0)
+        pj3b = newest(feed, "json", 4)
+        if pj3b:
+            j3b = json.load(open(pj3b))
+            print("  snapshot 4 (menu up 10 s): frame age %s ms" % j3b["frame_age_ms"])
+        checks["menu up > 8 s: a fresh frame, not a stale one"] = bool(pj3b) and json.load(open(pj3b))["frame_age_ms"] < 1500
         g.p.write(pt + 4 * 15, struct.pack("<i", 0)); g.press("esc"); settle(g, 2.0)   # Esc closes it
         # 4. overlay
         g.key_down("ctrl"); g.step(3); g.press("f12"); g.step(3); g.key_up("ctrl"); settle(g, 1.5)
@@ -157,6 +186,12 @@ def main():
         pos = [l for l in lines if l.get("e") == "pos"]
         print("  session log: %d lines, %d position lines, kinds %s" % (len(lines), len(pos), sorted({l.get("e") for l in lines})))
         checks["session log: positions about every second"] = len(pos) >= 8
+        ups = []
+        for l in lines:
+            u = str(l.get("up", "")).split(":")
+            ups.append(int(u[0]) * 3600 + int(u[1]) * 60 + int(u[2]) if len(u) == 3 and all(x.isdigit() for x in u) else -1)
+        print("  session log up times: first %s, last %s" % (lines[0].get("up") if lines else None, lines[-1].get("up") if lines else None))
+        checks["session log: every line has an 'up' time, never going back"] = bool(ups) and min(ups) >= 0 and all(b >= a for a, b in zip(ups, ups[1:]))
         checks["session log: kill, hit, snapshot, no crash"] = ({"kill", "hit", "snapshot"} <= {l.get("e") for l in lines} and "crash" not in {l.get("e") for l in lines})
     except Exception as e:
         import traceback; traceback.print_exc(); checks["no exception"] = False

@@ -1,5 +1,29 @@
 # rating session notes (newest first)
 
+## 2026-12-03 (later) OWNER PLAYTEST CHECKLIST: second wind, midair trophy, stats screen
+Switches (mod/features.ini, then rebuild with build_mod): `second_wind = yes`, `midair_trophy = yes` (both default NO);
+`rating = yes` for the circle + stats screen. Tuning in c47menu.ini `[SecondWind]` / `[Trophies]` / `[Rating]`.
+**Second Wind**
+- Trigger: get shot to death by a guard (a gunshot, not a fall / drowning / explosion). 47 should NOT die: time slows to 25 %,
+  the screen fades red over the window, the hint "SECOND WIND  HEADSHOTS [ ][ ][ ]  N s" shows.
+- Land 3 headshots on guards (shots that hit the head; one pip per NPC head hit): time returns to normal, 47 is up at 25 health.
+  Look at: do the pips tick on real head hits only (not body hits, not misses, not 2 per bullet)? Does the red fade and the slow-mo
+  feel right? Is 10 s enough? (If pips jump without hits or not at all: tell me, the hook may need to move.)
+- Fail it: wait out the 10 s, or take another hit: normal death (the death screen / respawn as usual).
+- Once per mission: die a second time = dies normally. A new mission / a load resets it. Falls and other deaths are never intercepted.
+**Midair Grab trophy**
+- Trigger: kill a guard who holds a weapon, and take the weapon (the pickup key next to it) before it hits the ground (under ~1 s
+  after it leaves his hand). Look at: "Trophy: Midair Grab" line on the end-of-mission rating screen (under the profile lines;
+  needs profiles on), and trophies.ini [Trophies] MidairGrab in the profile folder counting up. Picking it up after it landed
+  must NOT award it. If it never fires although you grabbed in time: tell me (the real pickup may re-parent late; MidairMs in
+  `[Trophies]` widens the window).
+**Stats screen / circle**
+- Finish a mission: the rating + statistics screen appears (Enter continues). Rows: Targets / Guards / Civilians / Sedated /
+  Bodies / Witnesses / Spotted / Alarms, the rating name, then the profile's best time and time trophy.
+- On the laptop (in a mission) and with debug mode on: a small rating + stats text column at the left; no circle on the laptop.
+- Options -> More settings: "Rating stats screen" and "Silent Assassin circle" rows toggle them live.
+- Silent Assassin circle: green a few seconds at the start and red a few seconds after losing SA when HUD auto-hide is on.
+
 ## 2026-12-02 (stage 3) - rating + statistics screen at the end of a mission
 
 Spec: `tasks/SPEC_RATING.md` (ladder: Silent Assassin / Professional / Hitman / Butcher / Mass Murderer from penalty
@@ -107,3 +131,21 @@ a local modified mod/assets/dsoal/c47load.dll blocks the merge (notes read via g
   merge), any options-page test (new rows), `compile_check.py` (all 13 levels, rr_stats patch).
 - By hand once: finish C1_1 (screen shows, Enter continues), sedate a guard with the syringe (Sedated 1, Guards 0, SA kept),
   C5_1 target check, Options -> More settings rows toggle the screen and circle.
+
+## 2026-12-02 playtest 007 feedback
+- Root cause of the failing test_rating_targets: once the objective read worked, `tgt` used ONLY the flip count, and a Die-native
+  kill (or a C1_2 bodyguard) flips nothing. Now target = max(name table, objective flips). rating_targets / saves / stats / screen PASS.
+- C1_2: the table prefix `BlueLotus` + `LimoDriver` = the engine's 9 required names (negotiator + 8 bodyguards incl. the limo
+  driver, re-objectives section 5): none of them is a guard kill. The driver is a required target for the engine (ExitBox wants
+  all 8), so killing OR sedating him costs no SA; sedating him just avoids the body being a kill elsewhere. Nothing else to encode.
+- In-game stats: `rt_mini` (rating.rs) draws the current rating + stats at the left while the laptop is up (laptop_up()) or debug
+  mode is on (ip_debug var != 0); the circle is not drawn while the laptop is up. Built, NOT seen on screen.
+- Save rollback: the counters are scene ints and saves.rs restores scene values, so stats ARE rolled back to the save (F9 test:
+  kills restored). Not rolled back: the sedated list (sedative.rs), the shots/disguise baselines (re-based on load), and the
+  objective flip baseline (OBJ_INIT, re-read on load; already-completed objectives never count again). Lei Ling load crash: not
+  reproduced here (not investigated; rating only reads and writes scene ints).
+- Not done: SA circle following HUD auto-hide (green a few seconds at start, red a few seconds on loss).
+
+## 2026-12-03 SA circle follows HUD auto-hide
+With [HUD] HUDMode=1 the circle shows for 5 s of game time at the start of a mission copy and for 5 s after SA is lost, then hides
+(CIRC_T0 / CIRC_LOST in rating.rs; HUDMode=0 = always shown as before). Never on the laptop. Build ok, rating_stats passes; visual check pending.

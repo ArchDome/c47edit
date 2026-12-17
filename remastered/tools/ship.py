@@ -6,6 +6,7 @@ python ship.py --no-package "message"      skip the PyInstaller package (fast it
 python ship.py --no-backup                 everything but the push to ArchDome/c47edit
 python ship.py --no-install-check          skip installing the packaged exe on a fresh GOG copy
 python ship.py --full                      no shortcuts: every step and every test runs (see below)
+python ship.py --serial                    the test step after package / install-check instead of beside them
 Stops at the first failing step (nothing untested gets packaged or backed up) and prints a timing summary.
 
 Shortcuts (off with --full):
@@ -13,7 +14,10 @@ Shortcuts (off with --full):
     skipped; the skipped ones are listed. After a failure, the next ship runs only what failed or changed.
   - Resume: test-results/ship_state.json remembers the steps that finished for the working tree's git tree hash
     (tracked + untracked files, plus mod/handmade sizes/mtimes). A re-run with the SAME tree (e.g. after a flaky
-    failure, or a fix outside the repo) starts at the step that failed; any change to the tree runs every step again.
+    failure, or a fix outside the repo) starts at the step that failed. A tree that differs only in notes / docs /
+    test scripts / playtest presets (non_build()) keeps the build steps and reruns only the test step; any other
+    change runs every step again.
+  - The test step runs in the background beside package + install-check (they use no game slots).
 Live progress: test-results/status.json (shipstatus.py).
 """
 import hashlib, json, os, shutil, subprocess, sys, tempfile, time
@@ -22,7 +26,7 @@ sys.path.insert(0, HERE)
 import shipstatus
 STATE = os.path.join(HERE, "test-results", "ship_state.json")
 # steps that are only worth skipping on resume: the rest (backups) always run
-RESUMABLE = ("plugins", "build", "sanity", "test", "package", "install-check")
+RESUMABLE = ("lint", "plugins", "build", "sanity", "test", "package", "install-check")
 
 def step(name, cmd):
     t = time.time()
@@ -63,7 +67,10 @@ def tree_hash():
         finally:
             try: os.remove(tmp)
             except OSError: pass
-        h = hashlib.sha1(tree.encode())
+        # the handmade part must NOT include the git tree: changed_paths() tells "only git files changed" by an equal
+        # handmade part (2026-12-03: it was seeded with the tree, so every git change looked like a handmade change
+        # and nothing ever resumed or was reused)
+        h = hashlib.sha1()
         for r, ds, fs in os.walk(os.path.join(C47, "mod", "handmade")):
             for f in sorted(fs):
                 try: st = os.stat(os.path.join(r, f)); h.update(("%s %d %d\n" % (os.path.relpath(os.path.join(r, f), C47).lower(), st.st_size, st.st_mtime_ns)).encode())
@@ -72,10 +79,38 @@ def tree_hash():
     except Exception:
         return None
 
-def load_state(tree):
+def non_build(path):
+    """A path whose change can't change what plugins / build / sanity / package / install-check make or check: notes
+    and docs, the test scripts (the test step's own skip-unchanged handles them), playtest presets. Conservative:
+    everything else - all of mod/, plugins/, tools/ - counts as a build input."""
+    p = path.replace("\\", "/")
+    if p.startswith("mod/"): return False
+    # tools/presets/: playtest presets and the files they take from (no build / package script reads them)
+    return (p.startswith(("tasks/", "video/", "playtests/", "tools/tests/", "tools/presets/"))
+            or p in ("tools/ship.py", "tools/make_playtest.py", "tools/playtest_preset.py", "tools/shipstatus.py")
+            or p.lower().endswith(".md")
+            or ("/" not in p and p.lower().endswith(".txt")))   # the owner's root notes (IDEAS INBOX.txt, ...)
+
+def changed_paths(old, new):
+    """Paths that differ between two tree_hash() values, or None when that can't be told (other mod/handmade data,
+    unknown tree object)."""
+    if not old or not new or old.split("+")[1:] != new.split("+")[1:]: return None
+    r = subprocess.run(["git", "-C", C47, "diff", "--name-only", "--no-renames", old.split("+")[0], new.split("+")[0]],
+                       capture_output=True, text=True)
+    return [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else None
+
+def load_state(tree, verbose=True):
+    """Steps already done for this tree. A different tree whose changes are all non_build() keeps the done steps
+    except the test step (which then runs only the changed tests)."""
     try: st = json.load(open(STATE))
     except (OSError, ValueError): return []
-    return st.get("done", []) if tree and st.get("tree") == tree else []
+    if not tree: return []
+    if st.get("tree") == tree: return st.get("done", [])
+    ch = changed_paths(st.get("tree"), tree)
+    if ch is None or not all(non_build(p) for p in ch): return []
+    if verbose: print("only notes / tests / presets changed since the last ship (%d files: %s) - build steps kept"
+                      % (len(ch), ", ".join(ch[:4]) + (" ..." if len(ch) > 4 else "")), flush=True)
+    return [s for s in st.get("done", []) if s != "test"]
 
 def save_state(tree, done):
     if not tree: return
@@ -100,18 +135,23 @@ def run():
     msg = next((a for a in sys.argv[1:] if not a.startswith("--")), None)
     full = "--full" in sys.argv
     py = sys.executable
+    os.environ["C47_SHIP_RUN"] = "1"      # the ship's own game tests (children inherit this) do not wait for the ship lock
     # compile the plugins first: build_mod packs whatever .asi files are there (git doesn't hold them), and after a
     # merge of session branches the old DLLs were shipped and tested (2026-11-30: 10 "failures" from stale builds)
-    plan = [("plugins", [py, "build_plugins.py"]),
+    plan = [("lint", [py, "lint_plugins.py", "--quiet"]),          # 2 s, static: array sizes, duplicate ids, bare percents, NULs, markers
+            ("plugins", [py, "build_plugins.py"]),
             ("build", [py, "build_mod.py"]),
             # 15 s: C1_4 with every plugin under the crash catcher - a plugin faulting every frame fails here, not
             # 2 hours into a crawling suite (2026-12-02: rating.rs)
             ("sanity", [py, os.path.join("re", "sanity.py")]),
-            ("test", [py, os.path.join("tests", "run_all.py"), "--compile", "--smoke"] + ([] if full else ["--skip-unchanged"]))]
+            ]
+    # package + install check run BEFORE the long test step: packaging bugs (a missing bundled file, module or model)
+    # showed up only after a 60 min suite, three times on 2026-12-02/03; now they fail in the first 10 minutes
     if "--no-package" not in sys.argv:
         plan.append(("package", [py, "package_nexus.py"]))
         if "--no-install-check" not in sys.argv:          # the packaged exe on a fresh GOG copy (~80 s)
             plan.append(("install-check", [py, os.path.join("installer", "test_install_cli.py")]))
+    plan.append(("test", [py, os.path.join("tests", "run_all.py"), "--compile", "--smoke"] + ([] if full else ["--skip-unchanged"])))
     if "--no-backup" not in sys.argv:
         plan.append(("local-backup", [py, "backup_local.py"]))     # mod/ game data, kept off GitHub
         plan.append(("backup", [py, "backup_to_fork.py"] + ([msg] if msg else [])))
@@ -126,19 +166,57 @@ def run():
     if resume: print("resuming (same tree %s): %s already done" % (tree, ", ".join(resume)), flush=True)
     shipstatus.update("ship", started=time.strftime("%Y-%m-%d %H:%M:%S"), tree=tree, steps_done=list(resume),
                       steps=[n for n, _ in plan], result="running", step=None)
-    times = []; finished = list(resume)
-    for name, cmd in plan:
-        if name in resume: continue
-        shipstatus.update("ship", step=name)
-        ok, dt = step(name, cmd); times.append((name, dt))
+    times = []; finished = list(resume); t_all = time.time()
+    # the test step needs only the build: it runs in the background while package + install-check (no game slots,
+    # ~5 min) run here (--serial: one after the other). Its output is printed when it ends.
+    todo = [(n, c) for n, c in plan if n not in resume]
+    bg = None
+    names_todo = [n for n, _ in todo]
+    pk = [i for i, n in enumerate(names_todo) if n in ("package", "install-check")]
+    if "--serial" not in sys.argv and "test" in names_todo and pk:
+        pre = names_todo[:pk[0]]                        # lint / plugins / build / sanity still to run
+        bg_after = pre[-1] if pre else None             # start the tests right after the last of them (None: at once)
+    else: bg_after = False
+    def start_bg():
+        nonlocal bg
+        cmd = dict(plan)["test"]
+        print("== test (in the background, beside package / install-check): %s" % " ".join(cmd[1:]), flush=True)
+        bg = (subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True), time.time())
+        # the output goes to a pipe: read it in a thread so a full pipe never stalls the suite
+        import threading
+        buf = []; th = threading.Thread(target=lambda: buf.extend(bg[0].stdout), daemon=True); th.start()
+        bg = bg + (buf, th)
+    def finish_bg():
+        p, t0, buf, th = bg; p.wait(); th.join()
+        out = "".join(buf).strip().splitlines(); dt = time.time() - t0
+        tail = [l for l in out if not l.startswith("PASS ")][-24:] if p.returncode else (
+            [l for l in out if l.startswith("skipped ")][:1] + out[-3:])
+        print("== test (background) finished", flush=True)
+        for l in tail: print("   " + l)
+        print("   -> %s in %.0f s" % ("OK" if p.returncode == 0 else "FAILED (exit %d)" % p.returncode, dt), flush=True)
+        return p.returncode == 0, dt
+    def stop(name):
+        save_state(tree, finished)
+        shipstatus.update("ship", step=None, result="FAILED at %s" % name)
+        print("\nSTOPPED at %s." % name + (" Re-run without changes to resume here." if tree else "")); sys.exit(1)
+    if bg_after is None: start_bg()
+    for name, cmd in todo:
+        if name == "test" and bg is not None:
+            ok, dt = finish_bg()
+        else:
+            shipstatus.update("ship", step=name)
+            ok, dt = step(name, cmd)
+        times.append((name, dt))
         if not ok:
-            save_state(tree, finished)
-            shipstatus.update("ship", step=None, result="FAILED at %s" % name)
-            print("\nSTOPPED at %s." % name + (" Re-run without changes to resume here." if tree else "")); sys.exit(1)
+            if bg is not None and name != "test":       # let the background tests finish: their passes are recorded
+                print("   (waiting for the background test step: its results are kept for the next ship)", flush=True)
+                finish_bg()
+            stop(name)
         finished.append(name); save_state(tree, finished)
         shipstatus.update("ship", steps_done=list(finished))
+        if bg_after and name == bg_after: start_bg()
     shipstatus.update("ship", step=None, result="OK")
-    print("\nall done: " + ", ".join("%s %.0f s" % t for t in times) + " (total %.0f s)" % sum(t for _, t in times))
+    print("\nall done: " + ", ".join("%s %.0f s" % t for t in times) + " (wall %.0f s)" % (time.time() - t_all))
 
 if __name__ == "__main__":
     main()

@@ -10,7 +10,7 @@ Takes one game slot like any non-RUN_ALONE test.
 """
 import glob, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
-sys.path.insert(0, HERE)
+sys.path.insert(0, HERE); sys.path.insert(0, TOOLS)
 os.environ["C47_CRASHLOG"] = "1"            # before Game(): the catcher is what makes faulting code expensive
 import headless
 
@@ -18,6 +18,10 @@ def opt(name, default, conv):
     return conv(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else default
 
 def main():
+    import lint_plugins                      # static first (2 s): bug classes that cost hours, before a game slot is used
+    bad_lint = lint_plugins.lint()
+    for p in bad_lint: print("LINT", p)
+    if bad_lint: sys.exit("sanity: lint_plugins found %d problem(s)" % len(bad_lint))
     level = opt("--level", "C1_4", str); windows = opt("--windows", 3, int)
     max_av = opt("--max-av", 100, int); max_ms = opt("--max-ms", 250.0, float)
     pdir = opt("--plugin-dir", os.path.join(C47, "mod", "assets", "plugins"), str)

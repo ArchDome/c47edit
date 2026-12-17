@@ -27,6 +27,7 @@ import headless
 import numpy as np
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
+if os.environ.get("C47_SUS_ASI"): ASI = os.environ["C47_SUS_ASI"]       # a private build under test
 STOCK = "--stock" in sys.argv
 SPOT = (-2165.0, 214.0, 2782.0)                  # test_escort's spot (scratch/spot_probe.py), guard at (-2020, 200, 2733)
 GUARD = "RedDragonMember_sf_vip_Corr01Elevator"

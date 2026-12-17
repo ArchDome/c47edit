@@ -1,102 +1,313 @@
-HOW TO SEND ME DATA (new in this build)
--------------------------------------
-- F12 = snapshot: a clean game screenshot + a data file (where 47 is, who's nearby and their state, the last lines
-  said or heard) in this playtest's Feedback folder. In your notes just write "snapshot 3: ...". I read the folder
-  myself, so there's no need to upload anything.
-- Ctrl+F12 = labels: each character's name/state above his head, and 47's coordinates.
-- Ctrl+F11 = a menu of the engine's own debug views (wireframe, see through walls, sound ranges, paths, collision).
-- A session log is written there too, so "about 10 minutes in, in the kitchen" is enough.
+FOR PLAYTEST 031 (fixes from your playtest 030 notes; 030's list follows below for anything you didn't get to)
+For each: do it, look, then tell me the number + OK or what was wrong. Saves from 030 should load. If one doesn't, start fresh.
+Field of view is now 125 in this build (you asked). Ctrl+F12 still shows "since launch HH:MM:SS".
+New: tools\playtest_companion\Playtest Companion.bat - the voice-notes + live event log app. Try it alongside the game.
 
-WHAT'S NEW IN THIS BUILD (short)
---------------------------------
-Keys and camera
-- T = take clothes; fast forward is now Left Alt. F11 = restart (rebindable); Shift+Esc no longer restarts.
-- F1 = first person on/off. V = camera distance (3 steps). H = switch shoulder. F2 = camera mode (over the
-  shoulder / classic centred / the game's own cinematic cameras with tank controls). I = inventory screen.
-- The default third-person view stays the classic centred one; F2 switches to over the shoulder. Tell me if you'd
-  rather have over the shoulder as the default.
-- Ctrl no longer selects several items; only Tab picks a second item for dual wield.
-- Key hints in the action menu: "Take clothes (T)", "Drag (B)", following your binds.
-- Options > Mouse & Keyboard: rebind the number keys, Drag, Take clothes, Fast forward and Restart; "More settings".
-  Options > Graphics: HUD size, HUD auto-hide, centre dot, "Post FX & camera". Options > Sound: Subtitles on/off.
-First person
-- No flip when looking straight down; look down and you see 47's arms, gun, shirt and tie. 75 degrees up and down.
-- No face clipping when sprinting and shooting.
-HUD
-- Auto-hide is ON: only the centre dot in a mission. Health shows when 47 is hurt, shots are fired or a guard goes for
-  him, and stays for 6 s. The weapon box shows when you change items or shoot.
-Saves (one system now)
-- F5 / F9 = quicksave / quickload, part of the same save system (counts against Normal's 5 saves; none on Pro).
-- A load now brings back everything: who's alive or dead, bodies, guard alertness and routines, doors, items picked
-  up or dropped, mission state and timers. No more "guards come back alerted" after F9.
-- Death screen: Enter = respawn at your latest save (Easy unlimited, Normal 5, Pro none), Backspace = give up.
-- Sharper save thumbnails.
-World and sound
-- Draw distance 1.5x further (no more pop-in down the street outside Lee Hong's restaurant).
-- EAX reverb: Options > Sound "Use hardware" / "Use EAX" should now be available. Sewers should echo.
-- Silent dialogue fixed (the bartender, the restroom guard), and the restroom guard lets a bodyguard through.
-- Guard lines no longer talk over each other; subtitles stay to the end of each line and vanish if the speaker dies.
-- Binocular zoom sound and beeping stop at the zoom limits. Map zoom has no drift; the pan hand is selected first.
-Guns
-- Default gun: the original Hardballer in high resolution (and the Beretta 92 SD), named as in the original game.
-  The Silverballer is an installer option. Its slide now moves properly (no second, static slide).
-- Knife: 2-3 stabs to kill (was 6-7).
-- Take-clothes animation: you can move away after about halfway.
-Rating (new)
-- Silent Assassin circle bottom left: green while you hold SA, red when you lose it (non-target kill, body found,
-  witness / spotted, alarm). Stays visible when the HUD auto-hides. Options: Rating on/off, circle on/off.
-- End of a mission: a rating + statistics screen (kills, bodies found, witnesses, shots, time...). No rating in training.
-Third person in first person
-- Picking something up switches to third person for the animation, then back. Ladders: third person until the top.
-Sound
-- 47's death now plays the restored death jingle. Lee Hong has 4 restored voice lines (subtitles are '...' placeholders).
-- Silenced guns use the silenced sounds (pistol, SMG); unsilenced ones their loud sound.
-Guns and items
-- Fire mode shows in the weapon box (manual / semi / auto). A dropped item now stays where you dropped it after a load.
-UI batch
-- Drop a body with the right mouse button again; Q = holster; death-screen prompts; 'Esc to skip' on cutscenes;
-  first launch picks a sensible resolution.
+50. Start the game in fullscreen right after changing resolution. Expect: no "Unable to switch to fullscreen" error
+    (it now retries for up to 3 s; a short black screen at start is OK).
+51. C5_1 The Setup: the main elevator trick (send it up, then run out). Expect: the doors close too fast to get out.
+52. Save, then load. Expect: no "Loading the save" / "Save loaded" / "Loading" texts any more.
+53. Die. Expect: no "Press space to continue"; the death jingle should play.
+54. Guard disguise: walking right up to a guard in the same outfit. Expect: noticed faster, about 1.5 s at 1 m.
+55. Throw something (coin, bottle) near a group of guards. Expect: one guard goes to look, not all of them.
+56. Shoot the ground 4-12 m from an idle guard who can't see you. Expect: one guard comes to look, the others stay.
+57. Shop (C1_4 is best): scroll the list down. Expect: no rank markers on the left, the "2x" boxes stay on their own row.
+58. Inventory with two pistols: no "(2nd)" after the second one's name.
+59. Pause menu: hover Difficulty / Save / Load / Subtitles / Field of view. Expect: darker grey on hover, back to grey after (no blue/red).
+60. (skipped this time: the pointer-start-on-Start-game change is OFF in 031 - it moved the keyboard selection in menus. Back in a later playtest.)
+61. Suspicion and slow-mo bars: now upright, side by side, right of the circle. Do both read well together?
+62. Save from the pause menu, then load. Expect: mission stats (kills, time) are kept, not reset.
+63. Open and close the pause menu, then F9. Expect: the level's splash + red bar + turning pistol, never just black.
+64. The turning Silverballer: smoother (120 frames), a bit further left, and the text on it reads the right way round.
+65. Die with no save at all, press Enter. Expect: the plain mission-failed screen, no endless load.
+66. Die in a firefight with music on. Expect: the death jingle is clearly heard (the game's sound dips under it).
+67. Silverballer SD: in the shop (i) preview, in the item menu, in 47's hand and on the floor it is the Silverballer with a silencer, not the Beretta. Fire it: quiet SD shot. The loud Silverballer still sounds like itself.
+68. C5_1 shop: both Silverballers are for sale. Every mission has both.
+69. Death in C4_1 (Find the Uwa Tribe), Enter to respawn, and starting C4_1 / C4_2 fresh. Expect: no crash (030 crashed here every time).
+70. Options > Graphics: the Field of view row may be missing in 031 (known, being fixed). FOV is still set to 125 by the preset.
+
+FOR PLAYTEST 030 (029's list + items 40-48 at the bottom)
+Only new things nobody has confirmed yet. For each: do it, look, then tell me the number + OK or what was wrong.
+This build: 029 plus suspicion, disguises, hearing and the body rule (items 40-48). Saves from 029 should load. If one doesn't, start fresh.
+Ctrl+F12 still shows "since launch HH:MM:SS"; use it to say when you saw something.
+Music is back ON (you asked, 2026-12-14). The death jingle should play too - see 48.
+Already known, no need to report: after a garrote 47 can end up facing ~25 deg off the camera; the leaves outside
+the restaurant flicker less but not zero yet; secret weapons (Derringer, Taser, Blowpipe, chef's knife) aren't in
+the shop yet; dual Uzis and new animations are on the backburner; the Silverballer grip medallion is still low-poly.
+If the game crashes: just tell me; crash files save themselves to the Feedback folder.
+
+TONIGHT, IF YOU ONLY HAVE 30 MINUTES - do these, in this order:
+  1. (~10 min) Disguises, C1_2 or C1_4: take a guard's outfit, walk past guards in the same outfit and in other
+     outfits, close and far. Does getting noticed feel fair? (items 45, 46)
+  2. (~10 min) Bodies and noise: kill someone, drag the body, walk and run near guards, shoot. Any guard that reacts
+     oddly, instantly, or through a wall? (items 45, 47)
+  3. (~5 min) Music plays, the death jingle plays when you die (48), nothing stutters (40).
+  Press F12 the moment anything feels off - it saves what I need. A few minutes of video helps a lot.
+
+
+REMINDER (you asked for this)
+A. Footage: if you record any of this session, keep the clips - they're for the video (sections by path).
+
+Load screen
+1. Load a level. Expect: your Silverballer turning slowly bottom right, the game's red load bar along the bottom,
+   and NO laptop beep or text sound while it loads.
+2. Die once and listen. Expect: the death jingle plays (you said you'd never heard it).
+
+Movement
+3. Strafe right (D alone). Expect: it now looks like strafe left mirrored - legs cross and step, no two-legged hop.
+4. Sneak forward-right (Space + W+D). Expect: the forward-left sneak mirrored, so both sides match.
+5. Strafe and sneak on stairs and slopes. Expect: feet still land on the steps.
+6. F3 (unlocked camera): walk with W/A/S/D. Expect: W walks 47 away from the camera, S towards it, A/D to its
+   left/right, and he turns smoothly into that direction (like most third-person games). Too fast / slow a turn?
+7. Head look, one more round: stand still and turn the camera left-right-left quickly, then far round.
+   Expect: no jitter, the neck never twists past ~60 deg, the body catches up faster than 022.
+
+Elevators and doors
+8. Drag a body into a lift (C1_4 or C3_1 hotel, C5). Expect: no invisible wall at the door; the body rides with
+   the car. If the body ever jumps ~1.5 m when you let go, tell me where.
+9. Stand in a lift with its doors open, throw a knife out of the door. Expect: it flies out and lands outside.
+   While a lift moves, F5 says why you can't save.
+10. Open a door and walk away. Expect: it stays open (it used to close by itself after a few seconds). Tell me if
+    guards notice you through doors you left open more than feels fair.
+
+Shop and dual wield (all ON in this build)
+11. Laptop shop: the new Silverballer + SD rows, and a "2x" box next to each one-handed gun (pistols, sawed-off).
+    Tick 2x and buy. Expect: you get two, and 47 starts the mission with NOTHING in his hands.
+12. In the mission: hold Tab and click two pistols (or two sawed-offs). Expect: one in each hand.
+13. Armory: on a NORMAL profile (not Kim Bo Kastekniv - that one unlocks everything), finish a mission still carrying
+    a gun you picked up there (e.g. the C1_3 bartender's sawed-off). Expect: the end screen says "Unlocked: ...", and
+    the next mission's shop sells it.
+
+HUD and rating (all ON in this build)
+14. Live mission timer top centre and live stats. Expect: the time keeps counting across Esc menus and the laptop
+    (it used to start from 0 each time you opened the menu).
+15. Slow-mo bar bottom left. Kill, headshot, takedown: the bar refills (a headshot more than a body shot). Press the
+    bullet-time key (F) to spend it. Too fast / slow to fill?
+16. CRT on HUD: the CRT filter now covers the HUD too (on for you; Options can turn it off).
+
+Graphics and map
+17. Draw distance: look up and down from one spot. Expect: far things don't pop in or out with the camera angle -
+    how far you see depends only on where 47 stands.
+18. Hanging banners (e.g. C1_4 street). Expect: solid, no see-through creases.
+19. Laptop map with a pad: zoom centres on the screen (not bottom left), the left stick pans, pan is on by default.
+
+Disarm
+20. Shoot a guard's gun out of his hand, let him pick it up again. Expect: he stays visible (022's invisible guard).
+
+New in 024
+21. The trees outside the C1_4 restaurant: stand still and look at the leaves. Expect: almost no flicker now (MSAA on).
+22. C4_1: kill one of the soldiers riding in on the vehicle, save, load. Expect: only he is dead (in 023 his whole
+    crew of ~23 could come back dead in one pile). Known: a body killed inside a moving vehicle can load ~17 m off.
+
+New in 027 (Armory, normal profile)
+23. Secret weapons: pick up the Taser (C5_1 orderlies), the Blowpipe (C4 natives), the C1_4 chef's knife or a Derringer
+    (C1_4 women) and finish the mission carrying it. Expect: the end screen says "Unlocked: ..." and the next mission's
+    shop sells it. Every mission can now sell any unlocked weapon, the Chinese sword too ($150). The (i) button shows
+    3D previews of the Derringer (game's own low-poly model, blocky), kitchen knife and sword. Prices for the Blowpipe
+    (400), poison syringe (300) and sword (150) are placeholders: tell me what they should cost.
+
+028 adds - not in 027:
+24. Menus by keyboard or controller: open Options, then use the arrows / stick to go down to Graphics and Enter.
+    Expect: every press moves (in 027 the arrows sometimes did nothing after a new screen opened).
+25. In a mission, Esc, then Exit to main menu. Expect: the "Are you sure?" box is on top, not covered by the stats
+    panel; No brings the stats back.
+26. HUD Scale above 1 (Options): the health box and the weapon box sit as close to the screen edges as at Scale 1
+    (they used to drift inward as the HUD grew).
+27. Carry three pistols and press 2 a few times. Expect: they come in the order the inventory lists them, top to
+    bottom, then back to the top.
+28. C5_1: hold a syringe (antidote or poison) in your hand, F5, then F9. Expect: it is still in your hand and the
+    item counts are the same as before the save.
+29. Options > Graphics: change the resolution and press Ok, in the main menu and in a mission. Expect: no crash
+    (027 and earlier crashed here).
+30. Start the game normally a few times and open Options > Graphics each time. Expect: the resolution slider
+    shows your real resolution every time (before, about half the starts showed 640x480 and some graphics options
+    were missing).
+
+---- (the 022 list, for reference) ----
+FOR PLAYTEST 022
+Only new things nobody has confirmed yet. For each: do it, look, then tell me the number + OK or what was wrong.
+This build: 021 plus today's work. Same graphics preset. Saves from 021 should load; if one doesn't, start fresh.
+Ctrl+F12 still shows "since launch HH:MM:SS"; use it to say when you saw something.
+Already known, no need to report: the crouch walk has a small foot snap once per step; F5/F9 while a guard is
+disarmed isn't handled yet; the load screen and laptop aren't widescreen yet (art may look stretched); knives can't
+leave an elevator and bodies can't ride one (written up, later).
+If the game crashes: just tell me; crash files save themselves to the Feedback folder.
+
+REMINDERS (you asked for these)
+A. Controller: never tested yet. Try a pad in the menus, in a mission and on the laptop map (item 16).
+B. Purple pixels on the laptop: open the laptop where you saw them, show the MERCERS money counter too, press F12.
+   Then (if you like) turn texture filtering off and F12 again. One snapshot also tells A2 why the digits look grey.
+
+Loads (new: the game's own Shift+Esc restart)
+1. Save (F5), walk off, load (F9) without touching anything. Expect: no death scene, back in control in ~5 s on
+   the test PC (was ~15), so faster on yours. The level's own loading art shows instead of a black screen.
+2. Listen during a load. Expect: the game's sounds go quiet, the main menu theme plays, and as play starts the theme
+   fades out over ~2 s while the game sound fades back in. No wind, no laptop beeps.
+3. Press keys and move the mouse during a load. Expect: nothing happens while it loads; the moment you're back, 47
+   moves at once. Volume keys / Alt+Tab / your recorder's hotkeys still work during a load.
+4. F10 twice in a mission (Quick Restart). Expect: the mission restarts almost at once.
+5. C1_4: stand near the restaurant, F5, F9, watch for a minute or two. Expect: the chef and waiters stay inside
+   (they used to walk out to the street).
+6. Jump or fall off a ledge and press F5 in mid-air. Expect: "Can't save while falling - try again on solid ground".
+7. Press F9 right as 47 dies. Expect: it still loads (it used to hang).
+
+Movement (head and feet)
+8. Stand still, no gun: look round ~30 deg (only the head turns), then ~50 deg (his body follows). Too much/little?
+9. Same with a gun out: same head behaviour; aim or shoot and he faces the target at once.
+10. Sneak (Space) forward, forward-left, forward-right. Expect: his head looks where he's going.
+11. Strafe left and right (A / D). Expect: feet planted, no sliding or dragged legs, same speed both ways.
+12. Crouch-walk (Ctrl). Expect: slower than 021 (Contracts' pace), feet matching the ground. OK, or faster?
+
+Disarm (ON in this build)
+13. C1_4 or C1_2: shoot a guard in his gun arm. Expect: the gun falls, he runs to it, crouches with 47's pick-up
+    animation, stands up with the gun VISIBLE in his hand and shoots back (your invisible-gun bug).
+14. Do it again but grab his gun first. Expect: he stays unarmed.
+
+Badass Assassin rating (new)
+15. Play a mission killing only with headshots and without getting hit. Esc menu, second column: "Badass Assassin",
+    slips, shots, hits, misses, accuracy, headshots, hits taken, time. One slip (a miss, a body shot or a hit taken)
+    is allowed; a second shows "Badass lost". The end screen shows the same. F5/F9 keeps the numbers.
+
+Laptop map
+16. Open the map (all three ways) with the mouse: the hand should already be picked and the wheel should zoom. If it
+    doesn't, just tell me - the playtest log now records why. With a pad: right stick pans (zoom in a bit first),
+    RT/LT zoom, "RS" / "LT RT" labels next to the tools.
+
+Debug keys (new, not saved)
+17. F7 colour grade on/off, F8 / Shift+F8 stronger/weaker, Ctrl+F7 the chapter's own grade. A short text shows the state.
+18. Ctrl+F8 cycles a CRT filter: Clean monitor, Arcade, Old TV, off. Any you like?
+
+---- (the 021 list, for reference) ----
+FOR PLAYTEST 021
+Only new things nobody has confirmed yet. For each: do it, look, then tell me the number + OK or what was wrong.
+This build: 020 plus your movement review build. Same graphics preset. Saves from 020 should load.
+Ctrl+F12 still shows "since launch HH:MM:SS"; use it to say when you saw something.
+Already known, no need to report: loaded magazine refilled from reserve after a load; the C3_1 laptop is sometimes slow;
+the death wind / laptop beeps still play during a load, the curtain is still the load screen and you can still press
+keys during a load (all being worked on now); strafe walk, crouch-walk loops and foot placement aren't changed yet.
+If the game crashes: just tell me; crash files save themselves to the Feedback folder.
+
+Turning (new: no more turning on a dime)
+1. Stand still, no gun out, move the mouse slowly left and right. Expect: only 47's head turns (up to about 75 deg);
+   chest and legs stay still.
+2. Keep turning the camera past ~60 deg. Expect: his body turns after it with his own turn animation, feet stepping
+   round (not spinning in place), up to 120 deg a second (a quarter turn ~1 s). Tell me if it feels too slow or too fast,
+   or if 60 deg should be more / less (both are easy settings).
+3. Walk, or draw a gun, and turn. Expect: he turns with the camera straight away, as before.
+4. Crouch (Ctrl) and turn standing still. Expect: works and looks natural.
+Movement (new defaults)
+5. Hold Space to sneak. Expect: Contracts' faster sneak in 8 directions (your pick to A2). Too fast / OK?
+Loads
+6. Load a save without touching anything. Expect: ~10-15 s or less (was ~31 s), the death scene and the briefing laptop
+   skip themselves, no drop sound at the start.
+7. Press F9 straight after a mission starts. Expect: "Can't load yet - try again in a moment" (not nothing).
+
+---- (the 020 list, for reference) ----
+FOR PLAYTEST 020
+Only new things nobody has confirmed yet. For each: do it, look, then tell me the number + OK or what was wrong.
+This build: the same graphics preset as 019, with your 019 fixes. Guards securing loose guns is still OFF.
+Saves from 019 should load. If one doesn't, start the mission fresh and tell me.
+Ctrl+F12 still shows "since launch HH:MM:SS"; use it to say when you saw something.
+Already known, no need to report: after a load, drawing a gun refills its magazine from the reserve (loaded rounds
+aren't saved yet, so you lose up to one magazine per load); the C3_1 briefing laptop is sometimes slow to load; F5/F9 do nothing while 47 is dead (use the respawn).
+Also known: an empty ammo type (0 spare rounds) isn't kept by a save (no rounds are lost).
+If the game crashes: just tell me; crash files save themselves to the Feedback folder.
+
+Loading
+1. Load a level from the main menu twice (e.g. C1_4, exit, C1_4 again). Expect: the FIRST load of each level is
+   still slow (~8-10 s, a texture cache is built), the SECOND is fast (~3-5 s). No "Not responding" window.
+2. Die. Expect: the "respawn?" prompt after ~4 s (not ~19 s); Enter or a click brings it up at once.
+
 Saves
-- The crash on loading a checkpoint is fixed.
-Graphics (opt-in, all OFF by default): Options > Graphics > Modern preset (sharpen, vignette, grade), MSAA, better
-  depth, high-resolution texture replacement. Try the preset if you like; tell me what looks good or bad.
+3. Kill a guard or two, save (F5), load (F9). Expect: the bodies lie still and stay dead (no standing up,
+   no patrolling, no other animations).
+4. After that load, walk 47 past and through those bodies, then drag one. Expect: they don't slide or fall through
+   the floor, and you CAN drag them (new: bodies are ragdolls again after a load).
+5. Hold a gun in your hand, save, load. Expect: the same gun is back in 47's hand. With empty hands: empty hands.
+6. After loads, check 47's hand against the inventory. Expect: never a gun in hand that isn't in the inventory
+   (019's phantom Uzi). If it happens: F12 at once.
+6b. Carry an SMG, rifle or shotgun with spare ammo, save, load. Expect: the spare ammo is still there and it fires
+   (before, those guns came back with 0 spare ammo).
+6c. C5_1: sedate someone with the syringe, save, load. Expect: no crash (it used to crash on every such load),
+   the patient still asleep, no intro cutscene playing over the loaded mission.
+6d. Then shoot the sleeping patient after that load. Expect: he dies and counts as a kill (before, a shot after a
+   load did nothing, so a "finish the sedated target" mission couldn't be completed).
+6f. Play a while with LOTS of saves and loads (5+ F9s in one level, a respawn or two, Exit to menu and back).
+   Expect: every load ~30-45 s and correct: your items, your spot, the dead stay dead (before, the 3rd-4th load
+   took ~2.5 min and reset the mission to its start).
+6g. Throw things a lot (G), including right after a takedown and with empty hands. Expect: no crash (before, a
+   throw with an empty hand could crash the game).
+6h. Jump or drop off a ledge and press F5 while falling. Expect: "Can't save while falling - try again on solid
+   ground"; F5 works once you land. F5 on stairs (walking, running, crouched) still saves.
+6e. Save while dragging a body, with a body left behind a closed door, and after taking a guard's clothes; load each.
+   Expect: the dragged body lies where it was at the save and can be dragged again; the body behind a closed door stays in its room
+   with the door shut; the stripped body stays stripped and 47 keeps the disguise.
 
-Other fixes
-- Floating bodies in slow motion; loading after a death; T on doors and switches; controller D-pad map; Windows
-  screenshots no longer show the pause menu.
+Throwing (G)
+7. Default throw distance is halved. Expect: a normal hold lands roughly 1.5-7.5 m away; looking up still lobs further.
+8. Throw a knife at a guard. Expect: you SEE the knife fly through the air. It hits only if it actually reaches him:
+   head/chest kills (then he ragdolls), arm/leg only wounds. No stab animation on him, no knife appearing at the body.
+9. Throw a knife past a guard / into a wall. Expect: it misses, the wall stops it, it lies on the floor where it
+   landed and you can pick it up again.
+10. Listen when things land (sound ON). Expect: metal for a knife or gun, glass for a bottle, a wood thud for others,
+    a flesh sound on a hit. Tell me if a gun clatters twice, or if a landing ever crashes the game.
+11. Throw something near guards who can't see you. Expect: the first guard who goes to look says a line like
+    "Huh? What was that?" (once, not every guard). Tell me if the subtitle doesn't match what he says.
+12. Throw while walking in the shoulder camera. Tell me if throws feel off-centre from where the camera points.
 
-NEEDS YOUR EYE AND FEEL (the tests can't judge these)
------------------------------------------------------
-1. EAX: are the Sound options clickable now? Does a sewer or big room echo? Any crackle or missing sound?
-2. F1 / V / H / F2: do they feel right? Which view would you like as the default?
-3. Saves: save, kill someone, quickload / load: is everything back as it was (bodies, alert guards, doors, items)?
-   Do restored guards carry on their routines naturally? Are the thumbnails sharp enough?
-4. Respawn on the death screen: is the text clear?
-5. HUD auto-hide: does health come and go at the right moments?
-6. Draw distance: still any pop-in? Any slowdown?
-7. Hardballer: does the gun look right in hand, in the shop and on the laptop screens?
-8. First person looking down: how does 47's body look?
-9. Fullscreen: change resolution in Options > Graphics, Apply: the restart box must appear on its own.
+Walking (new: Contracts' walk clips, WalkDirections=1)
+12b. Walk W+A, W+D, S+A, S+D, A, D, and S. Expect: 47's hips turn into the step (no legs sliding sideways under a
+    forward-facing body); S is a real walk back. Same with Ctrl held (crouch diagonals). Known: changing direction
+    snaps the hips (no blend, like the original). Space sneak is C47's own, unchanged.
+12c. Walk diagonally up a kerb or stairs. Expect: feet still land on the step (one on the street, one on the kerb).
 
-KNOWN PROBLEMS (don't spend time on these)
-------------------------------------------
-- The camera doesn't follow 47's head when he picks something up in first person (back burner).
-- Ladder switch to third person is unverified on a real ladder; the pickup timer (2 s) is judged by eye.
-- The rating screen has not been seen in a real mission yet; the target of C5_1 is unverified.
-- Fire-mode click sound: not done. Nothing new has been judged by ear, so please say if the jingle or gun sounds are off.
+Text
+13. Look at the laptop text (e.g. before S and T) and the HUD's HEALTH / ARMOR and "%". Expect: no thin vertical lines
+    or stray pixels (text is now drawn without MSAA). Also check a cutscene title, e.g. "The Lee Hong Assassination".
 
-QUESTIONS FOR YOU
------------------
-- Take-clothes from the context menu could be interrupted in 006: was that with a controller, in first person,
-  or right after dragging a body?
-- Rating: does the circle go red when it should? Is the end screen readable? Anything missing from the statistics?
-- Pickup / ladder third person: does the switch feel smooth, or jarring?
-- Mellow Fighting: which tracks in music-preview would suit death / low-health music?
+029 adds - not in 028:
+31. Settings window: run Setup.exe in the playtest folder (Steam's launch prompt opens it in an install). Expect: the
+    47 'GAME SETUP' banner, tabs Display / Graphics / Game. Change the resolution, Save, Play: the game uses it.
+    Then 'Reset to safe defaults': an 800x600 window, effects off, your controls and sound unchanged; Undo puts the
+    old settings back.
+32. Finish a mission as Silent Assassin (no kills but the target, never spotted). Expect: the rating screen says
+    'Congratulations! Your first Silent Assassin.' and 'SA every mission for an exclusive weapon: 1/12' (the first time;
+    after that 'Silent Assassin missions: n/12'). Which weapon should 12/12 unlock? Tell me.
+33. Armory again (item 13 could not work in 028: the unlocks had nowhere to be stored). Carry a picked-up gun out of a
+    mission: expect 'Unlocked: ...' on the rating screen and the gun in the next shop.
+34. Cheats (ON in this build): in a mission press Esc, type something to takeout (spaces don't matter). Expect
+    'Cheat on: Turbo x2', and the game runs twice as fast after Esc. Type it again = off. Also try prodigal son
+    (all weapons), is it bulletproof (god mode), tobias rieper (invisible), say hello (infinite ammo).
+35. Banana cheat (only if banana_cheat is on in the build): in a mission with a Beretta (prodigal son gives one),
+    Esc, type go bananas, Esc. Expect the Beretta in 47's hand (and guards') to be a yellow banana; shots do no
+    damage (no sound change yet). Type it again = the gun is back. Tell me how the banana looks.
+36. Q (holster) no longer flashes the item bar: 47 just puts the gun away. Try it with a pistol, an SMG, a rifle (goes
+    to his left hand, as before) and right after picking something up. Also the car bomb in C1_2 (was a problem).
+37. C1_3: pick up the kitchen knife, holster it (Q or the menu): it stays in the item menu as "Kitchen knife" (it
+    used to vanish). Same for the M16 / Persuader / sword in C1_4 if you pick one up.
+38. Recoil (on in this build): in first person (F1) each shot kicks the view up a little; hold the trigger on an SMG /
+    AK and pull the mouse down to stay on target. Too much / too little? (Easy = half, Professional = 1.5x.)
+39. Esc in a mission: a new "Save / Load" row under "Exit to main menu" opens the save screen (same as F6). Does it
+    look like the stock rows?
 
-PENDING YOUR OK (built, but you haven't approved them yet)
-----------------------------------------------------------
-- Brothel door patdown at Lee Hong's restaurant (ON). Guard voice OK? Search every time, or only once?
-- Suspicion meter (OFF: Suspicion=1 in scripts\c47menu.ini to try it).
-- Post effects: bloom, FXAA, SSAO, colour grade, grain (all OFF; Options > Graphics > Post FX & camera).
-- Water: invisible walls by rivers and the sea removed, 47 drowns in deep water (ON).
-- Steam version support (needs one try on your Steam copy: tasks/STEAM_SUPPORT.md, section 5).
+--- next build (030) ---
+40. Smoothness: the mod no longer stutters for a moment every 2 s while you play (the save-screen picture grab was
+    slow). Walk / turn the camera for a minute: any small regular hitch left?
+41. Training mission: the Silent Assassin circle no longer blinks for a split second at the start.
+42. C1_4 with every weapon: the number key for close combat (1) now gives the sword / Persuader first, then the wire.
+    Fine, or should 1 go straight to the fibre wire?
+43. Guards shoot back: since playtest 018 some armed guards never fired at 47 (a disarm setting started with a random
+    value). Get spotted with a gun out in C1_2 / C1_4: do all the guards who attack you actually shoot?
+44. Options > Graphics: change the display driver (or the screen size), Ok -> the box now says "...Quit the game now?"
+    Yes closes the game (start it again yourself; it no longer restarts on its own - Windows Defender flagged that).
+    Also: no Windows Security warning about c47gfx when you install or start 030?
+45. Suspicion is ON (every mission): guards no longer spot you in one frame. A bar at the bottom left fills while the
+    worst guard grows suspicious (white -> red, a "!" when full = the stock reaction: warning / escort / attack).
+    Trespass, run close by: it fills. A gun out within 5 m (Normal), dragging a body, or standing within 3 m of a
+    body while a guard sees you: spotted at once.
+    Does it feel fair? Too fast / too slow?
+46. Disguises (with suspicion): only guards in the SAME outfit as you get suspicious, and only within ~2.7 m. Stand
+    1 m from one: about 2 s; 3 m away: never. Guards in other outfits ignore you unless you draw / drag. Try C1_2.
+47. Hearing: guards hear you walk from ~3 m, run from ~4.5 m, never while crouched; your loud shots carry 25 m
+    (Normal). Sneak up on a guard crouched, then walk the last steps: does he turn?
+48. Death jingle: if it still doesn't play, send the Feedback folder - the log now says "jingle started" or why not.

@@ -41,6 +41,7 @@ def main():
     checks = {}
     try:
         tc.to_mission(g)
+        tc.wait_limo(g)                                      # C1_2's limo window: F5/F6 saves are refused until the passengers left the car
         call("c47menu_sv_set_difficulty", 0)
         end = time.time() + 15                           # the plugin's baseline (2 s after a new 47 is in play)
         while not stock and time.time() < end and call("c47menu_sv_scene") & 0xfff == 0: tc.run(g, 0.5)
@@ -60,7 +61,7 @@ def main():
         for i in range(240):
             tc.run(g, 0.25); seen += [l for l in g.take_log() if "cene" in l]
             if any("Prescene push C1_HongKong" in l for l in seen) and any(l.rstrip().endswith("C1_2_Laptop") for l in seen[-3:]): break
-        g.advance(3); g.press("esc"); g.advance(1)
+        tc.power_briefing(g)
         end = time.time() + 60
         while not stock and time.time() < end:
             if ((call("c47menu_sv_dbg") >> 8) & 0xff) > loads0 and (call("c47menu_sv_state") >> 28) == 0: break

@@ -61,7 +61,7 @@ static mut SQ_FONT: usize = 0;
 /// SwapBuffers hook (game thread, the game's GL context): draw the cached squares.
 pub(crate) unsafe fn sq_draw(g: &Gl, hdc: usize) {
     let n = SQ_N.load(SeqCst);
-    if n == 0 { SQ_DRAWN.store(0, SeqCst); return; }
+    if n == 0 || laptop_up() { SQ_DRAWN.store(0, SeqCst); return; }      // (owner's ideas inbox 2026-12-03: never over the laptop)
     if RECTF == 0 { RECTF = export(module(b"opengl32.dll"), b"glRectf"); if RECTF == 0 { return; } }
     let rect: FnRectf = core::mem::transmute(RECTF);
     let mut r = [0i32; 4];

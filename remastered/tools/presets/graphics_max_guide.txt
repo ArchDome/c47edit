@@ -1,0 +1,38 @@
+GRAPHICS MAX - WHAT TO LOOK AT
+Everything is on, so you see all of the graphics work at once. Turn things off one by one to compare.
+  [LOOK] = worth a look.  [EXPERIMENTAL] = new or barely tried, may look wrong.
+  "off:" = how to turn it off. Post FX keys are in scripts\c47gfx.ini (edit, save, restart the game), and most
+  are also on Options > Graphics > Post FX. Feature switches need the switch: put "none" or another preset in
+  playtest-preset.txt and double-click "Apply preset.bat" (a few minutes, same build).
+
+POST FX (scripts\c47gfx.ini [Post]; Preset=2 = Custom: Modern's look + the three extra looks)
+  [LOOK] Colour grade per chapter (Hong Kong, Rotterdam ...)      off: ColorGrade=0 (LevelGrade=0 = one grade everywhere)
+  [LOOK] Ambient occlusion, strong: shadows in corners / contact   off: AmbientOcclusion=0 (softer: AOStrength=60)
+  [LOOK] Bloom, strong: lamps and sky glow                         off: Bloom=0 (milder: BloomStrength=40)
+  [LOOK] FXAA edge smoothing + light sharpen                       off: Antialias=0 / Sharpen=0
+  [LOOK] Vignette (darker corners)                                 off: Vignette=0
+  [EXPERIMENTAL] Film grain                                        off: FilmGrain=0
+  [EXPERIMENTAL] Depth haze: far surfaces fade to grey-blue        off: DepthHaze=0
+  [EXPERIMENTAL] Tonemap: soft highlights + contrast curve         off: Tonemap=0
+  Everything at once back to the original look: Preset=0 and all of the above 0.
+
+RENDERING (scripts\c47gfx.ini [Render])
+  [LOOK] Upscaled textures (your Upscayl pack, 815 files in scripts\textures)   off: TextureReplace=0
+  [LOOK] MSAA 4x edge smoothing (restart needed; costs speed)                   off: MSAA=0
+  [LOOK] Trilinear + 16x anisotropic filtering, on every world texture          off: TextureFilterAll=0 (all), TextureFilter=0 (replaced ones), Aniso=8 (less)
+  BetterDepth=1: 24-bit depth + stencil (needed by AO and the stencil shadows; leave on)
+
+LIGHT AND SHADOWS (scripts\c47gfx.ini [Light])
+  [EXPERIMENTAL] Character light "bright": 47 and the guards lit brighter and flatter   off: CharLight=0 (1 = soft)
+  [EXPERIMENTAL] Soft character shadows (lighter shadow polygons)                         off: ShadowSoft=0
+  [EXPERIMENTAL] Stencil shadow volumes (feature stencil_shadows; crude, may flicker or cut through walls)   off: ShadowVolume=0
+
+MODELS AND WORLD (feature switches: Apply preset.bat to turn off)
+  [EXPERIMENTAL] Smoother bald head, two subdivision steps (smooth_head + smooth_head_2)
+  [EXPERIMENTAL] Smoother hands, fingers, feet (smooth_limbs)
+  [EXPERIMENTAL] C1_4 restaurant chairs knocked over by shots (furniture_physics) and tables / chairs breaking (furniture_break)
+  [EXPERIMENTAL] C2_2 harbour: items and bodies sink instead of lying on the water (water_splash; no splash effect yet)
+  Not on: eax_tuning (sound, left at its default)
+
+PICTURES: the "Graphics pictures" folder here has the newest graphics screenshots from the tests (the graphics
+preset in C0_1 and C1_1, and anisotropic filtering before / after).

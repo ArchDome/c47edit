@@ -5,6 +5,425 @@ Started 2026-11-28 from playtesting with Claude. The older task lists are `Level
 Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a level in ~20 s).
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
+## Owner notes 2026-12-16 (afternoon)
+- [ ] Laptop shop: a button next to the ammo count that fills max ammo for all selected weapons (helper working on it, with the controller items)
+- [ ] Controller: Select tap = cycle camera modes (every zoom level, then first person); Select hold = unlocked camera; R3 = camera side left / right / center (helper)
+- [ ] Controller: left stick still doesn't move 47 in game (helper)
+- [ ] Controller: the pause button doesn't work (helper)
+- [ ] Find the Uwa Tribe intro cutscene: 47's usual lines are not heard
+- [ ] Find the Uwa Tribe intro cutscene: the knot on 47's bandana doesn't move (cloth/physics frozen)
+- [ ] Desert Eagle: its slide is missing until the first shot (check the hi-res model's slide / MatPos parts; SD audit noted the armory-imported Desert Eagle is the stock low-poly one in C1_1, C2_1, C2_2)
+
+## Owner playtest 031 (2026-12-16 evening; companion notes playtests/031 Feedback/voice_notes_2026-12-16.md, C1_4)
+- [x] Laptop shop [FILL] and controller items above: merged for 032 (342edfb); left stick not reproduced, needs an F12 with the new pad list
+- [ ] Alt-Tab back in: the mouse cursor stays visible, stuck in the middle of the screen; only fixed by alt-tabbing and clicking again
+- [ ] Slide missing before the first shot on ALL pistols, at one point or another (seen on the Silverballer too; widens the Desert Eagle item above)
+- [ ] Recoil seems active only in first person
+- [x] (merged a38eb36: full meter -> same-outfit guard attacks; Contracts GIFs skipped by owner) Same disguise: suspicion rises next to a guard but cover is never blown. Research Hitman Contracts: how suspicion builds with distance while in the same disguise; GIFs of walking past a guard at several distances; then emulate it
+- [ ] Research Contracts' sneak and crouch walk cycles and the normal walk: comparison GIFs, a GIF of the skeleton data, side by side with the mod's. Strafing is still broken
+- [x] (fixed: a menu frame older than 8 s is re-grabbed; test_playtest_debug PASS) F12 snapshot on the debrief laptop showed 47's death frame from earlier, not the laptop screen (stale capture outside 3D scenes)
+- [x] (fixed e2e8211: "Red Dragon members", same 3000 fee) C1_4 debrief: "C1_4/Post_laptop/Kills/2  1 x -3000" - stock locale has no label for kill category 2 in C1_4, so the raw key shows (stock bug). Add the label (likely the guards) to locale
+- [ ] Mercers LCD purple pixels: not visible in the compressed Windows screenshot; need the original full-size PNG
+- [x] Companion app: Ctrl+N starts / closes an issue; a button that sends the notes and Feedback straight to Claude
+- [ ] Death screen: the "press space" text is still shown, and Space still works there
+- [ ] C1_4 (Lee Hong's HQ): extend the ocean so it still reaches the horizon with the expanded draw distance
+
+## Owner playtest 030 (2026-12-15 evening; F12 001-016 in playtests/030 Feedback: C1_4, C2_1 = Plutonium Runs Loose)
+Crashes / blockers:
+- [ ] Crash C1_4 at the briefing (crash_193909: HitmanDlc+0x1c1238, game time 0, right after lDetailItem changed = shop
+      item preview); owner had turned on all graphics settings. Repro with the shop + max graphics.
+- [ ] Crash C2_1 on F11 quick restart (crash_201448: System.dll+0x12baa, stack EngineData+0xc1e1 / HitmanDlc+0x1ed3f3).
+- [ ] Death -> Enter "load from save" with no save yet in the mission: loads forever, a second main-menu theme plays
+      (the laptop screen loaded underneath). Not reproduced a second time.
+- [ ] Startup "OpenGL: Unable to switch to fullscreen" after a resolution change; the 2nd start works. startup_193105 /
+      193402 end at "game window in front" (quit before hitmandlc loads). Likely the mode switch right after the
+      previous exit's mode restore; retry the mode switch (or wait for the display) instead of failing.
+Saves / load screens:
+- [ ] Mission stats (live timer / kills / shots) reset after loading a save; save them in the save.
+- [ ] One load showed only black + the spinning Silverballer (no splash / loading bar); the next load was normal. Every
+      load screen the same: splash + bar.
+- [ ] Load screen: Silverballer spin smoother (more in-between frames, same speed); move it a bit left; the Hitman
+      logo and probably the splash text are mirrored (flipped).
+Death screen:
+- [ ] Death jingle: the log says "jingle started" at all 3 deaths but the owner heard it once. Suspect the 8 sound
+      channels (owner's "only 8 channels" screenshot): no free channel -> silent. Raise the channel count / reserve one.
+- [ ] Death screen still shows "Press space to continue this mission (2/3)" bottom left (snapshot 011): disable the
+      Space checkpoint hotkey and hide the text.
+Menus / HUD:
+- [ ] Shop: mission rank (SA / BA) markers are drawn but vanish when the list scrolls (rows move; markers.rs keys on
+      list rows - the shop reuses the level-list layout?). Check which list it is.
+- [ ] Shop: the "2x" text overlaps the gun name.
+- [ ] Shop / menus: use the owner's Silverballer models in the menu previews.
+- [ ] Inventory: the second pistol slot says "2nd" - drop it.
+- [ ] Slow-mo and suspicion bars overlap: make BOTH bars vertical.
+- [ ] Native menu text hover: blue on hover, red after the mouse leaves. Match the original: darker grey on hover,
+      back to the original grey after.
+- [ ] Main menu: the mouse starts over Start Game; after Enter, over Ok in the profile box.
+- [ ] "Only 8 channels" (Options > Sound?): explain / raise.
+Gameplay:
+- [ ] Same-outfit detection faster (owner tested Normal).
+- [ ] Many guards still investigate the same thrown-object sound (one investigator per sound).
+- [ ] Can't drop the flyer.
+- [ ] Waiters frozen mid-walk during their conversation (snapshot 007): blend to a standing idle.
+- [ ] Elevator body drag: from outside in, the body shakes at an invisible barrier (the car's InsideBound / sill);
+      from inside it sometimes comes through. A body dropped inside the car: Drag is greyed (snapshots 008-009).
+- [ ] Stun gun: 47 only holds his arm out; see how Contracts does it.
+- [x] C5_1 exploit: send the elevator up from inside and step out before the doors shut (skips the CIA agent). The car
+      door now slides in 0.35 s instead of 0.78 (elevator.rs c5_doors; tests/test_c5_1_elevator_door.py PASS).
+C2_1 Plutonium Runs Loose:
+- [ ] 47 walks on water where he should fall in and die (snapshot 014).
+- [ ] Distant haze fades to grey/white but far objects are black (012-013): make this level's haze black.
+- [ ] A ladder 47 can't climb (snapshot 015).
+Tools:
+- [ ] Voice notes while playing: record the owner's spoken observations, speech-to-text, timestamped like the F12 snapshots / crashes.
+- [x] FieldOfView 125 for future playtests (tools/presets/playtest/playtest023.ini [c47menu.ini Menu]).
+
+## Owner playtest 022 (2026-12-10 evening; F12 001-014 in playtests/022 Feedback, all C1_4)
+Owner: loads "good work", chefs come outside after a load now (fixed). Music muted for now (remind later).
+Map / controller (A2):
+- [x] (DONE: 1e3c181; audit 2026-12-12) Controller map zoom is anchored at the bottom-left corner; zoom around the centre.
+- [x] (DONE: 1e3c181; audit 2026-12-12) Controller left stick doesn't move/pan the map.
+- [x] (DONE: f0f1923; audit 2026-12-12) Map pan still not on by default.
+Graphics:
+- [x] (DONE: 734507d; audit 2026-12-12) Hanging cloth banners (C1_4 restaurant front, F12 002-006) are see-through (the far side's letters show
+  through). Base game is opaque, make them opaque.
+- [ ] Flickering tree leaves outside the restaurant (C1_4).
+- [ ] DRAW DISTANCE (F12 010-014): a far building is missing until 47 looks left/right or walks closer. Camera angle
+  changes what is drawn; tie it to the player's distance so camera turns never pop distant buildings in/out.
+- [x] (DONE: 344d104; audit 2026-12-12) CRT: add a toggle so the whole HUD goes through the CRT filter too; ON for the owner.
+Movement / animation (lane: movement):
+- [ ] Head follow, one more pass (F12 007-009): range is better and he turns sooner, but after the first body turn,
+  further turns in the same direction come faster and jittery; the head runs ahead of the body and the neck twists
+  past what looks possible when looking quickly.
+- [ ] Movement animations: complaints from 020/021 still stand (very important). Owner wants a detailed breakdown of
+  how animations are ported and looped, and a way to see the skeleton to point at where it falls apart.
+Saves / load screen:
+- [x] (DONE: 5c22704; audit 2026-12-12) A laptop beep or text-typing sound played for a split second on a load (owner listening with music off).
+- [x] (DONE: 5c22704; audit 2026-12-12) Load screen: use the game's own red loading bar (as on a mission's first load).
+- [ ] Load screen: replace the spinning Silverballer with a hi-res in-game object rotating about its centre,
+  bottom right, random object each time. Estimate first.
+Elevators:
+- [x] (DONE: 6664f4e; audit 2026-12-12) An invisible barrier stops dragging a body into an elevator (the sill; known risk in elevator-drag).
+Badass rating / HUD:
+- [x] (DONE: f27365c; audit 2026-12-12) The mission time starts from 0 every time the rating menu opens.
+- [x] (DONE: f27365c; audit 2026-12-12) Option: live mission timer, top centre of the screen.
+- [x] (DONE: f27365c; audit 2026-12-12) Option: live mission stats in game.
+- [x] (DONE: f27365c; audit 2026-12-12) NEW: slow-mo meter (bottom left). Full bar = a couple of seconds of slow-mo; refills from actions, more for
+  more impressive ones (objective done, takedown, headshot > normal kill). Balance as we go.
+Disarm:
+- [x] (DONE: 5996470; audit 2026-12-12) A guard who picked up his dropped gun turned invisible after the pick-up animation.
+
+## Owner playtest 020 (2026-12-09 evening; F12 001-009 + load_diff_*.txt in playtests/020 Feedback)
+Owner: saves WORK (body back after a load, draggable, stripped clothes kept). Owner's order: walk cycle + steady
+turn first, take-clothes skip fix after those.
+Movement / camera / animation (lane: movement):
+- [ ] Remove steady turn. Locked camera: chest + legs stay still, the HEAD follows the cursor; past a min left/right
+      angle the body starts turning too (natural, no turning on a dime).
+- [ ] F3 unlocked camera = camera-relative movement: A/D turn 47's body and walk straight that way (no strafe); the
+      camera can face 47's front; S walks him towards the camera.
+- [ ] Zoomed-out camera looking up peeks through the floor on some surfaces (C1_4 sidewalk).
+- [ ] Foot placement (F12 001-008): feet bias to stay together, one leg angled unnaturally next to the other on stairs
+      / kerbs. F12 005 is the good case (bridges the gap, both feet in contact).
+- [x] (DONE: bbec4ee; audit 2026-12-12) Ported strafe RIGHT walk looks broken; strafe LEFT looks better but may be too fast (sliding).
+- [ ] Crouch walk: diagonals loop smoother but one foot points down the whole time (feet must land flat); forward /
+      back / left / right have a harsh loop reset (legs jump to catch up). Compare to Contracts.
+- [ ] Take clothes skippable by movement again (fixed before; regression). LAST in this lane, after the walk work.
+- [ ] Take clothes shortcut T no longer works.
+      2026-12-12: test_take_clothes PASSES in the default view (ThirdPersonMode=1, classic centred): T opens the context
+      menu and takes the clothes. Over the shoulder (not the default) the camera ray passes ~35 cm beside a body
+      70 cm away and the menu is empty. Need the owner's exact case (view, distance, which level) to go further.
+- [ ] LATER, WITH THE OWNER (go through it together, not now): the first-person look limit code. Looking far down pushes the camera forward (controllable
+      with slow mouse), it stays pushed in after looking up; at full down, looking left/right distorts the world.
+Saves polish (lane: saves):
+- [x] (DONE: 781a98a; audit 2026-12-12) After a load 47 seems to drop something (drop sound) but nothing drops. Hide it: the load-in must be smooth.
+- [x] (DONE: f603ef4, 97c4eef; audit 2026-12-12) Load speed: untouched load ~31 s, pressing Esc through the death scene + briefing laptop ~11 s. Skip those
+      scenes automatically (timed skips or don't load them). Fastest possible load.
+- [x] (DONE: 61b9092; audit 2026-12-12) Lock game input during a load (no pause etc.); Windows key / Alt+Tab must still work.
+AI / sound:
+- [ ] F12 009: one thrown knife drew ~4 guards. A sound in range: nearby guards turn their heads to look, only ONE
+      investigates.
+Menus / HUD (lane: hud):
+- [x] Options -> Exit to main menu: the "are you sure" popup is covered by the SA stats popup. (f911d76; test_pause_exit_popup PASS on main-tip 2026-12-12)
+- [x] (DONE 2026-12-12: pause_diff.rs "Save / Load" native row under Exit to main menu opens the save screen; ini PauseSaves=1; test_pause_difficulty PASS) Save menu reachable from a native option in the pause menu.
+- [ ] OWNER PICKED (2026-12-10): SA stats font = New Rocker (A2 hud-design-020, OFL). Action menu: 2nd iteration
+      asked (vertical list, stock green HUD style, [E] glyph by ACTION, highlighted item clear, top by default).
+- [ ] SA stats text italic + font options with pizzazz (bring the owner a few to pick). HUD art direction: grungy,
+      spiky, full of flair, inspired by the C47 logo; applies to all our added text and graphics.
+- [ ] HUD zoom: right element (inventory) drifts inward when zoomed. Keep the edge margins fixed, elements grow
+      inwards. Allow a larger max HUD size (couch / TV players).
+- [x] (DONE: 7ca6077; audit 2026-12-12) Number hotkeys cycle same-number items top to bottom as listed in the inventory (2 with 3 pistols picked the
+      Beretta SD before the Hardballer listed above it).
+- [ ] Assistive HUD option (master toggle + each sub-feature): key/button glyphs (mouse wheel / controller glyph by
+      the selected inventory item, e.g. holster), fire mode + its toggle key next to the weapon text in the inventory
+      (asked before), glyph next to the top-left quick action, a throw arc preview.
+- [ ] Context menu redesign (talk it through + iterate): all interactables in a small area within 47's reach (no aiming
+      at them). Top-left box shows the most relevant action (open door always first) and a second row with the other
+      options left to right, greyed when not usable now, "..." when out of room, plus "Hold E to see all options".
+      Box is too big now. Controller: B/Circle = drag, X/Square = take disguise. Research Contracts / BM / Absolution.
+Laptop / graphics (owner 2026-12-09 night, playtest 021):
+- [ ] Laptop: purple pixels bleed through the black fade at the edge of the green panel, strongest on the right side
+      above the Mercers digit counter (fewer elsewhere on that fade).
+- [x] (DONE: f0f1923, 37a2aab; audit 2026-12-12) Laptop map (briefing laptop on level load AND the in-game map): zoom / pan don't work until Pan is selected;
+      select Pan automatically.
+      Owner 12-10: mouse; Pan not highlighted AND the wheel doesn't zoom, all three ways in; worked in earlier
+      playtests (regression; A2 can't reproduce on TEST -> owner's 021 settings). Add: controller right stick pan,
+      triggers zoom, glyphs on the laptop. Mercers digit counter: fitting black, not grey. (A2, a2-laptop)
+- [x] (DONE: 9d3aa42, 0f19ca4; audit 2026-12-12) CRT filter: start experimenting (c47gfx post effect), owner to pick.
+- [x] (DONE: 303a9f1; audit 2026-12-12) Colour grade: in-game debug toggle on/off + in-game intensity adjustment.
+Owner on playtest 021 (2026-12-09 night): "Great implementation for the head turning btw!"
+- [ ] (movement) lower the angle before the body follows; same head gaze with a gun out (re-adjusts far too often now);
+      new sneak front-right diagonal: head looks right instead of forward; keep on sneak + crouch animations.
+- [ ] (movement, later) first person: drawing a weapon is instant; play the full draw then aim, seen up close.
+- [ ] (saves) C1_4: after a quicksave load outside the restaurant, the chef and both waiters walk outside and back
+      (playtests/021 Feedback 001-002, load_diff_214611).
+- [ ] BUY MENU (new lane, queued): add Silverballer + silenced Silverballer (from the owner's own Hitman 2 at install
+      time, like the Contracts clips; never shipped); then give the Beretta SD and Hardballer back their original sounds;
+      allow buying two of each pistol = 2 copies in the inventory, used with the built-in dual wield (owner); works in the native HUD/menu too.
+- [x] (DONE: d10da81; audit 2026-12-12) DISARM (lane: disarm-by-shooting-blood session, queued): use 47's pick-up animation for the disarmed guard
+      picking up / reaching; skeletons too different to adapt: note them, they can't be disarmed for now.
+- [x] (DONE: 429fa65; audit 2026-12-12) RATING "Badass Assassin" (other end from Silent Assassin, queued): track shot accuracy (hits / misses), headshots,
+      damage taken, and mission time; all visible in the pause menu. Badass = flawless: no damage, every kill a
+      headshot, no missed shot - with ONE slip allowed (1 miss OR 1 non-headshot kill OR 1 hit taken; owner confirmed:
+      one slip in total). Dial in fairness by playtesting. See SPEC_RATING.md.
+- [ ] ASSISTED MODE (new, queued; for less experienced players, all optional): pistols bought in pairs come already
+      dual-wielded; INSTINCT MODE like Absolution onward (highlights interactable objects, see guards through walls).
+Gunplay:
+- [ ] Recoil: each shot kicks the camera up and a little sideways (AK spray to control); amount by difficulty.
+      BUILT 2026-12-12 (first person, UP only): feature recoil (off; on in the playtest preset), c47menu first_person.rs
+      pitch_tick lifts the pitch baseline RecoilDeg/10 (1.5) deg per shot x0.5 Easy / x1.5 Pro; test_recoil PASS. LEFT:
+      the sideways kick, per-weapon amounts, third person (no vertical aim there). Owner to feel it first.
+- [ ] WISHLIST: aim down sights in first person.
+Process:
+- [x] TEST HARNESS (re-run 2026-12-12 evening after the DPI-aware driving thread + game-lock merges): 7 of the 9 now
+      PASS - esc_menu, graphics_resolution, drop_sound, controller_rebind, first_launch, fp_always_aim, and
+      first_person_pitch (its 12 deg ease-step bound was too tight: 15 when a sample spans a 3rd frame; now 20).
+      glass_gravity was a TEST bug: a new piece's first sample is its local offset before the engine places it, so
+      the 'from this skylight' filter dropped all 18 pieces; fixed (start from the first sample up in the skylight):
+      PASS with the plugin (18/18 fall), FAIL on --stock (2 hang at 325/482 cm), as designed.
+      eax_variants still FAILs, cause written: the test routes OpenAL Soft to its wave-file backend, which only
+      accepts its own device name, but Sound.dll always asks DSOAL for the first REAL card it enumerates (here the
+      Razer headset GUID) -> alcOpenDevice fails (0xa004), silence. Fix idea: at dsoal.dll's LOAD_DLL, hook
+      DirectSoundCreate to pass a NULL GUID (default device) in test games only. Old text:
+      TEST HARNESS: posted left clicks and Esc-to-menu don't reach the game (posted movement keys do). 9 tests never
+      passed because of it (esc_menu, graphics_resolution, drop_sound, controller_rebind, eax_variants, first_launch,
+      first_person_pitch, fp_always_aim, glass_gravity); budget-cut for days. Bisect: fails on 12-07 code too. Notes:
+      side-session saves-solid-021-regressions.md. Shipped 021 with them as known-fail.
+      2026-12-10 coordinator try (reverted, kept in tasks/notes/harness-keyboardstate-attempt.patch): pointing
+      system.dll GetKeyboardState + the render DLL's GetAsyncKeyState at the harness key table and marking VK_LBUTTON
+      in click() changed nothing: test_esc_menu still FAIL (its "menu" shot is near-black, bright 0.0004: check the
+      screenshot path first) and test_drop_sound still FAIL (it posts WM_LBUTTONDOWN itself, not g.click; the
+      'drop' key press also did nothing).
+- [ ] Periodic cleanup / review pass of scripts and code: no bloat, no unwanted old features secretly shipped.
+
+## Owner playtest 019 (2026-12-08 morning; F12 001-003 + load_diff_091522.txt in playtests/019 Feedback)
+- [x] (DONE: b329063; audit 2026-12-12) SAVES, dead guards after a load: dead guards don't come back as ragdolls; they are in a "living" state and play
+      other animations. Lane: saves (branch saves-dead).
+- [x] (DONE: 7557542; audit 2026-12-12) SAVES, phantom weapon after a load: 47 held an Uzi he never picked up and could fire it; it isn't in the inventory
+      (F12 002: in_hand "Uzi", inventory has AmmoMachinegun but no Uzi; F12 003 in_hand empty 10 s later). Lane: saves.
+- [ ] SAVES, load_diff_091522: 18 guards were 5.5-9 m from their saved spot 8 s after the load (allowed 5 m). Lane: saves.
+- [ ] Laptop text streaks: better but thin vertical lines remain before S and T (laptop screenshots).
+- [ ] HUD font: stray pixels in "%" and a vertical line in the "A" of HEALTH / ARMOR.
+- [x] Throw distance too far by default: halved, MinCm 300->150, MaxCm 1500->750 (4096966). Owner likes: instant drop,
+      angled throws.
+- [x] (DONE: 9291c2f; audit 2026-12-12) Knife stage 4: no canned stab clip and no instant targeting. A real knife flies through the air along the throw
+      arc and hits whoever it actually reaches. Lane: knives (branch knife-flight).
+- [x] (DONE: 04654c1; audit 2026-12-12) C1_4 "crash" on first open: Windows logged a HANG (AppHangB1 09:07:14), not a crash. The first load of the session
+      stopped in AllocSequence after textures (09:07:03) and Windows closed it about 11 s later. The next launch loaded
+      in 6 s. Likely a cold-disk first load with no message pumping, so Windows marks it "Not responding". Idea: pump
+      messages / keep the window alive during level loads.
+- [x] Exit-to-main-menu crash (018): owner exited after a save load and without one, no crash. Written off as a fluke
+      (notes: tasks/notes/crash-018-exit.md).
+- [x] (DONE: c14a797; audit 2026-12-12) Held item after a load: sometimes not put back in 47's hand (test_saves_uzis under a busy ship run: ck_held 1, hand empty for 25 s; the gun is in the inventory). Shipped 020 with it as --known-fail. Also: the post-load ragdoll is off (crash suspect), so bodies can't be dragged after a load; see tasks/notes/saves-dead.md.
+- [x] (DONE: 2ba9ba4; audit 2026-12-12) Thrown items: an audible 3D landing/impact sound by item type (metal, glass, thud); the guard who investigates first says a line like "Huh? What was that?". Lane: knives (knife-flight), after the flying knife.
+- [ ] NEXT LANE (queued by owner 2026-12-08): load speed. Owner: levels take several seconds longer than in a clean
+      game, and save loads are slow. Coordinator first pass from the 019 log:
+      - A menu -> C1_4 load takes ~7 s, ~5 s of it between "LGT textures" and "863 PAL textures 15.6 MB".
+      - Our C1_4.zip is 21.9 MB vs 5.2 MB fresh (upscaled PAL 15.6, ANM 6.5, WAV 3.6, DXT 4.4 MB unpacked).
+      - A respawn takes ~37 s from death until play: ~20 s death sequence to Terminatelevel, ~3 s on the briefing screen,
+        a ~7 s full level reload, ~2 s restore, ~3 s settle.
+      To do:
+      - Time fresh vs mod per phase in the harness.
+      - Ideas: shorten the death wait and skip the briefing screen on respawn; precook or cache textures; F9 in-place
+        restore without a level reload (coordinate with the saves lane).
+      - Also: keep the window responsive during loads (the 019 first-load hang).
+## Owner playtest 018 (2026-12-07 evening; F12 001-004 + load_diff_202010.txt in playtests/018 Feedback)
+- [x] Guards securing loose guns: several guards walk over to a dropped gun but none manage to pick it up / move it
+      (F12 001-002, C1_4 lobby). OFF for now: build_mod.py [Throw] Secure=0 (2026-12-07). Revisit later; the code
+      (secure_gun.rs, rr_secure.py, test_throw_secure_c1_4.py) stays. test_throw_secure_c1_4 will fail while it is off:
+      ship it as --known-fail.
+- [ ] Died with a knife in hand; after the respawn the knife was gone. Check whether the in-hand item is saved (or the
+      knife was picked up after the last save). load_diff_202010.txt also shows 47 with EXTRA items after a load
+      (SawnOffShotgun, 3x AK47, HardBaller): items duplicated on load?
+- [x] (DONE: f842a1e; audit 2026-12-12) Throw (G) mostly does nothing; after switching weapons back and forth it sometimes works. Make G reliable.
+- [x] (DONE: f842a1e; audit 2026-12-12) A G tap (drop) plays out the rest of the throw animation. Drop = the stock drop animation only, then done.
+- [x] (DONE: 48fc309; audit 2026-12-12) Throwing can't aim up / throw in a high arc: the throw should follow the camera pitch.
+- [x] (DONE: 48fc309; audit 2026-12-12) A clear "primed" pose while G is held (item raised, ready to throw). Owner asks: how hard is it to use Blood
+      Money's throw animation? The knife-stab raise is a good start.
+- [x] (DONE: 8758de5; audit 2026-12-12) waiter_chat (C1_4): one waiter stops, the other walks away. Both should stop, stand facing each other for the
+      whole chat (rr_waiter_chat.py: only the waiter who polls switches state; the other carries on with DoWork).
+- [x] (DONE: cb47dd3; audit 2026-12-12) Remove the popup when a hotkey is pressed for an item 47 doesn't have.
+- [x] (DONE: ffc2749; audit 2026-12-12) New hotkey: 9 = binoculars.
+- [ ] CRASH in C1_4 at game time 742.9 s (crash_203236.txt): access violation at HitmanDlc +0x9f710 (stack +0xc38c1,
+      +0x1ec8c8, +0xc3748, then +0xab10d/+0x1ec0d8/+0xab058 repeated). It came right as the options screen opened
+      ("Execute Push Scene OptionsScreen" in the session log, so Esc or the game pushing the menu); 3 s earlier: key 2
+      (item hotkey, mouse mode 0 > 2) while 47 was running. Not seen before.
+      Crashes lane (2026-12-07): it was really "Exit to main menu" from the Esc menu (two Pop Scene lines: the second
+      pops the mission); it died tearing down C1_4, in a scene-object destructor (HitmanDlc 0x0fd5f6d0) whose link at
+      +0x50 pointed at freed memory. Top suspect: gun storage (a guard re-parents the carried gun to Storage07; a stale
+      carry link). Gun storage is off since 312c027, so 019 will show if it's gone. Repro needs the real menu route
+      (start C1_4 from the menu, get a gun stored, Esc > Exit to main menu; Secure=1 vs 0). Notes: tasks/notes/crash-018-exit.md.
+- [x] (DONE: cb47dd3; audit 2026-12-12) Ctrl+F12 debug log: show a timer that starts silently when the game opens (time since launch), for describing
+      when things happened in a playtest. Also in F12 snapshots and the session log if cheap.
+
+## Owner playtest 015 (2026-12-05 night)
+Owner F12 snapshots: playtests/015 Feedback (001-005 = smooth head in the menu-background street, 006 = main menu with laptop up).
+- Alt-Tab / Win key: owner confirms FIXED. First person on ladders: "feels very good".
+- [ ] **Graphics: the world disappears, some characters look completely white or black** (graphics, urgent for the graphics
+      review): 001-005 show distant buildings and the harbour wall as flat untextured grey/brown blocks; check CharLight=3 /
+      CharAmbient=15 (cc75652), smooth_head and the texture pack before the next graphics playtest.
+- [x] (DONE: native_ui.rs VersionText; ticked 2026-12-12) **Version text not visible on the main menu** (UI, ui-native): 006 shows only the stock "b192" top right, no
+      "Remastered and Restored v0.14" bottom-left (owner on D3D/OpenGL? check the renderer in the session log).
+- [x] (DONE: e1f769f; ticked 2026-12-12) **Remove the camera status text** that pops up on the zoom keys and F3 (UI).
+- [x] (DONE: 204aee6, 2b75612; ticked 2026-12-12) **HUD auto-hide off for good; F4 toggles the whole HUD on/off** (UI).
+- [x] (DONE: 18dfdfe; ticked 2026-12-12) **Difficulty shown in the pause menu, and changeable mid-mission from there** (UI + gameplay).
+- [x] (DONE: 30d50d8; ticked 2026-12-12) **FOV slider in the graphics options menu** (UI, first person).
+- [x] (DONE: 03c1499; ticked 2026-12-12) **First person look limits**: limit pitch up/down on the ground (strong skew when looking sideways near the limits; looking
+      fully up shows 47's face and chin); on ladders limit looking down (head pokes through the ladder and the wall). fp-walk.
+- [x] (DONE: 05740c0; ticked 2026-12-12) **Disable the switch to third person when picking up weapons** (first person).
+- [x] (DONE in 017, fp-re 69214fa; test_holster_after_pickup PASS 2026-12-12) **Q (holster) after picking up a weapon still doesn't holster**: it only highlights the new weapon (holster_after_pickup).
+- [ ] Backburner: **garrote then E on a body carrying a weapon**: the weapon jumps to 47's hand during the garrote animation; it
+      should wait until the garrote animation ends (takedown).
+- Fun / video: owner loves the smooth head ("chiselled squid"); keep that exact look as a joke variant with light-blue skin
+      (not for release). Snapshots saved in video/clips/2026-12-05 squid head (pt015).
+- Next playtest: owner wants to review the graphics again.
+- [x] (DONE: 94b35b2; ticked 2026-12-12) **Subtitles row in Sound as a native menu object** (UI, ui-native).
+- [x] (DONE: 94b35b2, All mod keys page; ticked 2026-12-12) **VERY IMPORTANT: in-game Keybinds / Controls page up to date with every mod key** (UI, ui-native).
+- [ ] **Text overlap in the mod's UI**: find and fix every overlap (UI, ui-native).
+- [ ] **Convert all mod menu UI to native in-game objects**, page by page (UI, ui-native).
+
+## Owner playtest 017 (2026-12-06 evening; F12 001-010 + crash_195544.txt in playtests/017 Feedback)
+Stability (first):
+- [ ] Crash on the FIRST launch of every new playtest (owner suspects the resolution setter); after this one the game needed 2 attempts to open. No crash file is written, so set up start-up crash capture first (early logger / WER dump / launcher log).
+- [x] (DONE: 3d79d02; audit 2026-12-12) Laptop: page progress is kept. Scrolled to the end (rating + objectives), closed, J again: a blank page (rating only, no objectives). Closed and reopened: CRASH = stack overflow (endless recursion) in HitmanDlc +0x1be54d, loop +0x66b80 / +0x799f0 / +0x6db54 / +0x6db01 (crash_195544.txt, C1_4).
+Throwing (owner design, replaces the scripted T throw): Blood Money style. Hold G = 47 raises the held item; release = throw. ANY item (coin, knife, gun...). A knife sticks in the person: head/chest = lethal (stays stuck, can be retrieved), arm/leg = damage only. Thrown items make a sound and distract. A guard who sees a loose gun picks it up and takes it to the nearest secure storage. Research in Blood Money (testing there is fine).
+- [ ] Knife kills on IDLE guards don't reach being.sdl's instant-death branch (no ragdoll, no kill credit; Die fallback). The converter 0x0fdfe170 has no rejecting condition. Needs a debugger session: break on the converter + script post, idle vs active guard (tasks/notes/bm-throw-log.md).
+UI:
+- [x] (DONE: fd58ef6; audit 2026-12-12) Mission rating also shown in the Esc pause menu (no overlap with pause text).
+- [x] (DONE: 7a878dc; audit 2026-12-12) Laptop at mission start: don't show the rating top left.
+- [x] (DONE: aaa4d40; audit 2026-12-12) Turn the colour grade off in ALL menus, including the main menu and the laptop.
+Graphics / textures:
+- [ ] Letter streaks still there (laptop briefing text too); FontNearest didn't fix it.
+- [ ] Smoother transition when distant objects load in (snapshots 003-005, C2_1); harsh transitions between ground pieces on one surface (001-002).
+- [ ] Restaurant entrance dirt and shrubs still low-res; better tiling.
+- [ ] Long blue curtains with yellow text are translucent now: make opaque, and fix the holes at the bottom.
+- [x] (DONE: 49a2946; audit 2026-12-12) Clouds in the sky move too fast (tied to fps?).
+First person:
+- [x] (DONE: 3dc4d01; audit 2026-12-12) The Beretta first drawn in first person has no slide until the first shot.
+Small:
+- [ ] Spent casing decals live 4x longer.
+      LEAD 2026-12-12: casings are not level objects; they run the geom script ShellDrop (HitmanDlc _ZGEOM_ShellDrop
+      0x0fe1fa80, handler FUN_0fe1fab0; params only "float Elasticity=0.5;sndref Sound;"). Each casing gets a 0x9c-byte
+      runtime object (made in the 0x80 / 0x10 message branches); its lifetime is in that object's vtable (frame /
+      remove handler), not a parameter. Next: find the ctor's vtable and the remove timer, then scale it x4 (c47menu).
+- Owner wants to see the look-limit code.
+
+## Owner playtest 016 (2026-12-06 midday; F12 snapshots 001-016 in playtests/016 Feedback)
+Graphics / textures (tex-upscale):
+- [ ] Intro cutscenes with the v3 pack: restore the original EIDOS blue wavy filter; IOI intro end (logo zooms out): two harsh-edged shapes grow from the logo centre; main-menu spinning Hitman logo is fuzzy instead of sharp. Likely: intro/menu textures should be excluded from the pack or use nearest.
+- [ ] Upscaled in-game text (signs etc.) looks off.
+- [ ] Menu/cutscene font streaks: letters such as A have a thin vertical line on the left (font texture alpha bleed?). Owner screenshots of a cutscene (010, 011).
+- [ ] Tiling: textures don't repeat seamlessly (dirt is the worst, 009: restaurant entrance dirt patch + bushes still very low-res).
+- [ ] Consistency: one object = one method. The street uses Real-ESRGAN at the edge and Lanczos+sharpen in the centre (004-008). Unify per object/material first, then the owner picks a style. Take many review screenshots to check seams.
+Graphics / post (color-grade):
+- [ ] The main menu gets a colour grade that goes away on Start game: explain and decide (menu should match or be ungraded).
+- [ ] Dark horizontal bands stacked across the whole screen, moving with the view when looking down (street 004-008). AO / depth / dither / vignette? (Also the older "bands after 16 -> 24 bit" note.)
+UI (ui-native):
+- [ ] Options menus still overlap each other and get so tall they overlap the stock menu underneath.
+- [ ] Convert ALL new HUD to native game objects (Z-objects), not only menus.
+- [x] (DONE: a0d8ef5; audit 2026-12-12) F4 (HUD off) must also hide the SA indicator, bottom left.
+- [x] (DONE: fd78729; audit 2026-12-12) Dialogue subtitles disappear too quickly; bartender (C1_4): after 47's first line, the bartender's subtitle only flashed instead of staying for his whole line.
+First person:
+- [x] (DONE: 69214fa; audit 2026-12-12) In first person 47 always aims the weapon he holds, with the weapon in view to admire.
+- [ ] Skew/distortion when looking straight down and then turning left/right (pitch limit).
+- [x] (DONE: 69214fa; audit 2026-12-12) Priming the garrote (hold fire) shows the fibre wire on screen in first person.
+- (still open from 015: pitch limits up/down, ladder look-down, no third person on pickup, Q holster)
+Gameplay / AI:
+- [ ] Shooting a guard's gun or hand/arm makes him drop the weapon; he must pick it up before fighting again. Use Blood Money's weapon-pickup AI. Now and then a brave civilian picks up a weapon and fights 47 (BM feature).
+- [ ] Knife swing: 47 can move slowly and re-aim the swing to the mouse while swinging.
+Levels (level editor):
+- [ ] C1_4: a few civilians walking the streets outside (reuse the brown-suit civilians from earlier Hong Kong levels).
+Audio:
+- [ ] Bring back 47's damage noises.
+Characters / models:
+- [ ] 47's damage decal sometimes looks like a wood bullet-hole decal instead of a wound (015, Zun fight).
+- [ ] The female guard (013, the one who shot at 47) has a pistol with no slide.
+Saves:
+- [ ] After loading a save (many guards killed), several Uzis were in the inventory (only one picked up); after the load 47 dropped them all, and they aren't attached at his waist (016).
+Playtest notes:
+- [ ] Clean up "Playtest NNN - what to test.txt"; list exactly what needs the owner's eyes on new, unconfirmed mechanics.
+- Owner: alt-tab fixed; first person "really coming together".
+
+## Ship test debt (coordinator, 2026-12-06 night)
+- [x] Playtest 029 known failures triaged (coordinator 2026-12-14). FIXED (tests were stale, no game change):
+  camera_modes / free_look (c47turn.ini HeadFollow=0: since 99a9033 the standing body waits until 60 deg);
+  wheel_items / camera_keys (headless warm-up: c47menu's wall-clock setup); garrote_full / action / real,
+  sprint_modifier, disguise_drag, fp_wire_view (daf41e6's C1_4 rows moved the wire: PageDown x14 / quick key 1 hit
+  the sword - test_garrote_real.to_wire finds it by name); post_fx (hook is on by default since 3503e48: check
+  frames graded); leehong_voice (speech entries read at their own idx offset); hero_voice (PackRepeat); testdeps.
+  stencil / filter_all pass alone -> RUN_ALONE. GAME FIX: rating circle flashed 15 frames at the start of training
+  (05b0102). Commits 8047a23 16bcd94 d311470 0e45337 05b0102.
+- [x] Frame hitch every 2 s (coordinator 2026-12-14, own find): c47menu's save thumbnail read the back buffer with 216
+  glReadPixels calls: +6-10 ms frames every ThumbEveryMs (lockstep C1_2 p99 11.4 ms vs 6.6 without c47menu). FIXED
+  2eb5cdc (64-row BGRA bands, ~12 calls; p99 6.6-7.3). Probe: scratchpad hitch.py (per-frame wall time, c47menu only).
+- [x] **Some guards never fired at 47** (coordinator 2026-12-14, found via test_body_blame): rr_disarm.py's Being member
+  `int iRRDisarmed;` had no initializer and script members are NOT zeroed, so a guard whose garbage was non-zero skipped
+  every FireWeapon / PullWeapon (in since playtest 018/019). FIXED: `= 0`. Bisected over playtest levels 005-028
+  (016 hits, 019 never); confirmed with the current C1_2 + the initializer: PASS x2.
+- [x] test_throw_g (part C): C1_2's limo cutscene (~30 s in) eats quick keys for 15-18 s; the test now presses through it
+  (A2, a2-smgkey bff2792, 4/4 PASS). Test only, plugin fine.
+- [ ] test_throw_secure_c1_4: SKIPs while [Throw] Secure ships off (d9307a5). With C47_SECURE_TEST=1 the guard is offered the
+  gun but never accepts / picks it up (A2 2026-12-14). Revisit with the secure-gun feature.
+- [ ] test_suspicion easy / pro: 'first rise <= 0.6 s' flips under load (0.1-1.9 s seen 2026-12-14 beside a 3-slot run_all;
+  rates exact). The guard's idle turn + the engine's LOS delay after the teleport; consider judging from the first frame 47 is
+  inside the cone, or RUN_ALONE.
+- [ ] **OWNER: Windows Defender quarantines c47gfx** (2026-12-14 15:09 onward, "Trojan:Win32/Bearfoos.A!ml", an ML
+  false positive): every c47gfx.asi copy (TEST install, mod/assets/plugins, test runs) and the built dll were
+  removed; ~20 graphics tests failed with KeyError 'c47gfx.asi'. Needs the owner: restore + exclusion for
+  J:\GameDev\C47 and/or a false-positive report to Microsoft. Players may hit the same.
+- [ ] Still failing after the 029 triage: test_body_blame (blame logged, but no guard shoots 47 within 25 s; runs
+  with NO plugins, so a level-script change since ~12/10 - bisect the C1_2 build); test_banana_cheat (FIXED 2eb5cdc: menu::ok
+  remembers faulting pages and asks VirtualQuery - ~1900 objects per level, stock too, have an unreadable +0x34 name;
+  PASS under C47_CRASHLOG);
+  test_garrote_camera (backburner: end turn); test_lean_wall_shot (known since 12/05); test_foot_stance and
+  test_street_civilians (WIP features, off); test_guard_patch_stack / test_playthrough_messy (30-min timeouts).
+  Note for the owner: in C1_4 with every weapon, quick key 1 now gives the sword / Persuader before the wire.
+- [ ] test_hud_toggle + test_door_guard: pass alone, fail under ship load (centre dot flag lags after F4; talk-loop measure 0.34 vs 0.37). ui-native has the dot race.
+- [x] (DONE: 4b165f5; audit 2026-12-12) test_weapon_wheel: no pass on record; C1_2 starts in the limo, so `giveall` gives nothing (use tc.wait_limo).
+- [ ] test_hitman_oneliners: fails alone since every test game is muted (3f9208d): 47's fight line is probably detected through audio. Make it read the speech call instead.
+- [ ] Graphics tests msaa / stencil / texrep / textures_v2 failing on main 34c9627: triage with char-poly.
+
+## Owner playtest 013 (2026-12-05 afternoon)
+- [x] **URGENT: mouse lost after Win key / Alt-Tab** (fixed, owner confirmed in 015) (playtest 013): after leaving the game with the Windows key or Alt-Tab, the owner
+      cannot regain mouse control. Window/focus lane (window.rs, c47gfx FocusFix, focus_hold.rs, borderless).
+- [x] (DONE: 79e019e; audit 2026-12-12) **Bodies after a load are standing / animating, not ragdolls** (saves): guards killed before the save load at the spot where
+      they died but stand or play an animation; textures on them look inverted; they don't move or react; clothes can be taken but
+      the body can't be dragged. Owner screenshots: playtests/013 Feedback (read before asking).
+- [x] (DONE: d3141b8; audit 2026-12-12) **First person: jitter while moving, strips of the world flicker when looking around** (owner, 013): bring back playtest
+      006's smooth first person; pause third-person-on-ladder (default off); on ladders move the first-person camera back from the
+      rungs. Session fp-walk.
+- Owner decision: work one issue at a time; current focus = UI lane only.
+
+## Owner notes 2026-12-05
+- [ ] **Bands across the screen after 16 -> 24 bit depth** (graphics): owner sees odd horizontal bands that do not look normal
+      since the colour/depth bit setting went from 16 to 24 (max graphics preset, playtest 010+). Check depth-buffer bits vs
+      z-fighting / banding, the SSAO depth-only normals (known faint banding), and colour depth dithering. Graphics lane.
+- [ ] **Smoother characters** (graphics, owner 2026-12-05): 47's face shows flat-shaded facets with [Light] CharLight=1
+      (low-poly head, one brightness per polygon). Plan: (1) smooth vertex normals for character meshes (blend lighting across
+      shared vertices); (2) if silhouettes still blocky, subdivide character meshes at load (Loop, keep creases/UV seams, interpolate
+      bone weights); (3) Contracts models only if both fall short. Diagnosis: tasks/notes/img/faceting_*.png (tex-upscale).
+- [ ] **C0_1 keeps saves** (owner decision): fix the F9 stall; add a training checkpoint: after the end guard knocks 47 out and
+      the cutscene plays, respawn at the top of the elevator facing the guard, on every difficulty except Professional (saves lane 2).
+
 ## Cut / unused content in Codename 47 (found 2026-12-02; research on branch re-cutcontent, tasks/notes/re-cutcontent.md)
 No cut LEVEL survives as data (no C6/C7/bonus/multiplayer map, no Kastekniv). What survives, restorable as mod features
 (confidence: High = two signs, Med = string scan only; listen / check in game before building):
@@ -30,10 +449,10 @@ No cut LEVEL survives as data (no C6/C7/bonus/multiplayer map, no Kastekniv). Wh
 - Open: listen to the voice sets and confirm in game that none plays.
 
 ## Owner notes 2026-12-02 (second batch)
-- [ ] Bodies can be dropped again with the right mouse button (revert the removal) (UI).
-- [ ] Q (47 drops everything in his hands) should behave like Holster in the inventory (UI/movement).
-- [ ] Death screen: make the button prompts clearly visible (tiny white text on a white background now) (UI).
-- [ ] Any button during a cutscene: a small prompt "Esc to skip" pops up (UI).
+- [x] (DONE: 67e81ab; audit 2026-12-12) Bodies can be dropped again with the right mouse button (revert the removal) (UI).
+- [x] (DONE: 1a824f7; audit 2026-12-12) Q (47 drops everything in his hands) should behave like Holster in the inventory (UI/movement).
+- [x] (DONE: ui-3 death prompt 21592b2, big outlined text; test-results/death_prompt.png 2026-12-12) Death screen: make the button prompts clearly visible (tiny white text on a white background now) (UI).
+- [x] (DONE: 529ba9e, 8a7ca2e; audit 2026-12-12) Any button during a cutscene: a small prompt "Esc to skip" pops up (UI).
 - [ ] First launch of the mod: set the resolution from the user's current desktop resolution (installer/menus).
 - [ ] Profiles + leaderboards + time trophies (spec asked from Antigravity: tasks/SPEC_PROFILES_LEADERBOARDS.md).
 - [ ] Controller key mapping (rebinding + glyphs) and, as a stretch, a weapon wheel like other games (design with
@@ -48,7 +467,7 @@ No cut LEVEL survives as data (no C6/C7/bonus/multiplayer map, no Kastekniv). Wh
 ## Owner requests 2026-12-02 (after playtest 006/007 prep)
 - [ ] **First person: switch to third person during the pickup animation, back to first after; same for ladders until the
   top (asked 2026-12-02; like Hitman 2 / Contracts)**. Replaces head-follow on pickup, which goes to the BACK BURNER.
-- [ ] **In-game rating system (asked 2026-12-02; priority)**: track stats during a mission (bodies found, witnesses,
+- [x] (DONE: 21f64a3; audit 2026-12-12) **In-game rating system (asked 2026-12-02; priority)**: track stats during a mission (bodies found, witnesses,
   times spotted, shots, kills by type, alarms, disguises), post-mission score + stats screen with a rating, and an SA
   (Silent Assassin) HUD element: a small green circle bottom left that turns red when SA is lost. Design starts from
   the "Mission statistics, ratings and the economy" item below and SPEC_DIFFICULTY_AND_PROGRESSION.md.
@@ -589,7 +1008,7 @@ Movement / actions (session movement)
       count, not per frame. Anything else you saw at high fps (what, where)?
 
 Levels / AI / saves (session levels)
-- [ ] **Discrete saves (spec: tasks/SPEC_DIFFICULTY_AND_PROGRESSION.md section 8; branch saves, c47menu saves.rs)**.
+- [x] (DONE: 2d16cb6; audit 2026-12-12) **Discrete saves (spec: tasks/SPEC_DIFFICULTY_AND_PROGRESSION.md section 8; branch saves, c47menu saves.rs)**.
       Research 2026-12-01: the engine has NO mid-mission save of its own (see "In-mission save / load" below: raw
       memory snapshots are a dead end - NT heap fail-fast). The only working restore is our checkpoint route
       (checkpoint.rs): save = a structured record (47 pos/matrix/health/armour/outfit, items + reserve ammo, dead NPCs
@@ -2235,6 +2654,23 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
   control / trigger set off the car bomb cutscene). Which level / situation crashed for you?
   now that scripts can be changed, a guard-side check (e.g. in ValidateAttackForGuard) could do it.
 
+## Backburner (small, later; owner said ignore for now)
+- **Garrote end turn** (owner 2026-12-11: "scrap that for now"): if the camera turns during a strangle, 47 ends it
+  snapping ~99 deg, ~22 deg past the camera (test_garrote_camera fails since before 023; not the auto-drag). GIFs in
+  tools/test-results/gifs/garrote_camera*.gif; the strangle's own close camera hid his body. A fixed side camera for
+  captures would show it (~30-45 min).
+- **Silverballer grip medallion** (owner 2026-12-10): the small round Hitman-insignia piece on the grip of the owner's
+  Silverballer model is too low-poly (reads as an octagon). Raise its polygon count so it's a smooth circle.
+- **Dual Uzis + making new animations** (owner 2026-12-10, "we can figure this out together"; wants to learn
+  animation making): 47's take-item code refuses an Uzi as the 2nd gun (A2, a2-buymenu b91e2f5). Step 1 patch that
+  check (~2-4 h RE); step 2 see if the two-gun aim/fire poses work with an SMG; step 3 if not, research making new
+  animations for 47 (format, tools) together with the owner.
+- [ ] Ship test debt 018 (2026-12-07): test_options_pad NEW fail alone (pad can't reach the keys screen / slot); test_throw_any can't find thrown items (likely parent ROOT filter in test_saves_items.world()); menu_grade, menu_overlap, native_subtitles, options_menus, quick_restart, controller_menus, saves_alert fail only under ship load (pass alone). build_mod.py %TEMP%\c47_split_<level>.zip fixed name collides between parallel builds and writes to C: (account 2).
+- [ ] Gun storage after a load (owner 2026-12-07): secure_gun.rs ignores every gun lying in the level when a save loads, so a
+  gun 47 dropped (or a dead guard dropped) BEFORE the save is treated like a placed level gun and no guard secures it.
+  Fix idea: save the "new loose gun" list (or the level's original gun positions) with the save, ignore only guns at their
+  original spots.
+
 ## Future goals (big, later)
 - [ ] **Mission statistics, ratings and the economy (asked 2026-11-30; design - not started)**:
   - End-of-mission STATS screen like the later games: bodies found, witnesses, times spotted / cover blown, shots
@@ -2495,6 +2931,15 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
   taken from missions (like Hitman 2/Contracts); collected weapons can be brought into later missions.
   Pieces to research: a new hub level (could start from C0_1 training), carrying inventory between levels
   (the laptop already transfers purchases), persistent collection (save file or a script flag per weapon).
+  Owner 2026-12-10 ("Armory"): every weapon from every mission buyable in the shop, unlocked once 47 ENDS a
+  mission carrying it (e.g. C1_3 bartender's sawed-off). Probably needs a scrolling shop list. A2 writes
+  tasks/notes/re-armory.md (weapon list, end-of-mission inventory hook, where unlocks live, scrolling, stages)
+  after the dual pistols (all 7, owner OK 2026-12-10). Owner then chose a native "2x" checkbox next to every
+  one-hand weapon instead of second rows. Secret weapons to include: Derringer (women, C1_4, maybe C3_1), Taser
+  (orderlies, C5_1), Blowpipe (natives, C4_x), chef's knife (C1_4).
+  2x box: start with NOTHING equipped (owner); sawed-off gets 2x too; Uzi dual = test, "epic if it works".
+  Cheat profile "Kim Bo Kastekniv" (devs' unlock-all; owner tests with it): unlock work must be tested on a
+  NORMAL profile, and must say how the cheat profile behaves (likely: all unlocked, our unlock data untouched).
 - **Dual-wield sidearms**: buy two of each pistol in the shop (game supports dual Hardballers/Berettas when
   you carry two; shop would need a second item entry per pistol).
   Checked 2026-11-29: AddAvailableEquipment's 2nd argument (always 1) is not a quantity - 2 only moved the pistol row
@@ -2505,6 +2950,9 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
   Silverballer $550" row appears and both can be bought ($550 charged twice), but in the mission 47 has ONE Loud
   Silverballer (Clip 7; the item menu lists it once): the inventory merges items of the same name. So dual pistols
   need either an engine change (inventory count -> dual mode) or finding how a picked-up second pistol triggers it.
+  Owner 2026-12-10: in game you HOLD Tab and CLICK two weapons (item menu) to equip both. A2 retesting that way
+  (an earlier run picked one gun, then Tab + second -> one gun). Decide 'two of each' after that result.
+  Widescreen laptop (saves item 6): SCRAPPED by owner 2026-12-10 - black side bars stay.
   Spike 2026-11-29: a second `giveall` doesn't give two guns either. The data has a two-gun aim animation
   (`Ub_Aim_Gun_Two_Guns` in Skeleton_01.mor, every level) and HitmanDlc caches it for CHARACTERS (NPC animation
   set-up 0xfda5b20: `*Aim_Two*` -> +0x2d0, `*Aim_Gun` -> +0x2d4, plus *_L/*_R pull/drop/pick-up variants); the NPC
@@ -2547,3 +2995,148 @@ hero+0x3034 bit 0x40000 = sneak. Measured: press sneak -> 0x40100, stays set 60 
       (`source-art/HiRes/Hardballer/Silenced Hardballer/sounds/converted/`: Silenced Shot, chamber, load, empty click,
       weak hammer) are already 22050 Hz mono (IMA ADPCM, WAV format 17) like the game's. Not done: the pack format and the id ->
       RIFF mapping are unconfirmed.
+
+## Owner feedback after playtest 007 (2026-12-02 night)
+Crash / data-loss class (do first):
+- [ ] Save/load must roll EVERYTHING back (C4_1: progress talking to Madam, following Lei Ling to her room: after a load Lei Ling is back with Madam and the mission progress is gone). Research how save mechanisms work (this engine's script/state tables, other Hitman games, games in general), incl. bodies and script state tracking.
+- [ ] Loading a save after killing just Lei Ling crashed the game. Are rating/SA stats rolled back on load?
+- [x] (DONE: b5d175e, 3d79d02; audit 2026-12-12) Pressing the map shortcut crashes the game.
+- [ ] Alt-tab to the game: blue loading wheel cursor, nothing clickable (main menu).
+- [ ] Mouse pointer appears in the screen centre and pauses; clicking / Windows key hides it.
+Load/save UX:
+- [ ] Load must be seamless: no menuing through the laptop screens after a load, no flash of the level start. During the save/load loading screen: mute laptop sounds and music, play a mellow track, spinning Silverballer symbol bottom right.
+Combat / items:
+- [x] (DONE: f0b4afe; audit 2026-12-12) Knife damage buff STILL not taking effect.
+- [ ] C1_2: with the car bomb held, Q (holster) only re-highlights the bomb; scrolling to Holster works.
+- [ ] Fire mode: no HUD text (it popped up on the laptop in C4_3); put it in the item name, e.g. "M16A1 semi-auto [x]". Sometimes can't switch semi/auto: jam that fixes itself.
+- [x] (DONE: 49600ad; audit 2026-12-12) What does first_shot_accuracy do exactly? (explain to owner)
+- [x] (DONE: 1125bb0; audit 2026-12-12) Hold sprint should break out of dragging a body.
+- [x] (DONE: ffc2749; audit 2026-12-12) Binoculars always gets the 9 bind.
+Rating / SA:
+- [x] (DONE: ea9ae48; audit 2026-12-12) SA HUD must follow HUD auto-hide: green marker a few seconds at level start, then hidden; red for a few seconds on loss, then hidden. Never in the laptop, in game only.
+- [ ] C1_2 SA criteria: all Blue Lotus guards must be killed to pass, so they must NOT count as guard kills; the trick is sedating the limo driver (not a target). Related failing test: test_rating_targets (target kill counted as guard / SA lost).
+- [x] (DONE: 8c0ee4b; audit 2026-12-12) Debug mode should show in-game rating stats; preview mission score and current stats on the laptop in mission.
+First person / camera:
+- [x] (DONE: d3141b8, eb1b420; audit 2026-12-12) First person is now very jittery in movement and looking.
+- [x] (DONE: 7908a64; audit 2026-12-12) Cinematic mode should unlock the mouse cursor: 47 keeps facing, but the player can aim and shoot at anyone on screen.
+Animation:
+- [ ] Crouch-walk animation broken: fine until the back right leg goes all the way back, then bends unnaturally going forward. Explain this game's animation system; research using Hitman: Contracts animations completely instead.
+Audio / voice / cutscenes:
+- [ ] C1_4: a female guard used a male guard's cut "standing too close" line. Mouths should move during ambient (non-cutscene) dialogue.
+- [ ] C1_4: Smith's escape: the "damn you" line comes too late (should fire as soon as he runs out of the main entrance); commotion/gunshots may also affect it.
+- [ ] C1_2: bomb-placing cutscene not skippable; can 47 be detected during it? Adjust the detonator model's hand placement (clips into 47's leg).
+- [ ] C4_3: drug lord's battle taunts should play in gameplay, not a cutscene.
+- [ ] EAX reverb (Hardware + EAX, Lee Hong basement): a little too strong, high pitched; maybe more bounce / echo. How to tune it best.
+UI:
+- [x] (DONE: b70a7d3; audit 2026-12-12) Options > Mouse & Keyboard > More settings: mouse pointer not visible when hovering.
+- [ ] Esc-to-skip cutscene: no 'Press Esc to skip' tooltip on the first press; move that popup to the bottom left.
+World:
+- [ ] Rotterdam harbour levels: items and bodies stop at the water surface (invisible floor): lower it so they fall through and splash.
+
+## Ideas inbox sorted 2026-12-03
+Process / policy
+- Profanity filter removed (graphics 17:50 12-02, merged). Dashboard built (tools/dashboard, http://127.0.0.1:8047/, negligible cost).
+- Account 2: has a higher limit and may have Fable (weekly reset: ration it). Keep A2 near 80% of every 5 h window with test/QA/implementation work; monitor its usage via COMMS/a2_status.json.
+- Playtest process: shorter, more frequent playtests of <= 10 features; plan mechanics first, run 2-3 playtest tracks in parallel, integrate on a schedule (see tasks/notes/quick-playtest.md, ship-speed session).
+- Ship speed: combine tests, skip unaffected ones (skip-unchanged done; more: test batching, fast mode).
+Gameplay (new)
+- [ ] Syringe: do NOT refuse targets; knocked out = asleep (ragdoll), you must shoot them to finish (H2+ has this code). Supersedes TargetPolicy=0.
+- [ ] Blood Money coin: infinite coins, throw to distract guards (guard hears -> investigates; guard that SEES 47 throw it stares and is not fooled).
+- [x] (DONE: 67c720b; audit 2026-12-12) Second wind: health set to 0 by a gunshot in combat -> slow time, screen reddens, 10 s to land 3 headshots, then revived at low health (once per mission); else die.
+- [ ] Trophy: kill a guard and grab his weapon midair.
+- [ ] Bonus jungle mission: super foggy, very short draw distance, visibility hampered for player AND guards.
+- [ ] (back burner) wall health cabinet pickups in a few spots of long/hard levels (C5_1 cabinet model holding the syringe).
+- [ ] Tzun gets the owner's golden Deagle (source art) in gameplay and in the cutscene where he shoots at 47.
+- [ ] Lean-shooting through walls: 47's arm sticks through a wall (stage 2 of lean in main? verify).
+Controls / camera / HUD
+- [x] (DONE: e5efd91, 70ea561; audit 2026-12-12) Y on controller toggles slow motion. Caps Lock toggles run. If F3 is unbound: unlock free orbit camera around 47.
+- [ ] Steady-turn script is robotic (47 turns on a dime): use the Contracts approach: body stays, head follows the camera centre, body catches up past an angle.
+- [x] (DONE: 68301ec; audit 2026-12-12) First person: pull the camera back slightly + a little more FOV to see the reload animation.
+- [ ] Edge case: quick-item number icons stay on screen over the laptop when it pops up near the C1_2 car: hide them.
+Tools
+- [ ] Crash log system for playtests: on a game crash write module+offset, stack refs and last log lines to the playtest's Feedback folder (like C47_CRASHLOG in headless).
+
+## Owner feedback after playtests 008/009 (2026-12-03 evening)
+Saves / state (saves session):
+- [ ] Brothel: talked to Madam, Lei Ling led 47 to her room, saved + loaded: the female patrol guard and Madam (walking away) were FROZEN on their paths after the reload.
+- [ ] Bodies the player killed are GONE after a load: they must be saved and kept.
+- [ ] After a load 47 keeps trying to drop an Uzi (giveall used earlier; succeeds after a few attempts): item restore / drop retry bug.
+- [x] (DONE: test_saves_respawn checks saved health 80 kept 10 s after the respawn, PASS 2026-12-12) After dying and pressing Enter to restart from the last save, 47 came back with FULL health (should restore the saved health).
+UI / menus:
+- [ ] The mod's options pages clash with the original menu style: unify (explain how the base game's menu UI works vs ours; propose + implement a seamless style).
+- [ ] Esc mid-mission: the menu is blank.
+- [ ] Health HUD stays enabled in auto-hide mode (health shows and hides with the rules, never removed).
+- [x] (DONE in 017, same fix; test PASS 2026-12-12) Holster (Q) after picking up an item off the ground does not work: it re-selects the grabbed item.
+Suspicion / detection redesign (detection session):
+- [ ] The suspicion mechanic is buggy / too easy to (text cut off). Add a small WARNING ICON that stays on screen while 47 does something suspicious / that will get him detected.
+- [ ] REMOVE the patrol-guard mechanic (guards on edge when the leader goes missing: patrol_checkin) and the directional suspicion ARROW; replace with a dynamic METER bottom left: a bar that fills as you get detected and glows red; fully filled = spotted.
+Animation / camera:
+- [ ] First person is jacked up and jittery: it felt much better 2-3 playtests ago: slow down, bisect what regressed it (snapshot data: 165 fps, dt 5-11 ms; max eye step 5.4-7.6 cm, once 37.8 cm).
+- [ ] Walking looks janky when zoomed out: 47's foot placement.
+Audio:
+- [ ] Unconscious bodies should make sleeping sounds (take them from Hitman 2 / Contracts).
+- [ ] Full sound effects for the Derringer.
+World:
+- [x] (DONE: feature kitchen_doors_open, on by default, tools/rr_kitchen_doors.py; ticked 2026-12-12) Lee Hong's restaurant: the kitchen back-exit doors must never be locked.
+Questions answered to the owner: crash logs (none arrived: no crash_*.txt in playtest 009's Feedback; the snapshots + session log were used), menu UI explanation (re-objectives writing tasks/notes/menu-ui.md).
+
+## Owner feedback on playtest 010 (2026-12-03 night)
+- [ ] ALT-TAB: 'still having issues with not being able to mouse back in when I alt tab' (playtest 010; ui-4's fix did not hold in real play): cursor/clicks don't work after returning to the game. (CONTROLS/UI lane, fixes-009 session, real visible-window test needed: ask the owner windowed vs fullscreen.)
+- [ ] Upscale ALL textures with Real-ESRGAN (approved download at J:\Tools\realesrgan) better than the owner's Upscayl set: tex-upscale session.
+- [ ] Feature: take the AMMO out of a gun by right-clicking on it (owner text cut off at 'is...': ask what they meant, e.g. is that Hitman 2's 'unload'?). ITEMS lane.
+- [ ] Higher-polygon-count CHARACTER MODELS: smooth_head (2 levels) + limbs already in 010 (graphics_max): owner to look first; then bodies/suit/hair: 1-3 weeks per tasks/notes/re-model-fidelity.md (HEAD-block tool only does rigid parts; body = skinned with joint blends): GRAPHICS lane (after saves).
+- [ ] NEW MECHANIC (owner): being INVISIBLE IN SHADOWS with a built-in LIGHT METER: 47's detectability depends on how lit he is (guards' vision range/speed scaled by the light level at his position; standing in a dark spot makes him (nearly) unseen); a small HUD light meter shows his current exposure. SUSPICION/AI lane (design first): inputs from tasks/notes/re-lighting.md (lights are level objects: ZOMNILIGHT/ZSPOTLIGHT/ZBOXLIGHT with ranges/colours, C1_4 has 423 lights; characters are CPU vertex-lit via CalcLight (geom vfunc 0x38c): the same light sum at 47's position can feed the meter) and the [Detection] section (VisRangePercent / VisSpeedPercent): after the suspicion redesign and the save lane.
+
+## Owner answers to the cut-off questions (2026-12-03 late) - RESOLVED
+- [x] Suspicion 'too easy to ...' = detection with an ILLEGAL WEAPON OUT feels instant: it must build up a little SLOWER so the player has time to react. Spec for the suspicion lane: lower the weapon-out action factor ([Detection] Armed, now 250 %) toward ~120-150 % and keep a short grace before the fill starts to show when a weapon is drawn in view (e.g. ArmedGraceMs 600); the preset tools/presets/suspicion.ini gets the new defaults (apply when no ship runs); the owner tunes in scripts\c47menu.ini.
+- [x] Ammo from a gun (cut-off 'is...'): when 47 already has a gun out and tries to pick up the SAME gun (e.g. an Uzi), do not pick the new gun up: he takes the AMMO from it instead. 47 still plays the bend-down animation, the weapon stays on the ground. (ITEMS lane; design: intercept the pickup of an item whose template equals a held weapon: transfer the ammo count, leave the ground item, keep the pickup animation.)
+- [x] F5 during a dialogue or cutscene: the save is BLOCKED (message 'cannot save now'); no saving mid-dialogue / mid-cutscene (saves lane item, owner decision).
+- [x] (DONE 2026-12-12: stock C1_3 has no item menu row for CloseCombatKnifeKitchen, so Holster put it away into nothing; tools/rr_inventory_rows.py (feature inventory_rows, on) gives every weapon group without one a row cloned from the most alike; tests/test_holster_knife.py PASS, --stock FAIL) BUG (owner, playtest 010): the KNIFE picked up in the C1_3 KITCHEN disappears from 47's inventory when he holsters it. (ITEMS lane; probably a picked-up level item that is not an inventory template: the holster path drops/destroys a non-owned item, like the soup/jade 'level's own instance' problem in the saves design; repro: C1_3 kitchen, pick up the knife, holster (Q or the menu), check inventory.)
+- [x] (DONE 2026-12-12: fp_hands.rs calls the hero's own Holster, vfunc 0x5c4 with no item, ini [Menu] HolsterDirect=1; test_holster_key checks the menu stays shut for 20 frames, PASS; after-pickup tests PASS) The new HOLSTER hotkey (Q) must NOT open the item/inventory scroll bar: holster silently (no menu flash): the menuing is distracting. (CONTROLS lane, with the 'Q after a pickup re-selects the grabbed item' bug: both are the Q holster path in keys.rs / items.rs qi_tick: the holster should call the engine's holster directly instead of opening the item menu and clicking 'Holster'; fixes-009 branch has test_holster_after_pickup.)
+
+## Owner decision 2026-12-04: disguise detection model = Contracts
+- H2: guards see through a disguise just from proximity, very aggressive. Contracts: the same proximity mechanic with a slower detection rate. Blood Money: same-disguise guards never see through it from proximity, only on illegal actions; running causes no suspicion.
+- Owner wants C47 to emulate CONTRACTS most closely (proximity-based, slower). Research: re-contracts session (tasks/notes/re-contracts-disguise.md); BM model for the rest: re-bloodmoney-ai (tasks/notes/re-bloodmoney-ai.md). SUSPICION/AI lane (ROADMAP 5).
+
+## Owner requests 2026-12-04 evening
+- [ ] GRAPHICS / COMBAT: blood splatter on walls (decals behind a hit character, like Contracts/Blood Money; research how those games place blood decals: re-contracts / re-bloodmoney sessions can note it). Lane 8 (GRAPHICS) or 6 (COMBAT): queued, not started (one lane at a time).
+- [x] (DONE: native_ui.rs draws build_mod's VersionText from mod/VERSION; ticked 2026-12-12) UI: main menu bottom-left text "Remastered and Restored v0.x" (version from the build: playtest number or a VERSION file). Lane 2 (UI): first item when the UI lane starts.
+
+## Elevators (owner 2026-12-10)
+- Knife thrown out of an elevator car stays inside (our throw: drop re-parents to the car room; door panels/room boundary). Plan A ~60-100 lines throw_any.rs + test. See tasks/notes/re-elevator.md.
+- Body drag into an elevator: engine drops the drag on button press, and ragdolls never re-parent to the car. Plan B ~200 lines + 2 tests + no-save while a car moves. AFTER 022, owner to pick.
+
+## Ideas inbox sorted 2026-12-12
+- [~] SA UNLOCK TIP (owner) - TIP + PROGRESS DONE 2026-12-12 (profiles.rs: first SA ever -> 'Congratulations! Your
+      first Silent Assassin.' + 'SA every mission for an exclusive weapon: n/12' on the rating screen; later SA missions show
+      'Silent Assassin missions: n/12'; flags.ini FirstSilentAssassin / AllSilentAssassin; test_profiles checks 4/12).
+      OPEN: which weapon the 12/12 unlocks (owner to pick). Original note: the first time a mission ends with Silent Assassin, a small tip pops up: "Congratulations!
+      Achieve Silent Assassin on every mission to unlock an exclusive new weapon." Track SA per mission in the profile;
+      all missions SA = unlock (weapon TBD, e.g. a gold Silverballer). Fits the challenges/trophies design in
+      SPEC_DIFFICULTY_AND_PROGRESSION.md (Mastery category) and the armory unlock path (shop sells unlocked items).
+- [ ] BANANA CHEAT (owner): a cheat that swaps every Beretta in the level (47's and the guards') for a banana model;
+      it aims and "fires" but does no damage, only a "pew" sound (owner will record it; until then a placeholder).
+      Parts: banana mesh (low-poly, our look), item swap at level load (like the Silverballer transplant), damage 0,
+      shot sound swap. Goes with the cheat list (SPEC_DIFFICULTY_AND_PROGRESSION.md, graffiti phrases).
+      BUILT 2026-12-12 except the sound: feature `banana_cheat` (default off, needs `cheats`). tools/make_banana.py
+      makes mod/assets/models/Banana.glb (5-sided, 104 verts, 32x64 texture); tools/rr_banana.py adds a hidden
+      RR_Banana clone of GunBeretta92 with that mesh to every mission level. Typing "go bananas" in the mission laptop:
+      cheats.rs copies the banana's 7 mesh fields (+0x5c/60/64/68/74/78/88) onto every Beretta92 / Beretta92Silenced
+      model, hides the slides, sets DamageMul 0 + FarRange 1e6 on the real GunBeretta92* objects (Items vtable; the
+      InventoryList UI objects share the names); typed again = all back. tools/tests/test_banana_cheat.py PASS.
+      LEFT: the "pew" sound (waits for the owner's recording; hook point PosBox_MuzzleExit ItemState Sound).
+- [x] No routine PowerShell flashes (owner): DONE 2026-12-12. \C47\WeeklyExternalBackup now runs through
+      `conhost.exe --headless` (its reminder box still shows, the console no longer flashes); video/daily_usage_row.py
+      starts its helpers with CREATE_NO_WINDOW so their git calls stay hidden. Rule for new scheduled jobs: pythonw or
+      conhost --headless, and CREATE_NO_WINDOW on every child process.
+- [x] ARMORY STORED NOTHING in 028 (found 2026-12-12): armory=yes but profiles=no, and armory stores per profile, so
+      no unlock could ever be written (028 list item 13). build_mod now writes [Profiles] Enabled=1 whenever armory or
+      notoriety is on (PickAtStart only with the profiles switch) - the setup test_armory always ran with.
+- [~] CHEATS core set BUILT 2026-12-12 (feature `cheats`, default off): Esc in a mission, type the phrase; 6 phrases
+      (spec). test_cheats PASS 4/4. Next on top: the banana cheat, the stretch set, graffiti, trophies honouring CH_USED.
+- [x] test_lure failure (2026-12-16) was the new claim: the same guard gets a bullet impact twice; the 2nd call found
+      the spot "taken" and the stock reaction overrode his walk. Fix: a taken sound sets musthandle (no stock
+      reaction). test_lure PASS (1 walker), test_coin + test_hear_bark PASS.
+- [x] One investigator per sound (owner, 029 F12 009 / 030): rr_lure.RRLureFree - the first guard claims a sound spot
+      for 12 s, others within 3 m leave it; used by thrown items (rr_coin case 21) and bullet impacts (rr_lure).
+      compile_check all OK; test_coin PASS, test_hear_bark PASS (exactly one guard walks over per landing).

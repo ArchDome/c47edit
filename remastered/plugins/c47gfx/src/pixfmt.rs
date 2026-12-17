@@ -60,6 +60,41 @@ static SAMPLES: AtomicUsize = AtomicUsize::new(0);     // wanted (0 = off)
 static GOT_SAMPLES: AtomicUsize = AtomicUsize::new(0);
 
 unsafe fn gl_fn(name: &[u8]) -> usize { export(module(b"opengl32.dll"), name) }
+
+// ---------------------------------------------------------------- 2D views without multisampling ([Render] MSAA2D=0, default)
+// Owner 019 (2560x1440, MSAA=4): thin 1-px vertical lines in the HUD's "A" of HEALTH / ARMOR, next to its "%", and left of
+// S / T in the laptop / cutscene titles. Same frame with MSAA=0: none (tasks/notes/font-fixes.md). With multisampling the
+// glyph quads' edge pixels are partly covered and take their colour from the texture at the PIXEL CENTRE, which lies outside
+// the glyph's rect, so they pick up the next glyph's column in the ZTTFont page (packed edge to edge, HitmanDlc 0x0fd4d2c0).
+// 2D gains nothing from MSAA: every top-level view without depth (the HUD view and the text after it, menus, the laptop:
+// camera +0xbd != 0, post.rs begin_view) is drawn with GL_MULTISAMPLE off; the 3D view turns it back on.
+// The laptop draws its pages inside views WITH depth (2 + 2 top-level views a frame), so while c47menu reports a menu up
+// (c47gfx_post_menu: main menu, laptop, pause / options) every view is drawn without MSAA.
+static MSAA_2D: AtomicUsize = AtomicUsize::new(0);     // 1 = keep MSAA on 2D too (the old look)
+static FLAT_VIEWS: AtomicUsize = AtomicUsize::new(0);  // 2D views drawn without multisampling (test counter)
+static DEEP_VIEWS: AtomicUsize = AtomicUsize::new(0);  // 3D views (MSAA back on; test counter)
+static mut GL_ENABLE: usize = 0;
+static mut GL_DISABLE: usize = 0;
+
+/// post.rs begin_view, each top-level view: `flat` = a view without depth (HUD, text, menus, laptop).
+/// Multisampling is on for what is drawn now (rast.rs alpha-to-coverage needs it: without samples a lowered alpha cut
+/// would only fatten the cut-out edges).
+pub(crate) fn ms_live() -> bool { GOT_SAMPLES.load(SeqCst) >= 2 && (MSAA_2D.load(SeqCst) != 0 || MS_LIVE.load(SeqCst) != 0) }
+static MS_LIVE: AtomicUsize = AtomicUsize::new(0);
+pub(crate) unsafe fn view(flat: bool) {
+    if GOT_SAMPLES.load(SeqCst) < 2 || MSAA_2D.load(SeqCst) != 0 { return; }
+    MS_LIVE.store(!(flat || crate::post::menu_up()) as usize, SeqCst);
+    if GL_ENABLE == 0 { GL_ENABLE = gl_fn(b"glEnable\0"); GL_DISABLE = gl_fn(b"glDisable\0"); }
+    let flat = flat || crate::post::menu_up();          // the laptop draws its text in depth views: menus / laptop all flat
+    let f = if flat { GL_DISABLE } else { GL_ENABLE };
+    if f == 0 { return; }
+    (core::mem::transmute::<usize, unsafe extern "system" fn(u32)>(f))(0x809d);   // GL_MULTISAMPLE
+    if flat { FLAT_VIEWS.fetch_add(1, SeqCst); } else { DEEP_VIEWS.fetch_add(1, SeqCst); }
+}
+
+/// Test export: 2D views drawn without multisampling (15 bits) | 3D views << 15 (15 bits) | MSAA2D << 31.
+#[no_mangle]
+pub extern "system" fn c47gfx_msaa2d() -> usize { FLAT_VIEWS.load(SeqCst).min(0x7fff) | DEEP_VIEWS.load(SeqCst).min(0x7fff) << 15 | (MSAA_2D.load(SeqCst) << 31) }
 unsafe fn u32f(name: &[u8]) -> usize { export(module(b"user32.dll"), name) }
 
 unsafe fn msaa_format(hdc: usize, bits: u32, want: u32) -> i32 {
@@ -148,6 +183,9 @@ unsafe extern "fastcall" fn choose(hdc: usize, bits: u32) -> i32 {
     best
 }
 
+/// Another feature (stencil shadows) needs the 24-bit depth + 8-bit stencil format.
+pub(crate) fn want_depth() { DEPTH_ON.store(1, SeqCst); WANT.store(1, SeqCst); }
+
 pub(crate) unsafe fn setup(ini: *const u8) {
     let mut want = false;
     if let Some(gp) = GPPI {
@@ -155,6 +193,7 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             if gp(b"Render\0".as_ptr(), b"BetterDepth\0".as_ptr(), 0, ini) != 0 { want = true; DEPTH_ON.store(1, SeqCst); }
             let s = gp(b"Render\0".as_ptr(), b"MSAA\0".as_ptr(), 0, ini) as usize;
             if s >= 2 { SAMPLES.store(s.min(16), SeqCst); want = true; }
+            MSAA_2D.store((gp(b"Render\0".as_ptr(), b"MSAA2D\0".as_ptr(), 0, ini) != 0) as usize, SeqCst);
         }
     }
     let ge = export(module(b"kernel32.dll"), b"GetEnvironmentVariableA");
@@ -166,6 +205,11 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             SAMPLES.store((m[0] - b'0') as usize, SeqCst); want = true;
         }
     }
+    if ge != 0 {
+        let mut m = [0u8; 4];
+        if (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_MSAA2D\0".as_ptr(), m.as_mut_ptr(), 4) != 0 { MSAA_2D.store((m[0] == b'1') as usize, SeqCst); }   // test: MSAA2D
+    }
+    if SAMPLES.load(SeqCst) >= 2 { crate::post::want_hook(); }    // 2D views without MSAA: post.rs begin_view calls view()
     WANT.store(want as usize, SeqCst);
     DESCRIBE = export(module(b"gdi32.dll"), b"DescribePixelFormat");
 }

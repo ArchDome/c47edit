@@ -27,9 +27,8 @@ pub(crate) unsafe fn tt_init(on: bool) {
     if TT_GPS != 0 && TT_WPS != 0 { TT_ON.store(1, SeqCst); }
 }
 
-/// The controller was the last input device. On this branch there is no last-device tracking yet: the controller
-/// branch has it (input.rs LAST_PAD, set by pad_tick / window.rs dev_msg). MERGE: return LAST_PAD != 0 there.
-unsafe fn tt_input_pad() -> bool { false }
+/// The controller was the last input device (pad_game.rs LAST_PAD).
+unsafe fn tt_input_pad() -> bool { crate::LAST_PAD.load(SeqCst) != 0 }
 
 unsafe fn set_int(nv: &Nav, name: &[u8], v: i32) {
     let st = scene_store(nv);

@@ -67,8 +67,9 @@ ATTACK_NEW = ATTACK_ANCHOR + "\t\tif (iRefTarget == iRefHitman) {\n\t\t\t" + FIG
 KILL_CASE = """		// R&R: 47's after-fight one-liner (the inherited handler applies the hit first)
 		SE_ProjectileHit: {
 			bRRQuipFighting = false;
-			if (iStatus == 1)
+			if (iStatus == 1) {
 				bRRQuipFighting = true;
+			}
 			InheritedHandler();
 			if (bRRQuipFighting && !bRRQuipDone) {
 				if (iHitPoints <= 0) {

@@ -173,8 +173,12 @@ def main():
                 hang = []; fell = 0; n = 0
                 for b, tr in track.items():
                     if not tr: continue
-                    x0, y0, z0 = tr[0][1:4]
-                    if np.hypot(x0 - SKY[0], z0 - SKY[2]) > 400: continue       # not from this skylight
+                    # a new piece's first sample(s) can be its LOCAL offset (y 0, |x|,|z| < 200) before the engine
+                    # places it in the world (2026-12-12: all 18 pieces were dropped by this filter and the test failed
+                    # with the glass lying on the floor): start from the first sample up in the skylight
+                    start = next((s for s in tr if np.hypot(s[1] - SKY[0], s[3] - SKY[2]) <= 400 and s[2] > 250), None)
+                    if start is None: continue                                   # not from this skylight
+                    x0, y0, z0 = start[1:4]
                     n += 1
                     xe, ye, ze, aw = tr[-1][1:5]
                     sleep = next((s for s in tr if not s[4]), None)
@@ -192,6 +196,9 @@ def main():
                 if n < 3:                                   # say why (the PC's 007 run found none, with no clue)
                     print("fired at %.1f s; %d new bodies tracked; script:" % (fire, len(track)))
                     print("\n".join(l.strip() for l in other[:12]))
+                    for b, tr in list(track.items())[:24]:  # where the new bodies are (not this skylight?)
+                        if tr: print("  new body %08x at %.1f s: (%5.0f %4.0f %5.0f) -> (%5.0f %4.0f %5.0f)" % (
+                            (b, tr[0][0]) + tuple(tr[0][1:4]) + tuple(tr[-1][1:4])))
         finally:
             g.close()
     finally:

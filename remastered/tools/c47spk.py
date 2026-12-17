@@ -210,20 +210,10 @@ class Obj:
         if e[0] in (T_INT, T_MSG, T_REF, T_SND) and not isinstance(value, int): raise TypeError("int member")
         e[2] = value; self.lv.dirty.add(self)
 
-def remap_lgt(data, remaps):
-    """Pack.LGT ("TGL\0", flags|size, size, chunk count, then ABGR + NLAP chunks {tag, size incl. header, object id,
-    data}) holds per-object records keyed by the ABSOLUTE depth-first object id. An insert shifts ids, so the records
-    must follow (else e.g. MouseConCam's record lands on another object and the level crashes in camera code)."""
-    out = bytearray(data); p = 16
-    while p < len(out):
-        tag = bytes(out[p:p + 4]); sz = struct.unpack_from("<I", out, p + 4)[0]
-        if sz < 8: raise ValueError("bad LGT chunk at %d" % p)
-        if tag == b"NLAP":
-            i = struct.unpack_from("<I", out, p + 8)[0]
-            for m in remaps: i = m.get(i, i)
-            struct.pack_into("<I", out, p + 8, i)
-        p += sz
-    return bytes(out)
+# Pack.LGT is NOT keyed by object id (2026-12-06, level-editor): its NLAP chunks are the lightmap textures, keyed by
+# TEXTURE id (C3_1: 5..3301 = IXTP, disjoint from Pack.PAL's ids; c47edit texture.cpp reads them as palettes). A
+# former remap_lgt() here renumbered them like object ids after every insert, which scrambled the lightmaps of the
+# built laptops (C4_3_Laptop: 39 lit faces lost theirs). The camera crash it was meant to fix was the ZDEF globals.
 
 class Level:
     def __init__(self, zpath):
@@ -245,7 +235,7 @@ class Level:
             for sc in clp.subchunks: visit(sc, ["<clip>"])
         for sc in self.root.find("TORP").subchunks: visit(sc, [])
         self.byid = {o.id: o for o in self.objects}
-        self.id_remaps = []                     # one old->new id dict per insert (applied to Pack.LGT on save)
+        self.id_remaps = []                     # one old->new id dict per insert (for callers; Pack.LGT is NOT remapped)
     def header(self, off):
         n = max(0, min(15, (len(self.phea.maindata) - off) // 4))
         return struct.unpack_from("<%dI" % n, self.phea.maindata, off) + (0,) * (15 - n)
@@ -413,6 +403,5 @@ class Level:
                 zi = zipfile.ZipInfo(info.filename, info.date_time); zi.compress_type = info.compress_type
                 zi.external_attr = info.external_attr
                 data = spk if info.filename == self.spkname else zin.read(info.filename)
-                if info.filename.lower() == "pack.lgt" and self.id_remaps: data = remap_lgt(data, self.id_remaps)
                 zout.writestr(zi, data)
         zin.close()

@@ -83,7 +83,7 @@ pub(crate) fn holster_hit(lp: isize) -> bool {
     b != 0 && ((lp as usize >> 16) & 0xff) | if (lp as usize >> 24) & 1 != 0 { 0x100 } else { 0 } == b
 }
 fn qi_takes() -> bool { QI_TAKE.load(SeqCst) != 0 || QI_SLOT.load(SeqCst) == QI_HOLSTER + 1 }
-pub(crate) const QI_SLOTS: usize = 8;                     // 1-6, 0, and a spare (Quick8, off)
+pub(crate) const QI_SLOTS: usize = 8;                     // 1-6, 0, and 9 = binoculars (Quick8; playtest 018)
 // Playtest 004 (Half-Life 2 style): a quick key only HIGHLIGHTS - the menu opens with the bar on the next item of that
 // kind (again = the next one) and the player takes it with the click (pad: Fire), like the wheel. ini QuickTake=1 =
 // the old behaviour (the key takes it at once).
@@ -190,11 +190,13 @@ pub(crate) unsafe fn qi_cur(list: usize) -> usize {
     best
 }
 
-/// The row to pick for `slot` with row `held` in hand: the next owned item of the category after the held one in the
-/// slot's order (wrapping), else its first; None = nothing of that kind owned.
+/// The row to pick for `slot` with row `held` in hand: the next owned item of the category below the held one in the
+/// menu (wrapping), else its topmost; None = nothing of that kind owned. Menu order only (rows sorted by y): owner,
+/// playtest 020 - "2" with three pistols picked the Beretta SD before the Hardballer listed above it (it went by
+/// the slot's pattern order first).
 pub(crate) unsafe fn qi_pick(slot: usize, held: usize) -> Option<usize> {
     let nm_of = |i: usize| u32at(QI_ROWS[i].1 + 0x34);
-    let key = |i: usize| qi_rank(slot, nm_of(i)).map(|r| r * 64 + i);     // pattern order, then menu order
+    let key = |i: usize| qi_rank(slot, nm_of(i)).map(|_| i);             // menu order (top to bottom)
     let mut first: Option<(usize, usize)> = None; let mut next: Option<(usize, usize)> = None;
     let hk = if held < QI_NROWS { key(held) } else { None };
     for i in 0..QI_NROWS {
@@ -204,6 +206,39 @@ pub(crate) unsafe fn qi_pick(slot: usize, held: usize) -> Option<usize> {
     }
     next.or(first).map(|v| v.1)
 }
+
+/// Game thread (window hook, before a quick key starts): does 47 own an item of slot `slot`'s kind? Playtest 018
+/// (owner): a key for an item he doesn't have must do nothing - no "Nothing of that kind" message, and no item menu
+/// flashing open and shut. Reads his inventory the way the saves do (checkpoint.rs: MSG_GETINVENTORYLIST, each
+/// wrapper's Items_Group template = the menu row's name) and ranks the names like the menu rows. None = can't tell
+/// (no hero / message table, no Items_Group, a wrapper without a template): the key opens the menu as before.
+pub(crate) unsafe fn qi_owns(slot: usize) -> Option<bool> {
+    let Some(nv) = &NAV else { return None };
+    let h = hero(nv);
+    if !hero_ids_ok(nv, h) { return None; }
+    let grp = items_group(nv);
+    if grp == 0 { return None; }
+    let mut ws = [0usize; 64];
+    let n = inventory(nv, h, &mut ws);
+    let mut unknown = false;
+    for &w in &ws[..n] {
+        // reserve ammo is in the list too (model AmmoSMG, AmmoRifle556, PistolAmmo ...; template "Ammonition" or none)
+        // and never a menu row
+        let model = obj_name(u32at(w + 0x70));
+        if model != 0 && (qi_match(model, b"Ammo*") || qi_match(model, b"PistolAmmo")) { continue; }
+        let nm = obj_name(template_of(grp, w));
+        if nm == 0 { unknown = true; continue; }
+        if qi_rank(slot, nm).is_some() { return Some(true); }
+    }
+    QI_OWNS_DBG.fetch_add(1, SeqCst);
+    if unknown { None } else { Some(false) }
+}
+/// Tests: how many quick-key checks found nothing of the kind in 47's inventory (+1 each, "can't tell" included) ...
+pub(crate) static QI_OWNS_DBG: AtomicUsize = AtomicUsize::new(0);
+/// ... and how many keys were dropped because of it.
+pub(crate) static QI_NONE_DBG: AtomicUsize = AtomicUsize::new(0);
+#[no_mangle]
+pub extern "system" fn c47menu_quick_none() -> usize { QI_NONE_DBG.load(SeqCst) | (QI_OWNS_DBG.load(SeqCst) << 16) }
 
 pub(crate) unsafe fn qi_key(h: usize, vk: usize, up: bool) {
     if let Some(nv) = &NAV {
@@ -244,7 +279,7 @@ pub(crate) unsafe fn qi_tick(now: u32) {
             if QI_NROWS == 0 { stop(false); return; }
             let held = qi_cur(list);
             let pick = qi_pick(slot - 1, held);
-            if pick.is_none() { toast(TOAST_NOTHING); }
+            // playtest 018 (owner): no "Nothing of that kind" message any more - nothing owned = nothing happens
             QI_FOUND.store(pick.is_some() as usize, SeqCst);           // nothing of that kind: the click puts the menu away
             let target = pick.unwrap_or(held);                        // none owned: take what's in hand (closes)
             QI_TARGET.store(QI_ROWS[target].0.to_bits() as usize, SeqCst);

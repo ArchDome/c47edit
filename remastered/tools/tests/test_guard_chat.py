@@ -38,6 +38,12 @@ def build(p):
         t = t.replace(a, a.split(" > ")[0] + " > 100000.0")
     testcopy.make(LVL, p, scripts={n: t.encode("latin-1")})
 
+def pair(said):
+    """First (n/1GA, n/2GB) that follow each other in `said` [(time, resource)], or None."""
+    for x, y in zip(said, said[1:]):
+        if x[1].endswith("/1GA") and y[1] == x[1][:-3] + "2GB": return x, y
+    return None
+
 def live():
     path, rel = headless.cached_level("C4_ColombianRainForest", build, key=("guard_chat", 1),
                                       depends=[LVL, os.path.join(TOOLS, "rr_guard_chat.py"), __file__])
@@ -46,22 +52,27 @@ def live():
         g = headless.Game(rel, cmds=["god 1"], text=True, lock=True)
         try:
             g.capture_log()
-            for _ in range(240):                                  # up to 120 s of game time
+            for _ in range(440):                                  # up to 220 s (exchanges are 60-120 s apart)
                 g.advance(0.5)
                 for l in g.take_log():
                     if os.environ.get("CHAT_DEBUG"): print(l)
                     m = re.search(r"\[\s*([\d.]+)\] : RRSAY (C4_1/Dialog/Guard/\d/\w+)", l)
                     if m: said.append((float(m.group(1)), m.group(2)))
-                    if "rror" in l: errs.append(l)
-                if len(said) >= 2: break
+                    if "rror" in l and "Unable to locate actor" not in l: errs.append(l)   # SetActorX(0) on our one-actor lines (harmless, by design)
+                if pair(said): break
             alive = g.alive()
         finally:
             g.close()
     finally:
         if os.path.exists(path): os.remove(path)
     print("said:", said)
-    check("first exchange: 1/1GA then 1/2GB", [s for _, s in said[:2]] == ["C4_1/Dialog/Guard/1/1GA", "C4_1/Dialog/Guard/1/2GB"])
-    check("reply after the line (>= 1 s)", len(said) >= 2 and said[1][0] - said[0][0] >= 1.0)
+    # the test copy opens the distances, so the first exchange can start before the log is attached: judge the first
+    # complete one (n/1GA, then n/2GB)
+    p = pair(said)
+    check("an exchange: n/1GA then n/2GB", p is not None, str(p))
+    check("reply after the line (>= 1 s)", p is not None and p[1][0] - p[0][0] >= 1.0)
+    dup = [s for i, s in enumerate(said) if s in said[:i] and s[1].endswith("1GA")]
+    check("each exchange started once (no two soldiers saying line 1)", not dup, str(dup))
     check("no script errors", not errs, "; ".join(errs[:3]))
     check("the game is still running", alive)
 

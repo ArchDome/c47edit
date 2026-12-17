@@ -60,7 +60,7 @@ pub(crate) unsafe fn sway_install(d: usize) {
     sway_tick();                                          // AMP right before the first hooked frame
     let code = core::ptr::addr_of_mut!(CODE) as *mut u8;
     let mut old = 0u32;
-    if (VPROT.unwrap())(code, 192, 0x40, &mut old) == 0 { return; }
+    if VPROT.map_or(0, |vp| vp(code, 192, 0x40, &mut old)) == 0 { return; }
     let mut m = 0; let mut at = 0usize;
     for &(site, orig) in SIZE_SITES.iter() {
         let s = rl(site, DLC_PREF, d);

@@ -3,7 +3,8 @@
 The XInput source is fed through its own poll path by the test export c47menu_fake_pad(buttons, lx, ly) (XInput
 button bits: D-pad up 0x1 / down 0x2 / left 0x4 / right 0x8, A 0x1000, B 0x2000; stick -32768..32767):
   1. main menu: D-pad Right x3 lands the pointer on Options (~497, 409, like the arrow keys); A opens OptionsScreen;
-     B (the game's back key) pops it again (back to the main menu)
+     B (the game's back key) pops it again (back to the main menu; up to 3 presses - the game now and then drops one
+     that lands while the Options screen is still coming up)
   2. new game -> level list: left stick down x3 = Training, C1_1, C1_2 (rows 18 px apart); A selects, A again
      starts it -> C1_2's laptop is pushed
   3. a held D-pad auto-repeats (informational: count of actions sent while held ~0.75 s, wall clock)
@@ -29,8 +30,13 @@ class Pad:
         try: self.g.plugin_call(ASI, "c47menu_fake_pad", (buttons, lx & 0xffffffff, ly & 0xffffffff))
         except Exception as e: print("fake pad unavailable: %s" % e); self.ok = False
     def tap(self, buttons=0, lx=0, ly=0, after=0.4):
-        self.set(buttons, lx, ly)
+        n0 = self.dbg() >> 8 if self.ok else 0; self.set(buttons, lx, ly)
+        # the plugin's worker polls the fake pad every ~10 ms but can stall for 100+ ms under load (crash catcher, scans),
+        # which swallowed a ~90 ms press whole (flaky B in Options): hold until the worker has sent its action
+        t0 = time.time()
         for _ in range(3): self.g.step(1); time.sleep(0.03)        # < the 400 ms repeat delay
+        while self.ok and (buttons or lx or ly) and (self.dbg() >> 8) == n0 and time.time() - t0 < 2.0:
+            self.g.step(1); time.sleep(0.03)
         self.set(0)
         for _ in range(3): self.g.step(1); time.sleep(0.03)
         self.g.advance(after)
@@ -53,8 +59,12 @@ def main():
         at = pointer(g)
         pad.tap(A, after=1.5); opt = any("OptionsScreen" in s for s in scenes(g))
         print("main menu: pointer after D-pad Right x3 %s, A opened Options %s" % (at, opt))
-        pad.tap(B, after=1.5); sc = scenes(g); back = any("Pop Scene" in s for s in sc)
-        print("Options: B (game's back key) -> scenes %s = back to the main menu %s" % (sc, back))
+        # B -> Esc to the game. Now and then the first one lands while the Options screen is still coming up and the game
+        # drops it (2026-12-11: 1 of 5 alone runs over commits with no menu change; bisect over the 023 merges): press again
+        for tries in range(1, 4):
+            pad.tap(B, after=1.5); sc = scenes(g); back = any("Pop Scene" in s for s in sc)
+            if back: break
+        print("Options: B (game's back key) -> scenes %s = back to the main menu %s (B pressed %d x)" % (sc, back, tries))
         # auto-repeat: hold D-pad down ~0.75 s wall clock (first step, then every ~120 ms after 400 ms)
         n0 = pad.dbg() >> 8
         pad.set(DOWN)

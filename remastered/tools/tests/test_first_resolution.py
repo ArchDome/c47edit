@@ -51,8 +51,18 @@ def main():
     # D: uninstall
     I.undo_first_launch_resolution(a); I.undo_first_launch_resolution(b)
     out.append(("D uninstall: A %s, B %s" % (res(a), res(b)), res(a) == ("800x600", (1280, 720)) and res(b) == ("800x600", None)))
+    # F: the whole install order - max_graphics keeps the player's Hitman.ini as INI_COPY and rewrites it (Resolution too), the
+    # first-launch step then runs; uninstall (restore_ini_files) must give the player's own Hitman.ini and h47.ini back
+    f = make("f", True)
+    orig = open(os.path.join(f, "Hitman.ini"), newline="").read(); orig_h = open(os.path.join(f, "scripts", "h47.ini"), newline="").read()
+    shutil.copy2(os.path.join(f, "Hitman.ini"), os.path.join(f, I.INI_COPY))
+    open(os.path.join(f, "Hitman.ini"), "w", newline="").write(orig.replace("Resolution 800x600", "Resolution 1024x768").replace("TextureResolution 0", "TextureResolution 2"))
+    I.first_launch_resolution(f, (2560, 1440)); I.restore_ini_files(f)
+    back = open(os.path.join(f, "Hitman.ini"), newline="").read(); back_h = open(os.path.join(f, "scripts", "h47.ini"), newline="").read()
+    out.append(("F uninstall after max_graphics + first launch: Hitman.ini and h47.ini = the player's own", back == orig and back_h == orig_h
+                and not os.path.exists(os.path.join(f, I.INI_COPY))))
     src = open(os.path.join(TOOLS, "installer", "c47rr_install.py"), encoding="utf-8").read()
-    out.append(("E install() calls it on a first install only", "if first_install: first_launch_resolution(game)" in src
+    out.append(("E install() calls it on a first install only; uninstall uses restore_ini_files", "restore_ini_files(game)" in src and "if first_install: first_launch_resolution(game)" in src
                 and "first_install = not os.path.isdir(backup)" in src))
     for t, ok in out: print("%s: %s" % ("ok  " if ok else "FAIL", t))
     ok = all(o[1] for o in out)

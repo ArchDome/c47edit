@@ -30,9 +30,16 @@ SAVES = os.path.join(headless.GAME, "C47Saves")
 
 def main():
     stock = "--stock" in sys.argv
+    # --profiles: profile storage on ([Profiles] Enabled=1 PickAtStart=0, what armory / notoriety builds get since
+    # 2026-12-12): the saves go to C47Saves\\<profile key>\\ and must work the same
+    asi = ASI
+    if "--profiles" in sys.argv:
+        d = os.path.join(TOOLS, "test-results", "saves_profiles_plugin"); os.makedirs(d, exist_ok=True)
+        shutil.copy2(ASI, os.path.join(d, "c47menu.asi")); asi = os.path.join(d, "c47menu.asi")
+        open(os.path.join(d, "c47menu.ini"), "w").write("[Profiles]\nEnabled=1\nPickAtStart=0\n")
     shutil.rmtree(SAVES, ignore_errors=True)
-    g = headless.Game(None, lock=True, timeout=180, own_profile=True, plugins=[] if stock else [ASI])
-    call = (lambda name, *a: 0) if stock else (lambda name, *a: g.plugin_call(ASI, name, a))
+    g = headless.Game(None, lock=True, timeout=180, own_profile=True, plugins=[] if stock else [asi])
+    call = (lambda name, *a: 0) if stock else (lambda name, *a: g.plugin_call(asi, name, a))
     checks = {}
     try:
         tc.to_mission(g)
@@ -47,6 +54,7 @@ def main():
         g.remote.call(die, (), this=t1)
         g.p.write(h + 0x3024, struct.pack("<i", 90))
         tc.run(g, 20.0)                                      # patrols walk off their start; thumbnails every 2 s
+        tc.wait_limo(g)                                      # C1_2's limo window: F5/F6 saves are refused until the passengers left the car
         save_pos = np.array(g.hero_pos())
         at_save = {nm: np.array(g.char_pos(t)) for nm, t in tc.chars(g).items() if nm not in (n1, n2)}
         walked = [nm for nm, q in at_save.items() if nm in start and np.all(np.isfinite(q)) and np.linalg.norm(q - start[nm]) > 300]
@@ -60,7 +68,7 @@ def main():
         checks["screen opens"] = st & 1 == 1 and (shots >> 16) > 0 and frozen and (shots >> 16) > 0
         g.press("enter"); tc.run(g, 1.0)
         st = call("c47menu_sv_state")
-        files = sorted(glob.glob(os.path.join(SAVES, "*")))
+        files = sorted(glob.glob(os.path.join(SAVES, "**", "*.*"), recursive=True))
         print("after Enter: state %#x (used %d, rows %d), files %s" % (st, (st >> 4) & 0xff, (st >> 16) & 0xff,
               [os.path.basename(f) for f in files]))
         sav = [f for f in files if f.endswith("_01.sav")]; bmp = [f for f in files if f.endswith("_01.bmp")]
@@ -85,7 +93,7 @@ def main():
         for i in range(240):                                 # death screen, briefing laptop
             tc.run(g, 0.25); new = [l for l in g.take_log() if "cene" in l]; seen += new
             if any("Prescene push C1_HongKong" in l for l in seen) and any(l.rstrip().endswith("C1_2_Laptop") for l in seen[-3:]): break
-        g.advance(3); g.press("esc"); g.advance(1)           # the laptop's power button starts the mission
+        tc.power_briefing(g)           # the laptop's power button starts the mission
         tc.run(g, 4.0); end = time.time() + 60
         while not stock and time.time() < end:
             if ((call("c47menu_sv_dbg") >> 8) & 0xff) > loads0 and (call("c47menu_sv_state") >> 28) == 0: break
@@ -116,7 +124,7 @@ def main():
             g.press("f6"); tc.run(g, 1.2); g.press("enter"); tc.run(g, 0.8)
             made += 1; g.press("esc"); tc.run(g, 0.8)
         st = call("c47menu_sv_state")
-        nsav = len(glob.glob(os.path.join(SAVES, "*.sav")))
+        nsav = len(glob.glob(os.path.join(SAVES, "**", "*.sav"), recursive=True))
         print("Normal after %d more saves: used %d, can save %d, %d save files" % (made, (st >> 4) & 0xff, (st >> 3) & 1, nsav))
         checks["normal limit 5"] = (st >> 4) & 0xff == 5 and (st >> 3) & 1 == 0 and nsav == 5
         call("c47menu_sv_set_difficulty", 2)

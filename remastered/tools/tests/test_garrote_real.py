@@ -16,7 +16,19 @@ import headless, testcopy, c47spk as S, shutil, re, zipfile, rr_garrote_drag
 from test_garrote_drag import CHECK
 
 DONOR = "RedDragonMemberTriadHQStairsUp"
-WIRE_INDEX = 14          # PageDown presses to reach "Fibre wire" in the giveall item menu (C1_4)
+WIRE_INDEX = 14          # (old) PageDown presses to the wire in C1_4's giveall menu - since daf41e6 (M16 / Persuader / sword rows) use to_wire
+
+def to_wire(g, most=40):
+    """PageDown until the item menu's highlight is on the fibre wire (rows differ per build: inventory_rows adds some)."""
+    import types, walklib
+    w = types.SimpleNamespace(g=g); seen = []
+    for _ in range(most):
+        g.press("pagedown"); g.step(3)
+        try: bar = walklib.Walk.item_bar(w) or ""
+        except Exception: continue
+        if walklib.same_item(bar, "PianoWire"): return
+        if bar not in seen: seen.append(bar)
+    raise RuntimeError("fibre wire not in the item menu (it showed %s)" % seen)
 
 def place_behind(path, behind, flip):
     lv = S.Level(path); W = testcopy.world_positions(lv)
@@ -62,7 +74,7 @@ def main():
         try:
             g.capture_log(); g.advance(1.0)
             shots.append(g.shot())
-            for k in range(WIRE_INDEX): g.press("pagedown"); g.step(3)
+            to_wire(g)
             r = headless.wintypes.RECT(); u32.GetClientRect(g.hwnd, headless.ctypes.byref(r))
             centre = ((r.bottom // 2) << 16) | (r.right // 2)
             u32.PostMessageW(g.hwnd, 0x0201, 1, centre); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, centre)

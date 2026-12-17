@@ -39,7 +39,8 @@ LEVEL_RX = re.compile(r"\bC(\d)_(\d)\b")
 MENU_RX = re.compile(r"Game\(\s*None|\bmenu_[a-z_]+\(|menu_smoke|start_level|next_level|NextLevel")
 ALL_PLUGIN_RX = re.compile(r"\*\.asi|c47load|ASI loader|asi_loader|\"scripts\"|listdir\(\s*PL|glob\([^)]*plugins")
 # shared libraries: they mention every level and plugin in comments, so their text is not scanned for those
-CORE_LIBS = {"headless.py", "watch.py", "pe_util.py", "mem.py", "inject.py", "gsc.py", "find_nif.py", "c47spk.py", "pscr.py"}
+CORE_LIBS = {"headless.py", "watch.py", "pe_util.py", "mem.py", "inject.py", "gsc.py", "find_nif.py", "c47spk.py", "pscr.py",
+             "thread_sampler.py"}   # imported by inject.py; its docstring names c47menu.asi
 
 def _resolve_module(name):
     for d in SEARCH:

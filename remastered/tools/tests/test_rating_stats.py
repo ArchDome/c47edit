@@ -1,7 +1,7 @@
 """Automated headless test: mission statistics + Silent Assassin state (stage 1+2 of the rating system; switch
 `rating`, tools/rr_stats.py + plugins/c47menu/src/rating.rs; design in tasks/SPEC_RATING.md).
 
-C1_2 test copy like test_hud_fight: 47 starts 4 m from the door guard (RedDragonMember#door0), "god 1" + "giveall".
+C1_2 test copy: 47 starts 4 m from the door guard (RedDragonMember#door0), "god 1" + "giveall".
   1. calm: every counter 0, Silent Assassin held (c47menu_rating[1] == 0), the green circle is drawn.
   2. 47 draws the silenced Silverballer (PageDown x3 + click) and shoots at the guard (a click every 0.4 s, up to 40 s):
      shots > 0 (47's own), the guard recognised 47 (witnesses >= 1, spotted >= 1) and went for him (alarms >= 1).
@@ -31,7 +31,7 @@ def build_level():
 
 def main():
     os.makedirs(PLUG, exist_ok=True); shutil.copy2(ASI_SRC, os.path.join(PLUG, "c47menu.asi"))
-    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nRating=1\nRatingCircle=1\n[HUD]\nHUDMode=1\n")
+    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nRating=1\nRatingCircle=1\n")
     asi = os.path.join(PLUG, "c47menu.asi")
     path, rel = build_level()
     g = headless.Game(rel, lock=True, cmds=["god 1", "giveall"], plugins=[asi])

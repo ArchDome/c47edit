@@ -23,12 +23,13 @@ def static():
     binf = os.path.join(sp, "English.bin")
     check("idx sizes add up to the bin", sum(r[0] for r in rows) == os.path.getsize(binf), "(%d entries)" % len(rows))
     names = {n: s for s, n in rows}
-    off = sum(s for s, n in rows if n not in {rr_voice.entry_name(r) for r, _, _ in rr_voice.LINES})
+    at = {}; o = 0                      # each entry's offset = the sizes before it in idx order (other features append speech too)
+    for sz, nm in rows: at.setdefault(nm, o); o += sz
     for res, wav, _ in rr_voice.LINES:
         n = rr_voice.entry_name(res)
         check("entry " + n, n in names)
         if n not in names: continue
-        data = open(binf, "rb").read()[off:off + names[n]]; off += names[n]
+        data = open(binf, "rb").read()[at[n]:at[n] + names[n]]
         fmt = struct.unpack_from("<HHIIHHHH", data, 20)
         check("  RIFF + IMA ADPCM 22050 mono 512", data[:4] == b"RIFF" and data[8:16] == b"WAVEfmt " and fmt == (17, 1, 22050, 11100, 512, 4, 2, 1017))
         n_samples = struct.unpack_from("<I", data, 48)[0]

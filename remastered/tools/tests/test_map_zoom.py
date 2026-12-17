@@ -5,6 +5,7 @@ Real menu route to the C1_2 briefing laptop, Enter x3 -> the Location (map) page
 plugins/c47menu/src/laptop.rs); the test finds it by scanning the heap for the vtable and reads it:
   1. wheel up x3   -> distance shrinks (zoom in), and the screen changes
   2. wheel down x3 -> distance grows again
+`--level C1_4`: another briefing laptop (default C1_2, a hand-made one).
 `--stock`: same without the plugin (expected to FAIL: the wheel does nothing on the map).
 """
 import ctypes, os, struct, sys
@@ -52,10 +53,11 @@ def wheel(g, notches):
 def main():
     os.makedirs(OUT, exist_ok=True)
     stock = "--stock" in sys.argv
+    level = sys.argv[sys.argv.index("--level") + 1] if "--level" in sys.argv else "C1_2"
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, unique_class=True, plugins=[] if stock else [ASI])
     ok = False
     try:
-        g.menu_start_level("C1_2"); g.advance(3)
+        g.menu_start_level(level); g.advance(3)
         for _ in range(3): g.press("enter"); g.advance(3)     # Mission -> Target -> Location (map)
         def shot(tag):
             path = os.path.join(OUT, "test_%s.png" % tag); g.shot(path)

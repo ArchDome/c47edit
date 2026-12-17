@@ -22,8 +22,14 @@ OUT = os.path.join(C47, "build", "nexus", NAME)
 def hidden_imports():
     """build_mod loads level scripts by name at install time, so PyInstaller can't see them: every rr_* / c47_* module
     plus the fixed helpers (a hand-kept list went stale: Antigravity review 2026-12-01)."""
-    names = ["build_mod", "pscr", "c47mesh", "anm_decode", "anm_expand", "anm_crouch_port"]
+    names = ["build_mod", "pscr", "c47mesh", "anm_decode", "anm_expand", "anm_crouch_port", "anm_sidestep", "anm_mirror","anm_takedown_port", "anm_walk_port", "c47spk", "rating_targets", "profile_trophies", "apply_takedowns"]
     names += sorted(f[:-3] for f in os.listdir(HERE) if f.endswith(".py") and (f.startswith("rr_") or f.startswith("c47_")))
+    # every module build_mod loads by name (__import__("x") / import x inside functions): scanned, not hand-listed
+    # (three installer failures on 2026-12-02/03 were modules missing from this list: rating_targets, detection_tuning...)
+    import re as _re
+    _src = open(os.path.join(HERE, "build_mod.py"), encoding="utf-8").read()
+    names += _re.findall(r'__import__\("([A-Za-z0-9_]+)"\)', _src)
+    names += _re.findall(r"^\s+import ([A-Za-z0-9_]+)\s*(?:#.*)?$", _src, _re.M)
     out = []
     for n in dict.fromkeys(names):
         if os.path.exists(os.path.join(HERE, n + ".py")): out += ["--hidden-import", n]
@@ -78,6 +84,14 @@ def main():
         if rr_sd_sounds.available(snd):
             os.makedirs(os.path.join(data, "assets", "sounds", "sd"), exist_ok=True)
             for p in rr_sd_sounds.sources(snd): shutil.copy2(p, os.path.join(data, "assets", "sounds", "sd", os.path.basename(p)))
+    if os.path.isdir(os.path.join(ASSETS, "models")):                  # the owner's handmade gun models (glb): golden Deagle etc.
+        shutil.copytree(os.path.join(ASSETS, "models"), os.path.join(data, "assets", "models"))
+    if os.path.isdir(os.path.join(ASSETS, "grades")):                  # per-chapter colour grade LUTs (build_mod -> scripts/grades)
+        shutil.copytree(os.path.join(ASSETS, "grades"), os.path.join(data, "assets", "grades"))
+    subprocess.run([sys.executable, os.path.join(HERE, "build_launcher.py")], check=True)   # Setup.exe = settings window
+    shutil.copytree(os.path.join(ASSETS, "launcher"), os.path.join(data, "assets", "launcher"))
+    if os.path.isdir(os.path.join(ASSETS, "turntables")):              # load screen turntables (build_mod -> LoadScreen/*.c47tt)
+        shutil.copytree(os.path.join(ASSETS, "turntables"), os.path.join(data, "assets", "turntables"))
     os.makedirs(os.path.join(data, "assets", "icons"))
     for f in os.listdir(os.path.join(ASSETS, "icons")):
         shutil.copy2(os.path.join(ASSETS, "icons", f), os.path.join(data, "assets", "icons", f))
@@ -88,12 +102,13 @@ def main():
     explode(os.path.join(ASSETS, "fence", "C4_3.zip"), os.path.join(FRESH, "C4_ColombianRainForest", "C4_3.zip"),
             os.path.join(data, "assets", "fence", "C4_3.zip"))
     shutil.copy2(os.path.join(C47, "mod", "features.ini"), os.path.join(OUT, "features.ini"))
+    shutil.copy2(os.path.join(C47, "mod", "VERSION"), os.path.join(data, "VERSION"))   # build_mod.VERSION_FILE at install
     # installer exe
     work = os.path.join(C47, "build", "pyinstaller")
     cmd = [sys.executable, "-m", "PyInstaller", "--onefile", "--console", "--noconfirm", "--name", NAME,
            "--distpath", OUT, "--workpath", work, "--specpath", work,
            "--paths", HERE, "--paths", os.path.join(C47, "..", "mind palace", "tools"),
-           "--add-data", os.path.join(HERE, "classes.json") + os.pathsep + ".", "--add-data", os.path.join(HERE, "handmade_groups.json") + os.pathsep + ".", *hidden_imports(),
+           "--add-data", os.path.join(HERE, "classes.json") + os.pathsep + ".", "--add-data", os.path.join(HERE, "handmade_groups.json") + os.pathsep + ".", "--add-data", os.path.join(os.path.dirname(HERE), "tasks", "notes", "training-tips.md") + os.pathsep + ".", *hidden_imports(),
            os.path.join(HERE, "installer", "c47rr_install.py")]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode: print(r.stdout[-3000:], r.stderr[-3000:]); raise SystemExit("PyInstaller failed")

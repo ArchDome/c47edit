@@ -28,6 +28,7 @@ def main():
     os.makedirs(PLUG, exist_ok=True)
     for n in ("c47turn.asi", "c47menu.asi"): shutil.copy2(os.path.join(SRC, n), os.path.join(PLUG, n))
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nThirdPersonMode=1\n")
+    with open(os.path.join(PLUG, "c47turn.ini"), "w") as f: f.write("[Camera]\nHeadFollow=0\n")   # body waits until 60 deg since 12/09 (test_head_follow)
     plugins = [] if stock else [os.path.join(PLUG, "c47turn.asi"), os.path.join(PLUG, "c47menu.asi")]   # c47menu last
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1"], plugins=plugins)
     ok = False

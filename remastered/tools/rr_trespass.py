@@ -165,13 +165,16 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 		iStatus = 2;
 		bRRSmithShooting = true;
 		fRRSmithShootAt = fRRT0;
-		Com.SetSceneInt("RR_SmithShooter", iRefThis);
+		// the curse is a male voice: a female bodyguard shoots but never becomes the one who curses
+		if (!sGuardDress.contains("Female"))
+			Com.SetSceneInt("RR_SmithShooter", iRefThis);
 		System.print("RRSMITH shoot " # iRefThis);
 		StopPath();
 		DrawWeapon();
 		LockAim(iRRSmith);
 		LockFacing(iRRSmith);
-		while (Com.GetSceneInt("RR_SmithRef") == iRRSmith && System.GetTime() - fRRT0 < 8.0 && TrackLinkObj.GetDistanceToObject(iRRSmith) < 25.0)
+		// (stops once he is out of the front door: then the curse)
+		while (Com.GetSceneInt("RR_SmithRef") == iRRSmith && Com.GetSceneInt("RR_SmithOut") == 0 && System.GetTime() - fRRT0 < 8.0 && TrackLinkObj.GetDistanceToObject(iRRSmith) < 25.0)
 		{
 			if (TrackLinkObj.IsObjectInLineOfSight(iRRSmith))
 				fire2shot();
@@ -179,17 +182,20 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 		}
 		UnlockAim();
 		UnlockFacing();
-		// the last one to shoot at him waits (up to 60 s) for him to be gone, then curses
+		// the last one to shoot at him waits (up to 60 s) until he is out of the restaurant's front door (scene int
+		// RR_SmithOut, rr_smith_escape.py; playtest 007: the curse came only when he vanished, ~100 s later) or gone,
+		// then curses - once per escape (RR_SmithCursed)
 		fRRT0 = System.GetTime();
-		while (Com.GetSceneInt("RR_SmithRef") == iRRSmith && Com.GetSceneInt("RR_SmithShooter") == iRefThis && System.GetTime() - fRRT0 < 60.0)
+		while (Com.GetSceneInt("RR_SmithRef") == iRRSmith && Com.GetSceneInt("RR_SmithOut") == 0 && Com.GetSceneInt("RR_SmithShooter") == iRefThis && System.GetTime() - fRRT0 < 60.0)
 		{
-			sleep(0.5);
+			sleep(0.25);
 		}
-		if (Com.GetSceneInt("RR_SmithRef") == 0)
+		if (Com.GetSceneInt("RR_SmithRef") == 0 || Com.GetSceneInt("RR_SmithOut") != 0)
 		{
-			if (Com.GetSceneInt("RR_SmithShooter") == iRefThis)
+			if (Com.GetSceneInt("RR_SmithShooter") == iRefThis && Com.GetSceneInt("RR_SmithCursed") == 0)
 			{
 				Com.SetSceneInt("RR_SmithShooter", 0);
+				Com.SetSceneInt("RR_SmithCursed", 1);
 				Dialog.SetActorA(TrackLinkObj.Ref());
 				Dialog.SetActorB(0);
 				while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil")) {
@@ -213,6 +219,23 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 		TrackLinkObj.LookAt(0);
 		GoToGuardPoint();
 		SwitchAbsDerivedState(Guard);
+
+		// the other guards' shots at Smith (Msg_Sound) sent him off to investigate before he could curse (playtest
+		// 007: "commotion / gunshots"): a sound only counts while 47 himself is in view
+		handleEvent(InEvent ev)
+		{
+			Msg_Sound:
+			{
+				if (bHitmanVisible)
+				{
+					parentHandler();
+				}
+			}
+			UnknownEvent:
+			{
+				parentHandler();
+			}
+		}
 	}
 
 	// R&R: walk up to 47 and warn him
@@ -261,6 +284,11 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 				upto 0.5: { sLine = "AllLevels/GuardsChinese/NoEntrance/1G"; }
 				upto 1.0: { sLine = "AllLevels/GuardsChinese/NoEntrance/3G"; }
 			}
+		}
+		// the warnings are male voices: a female bodyguard warns with the HUD text and the gesture only (playtest 007)
+		if (sGuardDress.contains("Female"))
+		{
+			SwitchState(RREscortFollow);
 		}
 		// only the speaking guard is a dialog actor (47 as actor B kept a talk loop - see rr_free_speech.py)
 		Dialog.SetActorA(TrackLinkObj.Ref());

@@ -559,6 +559,12 @@ Assassin when: no civilians killed, less than 25% damage taken, at most 10% of s
 ladder Silent Assassin ... Mass Murderer from the stats/economy design in FIXES.md.)
 
 ### Cheats (owner, 2026-11-30)
+- BUILT 2026-12-12 (core set; feature `cheats`, default off; c47menu cheats.rs; tests/test_cheats.py): typed in a
+  mission with the laptop up (Esc) - typed during play the letters are game keys (B opened the laptop half way through
+  "is it bulletproof", 'o' in the laptop opened Options), so the mission laptop is the cheat box and takes letter keys
+  while the switch is on. Confirmation toast "Cheat on: ..." / "Cheat off: ...". Turbo = the time scale (2x), not
+  ip_timemultiplier (no effect). CH_USED bits are kept for the trophies rule; nothing reads them yet. Stretch set and
+  the banana cheat (FIXES 'Ideas inbox sorted 2026-12-12') build on this.
 - Type a phrase on the keyboard at any time in game (no console needed; case-insensitive, spaces optional so e.g.
   `prodigal son` and `prodigalson` both match), or enter it in a dedicated pause-menu cheat box.
 - When triggered, show a brief OpenGL on-screen confirmation message (e.g. `Cheat enabled: Give All`) and play a

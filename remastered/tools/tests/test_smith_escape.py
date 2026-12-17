@@ -12,9 +12,10 @@ stairwell's door, 19.6 m; 2026-11-30: down the street.)
 Playtest 004 (2026-11-30 evening) also: no stop on the way (>= 0.5 s under 40 cm/s once out of the cell block, except
 the pause on the front steps and the final stop round the corner; the previous routing stopped 1.25 s at the basement
 stairwell and 1.5 s at the T junction), at least one guard shoots at him (RRSMITH shoot <guard>), he still gets away
-(invincible: "RRSMITH gone <his hit points>") and exactly one "Damn you!" (RRSAY .../Action/12G) after he is gone.
+(invincible: "RRSMITH gone <his hit points>") and exactly one "Damn you!" (RRSAY .../Action/12G), within 6 s of him reaching the
+front steps (RRSMITH out; playtest 007: it came only when he vanished).
 """
-import os, sys, zipfile
+import os, re, sys, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, testcopy, rr_smith_escape
@@ -71,6 +72,15 @@ def main():
             shots = len([l for l in lines if "RRSMITH shoot" in l])
             hp_left = [l.strip().split()[-1] for l in log]                 # "RRSMITH gone <his hit points>"
             curse = [l.strip()[-45:] for l in lines if "RRSAY AllLevels/GuardsChinese/Action/12G" in l]
+            # playtest 007: the curse comes as soon as he is out of the front door (RRSMITH out), not when he vanishes
+            def _ts(key):
+                for l in lines:
+                    if key in l:
+                        m = re.search(r"\[\s*([\d.]+)\]", l)
+                        return float(m.group(1)) if m else None
+            t_out, t_curse, t_gone = _ts("RRSMITH out"), _ts("Action/12G"), _ts("RRSMITH gone")
+            curse_soon = t_out is not None and t_curse is not None and 0.0 <= t_curse - t_out <= 6.0 and (t_gone is None or t_curse <= t_gone)
+            print("   out of the front door at %s s, curse at %s s, gone at %s s (curse within 6 s of out: %s)" % (t_out, t_curse, t_gone, curse_soon))
             # stops: >= 0.5 s at < 40 cm/s once he is out of the cell block (y > -100), except the pause on the front
             # steps and the quick stop at the end
             stops = []; run = []
@@ -89,7 +99,7 @@ def main():
                      west, corner, gone, bool(log)))
             ok = (far < 150 and gone is not None) if stock else (
                 far >= 1500 and top > -100 and outside and gap_z and min(gap_z) >= 70 and west < -6700 and corner
-                and gone is not None and bool(log) and not stops and shooters and len(curse) == 1)
+                and gone is not None and bool(log) and not stops and shooters and len(curse) == 1 and curse_soon)
         finally:
             g.close()
     finally:

@@ -45,6 +45,22 @@ k32.VirtualProtectEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size
 try: u32.SetProcessDPIAware()
 except Exception: pass
 
+def _dpi_thread():
+    """Make THIS thread system-DPI-aware, whatever the process's mode, and return Python's awareness (0 unaware,
+    1 system, 2 per monitor) as the thread now sees it. The menu cursor walk (MENU_SCALE, window centre from
+    GetClientRect) is calibrated in an aware process: the DPI-unaware game is virtualised on the owner's 125 %
+    desktop, so an aware caller sees its 640x480 client as 800x600. A process whose DPI mode was set before this
+    import (SetProcessDPIAware then does nothing) saw 640x480 and landed every menu click 1.25x off (A2 2026-12-12,
+    tools/scratch/probe_menu_scale.py). Called at import and by Game() - the thread that drives a game."""
+    try:
+        u32.GetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        u32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-2))        # DPI_AWARENESS_CONTEXT_SYSTEM_AWARE
+        return u32.GetAwarenessFromDpiAwarenessContext(ctypes.c_void_p(u32.GetThreadDpiAwarenessContext()))
+    except Exception: return -1
+if _dpi_thread() not in (1, -1):
+    print("headless: WARNING this thread is not system-DPI-aware: menu clicks may land off", file=sys.stderr, flush=True)
+
 MUTEX_PATCH = (0x401062, bytes.fromhex("0f846e010000"), bytes(6) .replace(bytes(1), b"\x90"))   # je -> 6 nops
 MUTEX_NAME = 0x4070f4                    # hitman.exe "Hitboy" (CreateMutexA name): renamed per test game
 FOCUS_PATCH = (0x0ffae12e - 0x0ffa0000, bytes.fromhex("7529"), bytes.fromhex("eb29"))         # jne -> jmp
@@ -148,7 +164,14 @@ def base_ini():
 
 def private_level(chapter):
     """(absolute path, game-relative path) for a private test copy of a level, e.g. private_level("C1_HongKong").
-    The engine loads a level zip under any file name, so parallel tests never share a file. Delete it afterwards."""
+    The engine loads a level zip under any file name, so parallel tests never share a file. Delete it afterwards.
+    Copies a crashed run left behind are swept here once they are 12 hours old (an open one - a game still running
+    on it - cannot be deleted on Windows and is kept)."""
+    import glob, time
+    for old in glob.glob(os.path.join(GAME, chapter, "rrtest_*.zip")):
+        try:
+            if time.time() - os.path.getmtime(old) > 12 * 3600: os.remove(old)
+        except OSError: pass
     rel = os.path.join(chapter, "rrtest_%s.zip" % uuid.uuid4().hex[:8])
     return os.path.join(GAME, rel), rel
 
@@ -256,6 +279,13 @@ class LogListener:
             if desk: u32.SetThreadDesktop(wintypes.HANDLE(desk))          # the game's desktop: messages stay on one desktop
             name = "C47HeadlessLog_%d" % id(self)
             wc = WNDCLASS(); wc.lpfnWndProc = self._proc; wc.lpszClassName = name
+            # real handle types: with ctypes' default int restype a python.exe mapped above 4 GB (Python 3.15 x64,
+            # 2026-12-07) gave a truncated, negative hInstance, and CreateWindowExW (no argtypes) then raised
+            # "argument 11: OverflowError" -> no listener window -> every capture_log test failed
+            k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]; k32.GetModuleHandleW.restype = wintypes.HMODULE
+            u32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                            wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
             wc.hInstance = k32.GetModuleHandleW(None)
             u32.RegisterClassW(ctypes.byref(wc))
             u32.CreateWindowExW.restype = wintypes.HWND
@@ -270,8 +300,8 @@ class _Slots:
     """Machine-wide limit on headless games, shared by every process and git worktree (several agents test at once):
     a named semaphore with SLOTS places (env C47_SLOTS, default 4). A test whose main module says RUN_ALONE = True
     (menus, laptop, wall-clock timing) takes ALL places, so it really runs alone. A named mutex in front makes
-    waiting exclusive runs go first instead of starving. Waits at most C47_SLOT_WAIT seconds (default 600), then
-    runs anyway with a warning. Places are given back in Game.close() and at interpreter exit."""
+    waiting exclusive runs go first instead of starving. Waits until its places are free (no
+    give-up; C47_SLOT_WAIT=N caps the wait at N seconds, then it runs anyway with a warning). Places are given back in Game.close() and at interpreter exit."""
     # 2026-11-30: was ONE counting semaphore - a test process killed by run_all's timeout never gave its places back,
     # so the places leaked until every process holding the semaphore exited and all later tests (other sessions'
     # too) waited 600 s each. Now one named MUTEX per place: Windows hands a dead holder's mutex to the next waiter
@@ -295,6 +325,15 @@ class _Slots:
     @classmethod
     def acquire(cls):
         if os.environ.get("C47_NO_SLOTS"): return 0
+        # A ship holds tools/test-results/ship.lock in the main checkout: every game test from ANY session or account
+        # waits for it (2026-12-03: account 2's tests overlapped a ship twice and made its results flaky). The ship's own
+        # tests carry C47_SHIP_RUN=1 (ship.py sets it); C47_IGNORE_SHIP_LOCK=1 skips the wait.
+        lock = os.environ.get("C47_SHIP_LOCK", "J:/GameDev/C47/tools/test-results/ship.lock")
+        if os.path.exists(lock) and not os.environ.get("C47_SHIP_RUN") and not os.environ.get("C47_IGNORE_SHIP_LOCK"):
+            t_lock = time.time()
+            print("headless: a ship is running (ship.lock): waiting for it to finish", file=sys.stderr, flush=True)
+            while os.path.exists(lock) and time.time() - t_lock < float(os.environ.get("C47_SHIP_WAIT", "10800")):
+                time.sleep(20)
         main = sys.modules.get("__main__")
         mode = getattr(main, "RUN_ALONE", False)
         # RUN_ALONE = "timing" (wall-clock plugin logic, no menu / mouse / screenshots): with C47_GATES=1 it takes ONE
@@ -305,22 +344,35 @@ class _Slots:
         want = cls.N if mode and not klass else 1
         if want == cls.N and cls.held >= cls.N: return 0                  # already alone (a second game in the same run)
         slots, gate = cls._handles()
-        deadline = time.time() + float(os.environ.get("C47_SLOT_WAIT", "600"))
-        t0 = time.time(); got = []
+        # No give-up by default (2026-12-12): after 600 s a waiter used to run anyway, BESIDE the holder - two menu
+        # games at once, spoiled runs on both sides. Now it waits for its places (a dead holder's places come free
+        # by themselves, see above), saying so every minute. C47_SLOT_WAIT=N restores a cap of N seconds.
+        cap = os.environ.get("C47_SLOT_WAIT")
+        deadline = time.time() + float(cap) if cap else float("inf")
+        t0 = time.time(); got = []; said = [t0]
+        def waited(what):
+            if time.time() - said[0] >= 60:
+                said[0] = time.time()
+                print("headless: still waiting for %s (%.0f s; another session's game holds it)" % (what, time.time() - t0), file=sys.stderr, flush=True)
+        def wait_on(h, what):                     # a mutex, in slices of <= 60 s (abandoned = ours too)
+            while time.time() < deadline:
+                if k32.WaitForSingleObject(h, int(min(deadline - time.time(), 60) * 1000)) in (0, 0x80): return True
+                waited(what)
+            return False
         if klass and klass not in cls._classes:
             h = k32.CreateMutexW(None, False, "Local\\C47HeadlessClass_" + klass)
-            if k32.WaitForSingleObject(h, max(0, int((deadline - time.time()) * 1000))) in (0, 0x80):
+            if wait_on(h, "the %s gate" % klass):
                 cls._classes[klass] = h                  # held for the whole test run (given back at exit)
             else: print("headless: waited for the %s gate - running anyway" % klass, file=sys.stderr)
         # the gate makes a waiting exclusive (RUN_ALONE) run go first instead of starving; 0x80 = abandoned = ours
-        gated = k32.WaitForSingleObject(gate, max(0, int((deadline - time.time()) * 1000))) in (0, 0x80)
+        gated = wait_on(gate, "the slot gate")
         while len(got) < want and time.time() < deadline:
             for h in slots:
                 if h in got or h in cls._owned: continue
                 if k32.WaitForSingleObject(h, 0) in (0, 0x80):          # free, or its holder died
                     got.append(h)
                     if len(got) >= want: break
-            if len(got) < want: time.sleep(0.2)
+            if len(got) < want: time.sleep(0.2); waited("%d game slot(s)" % want)
         if gated: k32.ReleaseMutex(gate)
         if len(got) < want: print("headless: waited %.0f s for %d game slot(s), got %d - running anyway" % (time.time() - t0, want, len(got)), file=sys.stderr)
         elif time.time() - t0 > 5: print("headless: waited %.0f s for a game slot" % (time.time() - t0), file=sys.stderr)
@@ -343,6 +395,52 @@ class _Slots:
         for k, h in list(cls._classes.items()):   # class gates: held per process, freed at exit (or by its death)
             if k32.ReleaseMutex(h): del cls._classes[k]
 
+def ini_set(text, section, values):
+    """ini text with `values` {key: value} set in [section] (existing keys replaced in place, missing ones added at
+    the section's end; the section is appended if absent). Comments and everything else stay as they are."""
+    out, cur, left = [], None, dict(values)
+    def flush():
+        if cur is not None and cur.lower() == section.lower():
+            out.extend("%s=%s" % kv for kv in left.items()); left.clear()
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            flush(); cur = s[1:-1]
+        elif cur is not None and cur.lower() == section.lower() and "=" in s and not s.startswith(";"):
+            k = s.split("=", 1)[0].strip()
+            hit = [kk for kk in left if kk.lower() == k.lower()]
+            if hit: line = "%s=%s" % (k, left.pop(hit[0]))
+        out.append(line)
+    flush()
+    if left: out += ["[%s]" % section] + ["%s=%s" % kv for kv in left.items()]
+    return "\n".join(out) + "\n"
+
+def shadowed_scripts(plugins):
+    """Names (lower case) of the install's scripts\\*.asi that a test loads its own copy of (another path)."""
+    sd = os.path.normcase(os.path.abspath(os.path.join(GAME, "scripts")))
+    return {os.path.basename(p).lower() for p in plugins
+            if os.path.normcase(os.path.dirname(os.path.abspath(p))) != sd
+            and os.path.exists(os.path.join(sd, os.path.basename(p)))}
+
+def skip_scripts_asi(pid, base, names):
+    """LOAD_DLL callback: if the module at `base` is the install's scripts\\<name> for a name in `names`, make its
+    DllMain a no-op (mov eax,1; ret 12) before it runs: it stays mapped but never starts, the test's copy is the
+    only one."""
+    buf = ctypes.create_unicode_buffer(520)
+    h = k32.OpenProcess(0x0410, False, pid)                  # QUERY_INFORMATION | VM_READ
+    try:
+        if not h or not ctypes.WinDLL("psapi").GetMappedFileNameW(h, ctypes.c_void_p(base), buf, 520): return
+    finally:
+        if h: k32.CloseHandle(h)
+    path = buf.value.lower().replace("/", "\\")
+    if "\\scripts\\" not in path or path.rsplit("\\", 1)[-1] not in names: return
+    gd = os.path.normcase(os.path.abspath(GAME)).rstrip("\\")
+    if not path.endswith(gd[2:].lower() + "\\scripts\\" + path.rsplit("\\", 1)[-1]): return   # (device path: no drive)
+    pp = Proc(pid)
+    nt = base + struct.unpack("<I", pp.read(base + 0x3c, 4))[0]
+    entry = base + struct.unpack("<I", pp.read(nt + 0x28, 4))[0]
+    pp.write(entry, b"\xb8\x01\x00\x00\x00\xc2\x0c\x00")
+
 class Game:
     def __init__(self, level, cmds=(), visible=False, res="640x480", pos=(-4000, -4000), extra_ini=(), timeout=90, sound=False,
                  text=False, plugins=(), deterministic=None, lock=False, drop_ini=(), patches=(), crash=None, crash_hook=None, crash_bp=None, keep=False,
@@ -362,6 +460,7 @@ class Game:
             for n in ("h1w.asi", "h47.ini"): _sh.copy2(os.path.join(src, n), d)
             plugins = [os.path.join(d, "h1w.asi")] + list(plugins)
             if res == "640x480": res = "1280x720"
+        self.dpi_py = _dpi_thread()               # this thread drives the game: aware, like the cursor maths expects
         self._slots = _Slots.acquire()            # machine-wide game slot(s) - see _Slots
         try: self._init(level, cmds, visible, res, pos, extra_ini, timeout, sound, text, plugins, deterministic, lock,
                         drop_ini, patches, crash, crash_hook, crash_bp, keep, own_profile, unique_class)
@@ -399,6 +498,10 @@ class Game:
         self.pid = pi.dwProcessId; self.hproc = pi.hProcess; self._iat_done = set()
         if not keep: _kill_with_us(self.hproc)
         self.p = Proc(self.pid)
+        if True:                                         # the owner must not hear test games, whatever the ini says (dsoal / plugin audio too): mute exactly this pid's audio session (muteaudio.py)
+            try:
+                import muteaudio; muteaudio.start_muter(self.pid, self.hproc)
+            except Exception: pass
         if os.environ.get("C47_REBASE_DLC") == "1":    # HitmanDlc loads elsewhere (players' games often rebase it:
             k32.VirtualAllocEx.restype = ctypes.c_void_p   # tests/test_rebased_hooks.py) - reserve its preferred base
             k32.VirtualAllocEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD, wintypes.DWORD]
@@ -410,13 +513,19 @@ class Game:
         if self.p.read(MUTEX_NAME, 7) == b"Hitboy\0": self.p.write(MUTEX_NAME, ("T" + uuid.uuid4().hex[:5]).encode())
         self.remote = inject.Remote(self.p)
         self.stubs = {n: self.remote.alloc(c) for n, c in STUB_CODE.items()}
-        on_load = None
+        loads = []                               # LOAD_DLL callbacks (pid, base): the module is mapped, none of it ran
         if unique_class:                         # system.dll window class "ZSystemClass" + sprintf("%3d", 0) is the same in
             tag = uuid.uuid4().hex[:3].encode()  # every game; start-scene commands find it by name -> per-run suffix,
-            def on_load(pid, base, tag=tag):     # written while system.dll is mapped but has not run (LOAD_DLL event)
+            def tag_class(pid, base, tag=tag):   # written while system.dll is mapped but has not run (LOAD_DLL event)
                 pp = Proc(pid)
                 if pp.read(base + 0x3aa70, 4) == b"%3d\0": pp.write(base + 0x3aa70, tag)
+            loads.append(tag_class)
             if crash is None: crash = []
+        shadowed = shadowed_scripts(plugins) if sound else set()
+        if shadowed:                             # sound=True brings the ASI loader, which loads the install's scripts\*.asi
+            loads.append(lambda pid, base: skip_scripts_asi(pid, base, shadowed))   # FIRST: a test's own copy (own
+            if crash is None: crash = []         # ini) then found the game patched and stayed off (test_drop_sound)
+        on_load = (lambda pid, base: [f(pid, base) for f in loads]) if loads else None
         # C47_CRASHLOG=1 (run_all sets it): every game gets the crash catcher, and close() prints where a game that
         # died crashed (module + offset) - otherwise a test only says "read failed" when its game is gone
         # (unique_class already attached the catcher with an empty list: report through it too - menu-route tests
@@ -533,6 +642,17 @@ class Game:
             self.p.write(self._budget, struct.pack("<i", 0))
         rel = self._lock_stub - (a + 5)
         self.p.write(a, b"\xE8" + struct.pack("<i", rel) + b"\x90" * 5)          # call stub; nop x5
+
+    WARM_FRAMES, WARM_PACE = 45, 0.025
+    def _warm_up(self):
+        """c47menu does its per-level setup on WALL-clock timers (GetTickCount throttles: the item menu, the
+        camera's shoulder state...), but lockstep runs ~8 game seconds per wall second - a test that waited
+        'g.advance(2)' had really given the plugin ~0.25 s and pressed keys before it was ready (test_wheel_items,
+        test_camera_keys: pass with a later start, 2026-12-14). So: a FIXED number of frames (game time stays exact
+        and deterministic), paced to >= ~1.1 s of wall time. Only when c47menu is injected."""
+        if not any("c47menu" in os.path.basename(str(p)).lower() for p in (self.plugins or ())): return
+        for _ in range(self.WARM_FRAMES):
+            self.step(1); time.sleep(self.WARM_PACE)
 
     def step(self, frames=1, timeout=60):
         """Lockstep: let the game run exactly `frames` frames; returns once the game is blocked again at the start
@@ -679,6 +799,7 @@ class Game:
                 for h, cls in windows_of(self.pid, self.desk):
                     if cls.startswith("ZSystemClass"):
                         self.hwnd = h
+                        print("headless: dpi", self.dpi_report(), file=sys.stderr, flush=True)   # (1.25x click hunt)
                         if not self.visible:
                             u32.SetWindowPos(h, 0, self.pos[0], self.pos[1], 0, 0, 0x0001 | 0x0004 | 0x0010)
             if render and self.hwnd and self.lock:
@@ -696,6 +817,7 @@ class Game:
                 except OSError:
                     self.scripts = 0
                 self.no_vsync()                            # uncapped frame rate (lockstep keeps game time exact)
+                self._warm_up()
                 return
             if render and self.hwnd:
                 try:
@@ -888,10 +1010,15 @@ class Game:
         except OSError: pass
         import numpy as np
         raw = np.frombuffer(self.p.read(self.p.u32(self._sysmem() + 0xd), 0x40000 * 4), dtype="<u4")
+        first = 0
         for p in raw[raw != 0]:
             try:
-                if self.p.u32(int(p)) == vt: self._hero = int(p); return self._hero
+                if self.p.u32(int(p)) == vt:
+                    # a restart can leave the dead 47 of the old copy in the table (C1_1): prefer one with health
+                    first = first or int(p)
+                    if struct.unpack("<i", self.p.read(int(p) + 0x3024, 4))[0] > 0: self._hero = int(p); return self._hero
             except OSError: pass
+        if first: self._hero = first; return first
         raise RuntimeError("47 not found (no level loaded?)")
     def obj_pos(self, ptr): return struct.unpack("<3f", self.p.read(ptr + 0x8e8, 12))
     def obj_yaw(self, ptr):
@@ -1147,7 +1274,9 @@ class Game:
         its briefing laptop; then press Enter `laptop_pages` times (4 = the C1_2 Equipment page)."""
         row = self.LEVEL_ROWS.index(level) if isinstance(level, str) else level
         self.menu_level_list()
-        self.menu_click(120, 190 + 18 * row); self.step(10); self.press("enter"); self.advance(10)
+        # x 60: a row is clickable on its text only, and "The Setup" (C5_1) ends at x ~108 (x 120 missed it: Enter then
+        # started the default C1_1 instead, 2026-12-03)
+        self.menu_click(60, 190 + 18 * row); self.step(10); self.press("enter"); self.advance(10)
         for _ in range(laptop_pages): self.press("enter"); self.advance(1.5)
 
     def shot(self, path=None):
@@ -1248,6 +1377,23 @@ class Game:
         rets =[where(v) for v in e.get("stack", []) if any(b <= v < b + 0x400000 for b, _ in mods)][:6]
         print("CRASHLOG: game died - exception %08x at %s (%08x); stack refs %s" % (e["code"], where(e["addr"]), e["addr"], rets),
               file=sys.stderr, flush=True)
+
+    def dpi_report(self):
+        """DPI facts for the 1.25x menu-click hunt: Python's thread awareness, the game window's awareness and DPI,
+        the game process's awareness (0 unaware, 1 system, 2 per monitor; -1 unknown) and the client size as we see it."""
+        out = {"py": -1, "win": -1, "win_dpi": -1, "proc": -1, "client": None}
+        try:
+            u32.GetThreadDpiAwarenessContext.restype = ctypes.c_void_p; u32.GetWindowDpiAwarenessContext.restype = ctypes.c_void_p
+            out["py"] = u32.GetAwarenessFromDpiAwarenessContext(ctypes.c_void_p(u32.GetThreadDpiAwarenessContext()))
+            if self.hwnd:
+                out["win"] = u32.GetAwarenessFromDpiAwarenessContext(ctypes.c_void_p(u32.GetWindowDpiAwarenessContext(self.hwnd)))
+                out["win_dpi"] = u32.GetDpiForWindow(self.hwnd)
+                r = wintypes.RECT(); u32.GetClientRect(self.hwnd, ctypes.byref(r)); out["client"] = (r.right, r.bottom)
+            h = k32.OpenProcess(0x1000, False, self.pid); a = ctypes.c_int(-1)
+            if h: ctypes.windll.shcore.GetProcessDpiAwareness(h, ctypes.byref(a)); k32.CloseHandle(h)
+            out["proc"] = a.value
+        except Exception: pass
+        return out
 
     def close(self, timeout=10):
         """WM_CLOSE (the game quits in ~0.1 s; the "exit" console command does not end the process)."""

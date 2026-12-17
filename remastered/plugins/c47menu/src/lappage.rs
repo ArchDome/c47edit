@@ -52,22 +52,152 @@ pub(crate) unsafe fn lp_tick(now: u32) {
     if up && !was { LP_IN_MISSION.store((now.wrapping_sub(LP_CUI_AT.load(SeqCst) as u32) < 1500 && cui != 0) as usize, SeqCst); }
     if up && LP_IN_MISSION.load(SeqCst) != 0 {
         let Some(nv) = &NAV else { return };
-        let mut best = [0u8; 48]; let mut bn = 0;
-        for_objects(nv, &mut |o| {
-            if bn != 0 || !ok(o, 0x48) || u32at(o + 0x3c) & SHOWN == 0 { return; }
-            let nm = u32at(o + 0x34);
-            if !ok(nm, 6) || core::slice::from_raw_parts(nm as *const u8, 5) != b"State" { return; }
-            let mut n = 0; while n < 47 && ok(nm + n, 1) && *((nm + n) as *const u8) != 0 { n += 1; }
-            let s = core::slice::from_raw_parts(nm as *const u8, n);
-            if s == b"StateExit" || n < 6 { return; }
-            best[..n].copy_from_slice(s); bn = n;
-        });
-        if bn != 0 { LP_NAME = best; LP_HAVE.store(1, SeqCst); }
+        let mut best = [0u8; 48];
+        if lp_page_state(nv, &mut best) != 0 { LP_NAME = best; LP_HAVE.store(1, SeqCst); }
     }
     if was && !up && LP_IN_MISSION.load(SeqCst) != 0 && LP_HAVE.load(SeqCst) != 0 { LP_SET.store(1, SeqCst); }
 }
 
+/// An object's name (its +0x34 string), at most 47 bytes.
+unsafe fn obj_name<'a>(o: usize) -> Option<&'a [u8]> {
+    if !ok(o, 0x38) { return None; }
+    let nm = u32at(o + 0x34);
+    if !ok(nm, 1) { return None; }
+    let mut n = 0; while n < 47 && ok(nm + n, 1) && *((nm + n) as *const u8) != 0 { n += 1; }
+    Some(core::slice::from_raw_parts(nm as *const u8, n))
+}
+
+/// A name that is safe to write as sStateOverride: a page's ZWINGROUP_LaptopState "...Base" state (its enter shows the
+/// title and goes on to the page). Playtest 017 crash: the old scan took the first SHOWN object named "State*", which
+/// can be the laptop's root StateMain (ZWINGROUP_StateMain, start state StateICAGreeting, exit state StateExit). Switched
+/// to as a page (StateController 0x0fd2db10 pushstate: old->0x88 exit, current = new, new->0x84 enter), StateMain's enter
+/// (0x0fd39880) goes to StateICAGreeting by name; that switch calls the still-current StateMain's exit (0x0fd399d0),
+/// which goes to StateExit, whose switch calls StateMain's exit again... endless (stack overflow, HitmanDlc +0x1be54d,
+/// loop +0x66b80 / +0x799f0 / +0x6db54 / +0x6db01). A bare page (StateDebriefing without its Base) opened blank.
+pub(crate) fn lp_safe(s: &[u8]) -> bool {
+    s.len() > 9 && s.starts_with(b"State") && s.ends_with(b"Base") && s != b"StateBackgroundBase" && s != b"StateBackGroundBase"
+}
+
+/// The page the laptop is on, as the name of its "<page>Base" state (0 = none: greeting / root only, nothing kept).
+/// Measured on C1_4's laptop (scratch lap_probe.py): the SHOWN "State*" objects are always StateMain (first in the
+/// object table: what the old scan kept), StateBackgroundBase, and the page itself (StateMission, StateTarget,
+/// StateEquipment...); the "<page>Base" states (ZWINGROUP_LaptopState, which show the title and go on to the page)
+/// are never shown. So: a shown "State*" object X for which an object "XBase" exists -> "XBase".
+unsafe fn lp_page_state(nv: &Nav, out: &mut [u8; 48]) -> usize {
+    let mut cand = [[0u8; 48]; 4]; let mut cn = [0usize; 4]; let mut nc = 0usize;
+    let mut bases = [0usize; 32]; let mut nb = 0usize;              // name pointers of every "...Base" object
+    for_objects(nv, &mut |o| {
+        let Some(s) = obj_name(o) else { return };
+        if s.len() < 6 || s.len() > 42 || !s.starts_with(b"State") { return; }
+        if s.ends_with(b"Base") { if nb < 32 { bases[nb] = o; nb += 1; } return; }
+        if u32at(o + 0x3c) & SHOWN != 0 && nc < 4 && s != b"StateMain" && s != b"StateExit" {
+            cand[nc][..s.len()].copy_from_slice(s); cn[nc] = s.len(); nc += 1;
+        }
+    });
+    for i in 0..nc {
+        let n = cn[i];
+        let mut want = [0u8; 48]; want[..n].copy_from_slice(&cand[i][..n]); want[n..n + 4].copy_from_slice(b"Base");
+        if !lp_safe(&want[..n + 4]) { continue; }
+        if bases[..nb].iter().any(|&b| obj_name(b) == Some(&want[..n + 4])) { *out = want; return n + 4; }
+    }
+    0
+}
+
+static MR_MAP: AtomicUsize = AtomicUsize::new(0);
+static MR_LAP: AtomicUsize = AtomicUsize::new(0);
+static MR_COUNT: AtomicUsize = AtomicUsize::new(0);          // tests: map key presses turned into the laptop on its map page
+/// Playtest 007: the stock ShowMap pushes the laptop scene with the variable ShowMapOnly set, and the map page then
+/// overflowed the stack ("Unable to find room for Ground", StateLocation.cpp:326, HitmanDlc+0x1be54d) - the game died.
+/// The map key (and the pad's D-pad down) is turned into the ShowLaptop key instead, with sStateOverride = StateLocationBase
+/// written first: the laptop opens on its map page the way LaptopRemember reopens a page (no ShowMapOnly). Window hook,
+/// game thread: key messages of the ShowMap scan code in a mission -> Some(the message's lParam with ShowLaptop's code).
+pub(crate) unsafe fn map_redirect(msg: u32, lp: isize) -> Option<isize> {
+    if !matches!(msg, 0x0100 | 0x0101) { return None; }
+    if MR_MAP.load(SeqCst) == 0 {                                // Hitman.cfg's scan codes, read once (ShowMap, ShowLaptop)
+        let (m, l) = (cfg_scan(b"\"ShowMap\""), cfg_scan(b"\"ShowLaptop\""));
+        MR_MAP.store(if m > 0 { m } else { 0xffff }, SeqCst); MR_LAP.store(if l > 0 { l } else { 0xffff }, SeqCst);
+    }
+    let (map, lap) = (MR_MAP.load(SeqCst), MR_LAP.load(SeqCst));
+    if map == 0xffff || lap == 0xffff { return None; }
+    let sc = ((lp as usize >> 16) & 0xff) | if (lp as usize >> 24) & 1 != 0 { 0x100 } else { 0 };
+    if map == 0 || lap == 0 || map == lap || sc != map { return None; }
+    if msg == 0x0100 && lp & (1 << 30) == 0 {
+        let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+        if menu || laptop_up() { return None; }
+        let Some(nv) = &NAV else { return None };
+        let mgr = msg_mgr(nv);
+        if mgr == 0 { return None; }
+        let g: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(u32at(mgr) + 0x2c));
+        let st = g(mgr);
+        if !ok(st, 8) { return None; }
+        let set: unsafe extern "thiscall" fn(usize, *const u8, *const u8, u32) -> usize = core::mem::transmute(u32at(u32at(st) + 0x44));
+        // the Base state (title, hand/zoom buttons, floor list, then the page): the bare StateLocation opened a map
+        // without any of them (test_laptop_remember screenshots, playtest 017)
+        set(st, b"sStateOverride\0".as_ptr(), b"StateLocationBase\0".as_ptr(), 0xd);
+        MR_COUNT.fetch_add(1, SeqCst);
+    }
+    let ext = if lap & 0x100 != 0 { 1isize << 24 } else { 0 };
+    Some((lp & !(0xff << 16) & !(1isize << 24)) | ((lap as isize & 0xff) << 16) | ext)
+}
+/// Test export: map key presses redirected to the laptop's map page.
+#[no_mangle]
+pub extern "system" fn c47menu_map_redirects() -> usize { MR_COUNT.load(SeqCst) }
+
+// ---- test exports (tools/tests/test_laptop_remember.py). The harness cannot open the IN-MISSION laptop (posted ShowLaptop
+// keys do nothing there, and pushing the laptop scene ourselves stops the lockstep frames), so the test loads the
+// laptop scene itself and drives the same sStateOverride path the in-mission reopen uses.
+static mut LP_T_STATE: [u8; 48] = [0; 48];
+/// Test export: the page LaptopRemember would keep right now (lp_page_state) copied to `out` (48 bytes); its length.
+#[no_mangle]
+pub extern "system" fn c47menu_laptop_cur(out: *mut u8) -> usize {
+    unsafe {
+        let Some(nv) = &NAV else { return 0 };
+        let mut b = [0u8; 48];
+        let n = lp_page_state(nv, &mut b);
+        if !out.is_null() { for i in 0..48 { *out.add(i) = b[i]; } }
+        n
+    }
+}
+/// Test export: a state name for c47menu_laptop_test_go mode 1 (unchecked, e.g. the old scan's "StateMain").
+#[no_mangle]
+pub extern "system" fn c47menu_laptop_test_state(state: *const u8) -> usize {
+    unsafe {
+        if state.is_null() { return 0; }
+        let st = &mut *core::ptr::addr_of_mut!(LP_T_STATE);
+        for i in 0..47 { st[i] = *state.add(i); st[47] = 0; if st[i] == 0 { break; } }
+        1
+    }
+}
+/// Test export, run on the game thread at the start of a frame (headless game_thread_call): write sStateOverride the
+/// way lp_frame does. mode 0 = the page lp_page_state keeps now, through the lp_safe gate (the fixed path);
+/// mode 1 = the c47menu_laptop_test_state name, unchecked. The laptop's StateController applies it on its next update
+/// (0x0fd2dcb0). Returns the written name's length (0 = nothing written).
+#[no_mangle]
+pub extern "system" fn c47menu_laptop_test_go(mode: usize) -> usize {
+    unsafe {
+        let Some(nv) = &NAV else { return 0 };
+        let mut b = [0u8; 48];
+        let n = if mode == 1 {
+            b = *core::ptr::addr_of!(LP_T_STATE); b.iter().position(|&c| c == 0).unwrap_or(47)
+        } else {
+            let n = lp_page_state(nv, &mut b);
+            if n == 0 || !lp_safe(&b[..n]) { return 0; }
+            n
+        };
+        if n == 0 { return 0; }
+        let mgr = msg_mgr(nv);
+        if mgr == 0 { return 0; }
+        let g: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(u32at(mgr) + 0x2c));
+        let st = g(mgr);
+        if !ok(st, 8) { return 0; }
+        let set: unsafe extern "thiscall" fn(usize, *const u8, *const u8, u32) -> usize = core::mem::transmute(u32at(u32at(st) + 0x44));
+        set(st, b"sStateOverride\0".as_ptr(), b.as_ptr(), 0xd);
+        n
+    }
+}
+
 /// SwapBuffers hook (game thread): write / delete sStateOverride in the global store.
+
 pub(crate) unsafe fn lp_frame() {
     if LP_ON.load(SeqCst) == 0 || (LP_SET.load(SeqCst) == 0 && LP_CLEAR.load(SeqCst) == 0) { return; }
     let Some(nv) = &NAV else { return };
@@ -81,7 +211,9 @@ pub(crate) unsafe fn lp_frame() {
         del(st, b"sStateOverride\0".as_ptr(), 0);
         LP_WRITES.fetch_add(1 << 16, SeqCst);
     }
-    if LP_SET.swap(0, SeqCst) != 0 {
+    let name: [u8; 48] = *core::ptr::addr_of!(LP_NAME);
+    let nl = name.iter().position(|&c| c == 0).unwrap_or(48);
+    if LP_SET.swap(0, SeqCst) != 0 && lp_safe(&name[..nl]) {
         let set: unsafe extern "thiscall" fn(usize, *const u8, *const u8, u32) -> usize = core::mem::transmute(u32at(u32at(st) + 0x44));
         set(st, b"sStateOverride\0".as_ptr(), core::ptr::addr_of!(LP_NAME) as *const u8, 0xd);
         LP_WRITES.fetch_add(1, SeqCst);

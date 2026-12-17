@@ -7,7 +7,9 @@
 //!   A = DoAction, X = ReloadWeapon, Y = EmptyHands, B = DropItemInHand, LB / RB = previous / next item (the
 //!   mouse-wheel item stepping), D-pad left / up / right = quick keys 1 / 2 / 5 (melee, pistols, assault rifles:
 //!   the item menu opens on that item, RT / the click takes it), D-pad down = ShowMap,
-//!   R3 = camera view (V), Start = Esc, Back = ShowLaptop.
+//!   View / Select tap = next camera zoom (close, medium, far, first person, close ...), View hold (400 ms) = the
+//!   unlocked camera on / off, R3 = camera side (left shoulder, right shoulder, centred), Start = Esc (pause).
+//!   (owner 2026-12-16; the laptop button is unbound by default now: [ControllerMap] Laptop=...)
 //! Keys go to the game as key messages with the scan codes of the PLAYER'S OWN Hitman.cfg (first key of each
 //! action), so custom controls keep working; posted from the worker, they pass through the window hook first
 //! (quick keys, V, sprint). [Controller] Gameplay=0 turns this stage off.
@@ -48,7 +50,7 @@ const NAMES: [&[u8]; 16] = [b"WalkForward", b"WalkBackWard", b"WalkLeft", b"Walk
 const LEANL: usize = 14; const LEANR: usize = 15;
 const FWD: usize = 0; const BACK: usize = 1; const LEFT: usize = 2; const RIGHT: usize = 3; const RUN: usize = 4;
 const SNEAK: usize = 5; const ACT: usize = 6; const RELOAD: usize = 7; const HOLSTER: usize = 8; const DROP: usize = 9;
-const MAP: usize = 10; const LAPTOP: usize = 11;
+pub(crate) const MAP: usize = 10; pub(crate) const LAPTOP: usize = 11;
 // defaults = the stock GOG Hitman.cfg (scan codes) if the player's file can't be read
 pub(crate) static mut SCAN: [u16; 16] = [17, 31, 30, 32, 42, 57, 18, 19, 16, 34, 15, 59, 0, 45, 16, 18];
 
@@ -130,6 +132,8 @@ const PG_LAPTOP: u32 = 0x2_0000; const PG_PREV: u32 = 0x4_0000; const PG_NEXT: u
 const PG_DRAG: u32 = 0x10_0000; const PG_TAKE: u32 = 0x20_0000; const PG_WHEEL: u32 = 0x40_0000;
 const PG_RESTART: u32 = 0x80_0000; const PG_CROUCH: u32 = 0x100_0000; const PG_LEANL: u32 = 0x200_0000;
 const PG_LEANR: u32 = 0x400_0000; const PG_MUP: u32 = 0x800_0000; const PG_MDOWN: u32 = 0x1000_0000;
+const PG_SLOWMO: u32 = 0x2000_0000;              // Y (when no control uses it): bullet time = the engine's SlowMotion key (Scroll Lock)
+const PG_CAMSIDE: u32 = 0x4000_0000;             // R3: camera side left / right / centred (camera.rs cam_pad)
 
 // ---------------------------------------------------------------- [ControllerMap]: which button does what
 // The buttons of the controls above come from c47menu.ini [ControllerMap] (re-controller.md stage 1): one line per
@@ -141,7 +145,7 @@ const PG_LEANR: u32 = 0x400_0000; const PG_MUP: u32 = 0x800_0000; const PG_MDOWN
 pub(crate) const BTN_LT: u32 = 0x1_0000;
 pub(crate) const BTN_RT: u32 = 0x2_0000;
 pub(crate) const BTN_LT_FULL: u32 = 0x4_0000;          // LT pressed fully (PADG_LT_FULL); LT alone = between half and full
-pub(crate) const NCTRL: usize = 25;
+pub(crate) const NCTRL: usize = 26;
 pub(crate) const C_HOLSTER: usize = 4; pub(crate) const C_MUP: usize = 23; pub(crate) const C_MDOWN: usize = 24;
 pub(crate) const C_ACTION: usize = 2; pub(crate) const C_DRAG: usize = 15; pub(crate) const C_TAKE: usize = 16;
 pub(crate) const C_PREV: usize = 6; pub(crate) const C_WHEEL: usize = 17; pub(crate) const C_RESTART: usize = 18;
@@ -154,8 +158,10 @@ pub(crate) const CTRLS: [(&[u8], &[u8], u32, u32); NCTRL] = [
     (b"PrevItem\0", b"Previous item\0", PG_PREV, 0), (b"NextItem\0", b"Next item\0", PG_NEXT, 0),
     (b"Quick1\0", b"Melee (key 1)\0", PG_Q3, 0), (b"Quick2\0", b"Pistols (key 2)\0", PG_Q4, 0),
     (b"Quick5\0", b"Rifles (key 5)\0", PG_Q6, 0), (b"Map\0", b"Map\0", PG_MAP, 0),
-    (b"View\0", b"Camera view\0", PG_VIEW, 0x80), (b"Menu\0", b"Menu (Esc)\0", PG_ESC, 0x10),
-    (b"Laptop\0", b"Laptop\0", PG_LAPTOP, 0x20),
+    // owner 2026-12-16: View / Select = the camera (tap: next zoom, then first person; hold: unlocked camera), so the
+    // laptop has no button by default (it was View)
+    (b"View\0", b"Camera (hold: unlock)\0", PG_VIEW, 0x20), (b"Menu\0", b"Menu (Esc)\0", PG_ESC, 0x10),
+    (b"Laptop\0", b"Laptop\0", PG_LAPTOP, 0),
     // the mod's own keys (keys.rs DragKey, ctx_hold.rs TakeClothesKey): the pad sends their keyboard key (untagged, so
     // keys.rs / window.rs treat it like the keyboard). Drag defaults to the left stick click (unused before).
     (b"Drag\0", b"Drag body\0", PG_DRAG, 0x40), (b"TakeClothes\0", b"Take clothes\0", PG_TAKE, 0),
@@ -163,15 +169,17 @@ pub(crate) const CTRLS: [(&[u8], &[u8], u32, u32); NCTRL] = [
     (b"Wheel\0", b"Weapon wheel (hold)\0", PG_WHEEL, 0x100),
     // quick restart (restart.rs QuickRestartKey, press twice): the pad sends that key. Default none.
     (b"Restart\0", b"Restart mission\0", PG_RESTART, 0),
-    // owner 2026-12-02: RB = run (held), LT full = crouch (the mod's CrouchKey, held), D-pad left / right = lean (the
-    // Hitman.cfg LeanOutLeft / LeanOutRight keys, held), D-pad up / down = one step in the open context menu / the
+    // owner 2026-12-02: RB = run (held), LT full = crouch (the mod's CrouchKey, held), D-pad left / right = lean (lean.rs
+    // Lean_Left / Lean_Right, held; the Hitman.cfg LeanOut keys when the lean feature is off), D-pad up / down = one step in the open context menu / the
     // item list (a mouse-wheel notch: ctx_hold.rs / items.rs route it)
     (b"Run\0", b"Run (hold)\0", PG_RUN, 0x200), (b"Crouch\0", b"Crouch (LT full)\0", PG_CROUCH, BTN_LT_FULL),
     (b"Lean_Left\0", b"Lean left\0", PG_LEANL, 0x4), (b"Lean_Right\0", b"Lean right\0", PG_LEANR, 0x8),
     (b"MenuUp\0", b"Menu / list up\0", PG_MUP, 0x1), (b"MenuDown\0", b"Menu / list down\0", PG_MDOWN, 0x2),
+    // owner 2026-12-16: R3 = camera side, left shoulder -> right shoulder -> centred (camera.rs cam_pad)
+    (b"CameraSide\0", b"Camera side\0", PG_CAMSIDE, 0x80),
 ];
 pub(crate) static mut PADG_MAP: [u32; NCTRL] = [BTN_RT, BTN_LT, 0x1000, 0x4000, 0x100, 0x2000, 0, 0, 0,
-    0, 0, 0, 0x80, 0x10, 0x20, 0x40, 0, 0x100, 0, 0x200, BTN_LT_FULL, 0x4, 0x8, 0x1, 0x2];
+    0, 0, 0, 0x20, 0x10, 0, 0x40, 0, 0x100, 0, 0x200, BTN_LT_FULL, 0x4, 0x8, 0x1, 0x2, 0x80];
 /// Button names (ini + page). First name of a bit = what is written / shown.
 pub(crate) const BTN_NAMES: [(&[u8], u32); 19] = [(b"A", 0x1000), (b"B", 0x2000), (b"X", 0x4000), (b"Y", 0x8000),
     (b"LB", 0x100), (b"RB", 0x200), (b"LT", BTN_LT), (b"LTFull", BTN_LT_FULL), (b"RT", BTN_RT), (b"Back", 0x20), (b"Start", 0x10),
@@ -326,7 +334,8 @@ pub(crate) const PAD_TAG: isize = 1 << 26;
 unsafe fn taps() -> [(u32, u16, usize); 10] {
     [(PG_ACT, SCAN[ACT], 0x45), (PG_RELOAD, SCAN[RELOAD], 0x52),
      (PG_HOLSTER, SCAN[HOLSTER], 0x51), (PG_DROP, SCAN[DROP], 0x47), (PG_Q3, 0x02, 0x31), (PG_Q4, 0x03, 0x32),
-     (PG_Q6, 0x06, 0x35), (PG_MAP, SCAN[MAP], 0x09), (PG_VIEW, 0x2f, 0x56), (PG_LAPTOP, SCAN[LAPTOP], 0x42)]
+     (PG_Q6, 0x06, 0x35), (PG_MAP, SCAN[MAP], 0x09), (PG_LAPTOP, SCAN[LAPTOP], 0x42),
+     (PG_SLOWMO, 0x46, 0x91)]
 }
 const TAP_MS: u32 = 60;
 static PADG_TAPS: AtomicUsize = AtomicUsize::new(0);
@@ -358,6 +367,8 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
     if c & 0xf != 0 && (lx.abs() > PADG_RUN_AT || ly.abs() > PADG_RUN_AT) { c |= PG_RUN; }
     let w = btn_word(b);                                          // buttons + triggers -> controls ([ControllerMap])
     for i in 0..NCTRL { if PADG_MAP[i] != 0 && w & PADG_MAP[i] != 0 { c |= CTRLS[i].2; } }
+    // playtest 007 inbox: Y toggles bullet time (the stock SlowMotion key) - unless the player bound Y to something
+    if w & 0x8000 != 0 && !(0..NCTRL).any(|i| PADG_MAP[i] & 0x8000 != 0) { c |= PG_SLOWMO; }
     let now_t = match TICKS { Some(t) => t(), None => 0 };
     // a button bound to BOTH Holster and Wheel (default LB): tap (< HoldMs) = holster, hold = the wheel. Without the
     // wheel feature it is a plain holster button.
@@ -370,7 +381,7 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
         wheel_held = w & (PADG_MAP[C_WHEEL] & !shared) != 0;
         if down {
             if SH_DOWN_AT == 0 { SH_DOWN_AT = now_t | 1; }
-            if now_t.wrapping_sub(SH_DOWN_AT) >= PADG_HOLD_MS { wheel_held = true; SH_WHEEL = true; }
+            if now_t.wrapping_sub(SH_DOWN_AT) as i32 >= PADG_HOLD_MS as i32 { wheel_held = true; SH_WHEEL = true; }   // signed (see VIEW_DOWN_AT)
         } else if SH_DOWN_AT != 0 {
             if !SH_WHEEL { c |= PG_HOLSTER; }                         // a tap: holster (the tap logic posts it)
             SH_DOWN_AT = 0; SH_WHEEL = false;
@@ -396,7 +407,10 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
             PADG_TAP_UP |= bit; PADG_TAP_AT = match TICKS { Some(t) => t(), None => 0 };
         }
     }
-    if c & PG_ESC != 0 && prev & PG_ESC == 0 { key(0x01, 0x1b, true); key(0x01, 0x1b, false); }
+    // Start = Esc as a HELD press (load_lock.rs lk_press: down, up once the game pumped it, and Esc reads down to the
+    // game's GetAsyncKeyState polls meanwhile). The pause menu polls Esc: a posted Esc (tagged or not) never opened it
+    // (owner 2026-12-16 "the pause button with the controller doesn't work"; test_pad_mission)
+    if c & PG_ESC != 0 && prev & PG_ESC == 0 { crate::load_lock::lk_press(h, 0x1b, 0x01); }
     // Drag / Take clothes: the mod's keyboard keys, UNtagged (keys.rs / window.rs take them like a key press)
     for (bit, vk) in [(PG_DRAG, DRAG_KEY.load(SeqCst)), (PG_TAKE, TAKE_KEY.load(SeqCst)), (PG_RESTART, RS_KEY.load(SeqCst))] {
         if vk == 0 || vk > 0xff { continue; }
@@ -434,6 +448,18 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
             W_PEND.fetch_add(d, SeqCst);
         }
     }
+    // the camera (owner 2026-12-16): View tap = next zoom / first person, View held 400 ms = unlocked camera on / off,
+    // CameraSide = the next side. Posted to the game thread (camera.rs cam_pad, through pad_message), like a key.
+    let cam = |op: usize| { post(h, WM_PAD, PAD_CAM | op, 0); PADG_CAMS.fetch_add(1, SeqCst); };
+    if c & PG_VIEW != 0 {
+        if VIEW_DOWN_AT == 0 { VIEW_DOWN_AT = now_t | 1; VIEW_HELD = false; }
+        // signed: VIEW_DOWN_AT is now | 1, one ms AHEAD of an even now (unsigned, that read as a 49-day hold)
+        if !VIEW_HELD && now_t.wrapping_sub(VIEW_DOWN_AT) as i32 >= CAM_HOLD_MS as i32 { VIEW_HELD = true; cam(CAM_UNLOCK); }
+    } else if VIEW_DOWN_AT != 0 {
+        if !VIEW_HELD { cam(CAM_CYCLE); }
+        VIEW_DOWN_AT = 0; VIEW_HELD = false;
+    }
+    if c & PG_CAMSIDE != 0 && prev & PG_CAMSIDE == 0 { cam(CAM_SIDE); }
     PADG_HELD = c;
     // weapon wheel (wheel.rs): held = the ring; while it is up the right stick points instead of turning 47
     if WW_ON.load(SeqCst) != 0 {
@@ -476,6 +502,16 @@ pub(crate) unsafe fn rumble_tick(now: u32) {
     if u != 0 && now.wrapping_sub(u as u32) < 0x8000_0000 { rumble(false); RUMBLE_UNTIL.store(0, SeqCst); }
 }
 
+/// WM_PAD wParam flag: a camera operation (low byte, camera.rs cam_pad) instead of a menu action.
+pub(crate) const PAD_CAM: usize = 0x400;
+const CAM_HOLD_MS: u32 = 400;                         // View held this long = unlocked camera (a tap is shorter)
+pub(crate) const CAM_CYCLE: usize = 0; pub(crate) const CAM_UNLOCK: usize = 1; pub(crate) const CAM_SIDE: usize = 2;
+static mut VIEW_DOWN_AT: u32 = 0;                    // the View (camera) button went down (0 = up)
+static mut VIEW_HELD: bool = false;                  // ... and was held long enough: unlock toggled, no zoom on release
+static PADG_CAMS: AtomicUsize = AtomicUsize::new(0);
+/// Test export: camera operations posted by the pad (View tap / hold, CameraSide).
+#[no_mangle]
+pub extern "system" fn c47menu_padcam() -> usize { PADG_CAMS.load(SeqCst) }
 static mut SH_DOWN_AT: u32 = 0;                      // the shared Holster / Wheel button went down (0 = up)
 static mut SH_WHEEL: bool = false;                   // ... and has opened the wheel (no holster on release)
 /// Menu / laptop came up (or the pad went away): let go of every held game key.
@@ -499,5 +535,6 @@ pub(crate) unsafe fn padg_release(h: usize) {
     for (bit, idx, vk) in [(PG_LEANL, LEANL, 0x51usize), (PG_LEANR, LEANR, 0x45usize)] {
         if PADG_HELD & bit != 0 { post(h, 0x0101, vk, 1 | ((SCAN[idx] as isize) << 16) | (3 << 30) | PAD_TAG); }
     }
+    VIEW_DOWN_AT = 0; VIEW_HELD = false;
     PADG_HELD = 0;
 }

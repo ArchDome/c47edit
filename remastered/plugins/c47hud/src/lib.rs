@@ -33,6 +33,14 @@ fn panic(_: &PanicInfo) -> ! { loop {} }
 // ---------------------------------------------------------------- Windows API without an import table
 unsafe fn peb() -> *const u8 { let p: usize; asm!("mov {}, fs:[0x30]", out(reg) p); p as *const u8 }
 unsafe fn rd32(p: *const u8) -> u32 { (p as *const u32).read_unaligned() }
+
+/// The loader has finished with this module: its DllMain was called (LDR_DATA_TABLE_ENTRY +0x34 Flags bit 19,
+/// ProcessAttachCalled; checked on a running game: every game DLL has it), or it has no entry point (+0x1c). A module is
+/// in the PEB list as soon as it is MAPPED, before the loader binds its imports and restores page protection: playtests
+/// 016 / 016b / 017 crashed on their first (cold, slow) launch in c47gfx sysi (HitmanDlc's g_pSysInterface import slot
+/// still unbound) and c47menu write (VirtualProtect ok, then the loader re-protected the page) - no crash file, since
+/// the crash logger installs later. Windows event log 1000, 2026-12-06.
+unsafe fn loader_done(e: *const u8) -> bool { rd32(e.add(0x34)) & 0x8_0000 != 0 || rd32(e.add(0x1c)) == 0 }
 unsafe fn rd16(p: *const u8) -> u16 { (p as *const u16).read_unaligned() }
 
 unsafe fn module(name: &[u8]) -> *const u8 {
@@ -46,7 +54,7 @@ unsafe fn module(name: &[u8]) -> *const u8 {
         if len == name.len() {
             let mut ok = true;
             for i in 0..len { if (*buf.add(i) as u8).to_ascii_lowercase() != name[i].to_ascii_lowercase() { ok = false; break; } }
-            if ok { return base; }
+            if ok { if !name.ends_with(b".asi") && !loader_done(e) { break; } return base; }   // still loading: not there yet
         }
         e = rd32(e) as *const u8;
     }

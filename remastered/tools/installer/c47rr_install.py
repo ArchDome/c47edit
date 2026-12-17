@@ -28,7 +28,7 @@ def max_graphics(game, B):
     ini, copy = os.path.join(game, "Hitman.ini"), os.path.join(game, INI_COPY)
     if not B.on("max_graphics") or os.path.exists(copy) or not os.path.exists(ini): return
     shutil.copy2(ini, copy)
-    text = open(ini, encoding="latin-1").read()
+    text = open(ini, encoding="latin-1", newline="").read()
     open(ini, "w", encoding="latin-1", newline="").write(B.max_graphics_ini(text))
     print("Hitman.ini: maximum graphics quality (your old one: %s)" % INI_COPY)
 
@@ -69,12 +69,12 @@ def first_launch_resolution(game, size=None):
     ini, h47, note = os.path.join(game, "Hitman.ini"), os.path.join(game, "scripts", "h47.ini"), os.path.join(game, RES_NOTE)
     if not size or os.path.exists(note) or not os.path.exists(ini): return None
     w, h = size
-    text = open(ini, encoding="latin-1").read()
-    m = re.search(r"(?mi)^[ \t]*Resolution[ \t]+\d+x\d+[ \t]*$", text)
+    text = open(ini, encoding="latin-1", newline="").read()
+    m = re.search(r"(?mi)^[ \t]*Resolution[ \t]+\d+x\d+[ \t]*(?=\r?$)", text)
     lines = ["ini %s" % (m.group(0).strip() if m else "")]
     wide = False
     if os.path.exists(h47):
-        t = open(h47, encoding="latin-1").read()
+        t = open(h47, encoding="latin-1", newline="").read()
         mw, mh = re.search(r"(?mi)^\s*Width\s*=\s*(\d+)", t), re.search(r"(?mi)^\s*Height\s*=\s*(\d+)", t)
         if mw and mh:
             lines.append("h47 %s %s" % (mw.group(1), mh.group(1)))
@@ -88,6 +88,14 @@ def first_launch_resolution(game, size=None):
     print("Resolution: %s (your desktop is %dx%d)" % ("widescreen fix set to %dx%d" % size if wide else "%dx%d" % (w, h), size[0], size[1]))
     return size
 
+def restore_ini_files(game):
+    """Uninstall: h47.ini and Hitman.ini as they were. The resolution undo runs FIRST (it leaves Hitman.ini to INI_COPY when
+    that exists), then INI_COPY goes back as a whole - the other way round the old Resolution line of the max-graphics
+    Hitman.ini was written over the player's own file ("not restored: Hitman.ini", test_install_cli)."""
+    undo_first_launch_resolution(game)
+    if os.path.exists(os.path.join(game, INI_COPY)):
+        os.replace(os.path.join(game, INI_COPY), os.path.join(game, "Hitman.ini"))
+
 def undo_first_launch_resolution(game):
     """Uninstall: the widescreen fix's size and Hitman.ini's Resolution line as they were before the first install."""
     note = os.path.join(game, RES_NOTE)
@@ -96,11 +104,11 @@ def undo_first_launch_resolution(game):
     for l in open(note, encoding="utf-8").read().splitlines():
         if l.startswith("h47 ") and os.path.exists(h47):
             _, ow, oh = l.split()
-            t = _set_h47(open(h47, encoding="latin-1").read(), ow, oh)
+            t = _set_h47(open(h47, encoding="latin-1", newline="").read(), ow, oh)
             open(h47, "w", encoding="latin-1", newline="").write(t)
         elif l.startswith("ini ") and l[4:].strip() and os.path.exists(ini) and not os.path.exists(os.path.join(game, INI_COPY)):
-            t = open(ini, encoding="latin-1").read()          # (INI_COPY, when there is one, is put back as a whole)
-            t = re.sub(r"(?mi)^[ \t]*Resolution[ \t]+\d+x\d+[ \t]*$", lambda x: l[4:].strip(), t, count=1)
+            t = open(ini, encoding="latin-1", newline="").read()          # (INI_COPY, when there is one, is put back as a whole)
+            t = re.sub(r"(?mi)^[ \t]*Resolution[ \t]+\d+x\d+[ \t]*(?=\r?$)", lambda x: l[4:].strip(), t, count=1)
             open(ini, "w", encoding="latin-1", newline="").write(t)
     os.remove(note)
 
@@ -112,7 +120,7 @@ def sound_channels(game, B, uninstall=False):
     number - key bindings changed since stay)."""
     cfg, note = os.path.join(game, "Hitman.cfg"), os.path.join(game, CFG_NOTE)
     if not os.path.exists(cfg): return
-    text = open(cfg, encoding="latin-1").read()
+    text = open(cfg, encoding="latin-1", newline="").read()
     if uninstall:
         if os.path.exists(note):
             old = open(note, encoding="utf-8").read().strip()
@@ -296,6 +304,83 @@ def crouch_step(game, work):
                 failed.append("%s (%s)" % (f, (str(e) or log.getvalue().strip()[-120:])[:120]))
     print("Crouch walk: animations from your Hitman: Contracts added to %d mission levels%s." % (n, ("; failed: " + ", ".join(failed)) if failed else ""))
 
+def walk_enabled():
+    """features.ini contracts_walk (missing = no): prototype, default off."""
+    import configparser
+    cp = configparser.ConfigParser(inline_comment_prefixes=(";",)); cp.read(FEATURES)
+    for s in cp.sections():
+        if cp.has_option(s, "contracts_walk"):
+            try: return cp.getboolean(s, "contracts_walk")
+            except ValueError: return False
+    return False
+
+def walk_step(game, work):
+    """Contracts walk (tools/anm_walk_port.py): 47's walk, run and idles (anm_walk_port.CLIPS: Walk_Forward, Run,
+    Stand_Relaxed, Stand_Do_Nothing / _Left / _Right) from the player's OWN Contracts replace the stock clips by name
+    in every mission level (the stock ones stay as C47_<name>). All speed-neutral (Run is stretched to C47's 19
+    frames). Runs LAST: the crouch and takedown converters measure their retarget on the stock Walk_Forward.
+    Originals are in the backup (uninstall restores)."""
+    if not walk_enabled(): return
+    src = find_contracts(game)
+    if not src:
+        print("Contracts walk: Hitman: Contracts not found - the stock walk stays."); return
+    import zipfile, contextlib, io, anm_walk_port as W
+    out_dir = os.path.join(work, "walk"); os.makedirs(out_dir, exist_ok=True); n = 0; failed = []
+    for d in sorted(os.listdir(game)):
+        if not (os.path.isdir(os.path.join(game, d)) and d[:1] == "C" and d[1:2].isdigit()): continue
+        for f in sorted(os.listdir(os.path.join(game, d))):
+            p = os.path.join(game, d, f)
+            if not (len(f) == 8 and f.endswith(".zip")): continue           # mission levels, not laptops / cutscenes
+            log = io.StringIO()
+            try:
+                if not any(m.upper().endswith(".ANM") for m in zipfile.ZipFile(p).namelist()): continue
+                out = os.path.join(out_dir, f)
+                with contextlib.redirect_stdout(log): W.port(p, out, src, CONTRACTS_MEMBER, game, clips=W.CLIPS, quiet=True)
+                shutil.copy2(out, p); n += 1
+            except BaseException as e:
+                failed.append("%s (%s)" % (f, (str(e) or log.getvalue().strip()[-120:])[:120]))
+    print("Contracts walk: 47's walk, run and idles from your Hitman: Contracts in %d mission levels%s." % (n, ("; failed: " + ", ".join(failed)) if failed else ""))
+
+def takedowns_enabled():
+    """features.ini takedown_anims (missing = no)."""
+    import configparser
+    cp = configparser.ConfigParser(inline_comment_prefixes=(";",)); cp.read(FEATURES)
+    for s in cp.sections():
+        if cp.has_option(s, "takedown_anims"):
+            try: return cp.getboolean(s, "takedown_anims")
+            except ValueError: return False
+    return False
+
+def takedown_step(game, work):
+    """Contracts takedowns (c47menu takedown.rs): port the syringe / fibre wire / knife / meat cleaver pairs from the
+    player's OWN Contracts into every mission level (never shipped). Runs after crouch_step (both only append clips);
+    the levels' originals are in the backup, so uninstall restores them."""
+    if not takedowns_enabled(): return
+    src = find_contracts(game)
+    if not src:
+        print("Takedowns: Hitman: Contracts not found - the Contracts takedown animations need your own copy; the stock ones play.")
+        return
+    import zipfile, contextlib, io, anm_takedown_port as T
+    out_dir = os.path.join(work, "takedown"); os.makedirs(out_dir, exist_ok=True); n = 0; failed = []
+    for d in sorted(os.listdir(game)):
+        if not (os.path.isdir(os.path.join(game, d)) and d[:1] == "C" and d[1:2].isdigit()): continue
+        for f in sorted(os.listdir(os.path.join(game, d))):
+            p = os.path.join(game, d, f)
+            if not (len(f) == 8 and f.endswith(".zip")): continue           # mission levels, not laptops / cutscenes
+            log = io.StringIO()
+            try:
+                if not any(m.upper().endswith(".ANM") for m in zipfile.ZipFile(p).namelist()): continue
+                out = os.path.join(out_dir, f)
+                with contextlib.redirect_stdout(log):
+                    good = T.run(p, out, src, T.MEMBER, game, list(T.PAIRS), "keep", False)
+                if not good or not os.path.exists(out): failed.append("%s (checks)" % f); continue
+                shutil.copy2(out, p); n += 1
+            except BaseException as e:                       # the port signals failed checks / "already in" with SystemExit
+                msg = str(e) or log.getvalue().strip()[-120:]
+                if "already in" in msg: n += 1; continue
+                failed.append("%s (%s)" % (f, msg[:120]))
+    print("Takedowns: Contracts takedown animations added to %d mission levels%s." % (n, ("; failed: " + ", ".join(failed)) if failed else ""))
+
 def main():
     print("Hitman: Codename 47 - Remastered and Restored\n")
     install(find_game(), "--uninstall" in sys.argv)
@@ -310,7 +395,7 @@ def install(game, uninstall=False):
     # + HitmanDlc.dlc and Repeat.PAL/.DXT (read by the laptop hi-res preview step; Repeat.ANM: brothel_patdown expands C1_4's animations; the build treats this backup as the clean game; the mod
     # never changes it) and every mission laptop (C?_?_Laptop.zip: donors for that step, and rewritten by it)
     # + AllLevels/LapTopMain.zip (its Bank Gothic font draws the laptop's "MERCERS" label, rr_laptop_mercers.py; never changed)
-    rels = touched_files() | {"Intro.zip", "Setup/locale.zip", "gsc.dll", "HitmanDlc.dlc", "Repeat.PAL", "Repeat.DXT", "Repeat.ANM",
+    rels = touched_files() | {"Intro.zip", "Setup/locale.zip", "Setup.exe", "gsc.dll", "HitmanDlc.dlc", "Repeat.PAL", "Repeat.DXT", "Repeat.ANM",
                               "AllLevels/LapTopMain.zip",
                               "Sounds/Speech/English.idx", "Sounds/Speech/English.bin"}
     for d in os.listdir(game):
@@ -331,13 +416,13 @@ def install(game, uninstall=False):
         for rel in sorted(added):
             p = os.path.join(game, rel)
             if os.path.exists(p): os.remove(p)
-        if os.path.exists(os.path.join(game, INI_COPY)):        # max_graphics: your Hitman.ini from before the mod
-            os.replace(os.path.join(game, INI_COPY), os.path.join(game, "Hitman.ini"))
-        undo_first_launch_resolution(game)                         # h47.ini / Hitman.ini resolution back as it was
+        restore_ini_files(game)                                    # h47.ini / Hitman.ini back as they were
         sound_channels(game, None, uninstall=True)                 # Hitman.cfg NumBuffers back as it was
         eax_reverb(game, None, uninstall=True)                     # dsound.dll back (DSOAL out, ASI loader's extra winmm.dll out)
         for extra in (ADDED_NAME, "RemasteredRestored_install_log.txt", "c47_checkpoint.bin", os.path.join("scripts", "c47campaign.ini")):   # + the F5 checkpoint
             if os.path.exists(os.path.join(game, extra)): os.remove(os.path.join(game, extra))
+        # c47gfx's decoded-texture cache (TextureCache=1): made by the game at run time, so it is not in the added list
+        shutil.rmtree(os.path.join(game, "scripts", "textures", "cache"), ignore_errors=True)
         print("Original files restored%s." % (", %d added files removed" % len(added) if added else "")); return
 
     # work files next to the game, not in %TEMP%: hundreds of MB on C: per install (owner: never fill C:)
@@ -357,6 +442,8 @@ def install(game, uninstall=False):
         import build_mod as B
         if hasattr(B, "LOG"): del B.LOG[:]                    # fresh build log when run twice from the window
         B.FRESH, B.HANDMADE, B.ASSETS = backup, hm_out, assets
+        B.VERSION_FILE = os.path.join(DATA, "VERSION")          # the main menu version text (package_nexus ships it)
+        if hasattr(B, "rebase_models"): B.rebase_models()          # glb model paths follow the installer's assets copy
         B.REPEAT_DIR = game                                    # global Repeat.PAL/.DXT live in the game folder
         B.LOUD_ICON = os.path.join(assets, "icons", "Weapons_Monitor_Silverballer.png")
         B.SD_ICON = os.path.join(assets, "icons", "Weapons_Monitor_SilverballerSilenced.png")
@@ -391,6 +478,8 @@ def install(game, uninstall=False):
         sound_channels(game, B)
         eax_reverb(game, B)
         crouch_step(game, work)
+        takedown_step(game, work)
+        walk_step(game, work)
         print("\nInstalled %d files. Change the switches and install again to adjust; Uninstall restores the originals." % len(shipped))
     finally:
         shutil.rmtree(work, ignore_errors=True)

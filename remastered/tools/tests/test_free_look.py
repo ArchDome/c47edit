@@ -27,11 +27,10 @@ PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 
 def wrap(a): return (a + 180) % 360 - 180
 
-def plugins(old):
-    if not old: return [os.path.join(PL, "c47turn.asi"), os.path.join(PL, "c47menu.asi")]
+def plugins(old):     # HeadFollow=0: since 12/09 the standing body waits until the camera is 60 deg round (test_head_follow)
     d = os.path.join(headless.RUNS, "freelook_" + uuid.uuid4().hex[:6]); os.makedirs(d, exist_ok=True)
     for n in ("c47turn.asi", "c47menu.asi"): shutil.copy2(os.path.join(PL, n), d)
-    open(os.path.join(d, "c47turn.ini"), "w").write("[Camera]\nFreeLook=0\n")
+    open(os.path.join(d, "c47turn.ini"), "w").write("[Camera]\nHeadFollow=0\n" + ("FreeLook=0\n" if old else ""))
     return [os.path.join(d, "c47turn.asi"), os.path.join(d, "c47menu.asi")]
 
 def main():

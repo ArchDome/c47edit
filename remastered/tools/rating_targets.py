@@ -35,10 +35,18 @@ TARGETS = {
 # the rating ladder (tasks/SPEC_RATING.md section 3): penalty = sum of weight x count; Silent Assassin first; then the
 # first rung whose penalty maximum AND civilian maximum both hold; else Mass Murderer. Tune here or in c47menu.ini.
 WEIGHTS_INI = ("WeightCivilian=20\nWeightGuard=4\nWeightBody=3\nWeightWitness=2\nWeightSpotted=6\nWeightAlarm=8\n"
-               "ProfessionalMax=20\nProfessionalCivilians=0\nHitmanMax=50\nHitmanCivilians=1\nButcherMax=100\nButcherCivilians=4\n")
+               "ProfessionalMax=20\nProfessionalCivilians=0\nHitmanMax=50\nHitmanCivilians=1\nButcherMax=100\nButcherCivilians=4\n"
+               "BadassSlips=1\n"
+               "BadassMinKills=1\n")
+# The slow-mo meter (c47menu slowmo.rs; owner, playtest 022): off by default. Refills are percent of the bar.
+SLOWMO_INI = ("; [SlowMo] Meter=1: bullet time (F / Scroll Lock / pad Y) costs a bar, bottom left; a full bar lasts Seconds of\n"
+              ";   real time, an empty bar ends bullet time. Refills (percent of the bar): Kill = a gun kill that was not a\n"
+              ";   headshot, Headshot = a headshot kill, Takedown = any other kill or a sedated non-target, Objective = an\n"
+              ";   objective done. Start = the bar at a mission start. Needs [Menu] Rating=1. Read at each level load.\n"
+              "[SlowMo]\nMeter=0\nSeconds=3\nKill=15\nHeadshot=35\nTakedown=30\nObjective=60\nStart=100\n")
 
 def ini_text():
-    t = ("; [Rating] NoRating: levels without a rating (no circle). [RatingTargets]: per level, the group-name prefixes of the\n"
+    t = SLOWMO_INI + ("; [Rating] NoRating: levels without a rating (no circle). [RatingTargets]: per level, the group-name prefixes of the\n"
          ";   characters whose death is a mission target (killing one keeps Silent Assassin). Written by build_mod.py from\n"
          ";   tools/rating_targets.py.\n"
          "[Rating]\nNoRating=%s\nIgnoreKills=%s\n" % (",".join(NO_RATING), ",".join(IGNORE_KILLS)) + WEIGHTS_INI + "[RatingTargets]\n")

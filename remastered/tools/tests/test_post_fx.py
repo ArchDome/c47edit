@@ -37,8 +37,8 @@ def run_default():
     try:
         g.step(15)
         st = g.plugin_call(GFX, "c47gfx_post")
-        print("defaults: c47gfx_post = 0x%x (patched %d)" % (st, st & 1))
-        return st & 1 == 0
+        print("defaults: c47gfx_post = 0x%x (patched %d, frames graded %d)" % (st, st & 1, (st >> 8) & 0xffffff))
+        return (st >> 8) & 0xffffff == 0    # no effect drawn (the hook itself may be on: console text size, 3503e48)
     finally:
         g.close()
 

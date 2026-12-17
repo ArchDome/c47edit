@@ -116,8 +116,9 @@ def part2():
     print("2 base length %.1f cm (stock Hardballer 21.8), slide along the base: %s" % (length, on_top))
     return ok and 20 < length < 30 and on_top, out
 
-def part3(level_zip, key="glb_final", out=OUT, chapter="C1_HongKong"):
-    """In the game: level_zip loads, 47 takes GunHardBaller from the item menu, fires 3 shots in first person."""
+def part3(level_zip, key="glb_final", out=OUT, chapter="C1_HongKong", item="hardballer", fp_keys=("v", "v")):
+    """In the game: level_zip loads, 47 takes the gun whose item-menu row contains `item` (GunHardBaller), fires 3 shots
+    in first person."""
     import headless
     from test_quick_items import bar_row
     u32 = headless.u32
@@ -133,11 +134,12 @@ def part3(level_zip, key="glb_final", out=OUT, chapter="C1_HongKong"):
         for _ in range(40):                                    # menu rows are the item objects' names: GunHardBaller...
             g.press("pagedown"); g.step(3)
             _, name = bar_row(g); seen.append(name)
-            if "hardballer" in name.lower(): got = name; break
+            if item in name.lower(): got = name; break
         if not got: print("3 item menu rows seen:", seen)
         u32.PostMessageW(g.hwnd, 0x0201, 1, (240 << 16) | 320); g.step(2); u32.PostMessageW(g.hwnd, 0x0202, 0, (240 << 16) | 320)
         g.advance(1.5); g.shot(os.path.join(out, "third_person.png"))
-        g.press("v"); g.advance(1); g.press("v"); g.advance(1.5)
+        for k in fp_keys: g.press(k); g.advance(1)
+        g.advance(0.5)
         r = headless.wintypes.RECT(); u32.GetClientRect(g.hwnd, headless.ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)
         for k in range(3):
             u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(2); g.shot(os.path.join(out, "fire_%d.png" % k))

@@ -52,7 +52,7 @@ def live():
                     if m: quips.append((float(m.group(1)), m.group(2)))
                     m = re.search(r"RRQUIPKILL (-?\d+) (-?\d+)", l)
                     if m: kills.append((int(m.group(1)), int(m.group(2))))
-                    if "rror" in l: errs.append(l)
+                    if "rror" in l and "Unable to locate actor" not in l: errs.append(l)   # SetActorX(0) on our one-actor lines (harmless, by design)
                 for tm, key, txt in g.take_text():
                     k = key.rsplit("/", 1)[-1]
                     if k.startswith("Zun"): hud.append((round(tm, 1), k))

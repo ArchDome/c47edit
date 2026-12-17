@@ -34,7 +34,12 @@ def main():
         for k in ("arrowdown", "arrowdown", "arrowdown", "enter", "enter"): g.press(k); g.advance(0.6)
         g.advance(4); g.press("esc"); g.advance(10)
         kill(g)
-        g.advance(25.0)
+        g.advance(10.0)
+        for _ in range(100):                              # a loaded PC (a ship) brings the failed end up late: wait for it, up to ~60 s more
+            held = g.plugin_call(ASI, "c47menu_death")
+            if (held >> 8) & 1: break
+            g.advance(0.5)
+        g.advance(3.0)                                    # the prompt is drawn a moment after the end is held
         held = g.plugin_call(ASI, "c47menu_death")
         png = os.path.join(TOOLS, "test-results", "death_prompt.png")
         g.shot(png)

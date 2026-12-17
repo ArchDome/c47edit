@@ -47,12 +47,13 @@ def main():
         tc.to_mission(g)
         call("c47menu_sv_set_difficulty", 0)
         tc.run(g, 2.0)
+        print("limo window over after %.0f s" % tc.wait_limo(g))
         hp = np.array(g.hero_pos()); cs = tc.chars(g)
         guards = sorted([(nm, t) for nm, t in cs.items() if (state(g, t) or "").startswith("Guard.")
                          and np.linalg.norm(np.array(g.char_pos(t)) - hp) > 2000],
                         key=lambda kv: -np.linalg.norm(np.array(g.char_pos(kv[1])) - hp))
         print("guards far from 47 in a Guard state:", [(nm, state(g, t)) for nm, t in guards[:6]])
-        if len(guards) < 2: raise RuntimeError("not enough guards")
+        if len(guards) < 2: raise RuntimeError("not enough guards; states: %s" % sorted({state(g, t) for t in cs.values()}, key=str))
         (na, ta), (nb, tb) = guards[0], guards[1]
         if not stock:
             set_state(g, ta, "Guard.GuardAlert"); set_state(g, tb, "Guard.Alert.StandDown")
@@ -63,6 +64,7 @@ def main():
         print("%d characters in their routine at the save" % len(calm))
         g.press("f6"); tc.run(g, 1.2); g.press("enter"); tc.run(g, 0.8); g.press("esc"); tc.run(g, 0.8)
         saved = len(glob.glob(os.path.join(ts.SAVES, "*.sav")))
+        print("saves refused as busy: %d; character states now: %s" % (call("c47menu_sv_blocked"), sorted({s for s in (state(g, t) for t in tc.chars(g).values()) if s and any(k in s for k in ("Dialog","CutS","Cuts","Leave"))})))
         checks["saved"] = saved >= 1
         # load
         loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff; st0 = call("c47menu_sv_states")
@@ -72,7 +74,7 @@ def main():
         for i in range(240):
             tc.run(g, 0.25); new = g.take_log(); logall.extend(new); seen += [l for l in new if "cene" in l]
             if any("Prescene push C1_HongKong" in l for l in seen) and any(l.rstrip().endswith("C1_2_Laptop") for l in seen[-3:]): break
-        g.advance(3); g.press("esc"); g.advance(1)
+        tc.power_briefing(g)
         end = time.time() + 60
         while not stock and time.time() < end:
             if ((call("c47menu_sv_dbg") >> 8) & 0xff) > loads0 and (call("c47menu_sv_state") >> 28) == 0: break

@@ -3,9 +3,11 @@
 Static: the release's locale has C0_1/Briefing/RRTips/<id>K for every tip in tasks/notes/training-tips.md (and <id>P
 where a pad text is given); MissionControl.sdl calls RRRoomTips() / RRItemTips() and has no precompiled PSCR entry.
 Live: load C0_1 headless (47 wakes up in his cell); after the trainer's wake-up lines (~40 s) the Camera and Saves tips
-must come up as subtitles (locale text hook: keys .../RRTips/CameraK, .../SavesK, in that order, each shown once) and
-the script log must print RRTIP for both; no script errors.
-Shows whether a text-only resource displays through Dialog.ShowText at all (the one thing not known offline).
+must come up in the HUD info box, shown by a training dummy (script log RRTIP Camera / Saves from MissionControl, then
+RRTIPSHOW CameraK / SavesK from Dummy.sdl; locale text hook: keys .../RRTips/CameraK, .../SavesK); no script errors.
+First run (A2, 7bd6e30): Dialog.ShowText showed text-only tips as empty subtitles - hence the dummy / DisplayInfo route.
+If RRTIP prints but RRTIPSHOW never does, the dummies' scripts do not run while 47 is far away (move the display to
+Personel01/02).
 Not covered here (playtest / c47menu run): once-per-profile (c47menu.ini [TrainingTips] Seen=Camera,Saves after the
 run, no tips on a second run), the pad texts (needs the controller branch's last-device flag), the other rooms.
 """
@@ -29,9 +31,12 @@ def static():
     check("MissionControl calls the tips", "RRRoomTips();" in t and "RRItemTips();" in t and 'Com.SetSceneInt("RR_TipsLevel", 1);' in t)
     ver, ents = pscr.split(S.Level(p).root.find("RCSP").maindata)
     check("no precompiled MissionControl", not any(e[0].lower().endswith("missioncontrol.sdl") for e in ents))
+    d = zipfile.ZipFile(p).read(T.DUMMY).decode("latin-1")
+    check("the dummies show the tips", "RRShowTip(iRRTip);" in d and "TrackLinkObj.DisplayInfo(" in d)
+    check("no precompiled Dummy", not any(e[0].lower().endswith("dummy.sdl") for e in ents))
 
 def live():
-    shown = []; tips = []; errs = []
+    shown = []; tips = []; disp = []; errs = []
     g = headless.Game("C0_Training/C0_1.zip", cmds=["god 1"], text=True, lock=True, timeout=120)
     try:
         g.capture_log()
@@ -40,18 +45,21 @@ def live():
             for l in g.take_log():
                 if os.environ.get("TIPS_DEBUG"): print(l)
                 m = re.search(r"RRTIP (\S+)", l)
-                if m: tips.append(m.group(1).rsplit("/", 1)[-1])
+                if m: tips.append(m.group(1))
+                m = re.search(r"RRTIPSHOW (\S+)", l)
+                if m: disp.append(m.group(1))
                 if "rror" in l: errs.append(l)
             for tm, key, txt in g.take_text():
                 if "/RRTips/" in key: shown.append((round(tm, 1), key.rsplit("/", 1)[-1], txt[:40]))
-            if len(tips) >= 2 and len(shown) >= 2: break
+            if len(disp) >= 2 and len(shown) >= 2: break
         alive = g.alive()
     finally:
         g.close()
-    print("RRTIP:", tips); print("shown:", shown)
-    check("Camera then Saves tips started (script log)", tips[:2] == ["CameraK", "SavesK"], str(tips))
+    print("RRTIP:", tips); print("RRTIPSHOW:", disp); print("shown:", shown)
+    check("Camera then Saves tips posted (MissionControl)", tips[:2] == ["Camera", "Saves"], str(tips))
+    check("a dummy showed both (Dummy.sdl)", disp[:2] in (["CameraK", "SavesK"], ["CameraP", "SavesP"]), str(disp))
     keys = [k for _, k, _ in shown]
-    check("both shown as subtitles (locale lookups)", "CameraK" in keys and "SavesK" in keys, str(keys))
+    check("both looked up as HUD text (locale lookups)", "CameraK" in keys and "SavesK" in keys, str(keys))
     check("no script errors", not errs, "; ".join(errs[:3]))
     check("the game is still running", alive)
 

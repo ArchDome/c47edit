@@ -13,6 +13,26 @@ import c47spk as S, c47mesh as M
 
 def path_key(o, n): return "/".join((o.path + [o.name])[-n:])
 
+BAKE_FRAMES = ("Beretta92", "Beretta92Silenced")
+
+def slide_of(D, suf):
+    """The donor's slide object for a pistol frame suffix (path ending in a BAKE_FRAMES name under Items/), or None."""
+    base = suf.split("#")[0]; head, name = base.rsplit("/", 1) if "/" in base else ("", base)
+    if name not in BAKE_FRAMES or "Items/Gun" not in base: return None
+    try: o = find_by_suffix(D, (head + "/" if head else "") + name + "_Slide")
+    except SystemExit: return None
+    return o if M.has_mesh(D, o) else None
+
+def merge_meshes(a, b):
+    """Mesh a with mesh b appended (triangles only, unlit faces; b's indices shifted by a's vertex count)."""
+    if a["quads"] or b["quads"] or a["uv2"] or b["uv2"]: raise SystemExit("bake_slide: quads / lit faces not supported")
+    na = len(a["verts"]) // 12
+    tb = struct.unpack("<%dH" % (len(b["tris"]) // 2), b["tris"])
+    p = list(a["p"]); p[10] += b["p"][10]; p[12] += b["p"][12]
+    return {"p": tuple(p), "verts": a["verts"] + b["verts"], "quads": b"",
+            "tris": a["tris"] + struct.pack("<%dH" % len(tb), *[i + 2 * na for i in tb]),
+            "ftx": a["ftx"] + b["ftx"], "uv1": a["uv1"] + b["uv1"], "uv2": b""}
+
 def find_by_suffix(lv, suffix):
     """Object whose path ends with suffix. "...#k" picks the k-th (1-based) of several objects with that path."""
     k = None
@@ -30,13 +50,16 @@ def tex_ids(pack):
     return {struct.unpack_from("<I", c.maindata, 0)[0]: c for c in pack.subchunks if len(c.maindata) >= 4}
 
 def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing=False, reuse_textures=False,
-               drop_lightmaps=False, target_of=None, vert_xform=None):
+               drop_lightmaps=False, target_of=None, vert_xform=None, bake_slide=False):
     """reuse_textures: keep the donor's texture id when the target already has the identical texture under it.
     Lit faces (lightmaps) are copied only when donor and target have the identical Pack.LGT; drop_lightmaps=True
     copies them as plain textured faces instead (lightmap flag 0xC0 cleared, no lightmap UVs).
     target_of: {donor suffix: target suffix} for objects named differently in the target (default: the same path).
     vert_xform: {donor suffix: fn(vertex bytes) -> vertex bytes} applied to the copied vertices (e.g. another axis
-    frame / scale; same vertex count)."""
+    frame / scale; same vertex count).
+    bake_slide: the pistol frames Beretta92 / Beretta92Silenced also get the donor's <name>_Slide mesh merged in. The
+    engine draws the separate Slide object only once the gun has fired; at rest the slide is part of the frame mesh
+    (the stock frame carries it). A hand-made frame without one shows no slide until the first shot (playtest 017)."""
     target_of = target_of or {}; vert_xform = vert_xform or {}
     tgt = lambda s: target_of.get(s, s)
     D, T = S.Level(donor_zip), S.Level(target_zip)
@@ -81,20 +104,32 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
     for suf in suffixes:
         mm = M.mesh_raw(D, find_by_suffix(D, suf))
         needed |= set(M.texids(mm))
+        sl = slide_of(D, suf) if bake_slide else None
+        if sl is not None: needed |= set(M.texids(M.mesh_raw(D, sl)))
     for tid in sorted(needed): map_tex(tid)
     for suf in suffixes:
         do, to = find_by_suffix(D, suf), find_by_suffix(T, tgt(suf))
         if not (M.has_mesh(D, do) and M.has_mesh(T, to)): raise SystemExit("%s: not a mesh object in both levels" % suf)
-        m = M.mesh_raw(D, do); p = m["p"]
+        m = M.mesh_raw(D, do)
+        sl = slide_of(D, suf) if bake_slide else None
+        if sl is not None: m = merge_meshes(m, M.mesh_raw(D, sl))
+        p = m["p"]
         if p[9] & 0x80000000: raise SystemExit("%s: texture-animated mesh not supported" % suf)
         mk = tuple(p[6:13]) + (p[14],)
         if mk not in done:
             faces = [list(struct.unpack_from("<6H", m["ftx"], i * 12)) for i in range(len(m["ftx"]) // 12)]
-            uv2 = m["uv2"]
+            uv2 = m["uv2"]                         # 32 bytes per face with a lightmap slot (M.uv2_slots), in order
             if any(f[0] & 0xC0 for f in faces) and not same_lgt:
                 if not drop_lightmaps: raise SystemExit("%s: lit faces need the identical Pack.LGT" % suf)
-                for f in faces: f[0] &= ~0xC0
-                uv2 = b""
+                keep, k = b"", 0
+                for f in faces:                    # a dropped lightmap gives up its slot (lightmap field 0); the
+                    lit = f[0] & 0xC0; f[0] &= ~0xC0   # 0xFFFF faces keep theirs - the engine writes defaults there
+                    if not f[3]: continue
+                    if lit: f[3] = 0
+                    else: keep += uv2[32 * k: 32 * k + 32]
+                    k += 1
+                uv2 = keep
+            assert len(uv2) == 32 * M.uv2_slots(faces), suf
             for f in faces:
                 if f[0] & 0x30: f[2] = map_tex(f[2])
             rev, caf, xtf, cvu = (bytearray(R(t).maindata) for t in ("REVP", "CAFP", "XTFP", "CVUP"))
@@ -139,8 +174,12 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
     V = S.Level(out_zip)
     for suf in suffixes:
         a, b = M.mesh_raw(D, find_by_suffix(D, suf)), M.mesh_raw(V, find_by_suffix(V, tgt(suf)))
+        sl = slide_of(D, suf) if bake_slide else None
+        if sl is not None: a = merge_meshes(a, M.mesh_raw(D, sl))
         av = vert_xform[suf](a["verts"]) if suf in vert_xform else a["verts"]
         assert (av, a["quads"], a["tris"], a["uv1"]) == (b["verts"], b["quads"], b["tris"], b["uv1"]), suf
+    bad = M.uv2_overruns(V)
+    assert not bad, "lightmap UV slots: %s" % bad[:3]
     return texmap
 
 if __name__ == "__main__":

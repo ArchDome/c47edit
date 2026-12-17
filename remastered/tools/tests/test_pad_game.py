@@ -11,13 +11,21 @@ Informational: the laptop / map page up (c47menu_laptop_up) - posted keys open n
 import os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
-import headless
-from test_controller_menus import Pad, ASI
+import headless, shutil
+from test_controller_menus import Pad
+import test_controller_menus as TCM
+
+# 2026-12-16: View / Back is the camera button now and the laptop has no button by default; bind it back for this test
+PLUG = os.path.join(TOOLS, "test-results", "pad_game_plugin")
+ASI = os.path.join(PLUG, "c47menu.asi")
 
 RUN_ALONE = True      # real menu route
 DPAD_DOWN, BACK = 0x2, 0x20
 
 def main():
+    os.makedirs(PLUG, exist_ok=True); shutil.copy2(TCM.ASI, ASI)
+    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[ControllerMap]\nLaptop=Back\nView=None\n")
+    TCM.ASI = ASI                                     # Pad talks to this copy
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, plugins=[ASI])
     res = {}
     try:
@@ -46,7 +54,8 @@ def main():
         print("laptop: %#x, drag presses %d -> %d, pad %#x" % (up(), d0, kv(0), pad.dbg()))
         tp = g.plugin_call(ASI, "c47menu_padg")
         print("taps: %d down, %d up (later)" % (tp & 0xffff, tp >> 16))
-        res["the pad posted both taps, ups after"] = tp & 0xffff >= 2 and tp >> 16 == tp & 0xffff
+        # Map is unbound by default now (D-pad Down steps the item list), so only the Back (laptop) tap is posted: >= 1
+        res["the pad posted its taps, ups after"] = (tp & 0xffff) >= 1 and tp >> 16 == tp & 0xffff
         res["alive"] = g.alive()
         print("informational (posted keys open no laptop in the harness, F1 neither):", info)
     finally:

@@ -45,13 +45,16 @@ def make_xform(donor_lv, laptop_lv, frame=FRAME, slide=SLIDE, hires=HIRES, kind=
     h = verts(laptop_lv, hires)
     if kind == "loud":      # donor (x up, y thick, z long, muzzle +z) -> hi-res (x long, muzzle -x; y thick; z up)
         turn = lambda v: np.stack([-v[:, 2], v[:, 1], v[:, 0]], axis=1)
-        long_ax = 0
+        long_ax, up_ax = 0, 2
+    elif np.ptp(h, 0).argmax() == 2:   # a hand-made laptop's SD hi-res (C1_2) already has the donor's axes: x up,
+        turn = lambda v: v.copy()      # y thick, z long - keep them (a y fit squeezed it to a speck, 2026-12-10)
+        long_ax, up_ax = 2, 0
     else:                   # -> hi-res (x thick, y long, muzzle +y * SD_SIGN; z up): X = y, Y = z, Z = x (det +1)
         turn = lambda v: np.stack([SD_SIGN * v[:, 1], SD_SIGN * v[:, 2], v[:, 0]], axis=1)
-        long_ax = 1
+        long_ax, up_ax = 1, 2
     t = turn(d)
     dmin, dmax, hmin, hmax = t.min(0), t.max(0), h.min(0), h.max(0)
-    s = float(min((hmax - hmin)[long_ax] / (dmax - dmin)[long_ax], (hmax - hmin)[2] / (dmax - dmin)[2]))
+    s = float(min((hmax - hmin)[long_ax] / (dmax - dmin)[long_ax], (hmax - hmin)[up_ax] / (dmax - dmin)[up_ax]))
     dc, hc = (dmin + dmax) / 2, (hmin + hmax) / 2
     def fn(b):
         v = np.frombuffer(b, "<f4").reshape(-1, 3).astype(np.float64)
@@ -59,7 +62,8 @@ def make_xform(donor_lv, laptop_lv, frame=FRAME, slide=SLIDE, hires=HIRES, kind=
     return fn, s
 
 
-def apply_zip(laptop_zip, out_zip, donor_zip=DONOR, game_dir=None, log=lambda m: None):
+def apply_zip(laptop_zip, out_zip, donor_zip=DONOR, game_dir=None, log=lambda m: None, hires=HIRES, hires_slide=HIRES_SLIDE,
+              silenced=True, sd_hires=None, sd_hires_slide=None):
     """True when the laptop's preview model was replaced. A laptop without its own Pack.PAL / Pack.DXT (it uses the
     global Repeat packs) is expanded first (c47_unrepeat, as rr_laptop_hires does; game_dir = the clean install)."""
     import zipfile
@@ -67,41 +71,45 @@ def apply_zip(laptop_zip, out_zip, donor_zip=DONOR, game_dir=None, log=lambda m:
         import c47_unrepeat
         full = os.path.join(tempfile.gettempdir(), "c47_sbu_%d_%s" % (os.getpid(), os.path.basename(laptop_zip)))
         c47_unrepeat.convert(laptop_zip, full, game_dir or os.path.join(os.path.dirname(HERE), "Hitman Codename 47 GOG FRESH"))
-        try: return apply_zip(full, out_zip, donor_zip, game_dir, log)
+        try: return apply_zip(full, out_zip, donor_zip, game_dir, log, hires, hires_slide, silenced, sd_hires, sd_hires_slide)
         finally: os.remove(full)
     lv = S.Level(laptop_zip)
-    hits = [o for o in lv.objects if path_key(o, 3) == HIRES]
+    hits = [o for o in lv.objects if path_key(o, 3) == hires]
     if len(hits) != 1: return False
-    if not any(path_key(o, 3) == HIRES_SLIDE for o in lv.objects):
-        lv.clone_subtree(hits[0], name=HIRES_SLIDE.rsplit("/", 1)[1])
+    if not any(path_key(o, 3) == hires_slide for o in lv.objects):
+        lv.clone_subtree(hits[0], name=hires_slide.rsplit("/", 1)[1])
     tmp = os.path.join(tempfile.gettempdir(), "c47_sb_%d_%s" % (os.getpid(), os.path.basename(laptop_zip)))
     lv.save(tmp)
     D = S.Level(donor_zip)
-    fn, s = make_xform(D, S.Level(tmp))
+    fn, s = make_xform(D, S.Level(tmp), hires=hires)
     out_tmp = out_zip + ".sb.zip"
-    transplant(donor_zip, tmp, out_tmp, [FRAME, SLIDE], log=log, target_of={FRAME: HIRES, SLIDE: HIRES_SLIDE},
+    transplant(donor_zip, tmp, out_tmp, [FRAME, SLIDE], log=log, target_of={FRAME: hires, SLIDE: hires_slide},
                vert_xform={FRAME: fn, SLIDE: fn})
     os.replace(out_tmp, out_zip); os.remove(tmp)
     log("  Silverballer preview model (scale %.3f)" % s)
-    apply_silenced(out_zip, donor_zip, log)
+    if silenced: apply_silenced(out_zip, donor_zip, log, sd_hires or SD_HIRES, sd_hires_slide or SD_HIRES_SLIDE)
     return True
 
 
-def apply_silenced(zip_path, donor_zip=DONOR, log=lambda m: None):
+def apply_silenced(zip_path, donor_zip=DONOR, log=lambda m: None, sd_hires=SD_HIRES, sd_hires_slide=SD_HIRES_SLIDE,
+                   frame=SD_FRAME, slide=SD_SLIDE):
     """The same for the silenced pistol's preview (Silverballer SD): its hi-res is the Beretta92_Silenced_Hires clip
-    group (the engine's item table: GunBeretta92_Silenced). Returns True when replaced."""
+    group (the engine's item table: GunBeretta92_Silenced). Returns True when replaced. frame / slide: the donor's
+    parts to show (default its GunBeretta92_Silenced - in C1_3 that is the Beretta 92SD; rr_new_pistols passes the
+    Hardballer parts of a donor that carries the Silverballer WITH its silencer). Both item frames have the same mesh
+    axes (x up, y thick, z long, muzzle +z), so make_xform's "sd" turn fits either."""
     lv = S.Level(zip_path)
-    hits = [o for o in lv.objects if path_key(o, 3) == SD_HIRES]
+    hits = [o for o in lv.objects if path_key(o, 3) == sd_hires]
     if len(hits) != 1: return False
-    if not any(path_key(o, 3) == SD_HIRES_SLIDE for o in lv.objects):
-        lv.clone_subtree(hits[0], name=SD_HIRES_SLIDE.rsplit("/", 1)[1])
+    if not any(path_key(o, 3) == sd_hires_slide for o in lv.objects):
+        lv.clone_subtree(hits[0], name=sd_hires_slide.rsplit("/", 1)[1])
     tmp = zip_path + ".sd.zip"
     lv.save(tmp)
     D = S.Level(donor_zip)
-    fn, s = make_xform(D, S.Level(tmp), SD_FRAME, SD_SLIDE, SD_HIRES, "sd")
+    fn, s = make_xform(D, S.Level(tmp), frame, slide, sd_hires, "sd")
     out_tmp = zip_path + ".sd2.zip"
-    transplant(donor_zip, tmp, out_tmp, [SD_FRAME, SD_SLIDE], log=log, target_of={SD_FRAME: SD_HIRES, SD_SLIDE: SD_HIRES_SLIDE},
-               vert_xform={SD_FRAME: fn, SD_SLIDE: fn})
+    transplant(donor_zip, tmp, out_tmp, [frame, slide], log=log, target_of={frame: sd_hires, slide: sd_hires_slide},
+               vert_xform={frame: fn, slide: fn})
     os.replace(out_tmp, zip_path); os.remove(tmp)
     log("  Silverballer SD preview model (scale %.3f)" % s)
     return True

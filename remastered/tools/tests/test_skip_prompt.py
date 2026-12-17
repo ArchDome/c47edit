@@ -1,6 +1,7 @@
 """Automated headless test: pressing a key during an in-level cutscene shows "Esc to skip" (playtest 006 owner note; c47menu
 skip_hint.rs: a stub on the cut sequence's per-frame update counts running-sequence frames, the key / button hook shows the
-prompt for 4 s; what Esc does stays the engine's own).
+prompt for 4 s; what Esc does stays the engine's own). Playtest 007: the prompt sits at the bottom left (new white pixels
+there, none at the top centre where it used to be).
 
 Test copy of C1_4 as in test_skip_smith_cutscene (the CIA agent's sequence starts 5 s in, ~19 s long). 1 s into it: the plugin
 counts sequence frames, no prompt was drawn yet; a key press -> the prompt is drawn (the plugin's frame counter grows) and 6 s
@@ -35,14 +36,23 @@ def main():
                 if any("RRCS start" in l for l in g.take_log()): t0 = g.time()
             g.advance(1.0)
             f0, p0 = counts(g)
-            g.press("forward"); g.advance(1.0)
+            import numpy as np
+            before = np.asarray(g.shot().convert("L"), dtype=int)
+            g.press("forward"); g.advance(0.3)
+            after = np.asarray(g.shot(os.path.join(TOOLS, "test-results", "skip_prompt.png")).convert("L"), dtype=int)
+            h, w = after.shape
+            def white(a, x0, x1, y0, y1): return int((a[int(h * y0):int(h * y1), int(w * x0):int(w * x1)] > 235).sum())
+            bl = white(after, 0.0, 0.3, 0.90, 1.0) - white(before, 0.0, 0.3, 0.90, 1.0)     # bottom left
+            tc = white(after, 0.3, 0.7, 0.0, 0.5) - white(before, 0.3, 0.7, 0.0, 0.5)       # where the old prompt was (top centre)
+            print("new white pixels: bottom-left %d, top-centre %d" % (bl, tc))
+            g.advance(0.7)
             f1, p1 = counts(g)
             end = time.time() + 5.0                      # the prompt lasts 4 s of wall-clock time (the plugin's timer)
             while time.time() < end: g.step(1); time.sleep(0.02)
             _, p2 = counts(g); g.advance(1.0); _, p3 = counts(g)
             print("sequence started %s; running-sequence frames %d; prompt frames: before the key %d, 1 s after %d, "
                   "7 s after %d -> %d" % (t0 is not None, f0, p0, p1, p2, p3))
-            ok = t0 is not None and f0 > 0 and p0 == 0 and p1 > 0 and p3 == p2
+            ok = t0 is not None and f0 > 0 and p0 == 0 and p1 > 0 and p3 == p2 and bl > 60 and tc < 60
         finally:
             g.close()
     finally:

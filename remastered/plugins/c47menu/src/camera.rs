@@ -11,6 +11,7 @@ use core::sync::atomic::{AtomicIsize, AtomicU64, AtomicUsize, Ordering::SeqCst};
 // follow camera eases to the distance written into the two immediates FP_SITES (first_person.rs) and does its own
 // wall check on it, so a far camera still stops in front of walls.
 pub(crate) static CAM_MODE_KEY: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static CAM_FREE_KEY: AtomicUsize = AtomicUsize::new(0);          // F3: the unlocked orbit camera on / off (owner's ideas inbox 2026-12-03)
 pub(crate) static CAM_DIST_KEY: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static mut CAM_DISTS: [f32; 4] = [150.0, 250.0, 400.0, 0.0];
 pub(crate) static mut CAM_NDIST: usize = 3;
@@ -21,7 +22,7 @@ pub(crate) static mut CAM_DIST_I: usize = 0;
 /// [5] scope: binocular frames, [6] scope: sniper frames, [7] scope: wheel zooms applied, [8] the scope camera object,
 /// [11] scope: whole wheel notches seen, [12] binoculars: wheel zooms ended at the zoom limit.
 #[no_mangle]
-pub static mut c47menu_cam: [u32; 13] = [0; 13];
+pub static mut c47menu_cam: [u32; 15] = [0; 15];
 
 pub(crate) unsafe fn cam_slot(i: usize) -> *mut u32 { (core::ptr::addr_of_mut!(c47menu_cam) as *mut u32).add(i) }
 
@@ -33,6 +34,7 @@ pub(crate) unsafe fn cam_init(gpi: usize, gps: usize) {
     let int = |k: &[u8], d: i32| f(b"Menu\0".as_ptr(), k.as_ptr(), d, ini) as i32;
     FP_KEY.store(int(b"FirstPersonKey\0", 0x70) as usize & 0xff, SeqCst);             // F1
     CAM_MODE_KEY.store(int(b"CameraModeKey\0", 0x71) as usize & 0xff, SeqCst);        // F2
+    CAM_FREE_KEY.store(int(b"CameraUnlockKey\0", 0x72) as usize & 0xff, SeqCst);       // F3 (0 = off)
     CAM_DIST_KEY.store(int(b"CameraDistanceKey\0", 0x56) as usize & 0xff, SeqCst);    // V
     SHOULDER_KEY.store(int(b"ShoulderSwapKey\0", 0x48) as usize & 0xff, SeqCst);      // H
     INV_KEY.store(int(b"LaptopInventoryKey\0", 0x49) as usize & 0xff, SeqCst);        // I
@@ -98,7 +100,6 @@ pub(crate) static mut CLS_LIFT: [f32; 3] = [0.0, -8.0, -30.0];
 static mut SIDE_CUR: f32 = 35.0;
 static mut SIDE_TGT: f32 = 35.0;
 static mut CAM_TICK_AT: u32 = 0;
-pub(crate) const TOAST_MODE0: usize = 25;                          // 25..27: the third-person mode F2 picked
 
 /// The third-person view of the current mode, distance and shoulder (`snap`: no shoulder slide).
 pub(crate) unsafe fn cam_apply(snap: bool) {
@@ -147,14 +148,18 @@ pub(crate) unsafe fn cam_key(h: usize, wp: usize) -> bool {
     }
     if wp == CAM_MODE_KEY.load(SeqCst) {
         if !fp { TP_MODE = (TP_MODE + 1) % 3; }                  // first person: back to the mode it left
-        cam_apply(true);
-        toast(TOAST_MODE0 + TP_MODE);
+        cam_apply(true);                                          // no status text (playtest 015)
+        return true;
+    }
+    if wp == CAM_FREE_KEY.load(SeqCst) {                          // F3: the mouse orbits 47 (c47turn reads c47menu_cam[0])
+        if fp { return true; }
+        let on = *cam_slot(0) == 0;
+        *cam_slot(0) = on as u32;                                 // no status text (playtest 015)
         return true;
     }
     if wp == CAM_DIST_KEY.load(SeqCst) {
         if !fp { CAM_DIST_I = (CAM_DIST_I + 1) % 3; }
-        cam_apply(false);
-        toast(TOAST_CAM_DIST0 + CAM_DIST_I.min(2));
+        cam_apply(false);                                         // no status text (playtest 015)
         return true;
     }
     if wp == SHOULDER_KEY.load(SeqCst) {
@@ -174,6 +179,37 @@ pub(crate) unsafe fn cam_key(h: usize, wp: usize) -> bool {
         return true;
     }
     false
+}
+
+/// Game thread (pad_message): the controller's camera buttons (owner 2026-12-16; pad_game.rs posts them). The same
+/// state the keys change (CAM_DIST_I / fp_set = V / F1, c47menu_cam[0] = F3, TP_MODE / SH_RIGHT = F2 / H):
+///   0 cycle  - close -> medium -> far -> first person -> close (third person in the mode / side it had)
+///   1 unlock - the unlocked orbit camera on / off (not in first person, like F3)
+///   2 side   - left shoulder -> right shoulder -> centred (classic) -> left (not in first person, like H)
+static CAM_PAD_DBG: AtomicUsize = AtomicUsize::new(0);
+/// Test export: camera operations the game thread took (cam_pad), a byte per op (cycle, unlock, side) | refused << 24.
+#[no_mangle]
+pub extern "system" fn c47menu_campad() -> usize { CAM_PAD_DBG.load(SeqCst) }
+pub(crate) unsafe fn cam_pad(op: usize) {
+    if FP_READY.load(SeqCst) != 1 || CONSOLE.load(SeqCst) != 0 || laptop_up()
+        || !matches!(&NAV, Some(nv) if pointer(nv).is_none()) { CAM_PAD_DBG.fetch_add(1 << 24, SeqCst); return; }   // a menu is up
+    if op < 3 { CAM_PAD_DBG.fetch_add(1 << (8 * op), SeqCst); }
+    let fp = FP_ON.load(SeqCst) == 2;
+    match op {
+        0 => {
+            if fp { CAM_DIST_I = 0; cam_apply(true); }
+            else if CAM_DIST_I < 2 { CAM_DIST_I += 1; cam_apply(false); }
+            else { tank_release(); fp_set(2); }
+        }
+        1 => { if !fp { *cam_slot(0) = (*cam_slot(0) == 0) as u32; } }
+        2 => {
+            if fp { return; }
+            if TP_MODE == 0 && !SH_RIGHT { SH_RIGHT = true; cam_apply(false); }        // left -> right (slides)
+            else if TP_MODE == 0 { TP_MODE = 1; cam_apply(true); }                    // right -> centred
+            else { TP_MODE = 0; SH_RIGHT = false; cam_apply(true); }                  // centred / cinematic -> left
+        }
+        _ => {}
+    }
 }
 
 // ---------------------------------------------------------------- cinematic mode: tank controls

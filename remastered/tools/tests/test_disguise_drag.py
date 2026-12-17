@@ -37,7 +37,7 @@ def main():
     try:
         u32 = headless.u32; lines = []
         g.capture_log(); g.advance(1.0)
-        for _ in range(T.WIRE_INDEX): g.press("pagedown"); g.step(3)
+        T.to_wire(g)
         r = headless.wintypes.RECT(); u32.GetClientRect(g.hwnd, headless.ctypes.byref(r))
         centre = ((r.bottom // 2) << 16) | (r.right // 2)
         u32.PostMessageW(g.hwnd, 0x0201, 1, centre); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, centre)

@@ -48,7 +48,9 @@ def main():
     ok = True
     o_zip, o_notes, o_names = build(False)
     lv = S.Level(o_zip)
-    same = {s.split("/")[-1]: mesh(lv, s) == mesh(hm, s) for s in (FRAME, SLIDE, SLIDE2, SD)}
+    same = {s.split("/")[-1]: mesh(lv, s) == mesh(hm, s) for s in (FRAME, SLIDE, SLIDE2)}
+    # the SD frame carries its slide (bake_slide: the engine draws the Slide object only after the first shot)
+    same["Beretta92Silenced"] = mesh(lv, SD) == mesh(hm, SD) + mesh(hm, SD + "_Slide")
     good = all(same.values()) and o_names == FRESH_NAMES and not any("icon" in n for n in o_notes)
     print("original: hand-made hi-res parts %s; names %s; notes %s" % (same, o_names, [n for n in o_notes if "model" in n or "icon" in n or "SD" in n]))
     ok = ok and good

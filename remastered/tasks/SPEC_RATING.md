@@ -5,7 +5,7 @@ stage 3 (this screen) built after this spec.
 
 ## 1. Statistics (kept during the mission, saved with every save)
 Scene ints `RR_St*` (saved by saves.rs): bodies found, witnesses, times spotted, alarms, kills (civilians / guards /
-targets), shots fired, outfit changes; time = script time. Details and engine hooks: `tasks/notes/rating.md`.
+targets), shots fired, outfit changes; Badass stats (section 6: hits, headshots, headshot kills, hits taken, play time). Time = play time (section 6). Details and engine hooks: `tasks/notes/rating.md`.
 Targets come from the per-level table `tools/rating_targets.py` (-> c47menu.ini `[RatingTargets]`).
 
 ## 2. Silent Assassin (the exact rule)
@@ -71,3 +71,33 @@ Money / cleaner fees (FIXES "economy") are not part of this stage.
 
 ## 5. Switches
 features.ini `rating`; c47menu.ini `[Menu] Rating=1` (stats + circle + screen), `RatingCircle=1`, `RatingScreen=1`.
+
+## 6. Badass Assassin (owner design 2026-12-09; badass.rs)
+The other end from Silent Assassin: flawless gunplay. **Held while slips <= 1 and at least 1 headshot kill**, where
+slips = misses + kills that were not headshots + hits taken (one slip of ANY kind in total; a second loses it). Shown
+as the title when Silent Assassin does not hold (SA first, then Badass, then the ladder of section 3). Derived from the
+counters on every read, so loading an older save gives it back. `[Rating] BadassSlips=1`, `BadassMinKills=1`.
+
+What counts (decided 2026-12-09; first numbers, open for the owner's playtest):
+| term | rule |
+|---|---|
+| shot | one frame in which 47's gun fired (the shot code runs once per projectile: a shotgun's pellets = ONE shot; an SMG burst = one shot per frame it fires, i.e. per bullet at normal frame rates) |
+| hit | a shot of which at least one bullet hit a LIVING person (guard, civilian, target). At most one hit per shot (pellets on two guards = one hit) |
+| miss | shots - hits: a shot at nothing, at a wall, a light, glass, or a dead / sedated body |
+| headshot | a hit whose zone (the engine's own zone for that bullet) is the head |
+| headshot kill | the person 47 hit with a headshot is dead within 3 s of that hit (his LAST hit from 47 was to the head) |
+| non-head kill | every other kill in the stats (body shots, fibre wire, knife, thrown knife, explosion, push, any death 47 did not shoot): kills - headshot kills. Sedated people are not kills |
+| hit taken | 47's health or armour went down in a frame (bullets, falls, explosions alike). Damage = health + armour lost |
+| not shots | knives (stabbed or thrown), thrown items, the syringe, fibre wire: they never count as shots or misses |
+| mission time | game time of frames in which the mission ran: not the laptop, the Esc menu, a load or a restart |
+
+Shown in the Esc pause menu (second column, right of the stealth stats): Badass Assassin / Badass lost, Slips N of 1,
+Shots fired, Hits, Misses, Accuracy (hits / shots), Headshots, Non-head kills, Hits taken, Time. The same rows on the
+laptop list and in debug mode; the end screen gets a second column (shots, hits, misses, accuracy, headshots,
+headshot kills, non-head kills, hits taken, slips).
+
+Fairness calls for the owner (not built unless he says so): (a) civilians: a headshot on a civilian keeps Badass;
+(b) a mission with no kill is never Badass (BadassMinKills=1); (c) deaths 47 did not cause (a guard shoots a
+civilian) are non-head kills too, because the stats cannot tell who killed whom; (d) fall damage is a hit taken;
+(e) a thrown knife to the head is not a headshot (thrown knives carry no hit zone); (f) the profile's best rating
+(profiles.rs) has no Badass rung yet, it keeps the ladder rating.

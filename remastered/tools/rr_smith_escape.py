@@ -45,6 +45,12 @@ ROUTE = [FAR_POINT + (25.0, 3.0),
 CORNER = (-7050.0, 0.0, -1300.0, 10.0, 1.2)    # round the corner, out of sight of the street: the quick stop
 ROUTE.append(CORNER)
 
+# 2026-12-02 (playtest 007: "the 'damn you' line comes too late - as soon as he runs out of the main entrance"): once
+# he reaches the front steps (ROUTE[OUT_AFTER]) scene int RR_SmithOut = 1; the guard who shot at him last curses then
+# (rr_trespass.py RRShootSmith), not when he vanishes round the far corner
+OUT_AFTER = 1
+OUT = '\t\tCom.SetSceneInt("RR_SmithOut", 1);\n\t\tSystem.print("RRSMITH out");\n'
+
 # GSC: a negative literal (or any expression) as an argument to a SCRIPT function is a parse error (native calls take
 # them), so each leg's target goes through the member variables fRRWX / fRRWZ
 OLD = """//		WaitForNifEvent(OBS_PATHFINISHED, TracklinkObj.RunToReflocation(rPreExitPoint1));
@@ -55,11 +61,14 @@ NEW = ("""		// R&R: run through the basement, out of the restaurant and away dow
 		// "Smith is invincible": a shot's damage comes off iHitPoints, man.sdl HitByWeapon dies at 0) and C1_4's
 		// guards who see him shoot at him (scene int RR_SmithRef = his ref; rr_trespass.py RRShootSmith)
 		iHitPoints = 100000;
+		Com.SetSceneInt("RR_SmithOut", 0);
+		Com.SetSceneInt("RR_SmithCursed", 0);
 		Com.SetSceneInt("RR_SmithRef", iRefThis);
 		RRRunTo(rPreExitPoint1);
 		RRRunTo(rPreExitPoint2);
 """ + "".join("\t\tTracklinkObj.RunToAbsolute(%.1f, %.1f, %.1f);\n\t\tfRRWX = %.1f;\n\t\tfRRWZ = %.1f;\n"
-              "\t\tRRWaitNear(fRRWX, fRRWZ, %.1f, %.1f);\n" % (x, y, z, x, z, t, r * r * 10000.0) for (x, y, z, t, r) in ROUTE)
+              "\t\tRRWaitNear(fRRWX, fRRWZ, %.1f, %.1f);\n" % (x, y, z, x, z, t, r * r * 10000.0)
+              + (OUT if i == OUT_AFTER else "") for i, (x, y, z, t, r) in enumerate(ROUTE))
        + """		Com.SetSceneInt("RR_SmithRef", 0);
 		System.print("RRSMITH gone " # iHitPoints);
 """)

@@ -1,9 +1,9 @@
-"""Automated headless test: the draw distance is pushed out (c47menu DrawDistance=150; 007 notes: "outside Lee Hong's
+"""Automated headless test: the draw distance is pushed out (c47menu DrawDistance=250 since 2026-12-07, was 150; 007 notes: "outside Lee Hong's
 restaurant, distant grey objects pop in and out down the street").
 
 The gameplay camera (the "MouseConCam" ZCAMERA) carries the level's Far plane (double at +0x186; C1_2 / C1_4: 6000 cm)
 and the distance fog follows it (scratch/mv_drawdist.py: Far 1500 fogs the street grey and drops what lies beyond).
-C1_2 and C1_4 with c47menu: the camera's Far must become 1.5 x the level's (c47menu_drawdist reports camera, level
+C1_2 and C1_4 with c47menu: the camera's Far must become DrawDistance/100 (2.5) x the level's (c47menu_drawdist reports camera, level
 Far, Far set) and stay so; the frame time (same spot, 60 lockstep frames, best of 3) must not grow more than 50 % or 2 ms over
 the same level without the plugin. Screens test-results/drawdist/<level>_{game,mod}.png.
 `--stock`: without the plugin (expected to FAIL: Far stays 6000).   exit 0 = pass
@@ -15,6 +15,7 @@ import headless
 import numpy as np
 
 RUN_ALONE = True      # frame timing
+FAR_X = 2.5           # c47menu DrawDistance default 250 (lib.rs, build_mod.py; owner 2026-12-07)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 OUT = os.path.join(TOOLS, "test-results", "drawdist")
 
@@ -56,7 +57,7 @@ def main():
     for lvl in ("C1_HongKong/C1_2.zip", "C1_HongKong/C1_4.zip"):
         far, rep, ms = one(lvl, stock)
         _, _, ms0 = one(lvl, True) if not stock else (None, None, ms)
-        good = rep is not None and rep[0] and abs(far - 1.5 * rep[1]) < 1 and (ms < ms0 * 1.5 or ms - ms0 < 2.0)
+        good = rep is not None and rep[0] and abs(far - FAR_X * rep[1]) < 1 and (ms < ms0 * 1.5 or ms - ms0 < 2.0)
         print("  %s: Far x%.2f, frame %.2f ms vs %.2f ms without the plugin: %s" % (lvl, far / (rep[1] if rep else far), ms, ms0, "ok" if good else "BAD"))
         ok = ok and good
     print("PASS" if ok else "FAIL")

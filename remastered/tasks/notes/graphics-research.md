@@ -54,6 +54,8 @@ Legend for owner decisions: **OD** = the owner has to look at it / decide. Effor
   (few surfaces), risk high for the scene-shader routes. **OD:** is water worth it, or is the harbour at HK/the pool the only target?
 
 ### 1.4 Lighting / shadows
+
+> **CORRECTED 2026-12-02 (see section 12 and `tasks/notes/re-lighting.md` on branch re-objectives):** the statements below that say there is no lightmap, no multitexture, no second texture-coordinate set and no per-vertex colour hold ONLY for the DrawGeom path (0xfb76590). The main draw path is 79 immediate-mode polygon rasterisers keyed by the face flags; lightmaps (Pack.LGT), multitexture and per-vertex colours exist, lights are level objects, characters are vertex-lit on the CPU (CalcLight, vfunc 0x38c) and shadows are CPU silhouettes (ZOutlineObj). Ghidra missed the GL calls made through register-held pointers.
 - Known **[seen]**: no `glLight*` anywhere in RenderOpenGL (grep of the call counts: no glNormal, no glLight). State changes go through
   one cache + re-apply function (0xfb72640, restores blend, depth, texture env, per-unit state; also called after a context change).
   Geometry submission (0xfb76590 `DrawGeom`) sets white vertex colours (0x3f7f0000 floats) and draws `glDrawElements(GL_TRIANGLES / GL_QUADS)`
@@ -176,6 +178,8 @@ Things that need a game slot first (in this order): `test_texrep` (it also shows
 `test_msaa`, `test_post_modern`, `test_options_pages`, `test_soft_shadows`, `tools/re/probe_glcount.py`.
 
 ## 7. How are lit characters drawn? (the open unknown from section 5): partly answered, probe ready
+
+> **CORRECTED 2026-12-02 (see section 12 and `tasks/notes/re-lighting.md` on branch re-objectives):** the statements below that say there is no lightmap, no multitexture, no second texture-coordinate set and no per-vertex colour hold ONLY for the DrawGeom path (0xfb76590). The main draw path is 79 immediate-mode polygon rasterisers keyed by the face flags; lightmaps (Pack.LGT), multitexture and per-vertex colours exist, lights are level objects, characters are vertex-lit on the CPU (CalcLight, vfunc 0x38c) and shadows are CPU silhouettes (ZOutlineObj). Ghidra missed the GL calls made through register-held pointers.
 What is established (decompile + disassembly of `RenderOpenGL.dll`, 2026-12-02):
 - ALL 3D geometry submission is in RenderOpenGL: `glDrawElements` has exactly two call sites, both in `DrawGeom` 0xfb76590 (device vtable slot
   0x13c; `InitDrawGeom` 0xfb76270 = slot 0x134 sets matrices / state, 0xfb76550 = slot 0x138 undoes it). No other DLL (HitmanDlc,
@@ -243,6 +247,8 @@ sound) is data the engine already runs for vases and bottles; the unknowns are o
 The fish tanks themselves already break: to improve them, add chips and water decals later (graphics side), not logic.
 
 ## 7b. Lit characters, second static pass (2026-12-02, decompile only; no game run)
+
+> **CORRECTED 2026-12-02 (see section 12 and `tasks/notes/re-lighting.md` on branch re-objectives):** the statements below that say there is no lightmap, no multitexture, no second texture-coordinate set and no per-vertex colour hold ONLY for the DrawGeom path (0xfb76590). The main draw path is 79 immediate-mode polygon rasterisers keyed by the face flags; lightmaps (Pack.LGT), multitexture and per-vertex colours exist, lights are level objects, characters are vertex-lit on the CPU (CalcLight, vfunc 0x38c) and shadows are CPU silhouettes (ZOutlineObj). Ghidra missed the GL calls made through register-held pointers.
 New facts, all from `RenderOpenGL.dll` (nothing here needs the probe, but the probe still confirms it):
 - The renderer fetches ONE multitexture entry point group (`glActiveTextureARB`, `glClientActiveTextureARB`, `glMultiTexCoord2fv/4fvARB`), but
   `glMultiTexCoord*` and `glClientActiveTexture` pointers are stored and never called anywhere in the DLL: no second texture coordinate set
@@ -329,7 +335,7 @@ Both new looks are OFF in Original AND in Modern (the preset clears them); the o
   toward a cool grey-blue: `f = (1 - exp(-strength * (z - 500) / 4300)) * 0.85` (units are cm; strength 1 = about 50 % at 30 m, 0.5 = about 30 %); the sky (depth 1) is untouched.
   The haze colour is a fixed tint mixed with the pixel's own grey, so dark rooms stay dark-ish. Needs the post layer's FBO + a 3D view with depth (not menus / cutscene views).
 - **Tonemap:** the frame is already 8 bit LDR, so this is a soft highlight shoulder (`c (1+k) / (1 + k c)`, 1 stays 1) plus a gentle S-curve (contrast),
-  both scaled by the strength. It is a look change, not HDR: do not expect eye adaptation or glare.
+  both scaled by the strength. **Superseded 2026-12-02:** the shoulder brightened mid-tones; the curve is now `c (1 + k/2) / (1 + k c)`, k = 0.8 x strength (highlights down, mids unchanged, no S-curve). It is a look change, not HDR: do not expect eye adaptation or glare.
 - **Stencil shadows: NOT implemented.** Reasons (all from section 7 / 7b): (a) no light data exists in the renderer (no normals, no `glLight`), so there is no
   light direction to extrude a volume from (it would have to be invented, e.g. a fixed sun); (b) the volumes need the characters' silhouettes: that means
   hooking `DrawGeom` (0xfb76590), telling character objects from the level (the object flags 0x200000 / 0x4000000 are not yet mapped to meaning),
@@ -354,3 +360,121 @@ Report: which looks are worth keeping, their default strengths, whether any belo
 `python tools/tests/test_post_look.py` (written, not run: both shaders compile, off returns to plain, haze changes the frame but not the HUD, tonemap darkens the
 brightest 10 %), `python tools/tests/test_options_pages.py` (row indices changed), `test_post_modern.py` (Modern must still be unchanged). A GLSL error would show in
 `c47gfx_post_count(3)` (the shader log: plumbing_ok checks it): the shader code was compiled by nothing here, so this is the first thing to run.
+
+## 12. The rasteriser table: probe, character light, shadow softening (2026-12-02; compile-only, nothing run)
+Based on `re-lighting.md` (branch re-objectives), re-checked in the clean RenderOpenGL.dll: the table `{key, function}` x 79 at 0x0fba2df8; 0xfb828c0 copies it
+into a lookup array (size = next power of two above the largest key 0x2101: 16384 entries, pointer at device + 0xa0a); the per-polygon call at 0xfb74480 is
+`call [array + key*4]` with ecx = polygon record, edx = "state already set"; all 79 functions end in a plain `ret` with no stack arguments (fastcall (ecx, edx)).
+Polygon record: +4 vertex count, +8 packed ARGB (flat keys 0x6 / 0x800: glColor4ub), +0xc texture; vertices in the scratch buffer (pointer at 0xfbb2df8) with stride
+0x3c: +0 position, +0x10 UV0, +0x20 UV1, +0x28 RGB(A) floats (checked in 0xfb788a0, the textured + vertex-colour rasteriser).
+New module `plugins/c47gfx/src/rast.rs`: one wrapper per key (const-generic fastcall function, 79 of them) stored into the device's lookup array; before any write it checks
+that the table in the DLL has exactly the 79 expected keys and that the array holds the table's functions at three keys (else nothing is touched); it reinstalls every
+watcher tick (a device restart rebuilds the array). It needs the device pointer: post.rs's BeginView hook passes it (rast asks for the hook with no effect enabled).
+- **P0 probe** (`[Light] Probe=1` / env C47GFX_RASTPROBE=1; `tools/re/probe_rast.py`): per key polygons, vertices, colour min / mean / max of the colour keys, alpha of the flat keys;
+  export `c47gfx_rast(i)` (status bits: 1 table ok, 2 device seen, 4 array verified, 8 wrappers in; 15 = working).
+- **P1 character light** (feature `char_light`, default OFF; `[Light] CharLight=0|1|2|3`; Options > Graphics > Post FX "Character light (test)": Original / Soft / Bright):
+  the CPU-lit polygons (colour key 0x100 without lightmap bits 0xC0 and without the 0x8 variants: 0x100, 0x101, 0x120, 0x121, 0x1120, 0x1121, 0x320, 0x327, 0x1320, 0x1327)
+  get their vertex colours remapped in the scratch buffer before the real rasteriser runs: soften toward the polygon's own mean, saturation, an ambient floor, gain.
+  Soft = floor 15 %, soften 50 %; Bright = floor 30 %, gain 1.15, soften 30 %; 3 = custom (CharAmbient, CharGain, CharSoften, CharSaturation).
+  Alpha is never touched. Not done: the ZENVIRONMENT ambient colour as the floor (needs the zone lookup), and making lit-by-texture props vertex-lit (key 0x20 -> 0x120).
+- **P2 shadow strength** (`[Light] ShadowSoft=1`, `ShadowAlpha` percent; env C47GFX_SHADOWSOFT=1; Options > Graphics > Post FX "Character shadows (test)": Original / Lighter 60 % / Faint 30 %).
+  What the decompile of the shadow code showed (HitmanDlc, read 2026-12-02; this settles re-lighting.md RE item 4): `0xfd8d260` ("Shadow2" / "Shadow3" profiler markers) takes a light
+  (param_1: its position comes from vfunc 0x194), the receiver and the caster geometry, tests each caster triangle for facing the light (a plane test against the light position,
+  DAT_0ff0477c.. ) and calls `0xfd8d9e0` to project the triangle onto the receiver's polygons; `0xfd8ec30` then builds the resulting shadow polygons: polygon records with
+  **flags 0x2321**, the shadow texture (caster param +0xc4), a flat grey colour 0xa0a0a0 and a per-vertex **alpha = intensity x the shadow opacity** (DAT_0ff04730 = the call's last argument).
+  So character shadows are already directional per light (projected away from each light, not a blob) and drawn as polygons through rasteriser key **0x2321** (0xfb81d70: Color4fv + UV0 + vertex);
+  key 0x2101 is a stub (a bare ret), 0x6 / 0x800 are other flat polygons. The lever is therefore the alpha of key 0x2321 (+0x34 of each vertex in the scratch buffer): scaled to ShadowAlpha %.
+  Softer EDGES (a blurred projection) would need the shadow texture or the projection changed (the texture is the caster's `param_1[0x31]`-style handle: blur it through texrep's SoftTextures once its
+  name is known); lighter shadows are what this lever gives. Probe check: key 0x2321 should show polygons whenever a guard is lit by a CastShadows light, with alpha 0..1 in the stats.
+- Risks that only the game can settle: the device pointer from BeginView is the object whose +0xa0a holds the array (the verification step makes a wrong guess harmless: nothing
+  is installed); wrappers on the hottest call in the renderer (79 keys x thousands of polygons per frame): without the probe a wrapper costs one atomic add + the CHAR / SHSOFT tests
+  per polygon (negligible), the probe adds a vertex loop; callers keep esi / edi / ebx across the call (the fastcall ABI preserves them).
+
+### Tests to run when game slots are free (additions)
+`python tools/re/probe_rast.py` (the P0 table: status 15, the key list per level; also in C1_4 and C3_1), `python tools/tests/test_rast.py` (written, not run: probe installs, frame
+unchanged by the probe, CHARLIGHT=2 changes the frame and remaps polygons, CHARLIGHT=0 equals plain), then eyes-on in C1_1 / C1_4: Options > Graphics > Post FX > Character light
+Original / Soft / Bright on a guard under a lamp and in shade (should look flatter / brighter, never glitchy); `test_options_pages.py` (Camera sway is now row 12).
+
+## 13. Destructibility stage 1: restaurant tables and chairs break into pieces (2026-12-02; offline tool + build feature, nothing run in game)
+Feature `furniture_break` (features.ini, **default no**), tool `tools/c47_furniture_break.py`, static test `tools/tests/test_furniture_shatter.py` (passes; `--stock` fails).
+**How the engine's own break set is defined** (read from C1_4 with c47spk; the vases / bottles / mirrors, 53 `ZSTDOBJ_Shatter` objects):
+a group `DynShatter<X>_NN` holds (1) the intact prop `Default0N`: a ZSTDOBJ whose routine is `ZSTDOBJ_Shatter 0`; after the usual ZSTDOBJ members it carries
+**BrokenGroup (T_REF), RemainsGroup (T_REF), SndSetRef (T_SND), SndRef (T_SND), <end>**; (2) `Broken0N`: a ZGROUP (Create=1) of piece objects, ZSTDOBJ with routine
+`ZGEOM_QRigidBody 0` (the 580 pieces of the level), each with its own small mesh in the PROP's local frame and the prop's position (pieces are not re-centred); (3) `Remains0N`: a ZGROUP
+(the static rest; a bottle leaves one fragment). On a shot the engine shows the Broken group's bodies and hides the intact mesh: the swap is the engine's, there is no script
+(the groups' ZGeomScript DBLs are empty) and no plugin code is needed for it. `debris.rs` (DebrisGravity) already fixes the pieces' fall at high frame rates.
+**What the tool builds** for each table / chair of C1-4_Restaurant1 / Restaurant2 / CenterRoom (59 props: 13 tables, 46 chairs; all have Shot=1, all faces are flag 0xa0 = textured + lightmap, 22-24
+faces and 29-36 vertices each, so splitting is cheap): the mesh is cut into pieces (connected components: a table = top + 4 legs = 5, a chair = 2 groups; then median cuts of the biggest
+piece along its longest axis until 5 / 4 pieces, never more than 8), each piece gets its own mesh arrays (appended: REVP / CAFP / XTFP / CVUP) and becomes a `ZGEOM_QRigidBody` object
+(DBL copied from `Vase01_Piece01`) under a new `Broken_<name>_NNN` group; an empty `Remains_<name>_NNN` group is added; the original becomes the Shatter object with refs to both groups
+and the sound refs of the vase template (`Vase01_00`: ceramic; the wood sound set is not identified yet: change `TEMPLATE_SHATTER` or set the two T_SND values when it is).
+249 pieces, +367 objects in total (10327 -> 10694). **Lightmaps:** the pieces drop the lightmap bit (and have no UV2) because the lightmaps (Pack.LGT) belong to the original object;
+a piece is therefore drawn plain textured (brighter than the lit prop) the moment it breaks, the same trade as c47_transplant's drop_lightmaps. Each converted prop gets a DBL of its own
+(c47spk shares one between equal objects and writes back only the first sharer: the 46 chairs shared theirs with the plant pots). Ids shift as for any insert (c47spk remaps every reference,
+Pack.LGT included); the static test re-reads the written pack and checks refs, faces, lightmap bits and that nothing else changed.
+**Interplay:** `furniture_physics` (rigid chairs) runs after `furniture_break` and skips converted props (their routine is no longer empty), so switch on only the one you want to judge.
+**Save / restore:** unknown. The vases' state after a shot is whatever the engine's Shatter routine keeps; the converted props use the same routine, so they behave like the vases on a
+save / load (check once: break a table, quick-save, quick-load, look at the table). The tool is build-time only: a level without the feature loads exactly as before, so old saves of a
+build with the feature would not match a build without it (object ids shift): note it in the feature's changelog line.
+**Explosions:** the engine's Shatter routine reacts to whatever damage message the vases react to (shots; whether a grenade / bomb damage reaches it is unknown). Listed as a test, not a promise.
+**Not done / open:** the plugin side is deliberately absent (the engine swaps by itself); a one-time-per-object guard is inherent (a broken prop stays broken for the level); wood sounds; the pieces'
+rigid-body parameters are the vase's defaults (mass, bounce): tune after the first run; pieces keep the prop's origin as pivot (as the vase pieces do).
+
+### Tests to run when game slots are free (queued)
+1. Static now: `python tools/tests/test_furniture_shatter.py` (passes), `test_furniture_break.py` (chairs physics, still passes).
+2. Build with `furniture_break = yes` (and `hd_textures` off, nothing else needed), load C1_4 headless 300 frames: no crash / INT3 (an object-count or ref error shows at load).
+3. Break test (clone `tools/tests/test_glass_gravity.py`: a test copy of the built C1_4 whose script makes the restaurant guard walk to a table of C1-4_Restaurant1 and fire at it, as that test
+   does for the skylight): expect after the shots (a) the intact table's mesh is gone, (b) 5 QRigidBody objects near it (read from memory like that test: vtable 0x0fece324 within 2 m of the table),
+   (c) they settle on the floor (none above the table height after 10 s at 60 and 165 fps), (d) the game is alive, the guard is not stuck. Chairs the same (4 pieces).
+4. Screenshot recipe (headless, tools/re/headless.py `shot`): same copy, camera by the console command used in the other restaurant tests; take `shot` before the first bullet, 1 s after the
+   break and 6 s after, from 2.5 m away at 30 degrees; also the same three shots with `furniture_break = no` (control). Look for: pieces visible and plausible, no pieces inside the floor, brightness
+   jump (the lightmap trade), no leftover intact mesh.
+5. By hand: shoot a table, a chair, a chair next to a guard, a table with 47 standing on a booth bench; quick-save / quick-load after a break; throw a grenade near a table (explosion check).
+**Stubs not added (not cheap):** "props 0x20 -> 0x120 vertex-lit" needs per-vertex light colours that only exist after the engine's CPU light pass has run on a mesh (CalcLight, vfunc 0x38c): a 0x20 prop has none, so the plugin would have to compute lighting from the light objects itself; "ZENVIRONMENT ambient floor" needs the zone lookup of the polygon's object (the per-object tag from the vfunc 0x38c wrapper, re-lighting.md section 4). Both wait for the probe data (probe_rast.py: which keys the props use, the colour ranges) and the object-tag hook; nothing was left half-wired for them.
+
+## 14. "Increase polygons" for weapons and props: does the HEAD-block approach apply? (2026-12-02, static measurements)
+**The HEAD-block tool (c47skin.py) does not apply to weapons: they have no HEAD block** (the skin data belongs to characters: LCHE / HPTS / HPVD / VRMP / HPMO). Weapons and props are plain static
+ZSTDOBJ meshes (routine ZGEOM_ItemState; the slide of a pistol is a second mesh moved by ZGEOM_MatPosAnim). So there is nothing to remap and no 4096-point limit; the subdivision CORE (`c47_smooth_head.subdivide`:
+butterfly, quad triangulation, green refinement, per-corner UVs) would apply unchanged with identity stencils and REAL vertex positions (no HPVD), plus a crease filter, and the mesh arrays written back like c47_transplant does.
+**But the gain is small, which is why it was not built.** Measured on the clean C1_1 (interior edges whose two faces differ by less than 35 degrees = the only edges a smoothing may touch):
+| mesh (stock) | verts | faces | smooth edges |
+|---|---|---|---|
+| Hardballer | 32 | 27 | 14 % (7 of 50) |
+| Beretta92 | 33 | 27 | 11 % |
+| Beretta92 slide / Hardballer slide | 20 / 12 | 22 / 11 | 26 % / 0 % |
+| M60, R93 tactical, Kolbe (stock) | 57 / 106 / 92 | 73 / 159 / 145 | 30 % / 51 % / 52 % |
+| knife (Oyabun), ammo boxes | 18-22 | 20-29 | 34-47 % |
+Stock guns are boxes: nearly every edge is a hard edge, a crease filter leaves them alone (nothing to subdivide) and an unfiltered butterfly would turn a pistol into a lump. Flat subdivision (more faces, same shape) adds nothing in an
+unlit-by-vertex, texture-shaded renderer (the shading is in the texture; there are no normals): more faces only help silhouettes that are CURVED, i.e. barrels, grips, the R93's stock (50 % smooth edges): a handful of meshes.
+**What already gives real fidelity:** the owner's handmade models (the Silverballer pipeline: Blender -> glb -> `c47_glb`): `mod/handmade` C1_1 has Hardballer 555 verts / 925 faces, its slide 280 / 450, Beretta92 1078 / 1957, slide 329 / 594 (the "hires_weapons" feature),
+while the other stock weapons (M60, R93, Kolbe, knives, ammo) are still 20-160 faces. The right way to "increase polygons" is therefore REMODELLING those with the same pipeline (art work), not a generic subdivision.
+**If a subdivision is still wanted later** (cheapest useful variant): a `tools/c47_smooth_static.py` that smooths only the meshes in a short list (R93 tactical, Kolbe, M60 barrel / stock, knife blades) with the crease filter at ~35 degrees, writes the arrays like c47_transplant, and a static test of the same shape as test_smooth_head
+(no cracks via the topology check, volume / bounding box within 3 % of the original); estimate half a day, visible gain small. Not queued for in-game tests.
+
+## 15. Stencil shadow volumes (P3 of re-lighting.md): design only (2026-12-02; nothing built, nothing run)
+Goal: add real volume shadows from the level's lights to the engine's hard projected character shadow (key 0x2321 polygons), so a guard's shadow also falls on walls and stairs.
+Sources: `re-lighting.md` (branch re-objectives) sections 3-6; our own findings in sections 11, 12 and 14.
+
+**1. Pixel format (stencil bits).** The engine's own pick can lack stencil. `pixfmt.rs` (`BetterDepth=1` / `MSAA=n`) already asks `wglChoosePixelFormatARB` for 24-bit depth + 8-bit stencil (attributes 0x2022 / 0x2023), so P3 requires `BetterDepth=1` (or MSAA, same bits). At start `c47gfx_pixfmt(0)` is read; if its stencil field is 0 the feature stays off and logs why. Post.rs currently disables `GL_STENCIL_TEST` in its capability list (harmless). The post layer's FBOs have no stencil attachment, so the volumes must be drawn into the window's default framebuffer **before** the post pass: in the BeginView pre-HUD hook, run P3 first, then post (so haze / AO see the darkened picture). With MSAA the stencil is multisampled too, which is fine for volumes.
+
+**2. Polygon capture.** Characters are CPU vertex-lit polygons through the key-0x100 family (section 12), so the existing wrappers `rast::w::<I>` already see every character polygon: record +4 = vertex count, vertex positions in the scratch buffer (`[0xfbb2df8]`, stride 0x3c, position at +0). Plan: in the wrappers of keys 0x100 / 0x101 / 0x108 / 0x120 / 0x121 (guards and 47, not props 0x20), copy the vertex positions into a per-frame static ring (cap about 20000 triangles, fan to triangles) and call through. Never keep the scratch pointer (the buffer is reused). Which space the positions are in (world with the camera in the modelview, or eye space) is not yet known (re-lighting RE item 2): read `GL_MODELVIEW_MATRIX` at the first 3D polygon and do the extrusion in whichever space the positions are in.
+ The engine's own 0x2321 polygons (built by HitmanDlc 0xfd8ec30 from 0xfd8d260 / 0xfd8d9e0) are already projected on the ground away from a light, so the silhouette cannot be recovered from them; they only tell where the engine thinks the shadow is (and which light direction it uses: RE item 4). Two light sources for the volumes:
+ - **A, first picture:** a fixed direction (down and slightly away from the camera), no light parsing. Engine shadow turned off (ShadowAlpha 0, section 12 P2) while the volumes are on.
+ - **B, proper:** ZLIGHT objects with `CastShadows=1` read from the object table at mission start (position from the matrix, FarRange); extrude from the nearest per caster. Needs a ZSysMem object walk (a new piece).
+ Per-object grouping (one silhouette per character, not one per frame): the CalcLight virtual 0x38c as a marker (re-lighting section 4, unconfirmed: RE item 5), or for a prototype start a new group whenever a polygon's first vertex jumps outside the running bounding box.
+
+**3. Volume construction (CPU, each frame).** Per caster group: triangle list, edge map (hash of the two positions quantised to 1 cm), silhouette = edges whose two adjacent triangles face the light differently (or are used once). Each silhouette edge becomes a quad extruded away from the light (to FarRange, or 20 m for a direction). Use z-fail (back faces INCR_WRAP, front faces DECR_WRAP on depth fail; `glStencilOpSeparate` or two passes with flipped culling) so a camera inside a shadow still works; that needs the caps: front cap = the caster's triangles, back cap = those extruded. Budget: a guard is about 600-1500 triangles (stock meshes, section 14), ten visible characters about 10k triangles in and 1-2k silhouette edges out: trivial.
+
+**4. Stencil pass (end of the 3D view, before the HUD).** Save the GL state as post.rs does (`glPushAttrib`). Colour mask off, depth write off, depth test LESS (the scene depth is complete), stencil test ALWAYS; draw the volumes; then a full-screen quad, depth test off, stencil NOTEQUAL 0, blend dst * (1 - a) with a = the existing ShadowAlpha option; then clear the stencil. A flat multiply also darkens surfaces that are already dark (lightmapped interiors): limit with a per-light strength and distance fade.
+
+**5. Minimal prototype (each step can fail on its own).**
+ 1. `BetterDepth=1` and a debug export `c47gfx_stencil_ok` (stencil bits of the chosen format; the format code exists).
+ 2. Capture ring in the 0x100-family wrappers plus an export of the triangle count (expect hundreds per visible guard); fixed light direction.
+ 3. Draw the extruded volumes as a visible wireframe (no stencil) to see the position space and extrusion direction on screen; one screenshot per level. This settles RE item 2 more cheaply than more reading.
+ 4. Turn the wireframe into the stencil pass and darken quad (flat 40 %); test in C1_1 with a guard under a lamp, then in a corridor.
+ 5. Light from ZLIGHT (B), per-object silhouettes, distance fade; Options row "Character shadows" gets a Stencil (test) choice, ini key `[Light] ShadowVolume=1` (same pattern as ShadowSoft).
+ Estimate as in re-lighting.md: 1-2 weeks of in-game iteration, at least three game slots (steps 2-3, step 4, step 5). **Nothing after step 1 can be verified without the game.**
+
+**6. Risks.** (a) Scratch buffer reuse: copy at wrapper time. (b) Eye-space positions on the non-DrawGeom path: transform the light by the same modelview. (c) MSAA: the darken quad runs per sample (the default), volume edges are antialiased per sample: fine. (d) No stencil in the post FBOs: draw before the post pass (item 1). (e) Characters seen in cutscenes or through glass use other keys: ignore in the prototype. (f) Open meshes (hands, coats) leak light at silhouette edges: accept, clean up later. (g) Cost is small next to the post layer; fixed rings only, no per-frame allocation.
+
+**Status 2026-12-03 (prototype built, `plugins/c47gfx/src/stencil.rs`):** steps 1-4 of the plan above in a first form: BetterDepth gives 24 + 8 (tested), the capture sits in the rasteriser wrappers of the CPU-lit keys (replayed through the matrices saved at capture time, so the position space needs no knowledge), the volume pass runs in the BeginView pre-HUD hook before the post pass (z-pass, fixed light direction, extrusion 300 units, 45 % darken); wire mode shows triangles and volumes. Not done: ZLIGHT parsing, per-object grouping, z-fail, key 0x2321 engine shadow switch-off (the key never appeared in the probes). Details and numbers: graphics-test-queue.md F3.

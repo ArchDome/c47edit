@@ -25,9 +25,15 @@ pub(crate) const TOAST_RS_GO: usize = 6;
 
 pub(crate) unsafe fn hero(nv: &Nav) -> usize {
     let vt = rl(nv, VT_PLAYER);
-    let mut out = 0;
-    for_objects(nv, &mut |p| { if out == 0 && u32at(p) == vt { out = p; } });
-    out
+    // a restart can leave the old copy's dead 47 in the object table (C4_3: F5 / F9 were ignored for good, the first
+    // match being the dead one): the one with health wins, else the first
+    let (mut out, mut alive) = (0usize, 0usize);
+    for_objects(nv, &mut |p| {
+        if u32at(p) != vt { return; }
+        if out == 0 { out = p; }
+        if alive == 0 && ok(p, 0x3030) && ((p + 0x3024) as *const i32).read_unaligned() > 0 { alive = p; }
+    });
+    if alive != 0 { alive } else { out }
 }
 
 /// Game thread (window hook): end 47 the way a fatal hit does. true = done.
@@ -55,18 +61,46 @@ pub(crate) unsafe fn button_named(nv: &Nav, name: &[u8]) -> Option<usize> {
     hit
 }
 pub(crate) unsafe fn button_shown(nv: &Nav, name: &[u8]) -> bool { button_named(nv, name).is_some() }
-
-pub(crate) unsafe fn rs_press(h: usize, vk: usize, sc: isize) {
-    if let Some(nv) = &NAV {
-        (nv.post.unwrap())(h, 0x0100, vk, 1 | (sc << 16));
-        (nv.post.unwrap())(h, 0x0101, vk, 1 | (sc << 16) | (3 << 30));
+/// A briefing laptop is up: its power and menu buttons are shown. laptop.rs laptop_up() watches the laptop being
+/// DRAWN, which a load's black curtain can stop (playtest 020 timing: laptop_up stayed 0 while it was up).
+pub(crate) unsafe fn laptop_buttons(nv: &Nav) -> bool { button_shown(nv, b"ButtonPower") && button_shown(nv, b"ButtonMenu") }
+/// Test export: the names of the buttons shown now, ';'-separated into `out` (`cap` bytes); returns the count.
+#[no_mangle]
+pub extern "system" fn c47menu_shown_buttons(out: *mut u8, cap: usize) -> usize {
+    unsafe {
+        let nv = match &NAV { Some(n) => n, None => return 0 };
+        if out.is_null() || cap < 2 { return 0; }
+        let vt = rl(nv, VT_BUTTON);
+        let (mut k, mut n) = (0usize, 0usize);
+        for_objects(nv, &mut |b| {
+            if u32at(b) != vt || u32at(b + 0x3c) & SHOWN == 0 { return; }
+            let nm = u32at(b + 0x34);
+            let mut i = 0;
+            while ok(nm + i, 1) && *((nm + i) as *const u8) != 0 && i < 40 && k + 2 < cap { *out.add(k) = *((nm + i) as *const u8); k += 1; i += 1; }
+            if k + 2 < cap { *out.add(k) = b';'; k += 1; }
+            n += 1;
+        });
+        *out.add(k) = 0;
+        n
     }
 }
 
+/// A key press on the load route (the death screen's Enter, the laptops' Esc): down now, up ~150 ms later, and the key
+/// reads down to the game's polls meanwhile (load_lock.rs lk_press) - the laptops poll it; a posted down + up alone was
+/// seen only by luck. A press while the last one is still held is dropped (the callers repeat).
+pub(crate) unsafe fn rs_press(h: usize, vk: usize, sc: isize) {
+    crate::load_lock::lk_press(h, vk, sc);
+}
+
 pub(crate) static RS_DBG: AtomicUsize = AtomicUsize::new(0);
+static RS_SEEN: AtomicUsize = AtomicUsize::new(0);                           // when the laptop's power button showed (| 1)
 /// For tests: state | power button seen (bit 8) | OK seen (bit 9) | ticks run (bits 16+).
 #[no_mangle]
 pub extern "system" fn c47menu_rs() -> usize { RS_DBG.load(SeqCst) | RS_STATE.load(SeqCst) }
+static RS_SKIPS: AtomicUsize = AtomicUsize::new(0);
+/// For tests: death-screen Enter presses.
+#[no_mangle]
+pub extern "system" fn c47menu_rs_skips() -> usize { RS_SKIPS.load(SeqCst) }
 
 /// Worker side (every ~10 ms): press through the death screen and the laptop's restart.
 pub(crate) unsafe fn rs_tick(now: u32) {
@@ -79,13 +113,23 @@ pub(crate) unsafe fn rs_tick(now: u32) {
     let h = RS_HWND.load(SeqCst);
     RS_DBG.fetch_add(1 << 16, SeqCst);
     match st {
-        1 => {                                       // death screen: Enter until the briefing laptop is up
-            if button_shown(nv, b"ButtonPower") {
+        1 => {                                       // death screen: skip it until the briefing laptop is up
+            crate::skip_hint::cs_skip_release(h);
+            if button_shown(nv, b"ButtonOk") {       // a skip press already landed on the laptop: its "restart?" box is up
+                RS_SEEN.store(0, SeqCst); RS_STATE.store(2, SeqCst); RS_AT.store(now as usize, SeqCst);
+            } else if button_shown(nv, b"ButtonPower") {
                 RS_DBG.fetch_or(1 << 8, SeqCst);
+                // playtest 020 timing: a press right as the laptop came up was lost (the box came ~6 s later) - wait
+                // 800 ms after its power button shows
+                let seen = RS_SEEN.load(SeqCst);
+                if seen == 0 { RS_SEEN.store(now as usize | 1, SeqCst); RS_AT.store(now.wrapping_add(800) as usize, SeqCst); return; }
                 rs_press(h, 0x1b, 0x01);             // power (LaptopKeys: Esc) -> "restart?" box
-                RS_STATE.store(2, SeqCst); RS_AT.store(now.wrapping_add(1200) as usize, SeqCst);
+                RS_SEEN.store(0, SeqCst); RS_STATE.store(2, SeqCst); RS_AT.store(now.wrapping_add(1200) as usize, SeqCst);
             } else {
-                rs_press(h, 0x0d, 0x1c);
+                // the death is a ~19 s camera cut-sequence on the body: posted keys do not skip it (playtest 020: 46
+                // skip presses, no effect) - death.rs dh_frame cuts it 0.5 s after 47 died; Enter as before
+                RS_SEEN.store(0, SeqCst);
+                rs_press(h, 0x0d, 0x1c); RS_SKIPS.fetch_add(1, SeqCst);
                 RS_AT.store(now.wrapping_add(1500) as usize, SeqCst);
             }
         }
@@ -102,14 +146,110 @@ pub(crate) unsafe fn rs_tick(now: u32) {
         }
         3 => {                                       // button down (window centre = no cursor movement), then up
             let c = click_lparam(nv, h, 0.0, 0.0);
-            (nv.post.unwrap())(h, 0x0201, 1, c);
+            crate::load_lock::lk_post(h, 0x0201, 1, c);
             RS_STATE.store(4, SeqCst); RS_AT.store(now.wrapping_add(250) as usize, SeqCst);
         }
         4 => {
             let c = click_lparam(nv, h, 0.0, 0.0);
-            (nv.post.unwrap())(h, 0x0202, 0, c);
+            crate::load_lock::lk_post(h, 0x0202, 0, c);
             RS_STATE.store(0, SeqCst);
         }
         _ => RS_STATE.store(0, SeqCst),
     }
+}
+
+// ---- QuitLevel: the game's own instant restart (owner, 2026-12-09: "in the vanilla game, there's a hotkey that instantly
+// restarts the mission. So we should be doing that call and not killing the player manually"). HitmanDlc's LevelControl
+// action "QuitLevel" = Shift+Esc (tasks/notes/re-quick-restart.md) pops the mission and pushes <level>_Pre, which reloads
+// it and lands on the briefing laptop: no death, no death screen, no "restart?" box. Its key table is fed by window
+// messages, so the keys go straight to the ORIGINAL window proc on the game thread (window.rs swallows the player's
+// Shift+Esc; the input lock (load_lock.rs) sits in front of that and never sees these). The ups follow once the old 47
+// is gone (or after QL_UP_MS); if he is still there after QL_FALLBACK_MS (a level with no _Pre entry), the old kill +
+// death screen route runs. [Saves] QuitLevelRestart=0 = the old route always.
+pub(crate) static QL_ON: AtomicUsize = AtomicUsize::new(1);
+static QL_AT: AtomicUsize = AtomicUsize::new(0);           // tick | 1 when the keys went down (0 = none running)
+static QL_HERO: AtomicUsize = AtomicUsize::new(0);         // 47 then
+static QL_UP: AtomicUsize = AtomicUsize::new(0);           // the ups were sent (1) / posted (2)
+static QL_LOAD: AtomicUsize = AtomicUsize::new(0);         // 1 = a load's (checkpoint.rs phases run on), 0 = QuickRestart
+static QL_STATS: AtomicUsize = AtomicUsize::new(0);        // tests: started | gone << 8 | fallbacks << 16 | ms to gone (last) << 20 (capped)
+const QL_UP_MS: u32 = 1000;
+const QL_FALLBACK_MS: u32 = 5000;
+pub(crate) const WM_CK_QL_UP: usize = 20;
+pub(crate) const WM_CK_QL_FALL: usize = 21;
+#[no_mangle]
+pub extern "system" fn c47menu_ql_stats() -> usize { QL_STATS.load(SeqCst) }
+#[no_mangle]
+pub extern "system" fn c47menu_ql_set(on: usize) -> usize { QL_ON.swap(on, SeqCst) }
+
+unsafe fn ql_keys(h: usize, down: bool) {
+    let call = match crate::laptop::CALL_PROC { Some(c) => c, None => return };
+    let old = crate::laptop::OLD_PROC.load(SeqCst);
+    if old == 0 { return; }
+    let (sh, esc) = (1isize | 0x2a << 16, 1isize | 0x01 << 16);
+    if down {
+        call(old, h, 0x0100, 0x10, sh);
+        call(old, h, 0x0100, 0x1b, esc);
+    } else {
+        let up = (3isize << 30) as i32 as isize;                // previous state down, transition up
+        call(old, h, 0x0101, 0x1b, esc | up);
+        call(old, h, 0x0101, 0x10, sh | up);
+    }
+}
+
+/// Game thread: start the QuitLevel restart. false = not possible here (off, no 47, one already running): use the kill.
+pub(crate) unsafe fn ql_start(h: usize, load: bool) -> bool {
+    if QL_ON.load(SeqCst) == 0 || QL_AT.load(SeqCst) != 0 { return false; }
+    let nv = match &NAV { Some(n) => n, None => return false };
+    let hr = hero(nv);
+    if hr == 0 || !ok(hr, 0x3030) || ((hr + 0x3024) as *const i32).read_unaligned() <= 0 { return false; }
+    let now = match TICKS { Some(t) => t(), None => return false };
+    if crate::laptop::CALL_PROC.is_none() || crate::laptop::OLD_PROC.load(SeqCst) == 0 { return false; }
+    QL_HERO.store(hr, SeqCst); QL_UP.store(0, SeqCst); QL_LOAD.store(load as usize, SeqCst);
+    RS_HWND.store(h, SeqCst);
+    QL_AT.store(now as usize | 1, SeqCst);
+    QL_STATS.fetch_add(1, SeqCst);
+    ql_keys(h, true);
+    true
+}
+
+/// Game thread (checkpoint.rs ck_message): WM_CK_QL_UP / WM_CK_QL_FALL.
+pub(crate) unsafe fn ql_message(h: usize, wp: usize) {
+    if QL_UP.swap(1, SeqCst) != 1 { ql_keys(h, false); }
+    if wp != WM_CK_QL_FALL { return; }
+    QL_AT.store(0, SeqCst);
+    // the reload may just be late (a slow frame): 47 already gone = it worked, the load's phases go on
+    let nv = match &NAV { Some(n) => n, None => return };
+    let hr = hero(nv);
+    if hr != QL_HERO.load(SeqCst) || hr == 0 { QL_STATS.fetch_add(1 << 8, SeqCst); return; }
+    QL_STATS.fetch_add(1 << 16, SeqCst);
+    // the old route: 47 dies, restart.rs presses through the death screen and the laptop's restart box
+    if !rs_kill() { return; }                                   // (dead already: the death route runs by itself; phase 2 waits)
+    let now = match TICKS { Some(t) => t(), None => return };
+    RS_HWND.store(h, SeqCst); RS_AT.store(now.wrapping_add(2500) as usize, SeqCst);
+    if QL_LOAD.load(SeqCst) != 0 {
+        RS_UNTIL.store(now.wrapping_add(RS_BUDGET_MS) as usize, SeqCst); RS_STATE.store(1, SeqCst);
+        CK_PHASE.store(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst);
+    } else {
+        RS_UNTIL.store(now.wrapping_add(60_000) as usize, SeqCst); RS_STATE.store(1, SeqCst);
+    }
+}
+
+/// Worker tick: send the ups once the old 47 is gone; fall back to the kill when nothing happened.
+pub(crate) unsafe fn ql_tick(now: u32) {
+    let at = QL_AT.load(SeqCst);
+    if at == 0 { return; }
+    let nv = match &NAV { Some(n) => n, None => { QL_AT.store(0, SeqCst); return } };
+    let h = RS_HWND.load(SeqCst);
+    let el = now.wrapping_sub(at as u32);
+    let hr = hero(nv);
+    let gone = hr != QL_HERO.load(SeqCst) || hr == 0 || !ok(hr, 0x3030) || ((hr + 0x3024) as *const i32).read_unaligned() <= 0;
+    if gone {
+        if QL_UP.load(SeqCst) == 0 { QL_UP.store(2, SeqCst); (nv.post.unwrap())(h, WM_CK, WM_CK_QL_UP, 0); }
+        let ms = (el.min(4095) as usize) << 20;
+        QL_STATS.store((QL_STATS.load(SeqCst) & 0xffff_f) + (1 << 8) | ms, SeqCst);
+        QL_AT.store(0, SeqCst);
+        return;
+    }
+    if el > QL_FALLBACK_MS { QL_AT.store(0, SeqCst); QL_UP.store(2, SeqCst); (nv.post.unwrap())(h, WM_CK, WM_CK_QL_FALL, 0); return; }
+    if el > QL_UP_MS && QL_UP.load(SeqCst) == 0 { QL_UP.store(2, SeqCst); (nv.post.unwrap())(h, WM_CK, WM_CK_QL_UP, 0); }
 }

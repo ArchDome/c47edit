@@ -41,26 +41,22 @@ pub(crate) static mut OV_CTX: usize = 0;                                      //
 pub(crate) static mut OV_FH: i32 = 0;
 pub(crate) static mut OV_FONT: usize = 0;
 pub(crate) static mut OV_LISTS: u32 = 0;
+const OV_N: usize = 4;                                                         // font sizes kept (ov_draw_pos)
+static mut OV_SIZES: [(usize, i32, usize, u32); OV_N] = [(0, 0, 0, 0); OV_N];   // (context, font height, HFONT, lists)
+static mut OV_NEXT: usize = 0;
 pub(crate) static OV_FRAMES: AtomicUsize = AtomicUsize::new(0);              // frames a message was drawn on (tests)
 pub(crate) static TOAST: AtomicUsize = AtomicUsize::new(0);                   // message id (index into toast_text)
 pub(crate) static TOAST_UNTIL: AtomicUsize = AtomicUsize::new(0);             // GetTickCount when it goes away
 pub(crate) static mut FF_TEXT: [u8; 24] = *b"Fast forward x4\0\0\0\0\0\0\0\0\0";
-pub(crate) const TOAST_NOTHING: usize = 1;
-pub(crate) const TOAST_VIEW0: usize = 2;                                      // 2..4: the camera view V just picked
 pub(crate) const TOAST_MS: u32 = 1500;
 pub(crate) const TOAST_CK_SAVED: usize = 7;
-pub(crate) const TOAST_CK_LOADING: usize = 8;
-pub(crate) const TOAST_CK_LOADED: usize = 9;
 pub(crate) const TOAST_CK_NONE: usize = 10;
-pub(crate) const TOAST_CAM_CLASSIC: usize = 20;                               // camera.rs: mode / distance keys
-pub(crate) const TOAST_CAM_FREE: usize = 21;
-pub(crate) const TOAST_CAM_DIST0: usize = 22;                                 // 22..24: near / medium / far
 
 pub(crate) unsafe fn toast(id: usize) {
     if let Some(t) = TICKS { TOAST_UNTIL.store(t().wrapping_add(TOAST_MS) as usize, SeqCst); TOAST.store(id, SeqCst); }
 }
 
-/// For tests: show message `id` (1 = the quick-key one); returns frames drawn with a message so far.
+/// For tests: show message `id` (7 = "Checkpoint saved"); returns frames drawn with a message so far.
 #[no_mangle]
 pub extern "system" fn c47menu_toast(id: usize) -> usize { unsafe { if id != 0 { toast(id); } } OV_FRAMES.load(SeqCst) }
 
@@ -68,33 +64,37 @@ pub extern "system" fn c47menu_toast(id: usize) -> usize { unsafe { if id != 0 {
 pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
     if FF_ACTIVE.load(SeqCst) != 0 { return Some(&*core::ptr::addr_of!(FF_TEXT)); }
     if let Some(t) = dh_text() { return Some(t); }                  // mission failed: waiting (death.rs)
-    if let Some(t) = rp_text() { return Some(t); }                  // dead, respawns left (respawn.rs)
     if let Some(t) = cs_text() { return Some(t); }                  // a cutscene plays and a key was pressed (skip_hint.rs)
     let id = TOAST.load(SeqCst);
     if id == 0 { return None; }
     if let Some(t) = TICKS {
         if t().wrapping_sub(TOAST_UNTIL.load(SeqCst) as u32) < 0x8000_0000 { TOAST.store(0, SeqCst); return None; }
     }
-    match id { TOAST_NOTHING => Some(b"Nothing of that kind\0"), 2 => Some(b"Classic camera\0"),
-               3 => Some(b"Over the shoulder\0"), 4 => Some(b"First person\0"),
-               TOAST_RS_ARM if pad_name_for(C_RESTART).is_some() => Some(press_text_for(3, C_RESTART, b"\0", b"Press ", b" again to restart the mission")),
+    match id { TOAST_RS_ARM if pad_name_for(C_RESTART).is_some() => Some(press_text_for(3, C_RESTART, b"\0", b"Press ", b" again to restart the mission")),
                TOAST_RS_ARM => Some(match RS_KEY.load(SeqCst) { 0x7a => &b"Press F11 again to restart the mission\0"[..], 0x79 => b"Press F10 again to restart the mission\0",
                    0x78 => b"Press F9 again to restart the mission\0", _ => b"Press the key again to restart the mission\0" }), TOAST_RS_GO => Some(b"Restarting the mission\0"),
-               TOAST_CK_SAVED => Some(b"Checkpoint saved\0"), TOAST_CK_LOADING => Some(b"Loading the checkpoint\0"),
-               TOAST_CK_LOADED => Some(b"Checkpoint loaded\0"), TOAST_CK_NONE => Some(b"No checkpoint saved yet (F5)\0"),
-               TOAST_CAM_CLASSIC => Some(b"Camera: classic (locked behind 47)\0"),
-               TOAST_CAM_FREE => Some(b"Camera: unlocked (the mouse orbits 47)\0"),
-               22 => Some(b"Camera distance: near\0"), 23 => Some(b"Camera distance: medium\0"),
-               24 => Some(b"Camera distance: far\0"),
-               25 => Some(b"Camera: over the shoulder\0"), 26 => Some(b"Camera: classic centred\0"),
-               27 => Some(b"Camera: cinematic (A / D turn 47)\0"),
+               TOAST_CK_SAVED => Some(b"Checkpoint saved\0"), TOAST_CK_NONE => Some(b"No checkpoint saved yet (F5)\0"),
                TOAST_SYR_EMPTY => Some(b"The syringe is empty\0"), TOAST_SYR_LAST => Some(b"One dose left in the syringe\0"),
                TOAST_SYR_TARGET => Some(b"A target must be eliminated, not put to sleep\0"),
+               43 => Some(b"Alert: the guards are on edge and checking disguises\0"),
+               44 => Some(b"Alarm: lockdown - the guards see through disguises quickly\0"),
+               45 => Some(b"The alert has died down\0"),
+               46 => Some(b"Your disguise is blown - this outfit is known now\0"),
+               47 => Some(b"A patrol guard missed his round - the guards are on edge\0"),
+               crate::cheats::TOAST_CHEAT => Some(&*core::ptr::addr_of!(crate::cheats::CH_TEXT)),   // cheats.rs
+               crate::modern::TOAST_GRADE => Some(&*core::ptr::addr_of!(crate::modern::GRADE_TEXT)),   // F7 / F8 (modern.rs)
                _ => None }
 }
 
 pub(crate) unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
     if text.contains(&b'|') { ov_draw_prompt(g, hdc, text); return; }
+    if cs_is(text) {                                                  // "Esc to skip": small, bottom left (playtest 007)
+        let mut r = [0i32; 4];
+        let w = (g.win_from_dc)(hdc);
+        if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 64 || r[3] < 48 { return; }
+        ov_draw_pos(g, hdc, text, Some(r[2] as f32 / 40.0), Some(r[3] as f32 * 0.95), (1.0, 1.0, 1.0), 0.85);
+        return;
+    }
     ov_draw_pos(g, hdc, text, None, None, (0.92, 0.92, 0.88), 1.0);
 }
 
@@ -134,20 +134,34 @@ pub(crate) unsafe fn ov_draw_pos(g: &Gl, hdc: usize, text: &[u8], x: Option<f32>
     let fh = (fh * scale) as i32;
     let ctx = (g.get_ctx)();
     if ctx == 0 { return; }
-    if ctx != OV_CTX || fh != OV_FH || OV_LISTS == 0 {             // new context or size: (re)make the font lists
-        if OV_LISTS != 0 && ctx == OV_CTX { (g.delete_lists)(OV_LISTS, 96); }
-        if OV_FONT != 0 { (g.delete_obj)(OV_FONT); }
+    // load-speed lane (2026-12-08): font lists for up to OV_N sizes are kept. With one, a frame that drew two sizes (the
+    // laptop rating: header + lines, rating.rs rt_mini) rebuilt the 96 glyph bitmaps through GDI (wglUseFontBitmaps ->
+    // GetDIBits) twice every swap - also on every swap while a level loads (tools/re/thread_sampler.py).
+    if ctx != OV_CTX || fh != OV_FH || OV_LISTS == 0 {
+        let cache = &mut *core::ptr::addr_of_mut!(OV_SIZES);
+        if let Some(e) = cache.iter().find(|e| e.0 == ctx && e.1 == fh && e.3 != 0) {
+            OV_CTX = e.0; OV_FH = e.1; OV_FONT = e.2; OV_LISTS = e.3;
+        }
+    }
+    if ctx != OV_CTX || fh != OV_FH || OV_LISTS == 0 {             // new context or size: make its font lists (in the oldest slot)
+        let cache = &mut *core::ptr::addr_of_mut!(OV_SIZES);
+        let slot = OV_NEXT % OV_N; OV_NEXT = OV_NEXT.wrapping_add(1);
+        let old_e = cache[slot];
+        if old_e.3 != 0 && old_e.0 == ctx { (g.delete_lists)(old_e.3, 96); }
+        if old_e.2 != 0 { (g.delete_obj)(old_e.2); }
+        cache[slot] = (0, 0, 0, 0);
         OV_FONT = (g.create_font)(-fh, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 4, 0, b"Arial\0".as_ptr());
         OV_LISTS = (g.gen_lists)(96);
         OV_CTX = ctx; OV_FH = fh;
-        if OV_FONT == 0 || OV_LISTS == 0 { return; }
+        cache[slot] = (ctx, fh, OV_FONT, OV_LISTS);
+        if OV_FONT == 0 || OV_LISTS == 0 { cache[slot].3 = 0; return; }
         (g.push_cattrib)(1);                                        // GL_CLIENT_PIXEL_STORE_BIT
         for (p, v) in [(0x0cf5u32, 4i32), (0x0cf2, 0), (0x0cf3, 0), (0x0cf4, 0), (0x0cf1, 0), (0x0cf0, 0)] { (g.pixel_store)(p, v); }
         let old = (g.select)(hdc, OV_FONT);
         let made = (g.use_font)(hdc, 32, 96, OV_LISTS);
         (g.select)(hdc, old);
         (g.pop_cattrib)();
-        if made == 0 { (g.delete_lists)(OV_LISTS, 96); OV_LISTS = 0; return; }
+        if made == 0 { (g.delete_lists)(OV_LISTS, 96); OV_LISTS = 0; cache[slot].3 = 0; return; }
     }
     let mut ext = [0i32; 2];
     let old = (g.select)(hdc, OV_FONT);
@@ -174,9 +188,19 @@ pub(crate) unsafe fn ov_draw_pos(g: &Gl, hdc: usize, text: &[u8], x: Option<f32>
 }
 
 pub(crate) unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
+    sd_frame();                                                     // syringe sleep: finishing hits (sedative.rs)
+    kn_frame();                                                     // knife throws (knives.rs)
+    da_frame();                                                     // disarm by shooting: drops / pickups (disarm.rs)
+    fh_frame();                                                     // 47's hands: two-handed holster, always-aim (fp_hands.rs)
+    co_frame();                                                     // coin throws / landings (coin.rs)
+    sg_frame();                                                     // guards secure loose guns (secure_gun.rs)
+    ta_frame();                                                     // hold-G throws of any item (throw_any.rs)
+    crate::elevator::el_frame();                                    // a dragged body rides the elevator (elevator.rs)
+    dh_frame();                                                     // shorter death camera (death.rs DeathCamSecs)
     hud_frame();                                                    // HUD auto-hide: game thread, mission frames only (hud_hide.rs)
     if let Some(t) = TICKS { tt_frame(t()); }                       // training tips: seen list + input device (training_tips.rs)
-    if let Some(g) = &GL { pt_swap(g, hdc); if !ck_curtain(g, hdc) { sv_swap(g, hdc); sq_draw(g, hdc); sus_draw(g, hdc); ww_draw(g, hdc); ww_arrows(g, hdc); lp_frame(); fm_draw(g, hdc); rt_draw(g, hdc); ng_draw(g, hdc); op_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } pt_draw(g, hdc); } }   // checkpoint.rs curtain hides the rest
+    if let Some(g) = &GL { pt_swap(g, hdc); if !(ls_draw(g, hdc) || ck_curtain(g, hdc)) { sv_swap(g, hdc); sq_draw(g, hdc); sus_draw(g, hdc); ww_draw(g, hdc); ww_arrows(g, hdc); pf_frame(); crate::cheats::ch_frame(); nt_frame(); al_frame(); lp_frame(); fm_draw(g, hdc); rt_draw(g, hdc); crate::markers::mk_draw(g, hdc); map_pad_draw(g, hdc); sw_draw(g, hdc); air_draw(g, hdc); ng_draw(g, hdc); op_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } pt_draw(g, hdc); } }   // checkpoint.rs curtain hides the rest
+    crate::modern::crt_frame();                                     // c47gfx: the CRT over the HUD + these overlays (CrtOnHud)
     let real: FnSwap = core::mem::transmute(OV_REAL);
     real(hdc)
 }

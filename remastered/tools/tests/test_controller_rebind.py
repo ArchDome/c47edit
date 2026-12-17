@@ -27,10 +27,27 @@ STOCK_DIR = r"J:\GameDev\C47\mod\assets\plugins"
 KEYS = (207, 250)
 A, B, X, Y = 0x1000, 0x2000, 0x4000, 0x8000
 RT, LB = 0x20000, 0x100
-ROW = lambda i: 132 + 21 * i + 10                 # options.rs PG_TOP / PG_ROW: row i's centre (its column)
-PROW = lambda i: 132 + 16 * i + 8                 # the Controller buttons page: 16-unit rows (25 controls)
 LEFT_X, RIGHT_X = 150, 450
 FIRE, ACTION, RELOAD, HOLSTER, DROP = 0, 2, 3, 4, 5  # pad_game.rs CTRLS order (left column rows 0..7)
+
+# The layout is read from options.rs (the page rows and the Item keys panel changed several times; the hard-coded
+# rows here missed for days): PG_TOP / PG_ROW, PANEL_SHOWN, the PAGE_MOD options with their columns.
+import re
+_SRC = open(os.path.join(os.path.dirname(TOOLS), "plugins", "c47menu", "src", "options.rs"), encoding="utf-8").read()
+def _const(name): return float(re.search(r"const %s: \w+ = ([\d.]+);" % name, _SRC).group(1))
+PG_TOP, PG_ROW = _const("PG_TOP"), _const("PG_ROW")
+ROW = lambda i: int(PG_TOP + PG_ROW * i + PG_ROW / 2)    # More settings page: row i's centre (in its column)
+PROW = lambda i: int(PG_TOP + 16 * i + 8)                # the Controller buttons page: 16-unit rows (25 controls)
+
+def more_settings_y():
+    """The Item keys panel's "More settings" row comes after PANEL_SHOWN rows (KP top 96 + 26, KROW 19)."""
+    return int(96 + 26 + 19 * _const("PANEL_SHOWN") + 9)
+
+def mod_right_rows():
+    """Labels of the right (controller) column of PAGE_MOD in order, then the buttons page row."""
+    block = _SRC[_SRC.index("PAGE_MOD"):]; block = block[:block.index("];")]
+    opts = re.findall(r'label: b"([^"\\]*)\\0".*?col: (\d)', block, re.S)
+    return [l for l, c in opts if c == "1"] + ["Controller buttons"]
 
 def ini_map():
     p = os.path.join(PLUG, "c47menu.ini"); out = {}; sec = None
@@ -79,12 +96,13 @@ def main():
         G.boot(g)
         for _ in range(3):
             g.menu_click(*G.OPTIONS); g.advance(1.5); g.menu_click(*KEYS); g.advance(1.5)
-            if opt() & 0xf == 3: break
+            if G.wait_opt(opt, 3): break
             g.press("esc"); g.advance(1.0); g.press("esc"); g.advance(1.0)
-        g.menu_click(540, 96 + 26 + 19 * 16 + 9); g.advance(0.8)          # More settings
-        g.menu_click(RIGHT_X, ROW(4)); g.advance(0.6)                     # Button pictures: Xbox -> PlayStation
+        g.menu_click(540, more_settings_y()); g.advance(0.8)             # More settings
+        right = mod_right_rows()
+        g.menu_click(RIGHT_X, ROW(right.index("Button pictures"))); g.advance(0.6)    # Xbox -> PlayStation
         res["GlyphStyle = PlayStation"] = ini_value("Controller", "GlyphStyle") == "1"
-        g.menu_click(RIGHT_X, ROW(5)); g.advance(0.8)                     # Controller buttons (under the 5 controller rows)
+        g.menu_click(RIGHT_X, ROW(right.index("Controller buttons"))); g.advance(0.8)   # under the right column
         res["page opens"] = page() == 3
         g.shot(os.path.join(OUT, "controller_rebind_page.png"))
         print("page %d, map %s" % (page(), [pm(i) for i in range(6)]))

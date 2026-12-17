@@ -255,12 +255,23 @@ pub(crate) unsafe fn ww_draw(g: &Gl, hdc: usize) {
 // ---------------------------------------------------------------- D-pad scroll arrows (owner, 2026-12-02)
 // With the pad as the last device, a small up arrow above and a down arrow below the open item list say "D-pad up /
 // down steps it" (MenuUp / MenuDown post wheel notches). The list's rows come from inv_squares.rs's cache (SQ: rows with
-// a quick-key number, so the very first / last row may sit just outside the arrows; it needs KeySquares=1). The
-// context menu's own box is not located yet: no arrows there (next).
+// a quick-key number, so the very first / last row may sit just outside the arrows; it needs KeySquares=1).
+// The open context menu (it takes priority): CrossHairSelection (CUI +0xc) +0x70 / +0x74 = its anchor, floats centred
+// on 0 (-0.5..0.5 of the screen; 0xfcf0e38 turns them into pixels as (v + 0.5) * resolution and sends them to the
+// menu widget). The box size is not decoded, so the pair sits just left of the anchor, stacked: up over down.
+/// The open context menu's anchor in 0..1 screen fractions (None = closed / unreadable).
+unsafe fn ctx_anchor() -> Option<(f32, f32)> {
+    if !ctx_menu_open() { return None; }
+    let cs = u32at(CUI_PTR.load(SeqCst) + 0xc);
+    let (x, y) = (((cs + 0x70) as *const f32).read_unaligned(), ((cs + 0x74) as *const f32).read_unaligned());
+    if !(x > -0.6 && x < 0.6 && y > -0.6 && y < 0.6) { return None; }       // also rejects NaN
+    Some((x + 0.5, y + 0.5))
+}
 pub(crate) unsafe fn ww_arrows(g: &Gl, hdc: usize) {
     if LAST_PAD.load(SeqCst) == 0 || PADG_MAP[C_MUP] == 0 && PADG_MAP[C_MDOWN] == 0 { return; }
     let n = SQ_N.load(SeqCst);
-    if n == 0 { return; }
+    let ctx = ctx_anchor();
+    if n == 0 && ctx.is_none() { return; }
     if GLW[0] == 0 {
         let gl = module(b"opengl32.dll");
         if gl.is_null() { return; }
@@ -272,12 +283,17 @@ pub(crate) unsafe fn ww_arrows(g: &Gl, hdc: usize) {
     let w = (g.win_from_dc)(hdc);
     if w == 0 || (g.client_rect)(w, &mut rc) == 0 || rc[2] < 64 || rc[3] < 48 { return; }
     let (cw, ch) = (rc[2] as f32, rc[3] as f32);
-    let sq = &*core::ptr::addr_of!(SQ);
     let (kx, ky) = (cw / SQ_W, ch / SQ_H);
-    let (mut top, mut bot, mut x) = (f32::MAX, f32::MIN, 0.0f32);
-    for i in 0..n.min(sq.len()) { let (lx, ty, hh, _) = sq[i]; if ty < top { top = ty; x = lx; } if ty + hh > bot { bot = ty + hh; } }
-    let (ax, s) = ((x + 6.0) * kx, 5.0 * ky);
-    let (yt, yb) = (top * ky - s * 1.6, bot * ky + s * 1.6);
+    let s = 5.0 * ky;
+    let (ax, yt, yb) = if let Some((fx, fy)) = ctx {
+        let (px, py) = (fx * cw - s * 2.0, fy * ch);                    // left of the anchor: up arrow over down arrow
+        (px, py - s * 0.6, py + s * 2.2)
+    } else {
+        let sq = &*core::ptr::addr_of!(SQ);
+        let (mut top, mut bot, mut x) = (f32::MAX, f32::MIN, 0.0f32);
+        for i in 0..n.min(sq.len()) { let (lx, ty, hh, _) = sq[i]; if ty < top { top = ty; x = lx; } if ty + hh > bot { bot = ty + hh; } }
+        ((x + 6.0) * kx, top * ky - s * 1.6, bot * ky + s * 1.6)
+    };
     (g.push_attrib)(0x000f_ffff); (g.push_cattrib)(1);
     (g.matrix_mode)(0x1701); (g.push_matrix)(); (g.load_identity)();
     (g.ortho)(0.0, cw as f64, ch as f64, 0.0, -1.0, 1.0);

@@ -1,0 +1,22 @@
+{
+ "1": [{"id": "C1_2_2", "where": "C1_2 street, outdoor, guard by the shop"},
+       {"id": "C1_2_1", "where": "C1_2 alley, outdoor, guard ahead"},
+       {"id": "C1_2_3", "where": "C1_2 temple front, outdoor at night, guards at the door"},
+       {"id": "C1_4_6", "where": "C1_4 restaurant, indoor, guard"}],
+ "2": [{"id": "C2_1_1", "where": "C2_1 docks, outdoor night, guard at the fence"},
+       {"id": "C2_1_3", "where": "C2_1 docks, outdoor, fire barrel and people"},
+       {"id": "C2_2_3", "where": "C2_2 quay, outdoor, guards under a lamp"},
+       {"id": "C2_2_2", "where": "C2_2 ship, indoor, sailor on the stairs"}],
+ "3": [{"id": "C3_1_0", "where": "C3_1 street by the river, outdoor"},
+       {"id": "C3_1_2", "where": "C3_1 hotel lobby, indoor"},
+       {"id": "C3_1_1", "where": "C3_1 hotel corridor, indoor, waiter"},
+       {"id": "C3_1_5", "where": "C3_1 hotel room, indoor, guest at the window"}],
+ "4": [{"id": "C4_1_2", "where": "C4_1 rain forest, outdoor, soldiers"},
+       {"id": "C4_1_6", "where": "C4_1 rope bridge, outdoor, native"},
+       {"id": "C4_3_1", "where": "C4_3 camp, outdoor, open ground"},
+       {"id": "C4_3_2", "where": "C4_3 office, indoor, the drug lord at his desk"}],
+ "5": [{"id": "C5_1_0", "where": "C5_1 sanitarium front, outdoor night"},
+       {"id": "C5_1_1", "where": "C5_1 office, indoor, receptionist"},
+       {"id": "C5_1_4", "where": "C5_1 corridor, indoor, guards"},
+       {"id": "C5_2_3", "where": "C5_2 basement, indoor, the clones"}]
+}

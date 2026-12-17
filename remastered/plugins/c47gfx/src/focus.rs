@@ -72,6 +72,11 @@ static mut O_SC: usize = 0;
 static mut O_CC: usize = 0;
 static mut O_SCP: usize = 0;
 static mut O_GM: usize = 0;
+static mut O_CDS: usize = 0;
+// the clip the engine asked for (ClipCursor(rect) from its activation handler 0xfb9b640) and whether it still wants it:
+// the watcher puts it back when the game comes to the front again (nothing else does; the clip was released on the way out)
+static CLIP_WANT: AtomicUsize = AtomicUsize::new(0);
+static CLIP_REAPPLIED: AtomicUsize = AtomicUsize::new(0);
 
 // what the game was told is held (from the messages that reached it): vk -> lParam of its key-down (0 = up)
 static mut KEYS: [u32; 256] = [0; 256];
@@ -103,9 +108,49 @@ unsafe extern "system" fn g_sc(h: usize) -> usize {
     if gate(2, in_front()) { (core::mem::transmute::<usize, FnU32Arg>(O_SC))(h) } else { 0 }
 }
 unsafe extern "system" fn g_cc(r: usize) -> usize {
-    if r == 0 { return (core::mem::transmute::<usize, FnU32Arg>(O_CC))(0); }
+    if r == 0 { CLIP_WANT.store(0, SeqCst); return (core::mem::transmute::<usize, FnU32Arg>(O_CC))(0); }
+    CLIP_WANT.store(1, SeqCst);                           // wanted, whether or not it is applied right now (not in front)
     if gate(3, in_front()) { (core::mem::transmute::<usize, FnU32Arg>(O_CC))(r) } else { 1 }
 }
+/// ChangeDisplaySettingsA gate: borderless mode never switches the display mode (borderless.rs).
+/// A failed switch TO fullscreen is retried for up to ~3 s (owner, playtest 030: "Unable to switch to fullscreen"
+/// at start after a resolution change, the second start worked: the display was still busy restoring the previous
+/// exit's mode, and RenderOpenGL 0xfb9b8.. throws after two immediate tries).
+pub(crate) static CDS_RETRIES: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn g_cds(dm: usize, fl: u32) -> usize {
+    if crate::borderless::skip_switch(dm) { return 0; }   // DISP_CHANGE_SUCCESSFUL
+    let f = core::mem::transmute::<usize, unsafe extern "system" fn(usize, u32) -> usize>(O_CDS);
+    let mut r = f(dm, fl);
+    if dm != 0 && fl & 4 != 0 {                           // CDS_FULLSCREEN with a mode
+        if let Some(sleep) = crate::SLEEP {
+            let mut n = 0;
+            while r != 0 && n < 12 { sleep(250); r = f(dm, fl); n += 1; CDS_RETRIES.fetch_add(1, SeqCst); }
+        }
+    }
+    r
+}
+type FnClientToScreen = unsafe extern "system" fn(usize, *mut i32) -> i32;
+type FnGetClientRect = unsafe extern "system" fn(usize, *mut i32) -> i32;
+/// Back in front: ClipCursor(the game window's client rectangle in screen coordinates) again if the engine wants the
+/// clip (what its own 0xfb9b640 does). Returns true if applied.
+pub(crate) unsafe fn reclip() -> bool {
+    if FIX.load(SeqCst) == 0 || CLIP_WANT.load(SeqCst) == 0 || CLIP_REAL == 0 { return false; }
+    let u = module(b"user32.dll");
+    let w = crate::game_window(u);
+    let (gcr, cts) = (export(u, b"GetClientRect"), export(u, b"ClientToScreen"));
+    if w == 0 || gcr == 0 || cts == 0 { return false; }
+    let mut r = [0i32; 4];
+    (core::mem::transmute::<usize, FnGetClientRect>(gcr))(w, r.as_mut_ptr());
+    let ct = core::mem::transmute::<usize, FnClientToScreen>(cts);
+    ct(w, r.as_mut_ptr()); ct(w, r.as_mut_ptr().add(2));
+    if r[2] <= r[0] || r[3] <= r[1] { return false; }
+    (core::mem::transmute::<usize, FnU32Arg>(CLIP_REAL))(r.as_ptr() as usize);
+    CLIP_REAPPLIED.fetch_add(1, SeqCst);
+    true
+}
+/// Test export: ClipCursor re-applied on regaining the front (count) | the engine wants a clip << 8.
+#[no_mangle]
+pub extern "system" fn c47gfx_clip_state() -> usize { CLIP_REAPPLIED.load(SeqCst) | CLIP_WANT.load(SeqCst) << 8 }
 unsafe extern "system" fn g_scp(x: i32, y: i32) -> i32 {
     if gate(4, in_front()) { (core::mem::transmute::<usize, FnSetCursorPos>(O_SCP))(x, y) } else { 1 }
 }
@@ -199,7 +244,7 @@ unsafe fn gate_slot(slot: usize, keep: *mut usize, new: usize) -> bool {
     if cur == 0 { return false; }
     *keep = cur;                                          // user32's function (or the test harness's stub)
     let mut old = 0u32;
-    let vp = VPROT.unwrap();
+    let Some(vp) = VPROT else { return false };
     if vp(slot as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
     (slot as *mut u32).write_unaligned(new as u32);
     vp(slot as *mut u8, 4, old, &mut old);
@@ -213,6 +258,7 @@ unsafe fn gate_render(base: usize) -> bool {
     ok &= gate_slot(iat_slot(base, b"SetCapture"), core::ptr::addr_of_mut!(O_SC), g_sc as usize);
     ok &= gate_slot(iat_slot(base, b"ClipCursor"), core::ptr::addr_of_mut!(O_CC), g_cc as usize);
     ok &= gate_slot(iat_slot(base, b"SetCursorPos"), core::ptr::addr_of_mut!(O_SCP), g_scp as usize);
+    gate_slot(iat_slot(base, b"ChangeDisplaySettingsA"), core::ptr::addr_of_mut!(O_CDS), g_cds as usize);   // (borderless.rs; optional)
     ok
 }
 
@@ -259,12 +305,15 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             FIX.store((gp(b"Window\0".as_ptr(), b"FocusFix\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
             BG.store((gp(b"Window\0".as_ptr(), b"RunInBackground\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
             BG_FPS.store(gp(b"Window\0".as_ptr(), b"BackgroundFps\0".as_ptr(), 30, ini) as usize, SeqCst);
+            crate::borderless::MODE.store((gp(b"Window\0".as_ptr(), b"DisplayMode\0".as_ptr(), 0, ini) == 1) as usize, SeqCst);
             crate::sway::SWAY.store((gp(b"Window\0".as_ptr(), b"ScreenSway\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
             crate::sway::STRENGTH.store((gp(b"Window\0".as_ptr(), b"SwayStrength\0".as_ptr(), 50, ini) as usize).min(100), SeqCst);
+            crate::cloud::PCT.store((gp(b"Render\0".as_ptr(), b"CloudSpeed\0".as_ptr(), 50, ini) as usize).min(100), SeqCst);
             CON_SCALE.store((gp(b"Window\0".as_ptr(), b"ConsoleScale\0".as_ptr(), 0, ini) as usize).min(8), SeqCst);
         }
     }
     if env_is(b"C47GFX_FOCUS_FIX\0", b'0') { FIX.store(0, SeqCst); }
+    if let Some(v) = env_num(b"C47GFX_CLOUD_PCT\0") { crate::cloud::PCT.store(v.min(100), SeqCst); }  // test: CloudSpeed
     if env_is(b"C47GFX_SWAY\0", b'0') { crate::sway::SWAY.store(0, SeqCst); }       // test: ScreenSway=0
     if let Some(v) = env_num(b"C47GFX_SWAY_PCT\0") { crate::sway::STRENGTH.store(v.min(100), SeqCst); }  // test: SwayStrength
     if env_is(b"C47GFX_ASSUME_FOCUS\0", b'1') { FORCE.store(1, SeqCst); }
@@ -286,23 +335,94 @@ pub(crate) unsafe extern "system" fn watcher(_: *mut u8) -> u32 {
     let sleep = SLEEP.unwrap();
     let mut sys_done = false; let mut sway_done = false;
     loop {
-        if !sys_done { let s = module(b"system.dll"); if s != 0 { FSTATE.fetch_or(install_system(s), SeqCst); sys_done = true; } }
+        if !sys_done { let s = module(b"system.dll"); if s != 0 { FSTATE.fetch_or(install_system(s), SeqCst); sys_done = true; crate::startlog::stage(b"system.dll patches done, focus state", Some(FSTATE.load(SeqCst))); } }
         for name in [&b"renderopengl.dll"[..], b"renderd3d.dll", b"render3dfx.dll"] {
             let r = module(name);
             if r != 0 && gate_render(r) { FSTATE.fetch_or(1, SeqCst); }
         }
-        console_font();
-        if !sway_done { let d = module(b"hitmandlc.dlc"); if d != 0 { crate::sway::sway_install(d); sway_done = true; } }
+        if CON_SCALE.load(SeqCst) != 1 { crate::post::want_hook(); }   // console text size: post.rs begin_view calls console_font
+        if !sway_done { let d = module(b"hitmandlc.dlc"); if d != 0 { crate::sway::sway_install(d); crate::cloud::cloud_install(d); sway_done = true; } }
         crate::sway::sway_tick();
         crate::post::tick();                              // post-processing pass hook (post.rs)
         crate::pixfmt::tick();                            // better pixel format (pixfmt.rs)
         crate::texrep::tick();                            // texture replacement hook (texrep.rs)
         crate::glcount::tick();                           // GL call counting probe (glcount.rs)
+        crate::rast::tick();                              // rasteriser lookup-array wrappers (rast.rs)
+        if crate::post::c47gfx_post_count(1) > 0 { crate::startlog::stage_once(1, b"first frame (post pass ran)", None); }
         let front = in_front();
+        if front { crate::startlog::stage_once(2, b"game window in front", None); }
         if front { EVER_FG.store(1, SeqCst); }
-        if WAS_FG.swap(front as usize, SeqCst) == 1 && !front { switched_away(); }
+        let was = WAS_FG.swap(front as usize, SeqCst);
+        if was == 1 && !front { switched_away(); }
+        if was == 0 && front && EVER_FG.load(SeqCst) != 0 { reclip(); give_back_topmost(); }   // back in front: the clip the engine still wants
+        if !front && EVER_FG.load(SeqCst) != 0 { keep_behind(); }                  // another program in front: not on top of it
+        crate::borderless::tick();
         sleep(10);
     }
+}
+
+// ---------------------------------------------------------------- the window stays behind the program in front
+// Playtest 013 ("Windows key / Alt-Tab: I can't regain control of my mouse"), Feedbackocus_log.txt: after every
+// switch away the game window was activated again inside its own thread (c47menu focus_hold.rs) - Windows raises such a
+// window to the top of the z-order - and it had WS_EX_TOPMOST again (the engine's fullscreen window style is
+// WS_EX_TOPMOST, 0xfb9b8d0: SetWindowLongA(GWL_EXSTYLE, 8)). borderless.rs then took the topmost away with
+// HWND_NOTOPMOST, which puts a window at the top of the non-topmost windows: either way the game covered its monitor
+// above the program the player had switched to. While another program is in front, the watcher now keeps the game
+// window non-topmost and BEHIND the foreground window (asynchronous SetWindowPos: the game thread may be busy); a
+// stock fullscreen window gets its topmost back when the game is in front again.
+static BEHIND: AtomicUsize = AtomicUsize::new(0);       // times the window was put back behind the program in front
+static TOP_DROPPED: AtomicUsize = AtomicUsize::new(0);  // WS_EX_TOPMOST taken away while behind (given back on return)
+static TOP_BACK: AtomicUsize = AtomicUsize::new(0);     // times it was given back
+type FnGetWindow = unsafe extern "system" fn(usize, u32) -> usize;
+type FnGetLong = unsafe extern "system" fn(usize, i32) -> i32;
+type FnSetPos = unsafe extern "system" fn(usize, isize, i32, i32, i32, i32, u32) -> i32;
+const SWP_KEEP: u32 = 0x1 | 0x2 | 0x10 | 0x200 | 0x4000;  // NOMOVE | NOSIZE | NOACTIVATE | NOOWNERZORDER | ASYNCWINDOWPOS
+
+/// Is window `w` above window `fg` in the z-order (somewhere in front of it)?
+unsafe fn above(gw: FnGetWindow, w: usize, fg: usize) -> bool {
+    let mut h = gw(fg, 3);                                // GW_HWNDPREV
+    let mut n = 0;
+    while h != 0 && n < 4096 { if h == w { return true; } h = gw(h, 3); n += 1; }
+    false
+}
+
+/// Watcher, while another program is in front: the game window is neither topmost nor above that program.
+unsafe fn keep_behind() {
+    if FIX.load(SeqCst) == 0 { return; }
+    let Some(gf) = GET_FG else { return };
+    let u = module(b"user32.dll");
+    let (gw, gl, sp) = (export(u, b"GetWindow"), export(u, b"GetWindowLongA"), export(u, b"SetWindowPos"));
+    let fg = gf();
+    if gw == 0 || gl == 0 || sp == 0 { return; }
+    let w = crate::game_window(u);
+    if w == 0 || w == fg { return; }
+    let getlong = core::mem::transmute::<usize, FnGetLong>(gl);
+    let setpos = core::mem::transmute::<usize, FnSetPos>(sp);
+    let top = getlong(w, -20) & 8 != 0;
+    let up = fg != 0 && above(core::mem::transmute(gw), w, fg);
+    if !top && !up { return; }
+    if top { setpos(w, -2, 0, 0, 0, 0, SWP_KEEP); TOP_DROPPED.store(1, SeqCst); }   // HWND_NOTOPMOST first
+    // then right behind the program in front (unless that one is topmost itself: then it is above us already)
+    if fg != 0 && getlong(fg, -20) & 8 == 0 { setpos(w, fg as isize, 0, 0, 0, 0, SWP_KEEP); }
+    BEHIND.fetch_add(1, SeqCst);
+}
+
+/// Watcher, the game is in front again: a stock fullscreen window that had WS_EX_TOPMOST gets it back.
+unsafe fn give_back_topmost() {
+    if TOP_DROPPED.swap(0, SeqCst) == 0 || crate::borderless::MODE.load(SeqCst) != 0 { return; }
+    let u = module(b"user32.dll");
+    let sp = export(u, b"SetWindowPos");
+    let w = crate::game_window(u);
+    if w == 0 || sp == 0 { return; }
+    (core::mem::transmute::<usize, FnSetPos>(sp))(w, -1, 0, 0, 0, 0, SWP_KEEP);       // HWND_TOPMOST
+    TOP_BACK.fetch_add(1, SeqCst);
+}
+
+/// Test export: times the window was put behind the program in front | topmost taken away (pending) << 16 |
+/// topmost given back << 24.
+#[no_mangle]
+pub extern "system" fn c47gfx_zorder_state() -> usize {
+    (BEHIND.load(SeqCst) & 0xffff) | (TOP_DROPPED.load(SeqCst) & 1) << 16 | (TOP_BACK.load(SeqCst) & 0xff) << 24
 }
 
 // ---------------------------------------------------------------- console text size (playtest 004: bigger at high res)
@@ -313,13 +433,15 @@ pub(crate) unsafe extern "system" fn watcher(_: *mut u8) -> u32 {
 // variable r_font_size) also frees the text grid at +0x5c, rebuilt at the next print (0xfb97640). Device =
 // [[RenderOpenGL 0xfba7274] + 0x74]; real height = device +0x87. Once per device (a driver / size change makes a new
 // one) the scale becomes the whole number max(1, height / 480) (ini [Window] ConsoleScale: 0 = that, 1 = stock, n = n).
-// Only ever RAISED, from this thread, by writing the three floats: a bigger glyph needs fewer grid cells than the
+// Only ever RAISED, from the render thread, by writing the three floats: a bigger glyph needs fewer grid cells than the
 // existing grid holds, so no buffer changes size (making it smaller needs the setter on the game thread).
 const RGL_PREF: usize = 0x0fb7_0000;
 pub(crate) static CON_SCALE: AtomicUsize = AtomicUsize::new(0);   // ini ConsoleScale
 static CON_DEV: AtomicUsize = AtomicUsize::new(0);
 static CON_SET: AtomicUsize = AtomicUsize::new(0);                // test export: scale written (0 = none)
-unsafe fn console_font() {
+/// Render thread only (post.rs begin_view, top-level views): a size / driver change frees the old device, so the
+/// watcher thread must not read or write it (the rast.rs crash, 2026-12-12).
+pub(crate) unsafe fn console_font() {
     let g = module(b"renderopengl.dll");
     if g == 0 { return; }
     let cell = rl(0x0fba_7274, RGL_PREF, g);

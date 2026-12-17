@@ -56,10 +56,36 @@ Static RE of the local decompile (HitmanDlc at its preferred base 0x0fcc0000); n
      - In `pad_game.rs`, D-pad left (0x4) / right (0x8) are quick keys 1 / 5 today. Rebind them to
        `lean_action(0|1, held)` on each press/release edge, and call `lean_release()` in `padg_release`.
      - Mind that `[Menu] Lean=0` makes these calls no-ops (they return false). Keep the quick keys reachable some other way.
-2. **Stage 2: shooting from a lean, no gun through walls** (FIXES "Lean: shooting through walls is overpowered").
-   Find where the shot's origin and direction come from (the weapon fire path; the muzzle PosBox state
-   `PosBox_MuzzleExit`). If a ray from 47's chest to the muzzle hits geometry, block or redirect the shot, with
-   some slack. Same scene ray as fp_clamp_ray (scene vfunc 0x3c0).
+2. **Stage 2 (done, compile-only): no leaning into walls = no gun through walls, ported from Hitman 2.**
+   - **How Hitman 2 does it** (the Steam hitman2.exe is packed; read from the existing memory dump
+     `other ioi games/_dumps/hitman2_mem.bin` -> `tools/re/pe_unmap.py` -> `_dumps/h2/hitman2.exe` -> Ghidra,
+     `J:\Tools\ghidra_projects\decomp\hitman2.exe.c`; addresses are hitman2.exe's, image base 0x400000):
+     - The hero's "may I enter this state" check 0x528a60, for the lean states (state bits 0x2000 / 0x4000 at
+       owner +0x440), calls 0x529770. That function casts a scene ray (scene vfunc 0x2c4, mask 0x200002) from 47's
+       position 75 cm along row 2 of his matrix (+75 for one bit, -75 for the other).
+     - A hit refuses the lean (+0x368 = blocked, returns 0). If the ray is clear, +0x1204 = 1 / 2 records the side.
+       So 47 only leans into open space, past a corner and never into the wall beside him. The gun he leans out with
+       (LeanOut_*_Shoot) therefore never starts inside or behind a wall. The check runs on entry only.
+     - The camera adds a 10x10 cm box sweep from 47 to itself (0x4c65b0: 0x5ca4b0 / 0x5ca570 / 0x5ca7f0), so the
+       lean slide stops at walls. Ours is stage 1b's wall ray.
+     - Not the shot: H2's bullet (zshotobj.cpp, step 0x485720) still flies from the muzzle (weapon +0xab =
+       PosBox_MuzzleExit, set up at 0x4747e0). The double-tap table is the same as C47's (0x531750).
+   - **Port** (`lean.rs` lean_wall_hook / lean_gate, `[Menu] LeanWallCheck=1`, `LeanWallDist=75`,
+     `LeanWallHeight=120`; with Lean=1 only):
+     - The hero input handler's two key reads, LeanOutLeft at 0xfdf0ddd and LeanOutRight at 0xfdf0e3a (each
+       `push 0 ; push name ; call [eax+0x24]`, 10 bytes; the name pointer is compared rebased), become `call stub`.
+       The stub makes the original call; when the key is down, it asks `lean_gate(hero, side)`.
+     - lean_gate allows the lean if 47 already leaned that way last frame (`+0x3030`). Otherwise it casts a ray from
+       LeanWallHeight cm over his feet (hero +0x8e8 / +0x8ec / +0x8f0), LeanWallDist cm to that side. A hit makes the
+       key read as up: no lean bit, animation or camera slide, and no step-out (LeanOut*Shoot needs the lean bit).
+     - The side axis is the row of 47's matrix (+0x8c4, 3x3) that lies along the camera's right row, signed by it.
+       The camera hook stores that row every frame. With no camera row in the last 0.5 s the lean is allowed (stock).
+     - The keyboard and the controller's Lean_Left / Lean_Right go through the same reads.
+     - Export `c47menu_lean_wall(cm)`: cm > 0 sets LeanWallDist live. It returns refusals | gate reads << 16.
+   - Not done: a check of the shot itself (C47's shot 0xfdb0220 starts the projectile at the gun, vfunc 0x150 at
+     0xfdb0611, launch 0xfdb080a; shot.rs hooks 0xfdb07fc). With the H2 rule it shouldn't be needed. If playtests still
+     show shots through walls (e.g. 47 walks into a wall while leaning), add a ray from his chest to the projectile
+     there and start it at the hit.
    Stage 1b (same commit series, compile-only):
    - Stepped out (0x2000000): the first-person eye goes `LeanStepSide` (55) cm instead of 30.
    - F2 third-person views, at every distance (the hook runs in them too; KeepMouseControl=1 keeps it on):
@@ -67,8 +93,12 @@ Static RE of the local decompile (HitmanDlc at its preferred base 0x0fcc0000); n
      game's 1 m slide stops in front of a wall instead of looking through it. Classic view only with the hook on
      (KeepMouseControl=1 or DrawDistance != 100, the shipped defaults).
    - F1 first person: stage 1 above.
-   Tests to run (test_lean.py): lean left/right in F1, the double tap. Still to add: a third-person wall case (put
-   47 against a wall, lean, check the camera's distance to the wall).
+   **Tests to run** (`python tools/tests/run_all.py lean`, test_lean.py; none run yet):
+   - lean left / right in F1 (eye > 15 cm, roll, back after release);
+   - the double tap (state 0x2800000, eye < -40 cm);
+   - stage 2: LeanWallDist 30 m -> lean refused, refusal counter up, gate reads > 0.
+   If C1_2's start spot has a wall within 75 cm to a side, that open-space case fails by design: move 47 first.
+   Still to add: a third-person wall case (put 47 against a wall, lean, check the camera's distance to the wall).
 3. **Stage 3: third person**:
    - Done in stage 1b with the wall ray from over 47. A hook where 0xfce6f20 applies `+0x5d` (FUN_0fce6f20 spans
      to 0xfce7ee0 and holds our camera hook site 0xfce7ea1, esi = the camera) would let only the slide be capped.

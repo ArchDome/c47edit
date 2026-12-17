@@ -16,6 +16,11 @@ How (all from the engine's ZLnkObj code, HitmanDlc 0x0fdb70e0 / 0x0fdb4520 / 0x0
    with 1 / 2 split edges). The new vertex positions follow Zorin's modified butterfly scheme (an interpolating scheme: the old vertices
    stay exactly where they are, which they must - they are driven by the pose keys), with the midpoint as the fallback near boundaries.
  * UVs are per face corner, so a new corner's UV is the average of its edge's two corner UVs of that face.
+ * HPVD scales its SOURCE points in place (target = w0 * target; for each source: source *= w; target += source; HitmanDlc 0xfdb4a1f, helper
+   0xfe776c0). Stock data only blends dedicated points, but our sources are 47's live head points: left alone, every frame they would be
+   multiplied by the butterfly weights and the skull collapsed (the first in-game run: only the neck stub left). So after each new group, every
+   source s gets a RESTORE group {target s, own weight 1/w, source DUMMY weight 0}: s = (1/w) * (w * s) + 0. DUMMY is one extra point at the
+   first inserted slot; its own scaling by 0 keeps it at 0. (Butterfly weights are never 0.)
  * `limbs=True` (build feature smooth_limbs) also subdivides the hands and feet the same way. Their render vertices are VRMP copies of
    per-bone source points, so a stencil there is a blend of the SOURCE points (the copy happens after the blend stage); the weights only
    depend on the topology. Region = faces whose vertices are all copies of points of the hand / finger / foot / toe bones.
@@ -262,17 +267,16 @@ def simulate(sk, P):
     """Rest-pose model of the post-transform stages: HPVD blends then VRMP copies on the point list P (no bone matrices). Returns the
     render slots. Used to prove the index remap leaves every old vertex where it was."""
     P = [list(p) for p in P]
-    for tgt, tw, srcs in sk.hpvd:
-        w0 = raw2f(tw); a = [c * w0 for c in P[tgt]]
-        for s, w in srcs:
-            wf = raw2f(w)
-            for c in range(3): a[c] += wf * P[s][c]
-        P[tgt] = a
+    for tgt, tw, srcs in sk.hpvd:                         # as the engine does it (HitmanDlc 0xfdb4a1f): the target AND every source are
+        w0 = raw2f(tw); P[tgt] = [c * w0 for c in P[tgt]]   # scaled IN PLACE by their weight (helper 0xfe776c0: fld w / fmul [ecx] / fstp [ecx]),
+        for s, w in srcs:                                 # then each scaled source is added to the target
+            wf = raw2f(w); P[s] = [c * wf for c in P[s]]
+            for c in range(3): P[tgt][c] += P[s][c]
     for d, s in sk.vrmp: P[d // 3] = list(P[s // 3])
     return P[:sk.render]
 
 # ------------------------------------------------------------------ apply to one skinned mesh
-def smooth_mesh(lv, sk, obj_list, log=print, levels=1, limbs=False):
+def smooth_mesh(lv, sk, obj_list, log=print, levels=1, limbs=False, restore=True):
     """Smooth the head of the mesh shared by obj_list (all use the same HEAD block). Appends the data to lv; returns (stats, skin, points) or None."""
     hi = head_info(sk)
     if hi is None: return None
@@ -299,7 +303,7 @@ def smooth_mesh(lv, sk, obj_list, log=print, levels=1, limbs=False):
     if levels >= 2 and vdata:
         V2 = list(Vp) + [pos for pos, w in vdata]
         H2 = set(H) | set(range(nv, nv + len(vdata)))
-        room = HEAD_POINT_CAP - SAFETY - sk.points - len(vdata)
+        room = HEAD_POINT_CAP - SAFETY - sk.points - len(vdata) - 1     # - 1: the DUMMY slot
         if room > 0:
             nf2, vd2, st2 = subdivide(V2, new_faces, H2, budget=room, geometry=not limbs)
             if vd2:
@@ -315,11 +319,12 @@ def smooth_mesh(lv, sk, obj_list, log=print, levels=1, limbs=False):
                 stats["level2_budget_used"] = (len(vd2), room, st2["splittable"])
     mnew = len(vdata)
     if mnew == 0: return None
-    stats['new_vertices'] = mnew
-    if sk.points + mnew > HEAD_POINT_CAP:           # safety check: never exceed the engine's deform buffer (level 1 alone too big: leave the mesh as it is)
+    stats['new_vertices'] = mnew                     # (vertices on the surface; one more slot, the DUMMY, is inserted below)
+    if sk.points + mnew + 1 > HEAD_POINT_CAP:           # safety check: never exceed the engine's deform buffer (level 1 alone too big: leave the mesh as it is)
         log("smooth_head: %d points would exceed the %d-point deform buffer, mesh left unchanged" % (sk.points + mnew, HEAD_POINT_CAP)); return None
+    nvert = mnew; mnew = nvert + 1                    # + the DUMMY point at slot ins (see the doc: restore groups)
     def fin(i):                                      # old id / temporary new id -> final point index
-        if i >= nv: return ins + (i - nv)
+        if i >= nv: return ins + 1 + (i - nv)
         return i + mnew if i >= ins else i
     # --- skin block (a deep copy through bytes, then every point index through fin)
     k = K.Skin.parse(S.read_chunk(sk.to_bytes(), 0))
@@ -335,12 +340,15 @@ def smooth_mesh(lv, sk, obj_list, log=print, levels=1, limbs=False):
             if e[3]: e[2] = fin(e[2])
     zero = f2raw(0.0)
     for j, (pos, w) in enumerate(vdata):             # new groups LAST: all their sources are final by then
-        k.hpvd.append([ins + j, zero, [[fin(vp.get(s_, s_)), f2raw(float(wt))] for s_, wt in sorted(w.items())]])
+        srcs = [[fin(vp.get(s_, s_)), f2raw(float(wt))] for s_, wt in sorted(w.items()) if abs(wt) > 1e-6]
+        k.hpvd.append([ins + 1 + j, zero, srcs])
+        for s_, wr in (srcs if restore else []):      # undo the engine's in-place scaling of each source (s = s / w + 0 * DUMMY)
+            k.hpvd.append([s_, f2raw(1.0 / raw2f(wr)), [[ins, zero]]])
     # --- mesh arrays (points, faces, uv)
-    Pf = [tuple(v) for v in V[:ins]] + [tuple(pos) for pos, w in vdata] + [tuple(v) for v in V[ins:]]
+    Pf = [tuple(v) for v in V[:ins]] + [(0.0, 0.0, 0.0)] + [tuple(pos) for pos, w in vdata] + [tuple(v) for v in V[ins:]]
     if limbs:                                         # stored rest values of the new points = what the engine's blend stage gives (sources may be blended points)
         rs = simulate(k, Pf)
-        for j in range(mnew): Pf[ins + j] = tuple(rs[ins + j])
+        for j in range(1, mnew): Pf[ins + j] = tuple(rs[ins + j])
     P2 = [struct.pack("<3f", *v) for v in Pf]
     tris = [f for f in new_faces if len(f.v) == 3]; quads = [f for f in new_faces if len(f.v) == 4]
     ordered = tris + quads                            # the engine's order: triangles first, then quads
@@ -353,8 +361,6 @@ def smooth_mesh(lv, sk, obj_list, log=print, levels=1, limbs=False):
             c = list(f.uv) + [(0.0, 0.0)] * (4 - len(f.uv))
             uvs += [c[0][0], c[0][1], c[1][0], c[1][1], c[2][0], c[2][1], c[3][0], c[3][1]]
     uv_b = struct.pack("<%df" % len(uvs), *uvs)
-    ntex_new = sum(1 for f in ordered if f.rec[0] & 0x30)
-    ntex_old = sum(1 for f in faces if f.rec[0] & 0x30)
     R = lambda t: lv.root.find(t)
     rev, caf, xtf, cvu, cxep = (bytearray(R(t).maindata) for t in ("REVP", "CAFP", "XTFP", "CVUP", "CXEP"))
     voff = len(rev) // 4; rev += b"".join(P2)
@@ -364,7 +370,8 @@ def smooth_mesh(lv, sk, obj_list, log=print, levels=1, limbs=False):
     ftxo = len(xtf) + 1
     xtf += struct.pack("<III", uv1o, uv2o, len(ordered)) + rec_b
     exo = len(cxep) + 1; cxep += k.to_bytes()
-    lv.add_ftx_faces(ntex_new - ntex_old)
+    lv.add_ftx_faces(len(ordered))                     # scene word 1 = ALL face records in XTFP (the old block stays in the pack): adding only
+                                                      # the difference left the count short and the last-loaded objects (sky, backdrop) untextured
     for t, d in (("REVP", rev), ("CAFP", caf), ("XTFP", xtf), ("CVUP", cvu), ("CXEP", cxep)): R(t).maindata = bytes(d)
     heads = bytearray(R("AEHP").maindata)
     for o in obj_list:
@@ -375,7 +382,7 @@ def smooth_mesh(lv, sk, obj_list, log=print, levels=1, limbs=False):
         n = min(15, (len(heads) - o.hoff) // 4)
         struct.pack_into("<%dI" % n, heads, o.hoff, *h[:n])
     R("AEHP").maindata = bytes(heads)
-    stats.update(points=(sk.points, k.points), render=(sk.render, k.render), ins=ins, faces_total=(len(faces), len(ordered)))
+    stats.update(points=(sk.points, k.points), render=(sk.render, k.render), ins=ins, inserted=mnew, faces_total=(len(faces), len(ordered)))
     return stats, k, P2
 
 def verify(lv_old, lv_new, objs_old, objs_new, k_old, k_new, mnew, ins):
@@ -394,7 +401,8 @@ def verify(lv_old, lv_new, objs_old, objs_new, k_old, k_new, mnew, ins):
     for i, pos in enumerate(ro):
         q = rn[fin(i)]; worst = max(worst, max(abs(pos[c] - q[c]) for c in range(3)))
     if worst > 1e-4: problems.append("old render vertex moved by %.5f" % worst)
-    err = max(max(abs(rn[ins + j][c] - Pn[ins + j][c]) for c in range(3)) for j in range(mnew))
+    err = max(max(abs(rn[ins + j][c] - Pn[ins + j][c]) for c in range(3)) for j in range(1, mnew))   # slot ins = the DUMMY (ends at 0)
+
     if err > 1e-3: problems.append("new vertex differs from its blend by %.5f" % err)
     def edge_counts(m):
         p = m["p"]; c = collections.Counter()
@@ -434,19 +442,20 @@ def groups_of(lv, objs):
         if len(h) >= 15: g[tuple(h[6:13]) + (h[14],)].append(o)
     return list(g.values())
 
-def apply(lv, log=print, verify_too=False, old=None, levels=1, limbs=False):
-    """Smooth every 47 head in the level (lv modified in place). Returns [(names, stats)]; raises if verify_too and a check fails."""
+def apply(lv, log=print, verify_too=False, old=None, levels=1, limbs=False, restore=True):
+    """Smooth every 47 head in the level (lv modified in place). Returns [(names, stats)]; raises if verify_too and a check fails.
+    restore=False reproduces the first, broken build (no restore groups: the head collapses in game); only for the in-game test's --stock run."""
     out = []
     for off, (ch, raw, objs) in list(K.skins(lv).items()):
         sk = K.Skin.parse(ch)
         if head_info(sk) is None: continue
         for ol in groups_of(lv, objs):
-            res = smooth_mesh(lv, sk, ol, log, levels=levels, limbs=limbs)
+            res = smooth_mesh(lv, sk, ol, log, levels=levels, limbs=limbs, restore=restore)
             if res is None: continue
             st, knew, P2 = res
             if verify_too:
                 same = lambda L, o: [x for x in L.objects if x.name == o.name and x.path == o.path][0]
-                probs, info = verify(old, lv, [same(old, o) for o in ol], [same(lv, o) for o in ol], sk, knew, st["new_vertices"], st["ins"])
+                probs, info = verify(old, lv, [same(old, o) for o in ol], [same(lv, o) for o in ol], sk, knew, st["inserted"], st["ins"])
                 st["verify"] = info
                 if probs: raise ValueError("verification failed for %s: %s" % (K.objpath(ol[0]), probs))
             out.append((", ".join(K.objpath(o) for o in ol), st))

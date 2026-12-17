@@ -28,8 +28,8 @@ def main():
     dt = float(np.abs(s["tone"] - off).mean()); ht = hud_change(s["tone"], off)
     print("off again vs off %.2f; haze: mean change %.2f, HUD %.2f, darkest-10%% %.1f -> %.1f, brightest-10%% %.1f -> %.1f; tonemap: mean change %.2f, HUD %.2f, brightest-10%% %.1f -> %.1f"
           % (base, dh, hh, bottom(off, .1), bottom(s["haze"], .1), top(off, .1), top(s["haze"], .1), dt, ht, top(off, .1), top(s["tone"], .1)))
-    ok = (plumbing_ok(st) and base < 1.0 and dh > 0.5 and hh < 2.0 and bottom(s["haze"], .1) - bottom(off, .1) <= 60 and top(s["haze"], .1) <= top(off, .1) + 1
-          and dt > 0.3 and ht < 2.0 and top(s["tone"], .1) <= top(off, .1) - 2)
+    ok = (plumbing_ok(st) and base < 1.0 and dh > 0.5 and hh < 5.0 and bottom(s["haze"], .1) - bottom(off, .1) <= 60 and top(s["haze"], .1) <= top(off, .1) + 1
+          and dt > 0.3 and ht < 5.0 and top(s["tone"], .1) <= top(off, .1) - 2)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

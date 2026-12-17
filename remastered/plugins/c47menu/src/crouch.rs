@@ -27,11 +27,41 @@ static mut CROUCH_H: [u32; 7] = [0; 7];  // looked-up crouch handles (per 47 obj
 static mut SAVED_H: [u32; 7] = [0; 7];   // the replaced handles while crouching
 static mut SNEAK_BEFORE: bool = false;
 
+// Slot data (tasks/notes/re-animation.md "Why the crouch walk's leg breaks"). A slot is 0xa4 bytes: the clip handle
+// (= the clip record) at +0, then data the engine MEASURES from that clip once, at set-up: hero vfunc 0x808 calls
+// vfunc 0x80c (0xfddc320, `(slot, 1)` for the movement and turn slots) per slot, which plays the clip on 47 (vfunc
+// 0x560), reads the foot bones' world positions (vfunc 0x70c on the bones at hero +0x741 / +0x745 / +0x751) and stores
+// root motion and foot data in the slot. Writing only the handle left the sneak clips' measurements in place under the
+// crouch clips. [Menu] CrouchSlotData=1: once per 47, measure each crouch clip with the engine's own vfunc 0x80c and
+// keep the slot image; crouching then swaps the whole slot, releasing puts the whole stock slot back.
+// The idle slot (+0x1001, index 0) is not measured by the engine (vfunc 0x808 skips it): handle only.
+pub(crate) static CROUCH_SLOT_DATA: AtomicUsize = AtomicUsize::new(0);  // [Menu] CrouchSlotData (default 0 = off)
+const SLOT_SIZE: usize = 0xa4;
+static mut CROUCH_IMG: [[u8; SLOT_SIZE]; 7] = [[0; SLOT_SIZE]; 7];   // measured crouch slots (per 47)
+static mut SAVED_IMG: [[u8; SLOT_SIZE]; 7] = [[0; SLOT_SIZE]; 7];    // the stock slots replaced while crouching
+static mut IMG_READY: bool = false;                                    // CROUCH_IMG belongs to HERO
+
+/// Measure the crouch clips into CROUCH_IMG with the engine's slot set-up (vfunc 0x80c). Each slot is put back to its
+/// stock bytes right after, so nothing changes until the key is held.
+unsafe fn measure_slots(h: usize) {
+    let init: unsafe extern "thiscall" fn(usize, usize, u32) = core::mem::transmute(u32at(u32at(h) + 0x80c));
+    for (i, (off, _)) in SLOTS.iter().enumerate().skip(1) {
+        let slot = h + off;
+        let stock = core::ptr::read_unaligned(slot as *const [u8; SLOT_SIZE]);
+        (slot as *mut u32).write_unaligned(CROUCH_H[i]);
+        init(h, slot, 1);
+        CROUCH_IMG[i] = core::ptr::read_unaligned(slot as *const [u8; SLOT_SIZE]);
+        core::ptr::write_unaligned(slot as *mut [u8; SLOT_SIZE], stock);
+    }
+    IMG_READY = true;
+    CROUCH_DBG.fetch_or(1 << 17, SeqCst);
+}
+
 /// A clip of 47's set by name, found from a known clip's handle: the set's clip records sit contiguously in memory,
 /// 0x8c bytes each (the 132-byte file record + 8), name inline at +0 - so walk both ways from the anchor. Needed because
 /// hero vfunc 0x690 (-> 0x47c: searches the anim sets at hero +0xd6 / +0xd2) can't find 47's clips in every level
 /// after set-up (C4_1: +0xd6 is 0 and +0xd2 is another set, even "Sneak_Ambient" -> 0; 2026-11-30).
-unsafe fn find_clip(anchor: usize, name: &[u8]) -> u32 {
+pub(crate) unsafe fn find_clip(anchor: usize, name: &[u8]) -> u32 {
     if !ok(anchor, 0x8c) { return 0; }
     for dir in [1isize, -1] {
         let mut p = anchor as isize;
@@ -61,7 +91,12 @@ pub(crate) unsafe fn crouch_set(on: bool) -> bool {
         if CROUCH_ON.swap(0, SeqCst) == 0 { return false; }
         if h != 0 && h == HERO && ok(h, 0x3040) {
             for (i, (off, _)) in SLOTS.iter().enumerate() {
-                if u32at(h + off) as u32 == CROUCH_H[i] { ((h + off) as *mut u32).write_unaligned(SAVED_H[i]); }
+                if u32at(h + off) as u32 != CROUCH_H[i] { continue; }
+                if IMG_READY && i > 0 {
+                    core::ptr::write_unaligned((h + off) as *mut [u8; SLOT_SIZE], SAVED_IMG[i]);
+                } else {
+                    ((h + off) as *mut u32).write_unaligned(SAVED_H[i]);
+                }
             }
             if !SNEAK_BEFORE {
                 let st = (h + 0x3034) as *mut u32; st.write_unaligned(st.read_unaligned() & !SNEAK_BIT);
@@ -80,11 +115,18 @@ pub(crate) unsafe fn crouch_set(on: bool) -> bool {
             CROUCH_H[i] = if c != 0 { c } else { find(h, nm.as_ptr()) };
         }
         HERO = h;
+        IMG_READY = false;
     }
     if CROUCH_H.iter().any(|&x| x == 0) { CROUCH_DBG.fetch_or(1 << 16, SeqCst); return false; }
+    if CROUCH_SLOT_DATA.load(SeqCst) != 0 && !IMG_READY { measure_slots(h); }
     for (i, (off, _)) in SLOTS.iter().enumerate() {
         SAVED_H[i] = u32at(h + off) as u32;
-        ((h + off) as *mut u32).write_unaligned(CROUCH_H[i]);
+        if IMG_READY && i > 0 {
+            SAVED_IMG[i] = core::ptr::read_unaligned((h + off) as *const [u8; SLOT_SIZE]);
+            core::ptr::write_unaligned((h + off) as *mut [u8; SLOT_SIZE], CROUCH_IMG[i]);
+        } else {
+            ((h + off) as *mut u32).write_unaligned(CROUCH_H[i]);
+        }
     }
     let st = (h + 0x3034) as *mut u32; let v = st.read_unaligned();
     SNEAK_BEFORE = v & SNEAK_BIT != 0;

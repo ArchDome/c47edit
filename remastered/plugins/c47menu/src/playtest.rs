@@ -2,7 +2,8 @@
 //! The owner's notes come with data, so nobody has to ask what happened:
 //!   F12 (SnapshotKey)       <game>\Feedback\NNN_<level>_<hhmmss>.png + .json: the GAME frame (read from the GL back buffer at
 //!                           SwapBuffers, before any plugin overlay; with a menu / the laptop up the last clean frame, at most
-//!                           2 s old, is used - the pause menu does not end up in it) and the state: level, game time, wall
+//!                           8 s old, is used - a menu opened just before F12 does not end up in it; older than that,
+//!                           the screen as it is now, e.g. the debrief laptop) and the state: level, game time, wall
 //!                           clock, build (BUILD.txt), 47 (position, facing, health, armour, outfit, item in hand, inventory,
 //!                           camera mode), every character within 30 m (name, position, distance, dead), the last 30 s of
 //!                           events, the active mod switches (the ini files). "Snapshot N saved" on screen.
@@ -43,7 +44,9 @@ struct Api {
 static mut API: Option<Api> = None;
 
 pub(crate) static PT_ON: AtomicUsize = AtomicUsize::new(0);
-static PT_KEY: AtomicUsize = AtomicUsize::new(0x7b);               // F12
+static PT_KEY: AtomicUsize = AtomicUsize::new(0x7b);
+/// The snapshot key (keys_page.rs).
+pub(crate) fn pt_bound_key() -> usize { PT_KEY.load(SeqCst) }               // F12
 static PT_OVERLAY: AtomicUsize = AtomicUsize::new(0);
 static PT_CTRL: AtomicUsize = AtomicUsize::new(0);
 static PT_REQ: AtomicUsize = AtomicUsize::new(0);
@@ -159,6 +162,42 @@ unsafe fn game_time() -> f32 {
     if !ok(si, 0x37d0) { return 0.0; }
     ((si + 0x37c5) as *const f64).read_unaligned() as f32
 }
+// Time since the game process started (owner, playtest 018: "a timer that starts silently as soon as the game opens",
+// to say when something was noticed). kernel32 GetProcessTimes(GetCurrentProcess()) creation time vs
+// GetSystemTimeAsFileTime (both 100 ns FILETIMEs), so it counts from the launch, not from when the plugin loaded;
+// fallback: GetTickCount since pt_init. Shown on the Ctrl+F12 overlay, "up" in every session log line, "since_launch"
+// in the F12 snapshot JSON.
+static mut UP_T0: u64 = 0;                                          // process creation (FILETIME), 0 = not read
+static mut UP_TICK0: u32 = 0;
+unsafe fn up_init() {
+    UP_TICK0 = now_ms();
+    let k = module(b"kernel32.dll");
+    let (gpt, gcp) = (export(k, b"GetProcessTimes"), export(k, b"GetCurrentProcess"));
+    if gpt == 0 || gcp == 0 { return; }
+    let gcp: unsafe extern "system" fn() -> isize = core::mem::transmute(gcp);
+    let gpt: unsafe extern "system" fn(isize, *mut u64, *mut u64, *mut u64, *mut u64) -> i32 = core::mem::transmute(gpt);
+    let (mut c, mut e, mut kt, mut ut) = (0u64, 0u64, 0u64, 0u64);
+    if gpt(gcp(), &mut c, &mut e, &mut kt, &mut ut) != 0 { UP_T0 = c; }
+}
+/// Whole seconds since the game process started.
+pub(crate) unsafe fn up_secs() -> u32 {
+    if UP_T0 != 0 {
+        let f = export(module(b"kernel32.dll"), b"GetSystemTimeAsFileTime");
+        if f != 0 {
+            let f: unsafe extern "system" fn(*mut u64) = core::mem::transmute(f);
+            let mut now = 0u64; f(&mut now);
+            if now > UP_T0 { return ((now - UP_T0) / 10_000_000) as u32; }
+        }
+    }
+    now_ms().wrapping_sub(UP_TICK0) / 1000
+}
+/// "HH:MM:SS" since the launch.
+fn up_str<const N: usize>(b: &mut Buf<N>, s: u32) {
+    let h = s / 3600; if h < 10 { b.s(b"0"); } b.int(h as i64); b.s(b":"); b.pad2((s / 60 % 60) as u16); b.s(b":"); b.pad2((s % 60) as u16);
+}
+/// Tests: seconds since the launch.
+#[no_mangle]
+pub extern "system" fn c47menu_pt_uptime() -> u32 { unsafe { up_secs() } }
 unsafe fn level_str() -> &'static [u8] { let l = &*core::ptr::addr_of!(LEVEL); &l[..cstr_len(l)] }
 
 unsafe fn log_open() -> bool {
@@ -196,6 +235,7 @@ unsafe fn log_write(line: &[u8]) {
 unsafe fn stamp(b: &mut Buf<512>) {
     let t = local_time();
     b.s(b"{\"t\":\""); b.pad2(t[4]); b.s(b":"); b.pad2(t[5]); b.s(b":"); b.pad2(t[6]);
+    b.s(b"\",\"up\":\""); up_str(b, up_secs());
     b.s(b"\",\"gt\":"); b.f1(game_time()); b.s(b",\"lvl\":\""); b.esc(level_str()); b.s(b"\"");
 }
 
@@ -235,21 +275,99 @@ unsafe fn module_of(addr: usize, name: &mut Buf<48>) -> usize {
     0
 }
 unsafe fn hex(b: &mut Buf<96>, v: usize) { b.s(b"0x"); for i in (0..8).rev() { let d = ((v >> (4 * i)) & 15) as u8; b.s(&[if d < 10 { b'0' + d } else { b'a' + d - 10 }]); } }
-unsafe extern "system" fn pt_uef(info: usize) -> usize {
-    if info != 0 {
-        let rec = u32at(info);
-        if rec != 0 {
-            let (code, addr) = (u32at(rec), u32at(rec + 12));
-            let mut m: Buf<48> = Buf::new();
-            let off = module_of(addr, &mut m);
-            let mut t: Buf<96> = Buf::new();
-            t.s(b"code "); hex(&mut t, code); t.s(b" at "); if m.n > 0 { t.s(&m.b[..m.n]); t.s(b"+"); hex(&mut t, off); } else { hex(&mut t, addr); }
-            pt_event(b"crash", &t.b[..t.n]);
-            dbg_add(13, 1);
+/// The crash report as a text file, Feedback\crash_<hhmmss>.txt (owner's ideas inbox 2026-12-03): the exception, where
+/// (module + offset), the registers, the return addresses found on the stack, and the last events of the session log.
+/// Everything is built in static buffers - a stack overflow (0xc00000fd) leaves a few KB of stack, no more.
+static mut CR_TXT: Buf<4096> = Buf::new();
+static mut CR_PATH: [u8; 320] = [0; 320];
+unsafe fn hex8(b: &mut Buf<4096>, v: usize) { b.s(b"0x"); for i in (0..8).rev() { let d = ((v >> (4 * i)) & 15) as u8; b.s(&[if d < 10 { b'0' + d } else { b'a' + d - 10 }]); } }
+unsafe fn where_str(b: &mut Buf<4096>, addr: usize) {
+    let mut m: Buf<48> = Buf::new();
+    let off = module_of(addr, &mut m);
+    if m.n > 0 { b.s(&m.b[..m.n]); b.s(b"+"); hex8(b, off); } else { hex8(b, addr); }
+}
+unsafe fn in_module(addr: usize) -> bool { let mut m: Buf<48> = Buf::new(); module_of(addr, &mut m); m.n > 0 }
+pub(crate) unsafe fn pt_crash_report(info: usize) {
+    if info == 0 { return; }
+    let rec = u32at(info); let ctx = u32at(info + 4);
+    if rec == 0 { return; }
+    let (code, addr) = (u32at(rec), u32at(rec + 12));
+    let mut m: Buf<48> = Buf::new();
+    let off = module_of(addr, &mut m);
+    let mut t: Buf<96> = Buf::new();
+    t.s(b"code "); hex(&mut t, code); t.s(b" at "); if m.n > 0 { t.s(&m.b[..m.n]); t.s(b"+"); hex(&mut t, off); } else { hex(&mut t, addr); }
+    pt_event(b"crash", &t.b[..t.n]);
+    dbg_add(13, 1);
+    // the text report
+    let r = &mut *core::ptr::addr_of_mut!(CR_TXT);
+    r.n = 0;
+    r.s(b"CRASH exception "); hex8(r, code as usize); r.s(b" at "); where_str(r, addr); r.s(b" ("); hex8(r, addr); r.s(b")\n");
+    r.s(b"level "); r.s(level_str()); r.s(b", game time "); r.f1(game_time()); r.s(b" s\n");
+    if code == 0xC000_00FD { r.s(b"STACK OVERFLOW (endless recursion); the stack refs below are the top of the stack at the fault\n"); }
+    let esp = if ok(ctx, 0xcc) { u32at(ctx + 0xC4) } else { 0 };
+    if ok(ctx, 0xcc) {
+        r.s(b"regs eip "); hex8(r, u32at(ctx + 0xB8)); r.s(b" esp "); hex8(r, esp); r.s(b" ebp "); hex8(r, u32at(ctx + 0xB4));
+        r.s(b"\n     eax "); hex8(r, u32at(ctx + 0xB0)); r.s(b" ebx "); hex8(r, u32at(ctx + 0xA4)); r.s(b" ecx "); hex8(r, u32at(ctx + 0xAC));
+        r.s(b" edx "); hex8(r, u32at(ctx + 0xA8)); r.s(b"\n     esi "); hex8(r, u32at(ctx + 0xA0)); r.s(b" edi "); hex8(r, u32at(ctx + 0x9C)); r.s(b"\n");
+    }
+    if esp != 0 {
+        r.s(b"stack refs (return addresses in loaded modules, nearest first):\n");
+        let mut found = 0;
+        for i in 0..1024usize {
+            let a = esp + 4 * i;
+            if !ok(a, 4) { break; }
+            let v = u32at(a);
+            if v > 0x10000 && in_module(v) { r.s(b"  "); where_str(r, v); r.s(b"\n"); found += 1; if found >= 24 { break; } }
         }
     }
+    r.s(b"last events (oldest first; the session log has the rest):\n");
+    let n = EV_N.load(SeqCst);
+    let from = if n > 40 { n - 40 } else { 0 };
+    for k in from..n {
+        let e = &(*core::ptr::addr_of!(EVS))[k % NEV];
+        r.s(b"  gt "); r.f1(e.gt); r.s(b" "); r.s(&e.kind[..cstr_len(&e.kind)]); r.s(b": ");
+        let tx = &e.text[..cstr_len(&e.text)]; for &c in tx { if c >= 32 && c < 127 { r.s(&[c]); } }
+        r.s(b"\n");
+    }
+    if DIRN == 0 { return; }
+    let tm = local_time();
+    let mut nm: Buf<64> = Buf::new();
+    nm.s(b"crash_"); nm.pad2(tm[4]); nm.pad2(tm[5]); nm.pad2(tm[6]); nm.s(b".txt");
+    CR_PATH = feedback(&nm.b);
+    write_all(&*core::ptr::addr_of!(CR_PATH), &r.b[..r.n]);
+}
+/// A text report Feedback\<prefix><hhmmss>.txt (saves.rs: load_diff_). false = no Feedback folder / write failed.
+pub(crate) unsafe fn pt_write_report(prefix: &[u8], data: &[u8]) -> bool {
+    if DIRN == 0 { return false; }
+    let tm = local_time();
+    let mut nm: Buf<64> = Buf::new();
+    nm.s(prefix); nm.pad2(tm[4]); nm.pad2(tm[5]); nm.pad2(tm[6]); nm.s(b".txt");
+    let p = feedback(&nm.b);
+    write_all(&p, data)
+}
+unsafe extern "system" fn pt_uef(info: usize) -> usize {
+    pt_crash_report(info);
     if PREV_UEF != 0 { let f: FnSetUef = core::mem::transmute(PREV_UEF); return f(info); }
     0                                                               // EXCEPTION_CONTINUE_SEARCH
+}
+
+/// Test export: run the crash report on a made-up exception (code 0xe0c47001, "at" this function, esp = here) - the
+/// harmless fault of tools/tests/test_crash_report.py. The file name is copied to `out` (320 bytes); returns the crash
+/// events logged so far.
+#[no_mangle]
+pub extern "system" fn c47menu_pt_fake_crash(out: *mut u8) -> usize {
+    unsafe {
+        let mut ctx = [0u32; 0x2d0 / 4];
+        let probe = 0u32;
+        ctx[0xC4 / 4] = core::ptr::addr_of!(probe) as u32;
+        ctx[0xB8 / 4] = c47menu_pt_fake_crash as usize as u32;
+        let mut rec = [0u32; 20];
+        rec[0] = 0xe0c4_7001; rec[3] = c47menu_pt_fake_crash as usize as u32;
+        let info = [rec.as_ptr() as u32, ctx.as_ptr() as u32];
+        pt_crash_report(info.as_ptr() as usize);
+        if !out.is_null() { let p = &*core::ptr::addr_of!(CR_PATH); for i in 0..320 { *out.add(i) = p[i]; } }
+        (core::ptr::addr_of!(c47menu_pt) as *const i32).add(13).read() as usize
+    }
 }
 
 // ---------------------------------------------------------------- scanning the engine's objects (game thread, once a second)
@@ -565,6 +683,62 @@ unsafe fn ini_lines(path: &[u8], j: &mut Buf<{ 120 * 1024 }>) {
     }
 }
 
+// ---------------------------------------------------------------- look / eye smoothness (owner 2026-12-02: "first person is very jittery")
+// Every camera set (the final view the game gets) is one entry: game time (ms), the view's yaw / pitch (deg) and the eye's ground position.
+// The snapshot prints the last 2 s as per-frame deltas, so one F12 during a walk or a turn shows whether the view moved evenly:
+// "look_last_2s": {frames, fps, dt_ms {min,max}, max_dyaw_cdeg / max_dpitch_cdeg (1/100 deg), max_eye_step_cm, per-frame
+// [dt_ms, dyaw_cdeg, dpitch_cdeg, eye_step_cm]}. Frame times that vary (dt_ms) with yaw per frame that does not follow them = jitter.
+const NLK: usize = 512;
+static mut LK_T: [u32; NLK] = [0; NLK];
+static mut LK_V: [[f32; 4]; NLK] = [[0.0; 4]; NLK];                  // yaw, pitch, eye x, eye z
+static LK_N: AtomicUsize = AtomicUsize::new(0);
+pub(crate) unsafe fn pt_look(m: *const f32, pos: *const f32) {
+    if PT_ON.load(SeqCst) == 0 { return; }
+    let t = match crate::lean::lean_ms() { Some(t) => t, None => return };
+    let n = LK_N.load(SeqCst);
+    if n > 0 && LK_T[(n - 1) % NLK] == t { return; }                 // the same frame twice (fp_record + fp_clamp)
+    let (fx, fy, fz) = (*m, *m.add(1), *m.add(2));
+    let yaw = atan2_deg(fz, fx); let pitch = atan2_deg(fy, sqrt_f(fx * fx + fz * fz));
+    LK_T[n % NLK] = t; LK_V[n % NLK] = [yaw, pitch, *pos, *pos.add(2)];
+    LK_N.store(n + 1, SeqCst);
+}
+unsafe fn look_json(j: &mut Buf<{ 120 * 1024 }>) {
+    let total = LK_N.load(SeqCst);
+    let last = if total > 0 { LK_T[(total - 1) % NLK] } else { 0 };
+    let mut from = total.saturating_sub(NLK);
+    while from < total && last.wrapping_sub(LK_T[from % NLK]) > 2000 { from += 1; }
+    j.s(b",\"look_last_2s\":{\"frames\":"); j.int((total - from) as i64);
+    let (mut dmin, mut dmax, mut ymax, mut pmax, mut emax) = (1_000_000u32, 0u32, 0.0f32, 0.0f32, 0.0f32);
+    for k in from + 1..total {
+        let (a, b) = (k - 1, k);
+        let dt = LK_T[b % NLK].wrapping_sub(LK_T[a % NLK]);
+        let mut dy = LK_V[b % NLK][0] - LK_V[a % NLK][0]; if dy > 180.0 { dy -= 360.0; } if dy < -180.0 { dy += 360.0; }
+        let dp = LK_V[b % NLK][1] - LK_V[a % NLK][1];
+        let (ex, ez) = (LK_V[b % NLK][2] - LK_V[a % NLK][2], LK_V[b % NLK][3] - LK_V[a % NLK][3]);
+        let es = sqrt_f(ex * ex + ez * ez);
+        if dt < dmin { dmin = dt; } if dt > dmax { dmax = dt; }
+        let (ay, ap) = (if dy < 0.0 { -dy } else { dy }, if dp < 0.0 { -dp } else { dp });
+        if ay > ymax { ymax = ay; } if ap > pmax { pmax = ap; } if es > emax { emax = es; }
+    }
+    if total - from > 1 {
+        let span = last.wrapping_sub(LK_T[from % NLK]).max(1);
+        j.s(b",\"fps\":"); j.int(((total - from - 1) as u32 * 1000 / span) as i64);
+        j.s(b",\"dt_ms_min\":"); j.int(dmin as i64); j.s(b",\"dt_ms_max\":"); j.int(dmax as i64);
+        j.s(b",\"max_dyaw_cdeg\":"); j.int((ymax * 100.0) as i64); j.s(b",\"max_dpitch_cdeg\":"); j.int((pmax * 100.0) as i64);
+        j.s(b",\"max_eye_step_cm\":"); j.f1(emax);
+    }
+    j.s(b",\"per_frame\":[");
+    for k in from + 1..total {
+        let (a, b) = (k - 1, k);
+        let dt = LK_T[b % NLK].wrapping_sub(LK_T[a % NLK]);
+        let mut dy = LK_V[b % NLK][0] - LK_V[a % NLK][0]; if dy > 180.0 { dy -= 360.0; } if dy < -180.0 { dy += 360.0; }
+        let dp = LK_V[b % NLK][1] - LK_V[a % NLK][1];
+        let (ex, ez) = (LK_V[b % NLK][2] - LK_V[a % NLK][2], LK_V[b % NLK][3] - LK_V[a % NLK][3]);
+        if k > from + 1 { j.s(b","); }
+        j.s(b"["); j.int(dt as i64); j.s(b","); j.int((dy * 100.0) as i64); j.s(b","); j.int((dp * 100.0) as i64); j.s(b","); j.int((sqrt_f(ex * ex + ez * ez) * 10.0) as i64); j.s(b"]");
+    }
+    j.s(b"]}");
+}
 unsafe fn build_json(nv: &Nav, frame_name: &[u8], menu: bool, frame_age: u32, snap: usize) -> usize {
     let j = &mut *core::ptr::addr_of_mut!(JBUF);
     j.n = 0;
@@ -574,9 +748,13 @@ unsafe fn build_json(nv: &Nav, frame_name: &[u8], menu: bool, frame_age: u32, sn
     j.s(b",\"build\":\""); { let bb = &*core::ptr::addr_of!(BUILD); j.esc(&bb[..cstr_len(bb)]); } j.s(b"\"");
     j.s(b",\"level\":\""); j.esc(level_str()); j.s(b"\"");
     j.s(b",\"wall_clock\":\""); j.int(t[0] as i64); j.s(b"-"); j.pad2(t[1]); j.s(b"-"); j.pad2(t[3]); j.s(b" "); j.pad2(t[4]); j.s(b":"); j.pad2(t[5]); j.s(b":"); j.pad2(t[6]); j.s(b"\"");
+    j.s(b",\"since_launch\":\""); up_str(j, up_secs()); j.s(b"\"");
     j.s(b",\"game_time_s\":"); j.f1(game_time());
     j.s(b",\"menu_or_laptop_up\":"); j.s(if menu { b"true" } else { b"false" });
     j.s(b",\"frame_age_ms\":"); j.int(frame_age as i64);
+    j.s(b",\"pad\":[");                                            // input.rs pad_diag: the controller as the worker saw it
+    for (k, v) in crate::input::pad_diag().iter().enumerate() { if k != 0 { j.s(b","); } j.int(*v); }
+    j.s(b"]");
     let h = HERO;
     j.s(b",\"hero\":{");
     let mut hp = [0.0f32; 3];
@@ -598,6 +776,13 @@ unsafe fn build_json(nv: &Nav, frame_name: &[u8], menu: bool, frame_age: u32, sn
         let n = inventory(nv, h, &mut ws);
         for i in 0..n { if i > 0 { j.s(b","); } j.s(b"\""); j.gstr(obj_name(u32at(ws[i] + 0x70)), 48); j.s(b"\""); }
         j.s(b"]");
+        // hold-G throw counters (throw_any.rs ta_snapshot: taps, throws, refused, held ms, presses, drop fails, why, ...)
+        let mut tc = [0u32; 16];
+        if crate::throw_any::ta_snapshot(&mut tc) {
+            j.s(b",\"throw_g\":[");
+            for i in 0..16 { if i > 0 { j.s(b","); } j.int(tc[i] as i32 as i64); }
+            j.s(b"]");
+        }
     } else { j.s(b"\"found\":false"); }
     let cm = FP_ON.load(SeqCst);
     let unlocked = (*core::ptr::addr_of!(c47menu_cam))[0] != 0;
@@ -635,7 +820,8 @@ unsafe fn build_json(nv: &Nav, frame_name: &[u8], menu: bool, frame_age: u32, sn
         if !first { j.s(b","); } first = false;
         j.s(b"{\"ago_s\":"); j.f1(ago as f32 / 1000.0); j.s(b",\"text\":\""); j.esc(&e.text[..cstr_len(&e.text)]); j.s(b"\"}");
     }
-    j.s(b"],\"mods\":{\"c47menu_state\":"); j.int(STATE as i64);
+    j.s(b"]"); look_json(j);
+    j.s(b",\"mods\":{\"c47menu_state\":"); j.int(STATE as i64);
     j.s(b",\"c47menu_ini\":["); ini_lines(&*core::ptr::addr_of!(INI), j);
     j.s(b"],\"c47gfx_ini\":[");
     let mut gp = [0u8; 320]; let ip = &*core::ptr::addr_of!(INI);
@@ -652,7 +838,10 @@ static mut JBUF: Buf<{ 120 * 1024 }> = Buf::new();
 unsafe fn snapshot(nv: &Nav, g: &Gl, hdc: usize, menu: bool) {
     let n = PT_N.load(SeqCst) + 1;
     scan(nv);
-    if !menu || !FRAME_VALID { if !grab(g, hdc) { dbg(1, 1); return; } }
+    // with a menu up the last clean frame is used, but only while it is recent: a debrief laptop / long menu otherwise
+    // showed a minutes-old game frame (owner, playtest 031: 47's death instead of the debrief) -> grab what is on screen
+    let stale = now_ms().wrapping_sub(FRAME_AT) > 8000;
+    if !menu || !FRAME_VALID || stale { if !grab(g, hdc) { dbg(1, 1); return; } }
     let age = now_ms().wrapping_sub(FRAME_AT);
     let t = local_time();
     let mut nm: Buf<96> = Buf::new();
@@ -687,6 +876,10 @@ pub(crate) unsafe fn pt_swap(g: &Gl, hdc: usize) {
     if let Some((hp, _)) = hero_hp() {
         if LAST_HP != i32::MIN && hp < LAST_HP {
             let mut b: Buf<96> = Buf::new(); b.s(if hp <= 0 { b"47 died, health " } else { b"47 hit, health " }); b.int(hp as i64); b.s(b" (was "); b.int(LAST_HP as i64); b.s(b")");
+            if hp <= 0 {     // the death jingle's state (death_music.rs): set up, 47 seen alive since he appeared
+                b.s(b" jingle on "); b.int(crate::death_music::DJ_ON.load(SeqCst) as i64);
+                b.s(b" armed "); b.int(crate::death_music::DJ_ALIVE.load(SeqCst) as i64);
+            }
             pt_event(if hp <= 0 { b"death" } else { b"hit" }, &b.b[..b.n]);
         }
         LAST_HP = hp;
@@ -781,6 +974,8 @@ pub(crate) unsafe fn pt_draw(g: &Gl, hdc: usize) {
     }
     if overlay {
         let line = fh as f32 * 1.2;
+        let mut bu: Buf<48> = Buf::new(); bu.s(b"since launch "); up_str(&mut bu, up_secs());
+        text_at(g, hdc, cw, ch, 8.0, line * 3.0, &bu.b, (1.0, 1.0, 0.5));
         if HERO != 0 && ok(HERO, 0x900) {
             let mut b: Buf<128> = Buf::new();
             b.s(b"47  x "); b.f1(f32at(HERO + 0x8e8)); b.s(b"  y "); b.f1(f32at(HERO + 0x8ec)); b.s(b"  z "); b.f1(f32at(HERO + 0x8f0));
@@ -865,6 +1060,7 @@ type FnGetModuleFileNameA2 = unsafe extern "system" fn(usize, *mut u8, u32) -> u
 /// ini [Menu] PlaytestDebug (default 0), SnapshotKey (default 0x7b = F12; 0 = no key).
 pub(crate) unsafe fn pt_init(want: bool, key: usize) -> bool {
     if !want { return false; }
+    up_init();
     let k = module(b"kernel32.dll"); let gl = module(b"opengl32.dll");
     let e = |m: *const u8, n: &[u8]| export(m, n);
     let (cr, wr, rd, cl, mk, lt, sk, fs, mv, ff, fc, va, rp, rbuf, gi, uef) =
@@ -1073,6 +1269,7 @@ unsafe extern "system" fn async_key(vk: i32) -> i16 {
     let real: unsafe extern "system" fn(i32) -> i16 = core::mem::transmute(REAL_ASYNC);
     real(vk)
 }
+pub(crate) fn pt_async_is(v: usize) -> bool { v == async_key as usize }
 /// Worker: system.dll's GetAsyncKeyState import -> async_key.
 pub(crate) unsafe fn pt_async_install(vprot: FnVirtualProtect) -> bool {
     let sys = module(b"system.dll");
@@ -1088,7 +1285,7 @@ pub(crate) unsafe fn pt_async_install(vprot: FnVirtualProtect) -> bool {
     vprot(p as *mut u8, 4, old, &mut old);
     true
 }
-unsafe fn ip_debug_var() -> usize {
+pub(crate) unsafe fn ip_debug_var() -> usize {
     let nv = match &NAV { Some(n) => n, None => return 0 };
     let si = u32at(nv.sysi_var);
     if ok(si, 0xa80) { si + 0xa75 } else { 0 }
@@ -1135,3 +1332,102 @@ pub(crate) unsafe fn pt_late_install(vprot: FnVirtualProtect) -> bool {
     let a = pt_log_install(vprot); let b = pt_async_install(vprot);
     a && b
 }
+
+// ---------------------------------------------------------------- focus diagnostics (playtest 010: alt-tab, no mouse)
+// Feedback\focus_log.txt: one line per focus / window / display message the game window gets, with the state a failed
+// alt-tab needs: the foreground window (ours?), the OS cursor (GetCursorInfo flags), the clip rectangle (GetClipCursor),
+// the window's style and rectangle, the renderer's clip flag, whether a menu pointer / laptop / mission is up, and the
+// input seen since the last activation. Only with PlaytestDebug on; ONE alt-tab by the owner shows the state.
+static FL_MOUSE: AtomicUsize = AtomicUsize::new(0);                 // mouse messages since the last activation
+static FL_CLICK: AtomicUsize = AtomicUsize::new(0);
+static FL_KEYS: AtomicUsize = AtomicUsize::new(0);
+static FL_LINES: AtomicUsize = AtomicUsize::new(0);
+type FnFlFg = unsafe extern "system" fn() -> usize;
+type FnFlPid = unsafe extern "system" fn(usize, *mut u32) -> u32;
+type FnFlCursor = unsafe extern "system" fn(*mut u32) -> i32;
+type FnFlRect = unsafe extern "system" fn(*mut i32) -> i32;
+type FnFlWRect = unsafe extern "system" fn(usize, *mut i32) -> i32;
+type FnFlLong = unsafe extern "system" fn(usize, i32) -> i32;
+type FnFlMyPid = unsafe extern "system" fn() -> u32;
+
+fn fl_name(msg: u32) -> &'static [u8] {
+    match msg {
+        0x0006 => b"WM_ACTIVATE", 0x001C => b"WM_ACTIVATEAPP", 0x0008 => b"WM_KILLFOCUS", 0x0007 => b"WM_SETFOCUS",
+        0x0086 => b"WM_NCACTIVATE", 0x007E => b"WM_DISPLAYCHANGE", 0x0005 => b"WM_SIZE", 0x0047 => b"WM_WINDOWPOSCHANGED",
+        0x0215 => b"WM_CAPTURECHANGED", 0x0112 => b"WM_SYSCOMMAND", 0x0104 => b"WM_SYSKEYDOWN", 0x0105 => b"WM_SYSKEYUP",
+        0x0010 => b"WM_CLOSE", 0x0024 => b"WM_GETMINMAXINFO", 0x0002 => b"WM_DESTROY", 0x0201 => b"first WM_LBUTTONDOWN",
+        0x0200 => b"first WM_MOUSEMOVE", _ => b"",
+    }
+}
+/// Game thread, top of the window hook: log the message (and count the input that follows an activation).
+pub(crate) unsafe fn pt_focus(h: usize, msg: u32, wp: usize, lp: isize) {
+    if PT_ON.load(SeqCst) == 0 || API.is_none() || DIRN == 0 { return; }
+    if msg == 0x0200 || msg == 0x0201 {
+        FL_MOUSE.fetch_add(1, SeqCst);
+        if msg == 0x0201 { FL_CLICK.fetch_add(1, SeqCst); }
+        // only the first move / click after an activation (or after start) is a line of its own
+        let first = if msg == 0x0200 { FL_MOUSE.load(SeqCst) == 1 } else { FL_CLICK.load(SeqCst) == 1 };
+        if !first { return; }
+    } else if msg == 0x0100 {
+        if FL_KEYS.fetch_add(1, SeqCst) != 0 { return; }
+    } else if msg == 0x0104 || msg == 0x0105 {
+        // Alt+Tab, Alt+Esc, Alt+F4, the Windows key... every system key is logged (rare)
+    } else if fl_name(msg).is_empty() { return; }
+    if msg == 0x0006 || msg == 0x001C || msg == 0x0007 { FL_MOUSE.store(0, SeqCst); FL_CLICK.store(0, SeqCst); FL_KEYS.store(0, SeqCst); }
+    let (u, k) = (module(b"user32.dll"), module(b"kernel32.dll"));
+    let f = [export(u, b"GetForegroundWindow"), export(u, b"GetWindowThreadProcessId"), export(u, b"GetCursorInfo"),
+             export(u, b"GetClipCursor"), export(u, b"GetWindowRect"), export(u, b"GetWindowLongA"), export(k, b"GetCurrentProcessId"),
+             export(u, b"GetCapture"), export(u, b"GetFocus")];
+    if f.iter().any(|&a| a == 0) { return; }
+    let fg = core::mem::transmute::<usize, FnFlFg>(f[0])();
+    let mut pid = 0u32; core::mem::transmute::<usize, FnFlPid>(f[1])(fg, &mut pid);
+    let mine = pid == core::mem::transmute::<usize, FnFlMyPid>(f[6])();
+    let mut ci = [0u32; 6]; ci[0] = 20;   // sizeof(CURSORINFO) on 32-bit = 20 (24 made it fail: 'HIDDEN handle=0' in playtest 013) core::mem::transmute::<usize, FnFlCursor>(f[2])(ci.as_mut_ptr());
+    let mut clip = [0i32; 4]; core::mem::transmute::<usize, FnFlRect>(f[3])(clip.as_mut_ptr());
+    let mut wr = [0i32; 4]; core::mem::transmute::<usize, FnFlWRect>(f[4])(h, wr.as_mut_ptr());
+    let style = core::mem::transmute::<usize, FnFlLong>(f[5])(h, -16) as u32;
+    let exs = core::mem::transmute::<usize, FnFlLong>(f[5])(h, -20) as u32;
+    let cap = core::mem::transmute::<usize, FnFlFg>(f[7])();
+    let foc = core::mem::transmute::<usize, FnFlFg>(f[8])();
+    // the renderer's clip flag: device (RenderOpenGL 0xfba7274 -> +0x74) byte +299 (c47gfx focus.rs notes)
+    let mut rflag: i32 = -1;
+    let rg = module(b"renderopengl.dll");
+    if !rg.is_null() {
+        let cell = rb(0x0fba_7274, 0x0fb7_0000, rg as usize);
+        let top = u32at(cell);
+        if ok(top, 0x78) { let dev = u32at(top + 0x74); if ok(dev, 0x130) { rflag = *((dev + 299) as *const u8) as i32; } }
+    }
+    let (menu, lap) = match &NAV { Some(nv) => (pointer(nv).is_some(), laptop_up()), None => (false, false) };
+    let mut b: Buf<640> = Buf::new();
+    let t = local_time();
+    b.pad2(t[4]); b.s(b":"); b.pad2(t[5]); b.s(b":"); b.pad2(t[6]); b.s(b"."); b.int((t[7] / 100) as i64); b.int((t[7] / 10 % 10) as i64); b.int((t[7] % 10) as i64);
+    b.s(b" "); let n = fl_name(msg);
+    if n.is_empty() { b.s(b"msg 0x"); b.int(msg as i64); } else { b.s(n); }
+    b.s(b" wp="); b.int(wp as i64); b.s(b" lp="); b.int(lp as i64);
+    b.s(b" | fg_is_game="); b.s(if mine { b"yes" } else { b"NO" });
+    b.s(b" focus="); b.s(if foc == h { b"game" } else if foc == 0 { b"none" } else { b"other" });
+    b.s(b" capture="); b.s(if cap == h { b"game" } else if cap == 0 { b"none" } else { b"other" });
+    b.s(b" cursor="); b.s(if ci[1] & 1 != 0 { b"shown" } else { b"HIDDEN" }); b.s(b" handle="); b.int(ci[2] as i64);
+    b.s(b" at=("); b.int(ci[3] as i32 as i64); b.s(b","); b.int(ci[4] as i32 as i64); b.s(b")");
+    b.s(b" clip=("); b.int(clip[0] as i64); b.s(b","); b.int(clip[1] as i64); b.s(b","); b.int(clip[2] as i64); b.s(b","); b.int(clip[3] as i64); b.s(b")");
+    b.s(b" win=("); b.int(wr[0] as i64); b.s(b","); b.int(wr[1] as i64); b.s(b","); b.int(wr[2] as i64); b.s(b","); b.int(wr[3] as i64); b.s(b")");
+    b.s(b" style="); b.int(style as i64); b.s(b" exstyle="); b.int(exs as i64);
+    b.s(b" renderer_clip_flag="); b.int(rflag as i64);
+    b.s(b" menu_pointer="); b.s(if menu { b"yes" } else { b"no" }); b.s(b" laptop="); b.s(if lap { b"yes" } else { b"no" });
+    b.s(b" mouse_msgs_since_activation="); b.int(FL_MOUSE.load(SeqCst) as i64);
+    b.s(b" clicks="); b.int(FL_CLICK.load(SeqCst) as i64);
+    b.s(b" cui_frames="); b.int(CUI_FRAMES.load(SeqCst) as i64);
+    b.s(b"\r\n");
+    // append (open / seek end / write / close: a few lines per alt-tab)
+    let a = match &API { Some(a) => a, None => return };
+    let path = feedback(b"focus_log.txt\0");
+    let hf = (a.create)(path.as_ptr(), 0x4000_0000, 1, 0, 4, 0x80, 0);
+    if hf == -1 { return; }
+    let mut hi = 0i32; (a.seek)(hf, 0, &mut hi, 2);
+    let mut done = 0u32; (a.write)(hf, b.b.as_ptr(), b.n as u32, &mut done, 0);
+    (a.close)(hf);
+    FL_LINES.fetch_add(1, SeqCst);
+}
+/// Test export: focus log lines written.
+#[no_mangle]
+pub extern "system" fn c47menu_focus_log() -> usize { FL_LINES.load(SeqCst) }

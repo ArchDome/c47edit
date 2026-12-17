@@ -4,8 +4,11 @@ The tip texts, triggers and display times live in tasks/notes/training-tips.md (
 module reads that table at build time and
   - adds the texts to Setup/locale.zip's resources.xml as C0_1/Briefing/RRTips/<id>K (keyboard) and <id>P (pad),
   - patches C0_1's MissionControl.sdl, the trainer's script: after his lines for a room (state EnterRoom) or for a
-    picked-up item (state pickup), RRRoomTips() / RRItemTips() show that room's / item's tips one after the other in
-    the same subtitle line (Dialog.ShowText, held for the tip's seconds, then Dialog.RemoveText).
+    picked-up item (state pickup), RRRoomTips() / RRItemTips() post that room's / item's tips one after the other
+    (scene int RR_TipShow = tip number * 2 + 1 for the pad text, then wait the tip's seconds),
+  - patches C0_1's Dummy.sdl (the training dummies: actors that never die, idle loop): a dummy picks the posted tip
+    up and shows it in the HUD info box (TrackLinkObj.DisplayInfo, like the game's own info messages). Not the
+    trainer's subtitle line: Dialog.ShowText is voice driven and shows nothing for a text-only resource (A2 run).
 Once per profile: tip <id> is skipped when scene int RR_Tip_<id> is set. c47menu (training_tips.rs) sets those from
 c47menu.ini [TrainingTips] when the level starts (scene int RR_TipsLevel = 1 tells it this is the training; it
 answers RR_TipsReady = 1), and saves every RR_Tip_<id> the script sets. Without c47menu the script waits 3 s for
@@ -16,20 +19,24 @@ import os, re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(os.path.dirname(HERE), "tasks", "notes", "training-tips.md")
+if not os.path.exists(TABLE):                     # the installer bundle: package_nexus --add-data puts a copy next to the modules
+    TABLE = os.path.join(HERE, "training-tips.md")
 PFX = "C0_1/Briefing/RRTips/"
 MEMBER = "Scripts/C0_Training/MissionControl.sdl"
 
 def tips(path=TABLE):
     """[(id, kind, [names], secs, keyboard text, pad text)] from the markdown table."""
     out = []
-    for line in open(path, encoding="utf-8").read().splitlines():
+    with open(path, encoding="utf-8") as f: lines = f.read().splitlines()
+    for line in lines:
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) < 5 or cells[0] in ("id", "") or set(cells[0]) <= set("-"): continue
         tid, trig, secs, kb, pad = cells[:5]
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", tid) or ":" not in trig: continue
-        kind, names = trig.split(":", 1)
-        assert kind in ("room", "item"), "training-tips.md: trigger %r" % trig
-        out.append((tid, kind, [n.strip() for n in names.split(",") if n.strip()], float(secs), kb, pad))
+        for one in trig.split(";"):                      # "room:X; item:A,B" = either one (the tip still shows once)
+            kind, names = one.strip().split(":", 1)
+            assert kind in ("room", "item"), "training-tips.md: trigger %r" % one
+            out.append((tid, kind, [n.strip() for n in names.split(",") if n.strip()], float(secs), kb, pad))
     assert out, "training-tips.md: no tips found"
     return out
 
@@ -44,35 +51,43 @@ def locale_xml(x, path=TABLE):
     m = list(LOCALE_ANCHOR.finditer(x))
     if len(m) != 1: return None
     res = b""
+    done = set()
     for tid, kind, names, secs, kb, pad in tips(path):
+        if tid in done: continue
+        done.add(tid)
         res += b'<resource id="%sK">\n<string>%s</string>\n</resource>\n' % (tid.encode(), _xml(kb))
         if pad: res += b'<resource id="%sP">\n<string>%s</string>\n</resource>\n' % (tid.encode(), _xml(pad))
     return x[:m[0].end()] + b'<folder id="RRTips">' + res + b"</folder>\n" + x[m[0].end():]
 
 FUNCTIONS = """
-	// R&R training_tips: one tip, once per profile (scene int RR_Tip_<id>; c47menu keeps them in c47menu.ini)
-	function RRTip(string sRRId, float fRRSecs)
+	// R&R training_tips: one tip, once per profile (scene int RR_Tip_<id>; c47menu keeps them in c47menu.ini).
+	// A plain script cannot show text-only lines (Dialog.ShowText is voice driven, the subtitle stays empty), so the
+	// tip goes to the HUD info box through a training dummy (Dummy.sdl RRShowTip): scene int RR_TipShow = n*2 + pad.
+	function RRTip(string sRRId, int iRRNum, float fRRSecs)
 	{
+		float fRRW = 0.0;
+		int iRRCode = iRRNum * 2;
 		if (Com.GetSceneInt("RR_Tip_" # sRRId) != 0)
 			return;
-		float fRRW = 0.0;
 		while (Com.GetSceneInt("RR_TipsReady") == 0 && fRRW < 3.0) {
 			sleep(0.25);
 			fRRW = fRRW + 0.25;
 		}
 		if (Com.GetSceneInt("RR_Tip_" # sRRId) != 0)
 			return;
-		string sRRRes = "%(pfx)s" # sRRId # "K";
 		if (Com.GetSceneInt("RR_InputPad") != 0) {
 			if (Dialog.ResourceExists("%(pfx)s" # sRRId # "P"))
-				sRRRes = "%(pfx)s" # sRRId # "P";
+				iRRCode = iRRCode + 1;
+		}
+		fRRW = 0.0;
+		while (Com.GetSceneInt("RR_TipShow") != 0 && fRRW < 2.0) {
+			sleep(0.25);
+			fRRW = fRRW + 0.25;
 		}
 		Com.SetSceneInt("RR_Tip_" # sRRId, 1);
-		System.print("RRTIP " # sRRRes);
-		Dialog.ShowText(sRRRes);
+		Com.SetSceneInt("RR_TipShow", iRRCode);
+		System.print("RRTIP " # sRRId # " " # iRRCode);
 		sleep(fRRSecs);
-		Dialog.RemoveText();
-		sleep(0.5);
 	}
 
 	function RRRoomTips()
@@ -84,14 +99,50 @@ FUNCTIONS = """
 %(items)s	}
 """
 
+DUMMY = "Scripts/C0_Training/Dummy.sdl"
+DUMMY_FUNC = """
+	// R&R training_tips: show the tip MissionControl posted (scene int RR_TipShow = n*2 + pad) in the HUD info box
+	function RRShowTip(int iRRCode)
+	{
+%(cases)s	}
+
+	state Idle() {
+		int iRRTip = 0;
+		while (1) {
+			iRRTip = Com.GetSceneInt("RR_TipShow");
+			if (iRRTip != 0) {
+				Com.SetSceneInt("RR_TipShow", 0);
+				RRShowTip(iRRTip);
+			}
+			sleep(0.25);
+		}
+	}
+"""
+DUMMY_ANCHOR = "\tstate Idle() {\n\t\tsleep(10.0);\n\t}\n"
+
+def patch_dummy(t, path=TABLE):
+    nl = "\r\n" if "\r\n" in t else "\n"
+    t = re.sub(r"[ \t]+\n", "\n", t.replace("\r\n", "\n"))
+    if "RRShowTip" in t: return t.replace("\n", nl)
+    assert t.count(DUMMY_ANCHOR) == 1, "Dummy.sdl not as expected"
+    rows = {r[0]: r for r in tips(path)}
+    cases = ""
+    for n, tid in enumerate(tip_ids(path), 1):
+        for code, suf in ((2 * n, "K"), (2 * n + 1, "P" if rows[tid][5] else "K")):
+            cases += ('\t\tif (iRRCode == %d) {\n\t\t\tSystem.print("RRTIPSHOW %s%s");\n'
+                      '\t\t\tTrackLinkObj.DisplayInfo("%s%s%s", 1, 0.0, 0.0, 0.0);\n\t\t}\n') % (code, tid, suf, PFX, tid, suf)
+    t = t.replace(DUMMY_ANCHOR, (DUMMY_FUNC % {"cases": cases}).lstrip("\n"))
+    return t.replace("\n", nl)
+
 def _calls(rows, var):
+    num = {tid: n for n, tid in enumerate(tip_ids(), 1)}
     by = {}
     for tid, kind, names, secs, kb, pad in rows:
         for n in names: by.setdefault(n, []).append((tid, secs))
     s = ""
     for n, ts in by.items():
         s += '\t\tif (%s == "%s") {\n' % (var, n)
-        for tid, secs in ts: s += '\t\t\tRRTip("%s", %.1f);\n' % (tid, secs)
+        for tid, secs in ts: s += '\t\t\tRRTip("%s", %d, %.1f);\n' % (tid, num[tid], secs)
         s += "\t\t}\n"
     return s
 
@@ -118,7 +169,11 @@ def patch_text(t, path=TABLE):
 
 def patch(tag, read, names):
     if tag != "C0_1": return {}
-    return {n: patch_text(read(n).decode("latin-1")).encode("latin-1") for n in names if n == MEMBER}
+    out = {}
+    for n in names:
+        if n == MEMBER: out[n] = patch_text(read(n).decode("latin-1")).encode("latin-1")
+        elif n == DUMMY: out[n] = patch_dummy(read(n).decode("latin-1")).encode("latin-1")
+    return out
 
 def tip_ids(path=TABLE):
-    return [r[0] for r in tips(path)]
+    return sorted(set(r[0] for r in tips(path)))

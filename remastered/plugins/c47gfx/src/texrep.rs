@@ -21,12 +21,17 @@ use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 const RGL_PREF: usize = 0x0fb7_0000;
 const SLOT: usize = 0x0fb9_f5dc;                     // vtable slot holding the upload function
 const UPLOAD: usize = 0x0fb8_3700;
+const WSLOT: usize = 0x0fb9_f5e0;                    // vtable slot of the object upload FUN_0fb83000 (world textures: DXT / paletted / RGBA from a texture object)
+const WFN: usize = 0x0fb8_3000;
+const BIND_IAT: usize = 0x0fb9_f140;                 // IAT entry glBindTexture
 const CAP1: usize = 0x0fb8_3725;                     // cmp esi, 0x100  (imm32)
 const CAP2: usize = 0x0fb8_373c;                     // cmp edi, 0x200
 const CAP3: usize = 0x0fb8_3748;                     // cmp edi, 0x100
 const MAX_PX: usize = 2048 * 1024;
 const FILE_CAP: usize = 8 << 20;
 
+static TRIES: AtomicUsize = AtomicUsize::new(0);
+static ENVN: AtomicUsize = AtomicUsize::new(7777);
 static WANT: AtomicUsize = AtomicUsize::new(0);
 static PATCHED: AtomicUsize = AtomicUsize::new(0);
 static SEEN: AtomicUsize = AtomicUsize::new(0);      // uploads seen with a name
@@ -46,12 +51,41 @@ static GLTP: AtomicUsize = AtomicUsize::new(0);      // glTexParameteri
 static FILTERED: AtomicUsize = AtomicUsize::new(0);
 static LOGGING: AtomicUsize = AtomicUsize::new(0);
 static mut ORIG: usize = 0;
+static mut WORLD_ORIG: usize = 0;
+static mut BIND_ORIG: usize = 0;
+static FONT_NEAREST: AtomicUsize = AtomicUsize::new(0); // [Render] FontNearest: the engine's `Font` atlas (subtitles) sampled with GL_NEAREST (no bleed from the neighbouring glyph)
+static FILTER_ALL: AtomicUsize = AtomicUsize::new(0);  // [Render] TextureFilterAll: trilinear + anisotropy on every world texture that has mip levels
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+static BIND_FIRST: AtomicUsize = AtomicUsize::new(0);
+static BIND_LAST: AtomicUsize = AtomicUsize::new(0);
+static WSEEN: AtomicUsize = AtomicUsize::new(0);
+static mut SCRATCH2: usize = 0;
 static mut FOLDER: [u8; 300] = [0; 300];
 static mut FLEN: usize = 0;
 static mut LOGPATH: [u8; 300] = [0; 300];
 static mut LOGH: isize = -1;
 static mut SCRATCH: usize = 0;                       // file | raw | out
 static mut LAST: [u8; 64] = [0; 64];
+// load-speed lane (2026-12-08): where a level load's replacement time goes, in QueryPerformanceCounter ticks
+// (c47gfx_texrep 16..22; tools/re/load_timing.py reads them). Cheap: two QPC calls per step.
+static T_FILE: AtomicUsize = AtomicUsize::new(0);    // try_file: open + read (hits and misses)
+static T_DEC: AtomicUsize = AtomicUsize::new(0);     // png::decode
+static T_ORIG: AtomicUsize = AtomicUsize::new(0);    // the engine's own upload of a replaced texture (its CPU mip chain + glTexImage)
+static T_GL: AtomicUsize = AtomicUsize::new(0);      // world path: our glTexImage2D + glGenerateMipmap, and filter_fix
+static T_WORIG: AtomicUsize = AtomicUsize::new(0);   // world path: the engine's upload of the original (also when replaced)
+static B_READ: AtomicUsize = AtomicUsize::new(0);    // PNG bytes read
+static N_MISS: AtomicUsize = AtomicUsize::new(0);    // file lookups that found nothing
+static mut QPC: usize = 0;
+unsafe fn now() -> usize {
+    if QPC == 0 { QPC = k32(b"QueryPerformanceCounter\0"); if QPC == 0 { QPC = 1; } }
+    if QPC == 1 { return 0; }
+    let mut t = 0i64; (core::mem::transmute::<usize, unsafe extern "system" fn(*mut i64) -> i32>(QPC))(&mut t); t as usize
+}
+unsafe fn qpf() -> usize {
+    let f = k32(b"QueryPerformanceFrequency\0"); if f == 0 { return 0; }
+    let mut t = 0i64; (core::mem::transmute::<usize, unsafe extern "system" fn(*mut i64) -> i32>(f))(&mut t); t as usize
+}
+fn add(c: &AtomicUsize, t0: usize) { let t = unsafe { now() }; c.fetch_add(t.wrapping_sub(t0), SeqCst); }
 
 type FnUpload = unsafe extern "thiscall" fn(usize, usize, u32, i32, i32, i32, usize, usize, usize, i32, u32, i32) -> usize;
 type FnVirtualAlloc = unsafe extern "system" fn(usize, usize, u32, u32) -> usize;
@@ -99,6 +133,17 @@ unsafe fn base_of(name: usize, out: &mut [u8; 64]) -> usize {
     n
 }
 
+/// Intro / flash-back / fade effect textures (logos, title text, gradients, fades, caustics ...): 2D art that is not world geometry, so they
+/// keep the engine's own filter and are never replaced (an anisotropic trilinear logo is soft; the original EIDOS / IOI look is wanted).
+fn is_2d_effect(base: &[u8]) -> bool {
+    let mut l = [0u8; 64]; let n = base.len().min(64);
+    for i in 0..n { l[i] = base[i].to_ascii_lowercase(); }
+    let l = &l[..n];
+    const PRE: [&[u8]; 9] = [b"gradient", b"text_", b"logo_", b"iologo", b"fade_", b"bluestreaks", b"red_glow", b"watercaustics", b"grey50"];
+    const EXACT: [&[u8]; 7] = [b"metal_01", b"add", b"add_cells", b"cell", b"checker", b"clouds_03", b"white"];
+    PRE.iter().any(|p| l.starts_with(p)) || EXACT.iter().any(|e| l == *e)
+}
+
 unsafe fn try_file(base: &[u8], suffix: &[u8], file: *mut u8) -> Option<usize> {
     let (cf, rf, ch, gs) = (k32(b"CreateFileA\0"), k32(b"ReadFile\0"), k32(b"CloseHandle\0"), k32(b"GetFileSize\0"));
     if cf == 0 || rf == 0 || ch == 0 || gs == 0 { return None; }
@@ -108,13 +153,137 @@ unsafe fn try_file(base: &[u8], suffix: &[u8], file: *mut u8) -> Option<usize> {
     for &c in base { path[n] = c; n += 1; }
     for &c in suffix { if c == 0 { break; } path[n] = c; n += 1; }
     path[n] = 0;
+    let t0 = now();
     let h = (core::mem::transmute::<usize, FnCreateFileA>(cf))(path.as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
-    if h == -1 { return None; }
+    if h == -1 { N_MISS.fetch_add(1, SeqCst); add(&T_FILE, t0); return None; }
     let size = (core::mem::transmute::<usize, FnGetFileSize>(gs))(h, core::ptr::null_mut()) as usize;
     let mut got = 0u32;
     let ok = size > 0 && size <= FILE_CAP && (core::mem::transmute::<usize, FnReadFile>(rf))(h, file, size as u32, &mut got, 0) != 0 && got as usize == size;
     (core::mem::transmute::<usize, FnCloseHandle>(ch))(h);
+    add(&T_FILE, t0); if ok { B_READ.fetch_add(size, SeqCst); }
     if ok { Some(size) } else { BAD.fetch_add(1, SeqCst); None }
+}
+
+// ---------------------------------------------------------------- decoded-texture cache (load-speed lane, 2026-12-08)
+// tools/re/load_timing.py: with hd_textures a C1_4 load took ~10 s, 7-9 s of it decoding ~150 MB of PNGs (texrep timers).
+// [Render] TextureCache=1 (default; env C47GFX_TEXCACHE=0 turns it off): the first time a PNG is decoded its pixels go to
+// <TextureFolder>\cache\<name>.c47t; later loads read them back (one file read, no inflate). Header [u32; 8]: "C47T",
+// version 1, width, height, flags (1 alpha, 2 packed BGR without alpha byte, 4 = the _upscayl name), and the PNG's size
+// + last-write time: a changed PNG no longer matches and is decoded (and cached) again. Any error = the plain decode.
+const UPS: &[u8] = b"_upscayl_4x_ultramix_balanced.png\0";
+const C47T: u32 = 0x5437_3443;
+static CACHE_ON: AtomicUsize = AtomicUsize::new(1);
+static NO_GHOST: AtomicUsize = AtomicUsize::new(0);   // DisableProcessWindowsGhosting called ([Window] NoGhosting)
+static C_HIT: AtomicUsize = AtomicUsize::new(0);
+static C_WRITE: AtomicUsize = AtomicUsize::new(0);
+static C_DIR: AtomicUsize = AtomicUsize::new(0);     // cache folder created (or found)
+static T_CACHE: AtomicUsize = AtomicUsize::new(0);   // cache reads + writes (QPC ticks)
+type FnGetAttrEx = unsafe extern "system" fn(*const u8, u32, *mut u32) -> i32;
+
+/// FOLDER + `mid` + base + `suffix` (0-terminated) into `path`.
+unsafe fn join(path: &mut [u8; 400], mid: &[u8], base: &[u8], suffix: &[u8]) {
+    let mut n = 0usize;
+    let f = &*core::ptr::addr_of!(FOLDER);
+    for i in 0..FLEN { path[n] = f[i]; n += 1; }
+    for &c in mid.iter().chain(base.iter()) { if n < 390 { path[n] = c; n += 1; } }
+    for &c in suffix { if c == 0 || n >= 399 { break; } path[n] = c; n += 1; }
+    path[n] = 0;
+}
+
+/// Size and last-write time of the PNG (WIN32_FILE_ATTRIBUTE_DATA: [5], [6] = time, [8] = size).
+unsafe fn png_stat(base: &[u8], suffix: &[u8], st: &mut [u32; 9]) -> bool {
+    let ga = k32(b"GetFileAttributesExA\0");
+    if ga == 0 { return false; }
+    let mut p = [0u8; 400]; join(&mut p, b"", base, suffix);
+    (core::mem::transmute::<usize, FnGetAttrEx>(ga))(p.as_ptr(), 0, st.as_mut_ptr()) != 0 && st[0] & 0x10 == 0
+}
+
+unsafe fn cache_read(base: &[u8], key: &[u32; 4], out: *mut u32) -> Option<(usize, usize, bool)> {
+    let (cf, rf, ch, gs) = (k32(b"CreateFileA\0"), k32(b"ReadFile\0"), k32(b"CloseHandle\0"), k32(b"GetFileSize\0"));
+    if cf == 0 || rf == 0 || ch == 0 || gs == 0 { return None; }
+    let mut p = [0u8; 400]; join(&mut p, b"cache\\", base, b".c47t\0");
+    let h = (core::mem::transmute::<usize, FnCreateFileA>(cf))(p.as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
+    if h == -1 { return None; }
+    let read = |dst: *mut u8, n: usize| -> bool {
+        let mut got = 0u32;
+        (core::mem::transmute::<usize, FnReadFile>(rf))(h, dst, n as u32, &mut got, 0) != 0 && got as usize == n
+    };
+    let mut hd = [0u32; 8];
+    let mut res = None;
+    if read(hd.as_mut_ptr() as *mut u8, 32) && hd[0] == C47T && hd[1] == 1 && hd[4] & 4 == key[0] && hd[5] == key[1] && hd[6] == key[2] && hd[7] == key[3] {
+        let (w, hh, fl) = (hd[2] as usize, hd[3] as usize, hd[4]);
+        let n = w * hh; let packed = fl & 2 != 0;
+        let bytes = if packed { n * 3 } else { n * 4 };
+        let size = (core::mem::transmute::<usize, FnGetFileSize>(gs))(h, core::ptr::null_mut()) as usize;
+        if n > 0 && n <= MAX_PX && size == 32 + bytes && read(out as *mut u8, bytes) {
+            if packed {                                   // B G R bytes -> 0xFFRRGGBB words, from the back (in place)
+                let b = out as *const u8;
+                for i in (0..n).rev() {
+                    let q = b.add(i * 3);
+                    *out.add(i) = 0xff00_0000 | (*q.add(2) as u32) << 16 | (*q.add(1) as u32) << 8 | *q as u32;
+                }
+            }
+            res = Some((w, hh, fl & 1 != 0));
+        }
+    }
+    (core::mem::transmute::<usize, FnCloseHandle>(ch))(h);
+    res
+}
+
+unsafe fn cache_write(base: &[u8], key: &[u32; 4], w: usize, h: usize, alpha: bool, out: *const u32, tmp: *mut u8) {
+    let (cf, wf, ch, mv, cd) = (k32(b"CreateFileA\0"), k32(b"WriteFile\0"), k32(b"CloseHandle\0"), k32(b"MoveFileExA\0"), k32(b"CreateDirectoryA\0"));
+    if cf == 0 || wf == 0 || ch == 0 || mv == 0 { return; }
+    if C_DIR.swap(1, SeqCst) == 0 && cd != 0 {
+        let mut d = [0u8; 400]; join(&mut d, b"cache", b"", b"\0");
+        (core::mem::transmute::<usize, unsafe extern "system" fn(*const u8, usize) -> i32>(cd))(d.as_ptr(), 0);
+    }
+    let n = w * h;
+    let (data, bytes) = if alpha { (out as *const u8, n * 4) } else {
+        for i in 0..n { let v = *out.add(i); let q = tmp.add(i * 3); *q = v as u8; *q.add(1) = (v >> 8) as u8; *q.add(2) = (v >> 16) as u8; }
+        (tmp as *const u8, n * 3)
+    };
+    let hd: [u32; 8] = [C47T, 1, w as u32, h as u32, key[0] | alpha as u32 | if alpha { 0 } else { 2 }, key[1], key[2], key[3]];
+    let mut fin = [0u8; 400]; join(&mut fin, b"cache\\", base, b".c47t\0");
+    let mut tp = [0u8; 400]; join(&mut tp, b"cache\\", base, b".c47t.tmp\0");
+    let f = (core::mem::transmute::<usize, FnCreateFileA>(cf))(tp.as_ptr(), 0x4000_0000, 0, 0, 2, 0x80, 0);
+    if f == -1 { return; }
+    let wr = core::mem::transmute::<usize, FnWriteFile>(wf);
+    let mut put = 0u32; let mut put2 = 0u32;
+    let ok = wr(f, hd.as_ptr() as *const u8, 32, &mut put, 0) != 0 && wr(f, data, bytes as u32, &mut put2, 0) != 0 && put2 as usize == bytes;
+    (core::mem::transmute::<usize, FnCloseHandle>(ch))(f);
+    if ok && (core::mem::transmute::<usize, unsafe extern "system" fn(*const u8, *const u8, u32) -> i32>(mv))(tp.as_ptr(), fin.as_ptr(), 1) != 0 {
+        C_WRITE.fetch_add(1, SeqCst);
+    }
+}
+
+/// The replacement PNG for `base` (`base.png`, else the upscaler's name) decoded into `out` - from the cache when it
+/// holds this exact file. `file` / `raw` are the scratch buffers (FILE_CAP, 9 MB).
+unsafe fn load_png(base: &[u8], file: *mut u8, raw: *mut u8, out: *mut u32) -> Option<(usize, usize, bool)> {
+    let cache = CACHE_ON.load(SeqCst) != 0;
+    let mut key = [0u32; 4]; let mut suffix: &[u8] = b".png\0";
+    if cache {
+        let t0 = now();
+        let mut st = [0u32; 9];
+        let found = if png_stat(base, b".png\0", &mut st) { true } else if png_stat(base, UPS, &mut st) { key[0] = 4; suffix = UPS; true } else { false };
+        add(&T_FILE, t0);
+        if !found { N_MISS.fetch_add(2, SeqCst); return None; }
+        key[1] = st[8]; key[2] = st[5]; key[3] = st[6];
+        let t0 = now();
+        let r = cache_read(base, &key, out);
+        add(&T_CACHE, t0);
+        if r.is_some() { C_HIT.fetch_add(1, SeqCst); return r; }
+    }
+    let sz = if cache { try_file(base, suffix, file) }
+             else { match try_file(base, b".png\0", file) { Some(s) => Some(s), None => try_file(base, UPS, file) } };
+    let sz = sz?;
+    let t0 = now();
+    let res = png::decode(file, sz, raw, 9 * (1 << 20), out, MAX_PX);
+    add(&T_DEC, t0);
+    match res {
+        None => { BAD.fetch_add(1, SeqCst); }
+        Some((w, h, alpha)) => if cache { let t0 = now(); cache_write(base, &key, w, h, alpha, out, raw); add(&T_CACHE, t0); },
+    }
+    res
 }
 
 fn is_soft(base: &[u8]) -> bool {
@@ -252,12 +421,7 @@ unsafe extern "thiscall" fn upload(this: usize, rec: usize, flags: u32, w: i32, 
         let file = SCRATCH as *mut u8;
         let raw = (SCRATCH + FILE_CAP) as *mut u8;
         let out = (SCRATCH + FILE_CAP + 9 * (1 << 20)) as *mut u32;
-        let sz = if REPLACE_ON.load(SeqCst) == 0 { None }
-                 else { match try_file(lowname, b".png\0", file) { Some(s) => Some(s), None => try_file(lowname, b"_upscayl_4x_ultramix_balanced.png\0", file) } };
-        if let Some(sz) = sz {
-            res = png::decode(file, sz, raw, 9 * (1 << 20), out, MAX_PX);
-            if res.is_none() { BAD.fetch_add(1, SeqCst); }
-        }
+        if REPLACE_ON.load(SeqCst) != 0 { res = load_png(lowname, file, raw, out); }
         if let Some((nw, nh, alpha)) = res {
             let pow2 = |v: usize| v != 0 && v & (v - 1) == 0;
             if !pow2(nw) || !pow2(nh) || nw * (oh.max(1) as usize) != nh * (ow.max(1) as usize) { BAD.fetch_add(1, SeqCst); res = None; }
@@ -269,9 +433,11 @@ unsafe extern "thiscall" fn upload(this: usize, rec: usize, flags: u32, w: i32, 
                 else { for v in px.iter_mut() { *v |= 0xff00_0000; } }
                 DONE.fetch_add(1, SeqCst);
                 log(b"replaced", &base[..bn], nw as i32, nh as i32, w);
+                let t0 = now();
                 let r = orig(this, rec, nf, nw as i32, if alpha { nh as i32 * 2 } else { nh as i32 }, p5, out as usize, 0, name, p9, mips, p11);
+                add(&T_ORIG, t0);
                 LOCK.store(0, SeqCst);
-                filter_fix(mips);
+                let t0 = now(); filter_fix(mips); add(&T_GL, t0);
                 return r;
             }
         }
@@ -288,7 +454,109 @@ unsafe extern "thiscall" fn upload(this: usize, rec: usize, flags: u32, w: i32, 
     }
     LOCK.store(0, SeqCst);
     log(b"original", &base[..bn], w, h, (flags as i32) | if pal != 0 { 0x1000 } else { 0 });
-    orig(this, rec, flags, w, h, p5, pix, pal, name, p9, mips, p11)
+    let r = orig(this, rec, flags, w, h, p5, pix, pal, name, p9, mips, p11);
+    if FONT_NEAREST.load(SeqCst) != 0 && lowname.eq_ignore_ascii_case(b"font") {
+        // right after the engine's upload the texture is still bound: plain nearest, min and mag (the atlas has no mip chain use for text)
+        let tp = export(module(b"opengl32.dll"), b"glTexParameteri\0");
+        if tp != 0 {
+            let tp = core::mem::transmute::<usize, unsafe extern "system" fn(u32, u32, i32)>(tp);
+            tp(0xde1, 0x2801, 0x2600); tp(0xde1, 0x2800, 0x2600);
+            log(b"fontnearest", lowname, w, h, 0);
+        }
+    }
+    r
+}
+
+
+unsafe extern "system" fn bind_hook(target: u32, id: u32) {
+    if ACTIVE.load(SeqCst) == 1 && target == 0xde1 { if BIND_FIRST.load(SeqCst) == 0 { BIND_FIRST.store(id as usize, SeqCst); } BIND_LAST.store(id as usize, SeqCst); }
+    (core::mem::transmute::<usize, unsafe extern "system" fn(u32, u32)>(BIND_ORIG))(target, id)
+}
+
+/// World textures: the texture-object upload FUN_0fb83000 (thiscall, one argument: an object with vfunc 4 = name, 0x1c / 0x20 = width / height)
+/// uploads DXT / paletted / RGBA data itself. After the engine's own upload the new GL texture is re-specified at level 0 with the PNG
+/// (BGRA), the mip chain regenerated and the filter fix applied; the texture id comes from the glBindTexture the function makes first.
+unsafe extern "thiscall" fn world(this: usize, obj: usize) -> usize {
+    let orig = core::mem::transmute::<usize, unsafe extern "thiscall" fn(usize, usize) -> usize>(WORLD_ORIG);
+    if obj < 0x10000 || (REPLACE_ON.load(SeqCst) == 0 && FILTER_ALL.load(SeqCst) == 0) { return orig(this, obj); }
+    let vt = *(obj as *const usize);
+    let vf = |o: usize| core::mem::transmute::<usize, unsafe extern "thiscall" fn(usize) -> usize>(*((vt + o) as *const usize));
+    let name = vf(4)(obj);
+    if name < 0x10000 { return orig(this, obj); }
+    WSEEN.fetch_add(1, SeqCst);
+    let mut base = [0u8; 64];
+    let bn = base_of(name, &mut base);
+    if bn == 0 { return orig(this, obj); }
+    if is_2d_effect(&base[..bn]) { return orig(this, obj); }
+    let (ow, oh) = (vf(0x1c)(obj) as i32, vf(0x20)(obj) as i32);
+    let mut res: Option<(usize, usize, bool)> = None;
+    if SCRATCH2 == 0 {
+        let va = k32(b"VirtualAlloc\0");
+        if va != 0 { SCRATCH2 = (core::mem::transmute::<usize, FnVirtualAlloc>(va))(0, FILE_CAP + 9 * (1 << 20) + MAX_PX * 4 + 4096, 0x3000, 4); }
+    }
+    let rep_on = REPLACE_ON.load(SeqCst) != 0;
+    if !rep_on { SCRATCH2 = SCRATCH2; }
+    let out = if SCRATCH2 != 0 { (SCRATCH2 + FILE_CAP + 9 * (1 << 20)) as *mut u32 } else { core::ptr::null_mut() };
+    if SCRATCH2 != 0 && rep_on {
+        let file = SCRATCH2 as *mut u8; let raw = (SCRATCH2 + FILE_CAP) as *mut u8;
+        let lowname = &base[..bn];
+        res = load_png(lowname, file, raw, out);
+    }
+    BIND_FIRST.store(0, SeqCst); BIND_LAST.store(0, SeqCst); ACTIVE.store(1, SeqCst);
+    let t0 = now();
+    let r = orig(this, obj);
+    add(&T_WORIG, t0);
+    ACTIVE.store(0, SeqCst);
+    let tg = now();
+    let first = BIND_FIRST.load(SeqCst) as u32; let last = BIND_LAST.load(SeqCst) as u32;
+    if let Some((nw, nh, alpha)) = res {
+        let gl = module(b"opengl32.dll");
+        let (ti, wg) = (export(gl, b"glTexImage2D\0"), export(gl, b"wglGetProcAddress\0"));
+        let mut gm = 0usize;
+        if wg != 0 && ow > 0 && oh > 0 {
+            let g = core::mem::transmute::<usize, unsafe extern "system" fn(*const u8) -> usize>(wg);
+            let a = g(b"glGenerateMipmap\0".as_ptr()); gm = if a > 0x10000 { a } else { g(b"glGenerateMipmapEXT\0".as_ptr()) };
+            if gm <= 0x10000 { gm = 0; }
+        }
+        let same_aspect = (nw as i64) * (oh as i64) == (nh as i64) * (ow as i64);
+        if first != 0 && ti != 0 && gm != 0 && same_aspect {
+            let px = core::slice::from_raw_parts_mut(out, nw * nh);
+            if !alpha { for v in px.iter_mut() { *v |= 0xff00_0000; } }
+            let bind = core::mem::transmute::<usize, unsafe extern "system" fn(u32, u32)>(BIND_ORIG);
+            bind(0xde1, first);
+            (core::mem::transmute::<usize, unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const u32)>(ti))(0xde1, 0, 0x1908, nw as i32, nh as i32, 0, 0x80e1, 0x1401, out);
+            (core::mem::transmute::<usize, unsafe extern "system" fn(u32)>(gm))(0xde1);
+            filter_fix(1);
+            if last != 0 && last != first { bind(0xde1, last); }
+            DONE.fetch_add(1, SeqCst);
+            log(b"wreplaced", &base[..bn], nw as i32, nh as i32, ow);
+        } else { log(b"wskipped", &base[..bn], nw as i32, nh as i32, ow); }
+    } else {
+        log(b"woriginal", &base[..bn], ow, oh, 0);
+        if first != 0 && FILTER_ALL.load(SeqCst) != 0 { filter_original(first, last); }
+    }
+    add(&T_GL, tg);
+    r
+}
+
+/// TextureFilterAll: an original world texture (just uploaded and still bound): trilinear when the engine uploaded a second mip level (a one-level
+/// texture stays on its own plain filter: trilinear would make it incomplete), plus anisotropy.
+unsafe fn filter_original(first: u32, last: u32) {
+    let gl = module(b"opengl32.dll");
+    if gl == 0 { return; }
+    if GLTP.load(SeqCst) == 0 { filter_fix(1); return; }      // first use: filter_fix finds the entry points (it regenerates the chain of this one texture; harmless)
+    let (gt, tp) = (export(gl, b"glGetTexLevelParameteriv\0"), GLTP.load(SeqCst));
+    if gt == 0 || tp == 0 || BIND_ORIG == 0 { return; }
+    let bind = core::mem::transmute::<usize, unsafe extern "system" fn(u32, u32)>(BIND_ORIG);
+    let tpf = core::mem::transmute::<usize, unsafe extern "system" fn(u32, u32, i32)>(tp);
+    bind(0xde1, first);
+    let mut w1 = 0i32;
+    core::mem::transmute::<usize, unsafe extern "system" fn(u32, i32, u32, *mut i32)>(gt)(0xde1, 1, 0x1000, &mut w1);
+    if w1 > 0 { tpf(0xde1, 0x2801, 0x2703); }
+    let want = ANISO.load(SeqCst).min(ANISO_MAX.load(SeqCst));
+    if want > 1 && w1 > 0 { tpf(0xde1, 0x84fe, want as i32); }
+    FILTERED.fetch_add(1, SeqCst);
+    if last != 0 && last != first { bind(0xde1, last); }
 }
 
 unsafe fn plugin_dir(ini: *const u8, out: &mut [u8; 300]) -> usize {
@@ -298,6 +566,16 @@ unsafe fn plugin_dir(ini: *const u8, out: &mut [u8; 300]) -> usize {
 }
 
 pub(crate) unsafe fn setup(ini: *const u8) {
+    // load-speed lane (2026-12-08): a level load runs on the window's thread without pumping messages; after 5 s Windows
+    // swaps in a "Not responding" ghost window, and a click on it offers to close the game (playtest 019: the first,
+    // cold C1_4 load was closed as a hang, AppHangB1). [Window] NoGhosting=1 (default): DisableProcessWindowsGhosting,
+    // so a long load just looks busy. The game itself is unchanged.
+    if let Some(gp) = GPPI {
+        if *ini == 0 || gp(b"Window\0".as_ptr(), b"NoGhosting\0".as_ptr(), 1, ini) != 0 {
+            let f = export(module(b"user32.dll"), b"DisableProcessWindowsGhosting\0");
+            if f != 0 { (core::mem::transmute::<usize, unsafe extern "system" fn()>(f))(); NO_GHOST.store(1, SeqCst); }
+        }
+    }
     let mut want = false; let mut dir = [0u8; 300];
     let d = plugin_dir(ini, &mut dir);
     let mut folder = [0u8; 300]; let mut fl = 0usize;
@@ -305,7 +583,10 @@ pub(crate) unsafe fn setup(ini: *const u8) {
         if *ini != 0 {
             if gp(b"Render\0".as_ptr(), b"TextureReplace\0".as_ptr(), 0, ini) != 0 { want = true; REPLACE_ON.store(1, SeqCst); }
             if gp(b"Render\0".as_ptr(), b"TextureLog\0".as_ptr(), 0, ini) != 0 { LOGGING.store(1, SeqCst); }
+            if gp(b"Render\0".as_ptr(), b"FontNearest\0".as_ptr(), 0, ini) != 0 { want = true; FONT_NEAREST.store(1, SeqCst); }
+            if gp(b"Render\0".as_ptr(), b"TextureFilterAll\0".as_ptr(), 0, ini) != 0 { want = true; FILTER_ALL.store(1, SeqCst); }
             FILTER.store((gp(b"Render\0".as_ptr(), b"TextureFilter\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
+            CACHE_ON.store((gp(b"Render\0".as_ptr(), b"TextureCache\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
             ANISO.store(gp(b"Render\0".as_ptr(), b"Aniso\0".as_ptr(), 8, ini).clamp(1, 16) as usize, SeqCst);
             SOFT_R.store(gp(b"Render\0".as_ptr(), b"SoftRadius\0".as_ptr(), 2, ini) as usize, SeqCst);
             let gs = k32(b"GetPrivateProfileStringA\0");
@@ -327,10 +608,15 @@ pub(crate) unsafe fn setup(ini: *const u8) {
     if ge != 0 {
         let mut b = [0u8; 260];
         let n = (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_TEXREP\0".as_ptr(), b.as_mut_ptr(), 259) as usize;
+        ENVN.store(n + 1000 * (ge != 0) as usize, SeqCst);
         if n > 0 && n < 259 { want = true; REPLACE_ON.store(1, SeqCst); fl = 0; for i in 0..n { folder[fl] = b[i]; fl += 1; } }
         let mut sb = [0u8; 120];
         let sn = (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_SOFT\0".as_ptr(), sb.as_mut_ptr(), 119) as usize;
         if sn > 0 && sn < 119 { set_soft(&sb[..sn]); }
+        let mut fa = [0u8; 4];
+        if (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_FILTERALL\0".as_ptr(), fa.as_mut_ptr(), 4) != 0 && fa[0] == b'1' { want = true; FILTER_ALL.store(1, SeqCst); }
+        let mut tc = [0u8; 4];
+        if (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_TEXCACHE\0".as_ptr(), tc.as_mut_ptr(), 4) != 0 && tc[0] == b'0' { CACHE_ON.store(0, SeqCst); }
         let mut c = [0u8; 4];
         if (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_TEXLOG\0".as_ptr(), c.as_mut_ptr(), 4) != 0 { LOGGING.store(1, SeqCst); }
     }
@@ -363,16 +649,25 @@ pub(crate) unsafe fn tick() {
     let b = module(b"renderopengl.dll");
     if b == 0 || PATCHED.load(SeqCst) == b { return; }
     let slot = rl(SLOT, RGL_PREF, b); let up = rl(UPLOAD, RGL_PREF, b);
-    if u32at(slot) != up && u32at(slot) != upload as usize { PATCHED.store(b, SeqCst); return; }     // unknown build
+    let early = TRIES.fetch_add(1, SeqCst) < 3000;         // the module may still be mapping when first seen: retry for a while
+    if u32at(slot) != up && u32at(slot) != upload as usize { if !early { PATCHED.store(b, SeqCst); } return; }     // unknown build
     let mut cap = true;
     for (site, from, to) in [(CAP1, 0x100u32, 0x1000u32), (CAP2, 0x200, 0x2000), (CAP3, 0x100, 0x1000)] {
         if REPLACE_ON.load(SeqCst) == 0 { break; }                 // soft textures only: the cap stays
         let s = rl(site, RGL_PREF, b);
         cap &= patch(s, &from.to_le_bytes(), &to.to_le_bytes());
     }
-    if !cap { PATCHED.store(b, SeqCst); return; }
+    if !cap { if !early { PATCHED.store(b, SeqCst); } return; }
     ORIG = hook_slot(slot, up, upload as usize);
-    if ORIG != 0 { PATCHED.store(b, SeqCst); }
+    if ORIG != 0 {
+        if REPLACE_ON.load(SeqCst) != 0 || FILTER_ALL.load(SeqCst) != 0 {
+            let (ws, wf, bs) = (rl(WSLOT, RGL_PREF, b), rl(WFN, RGL_PREF, b), rl(BIND_IAT, RGL_PREF, b));
+            let cur = u32at(bs);
+            if cur > 0x10000 && BIND_ORIG == 0 { BIND_ORIG = hook_slot(bs, cur, bind_hook as usize); }
+            if BIND_ORIG != 0 { WORLD_ORIG = hook_slot(ws, wf, world as usize); }
+        }
+        PATCHED.store(b, SeqCst);
+    }
 }
 
 /// Test export: i 0 = hooked (1), 1 = names seen, 2 = replaced, 3 = unusable files, 4 = folder length.
@@ -380,5 +675,11 @@ pub(crate) unsafe fn tick() {
 pub extern "system" fn c47gfx_texrep(i: usize) -> usize {
     match i { 0 => (PATCHED.load(SeqCst) != 0 && unsafe { ORIG != 0 }) as usize, 1 => SEEN.load(SeqCst), 2 => DONE.load(SeqCst),
               3 => BAD.load(SeqCst), 4 => unsafe { FLEN }, 5 => SOFTENED.load(SeqCst),
-              6 => FILTERED.load(SeqCst), 7 => ANISO_MAX.load(SeqCst), _ => 0 }
+              6 => FILTERED.load(SeqCst), 7 => ANISO_MAX.load(SeqCst), 8 => WANT.load(SeqCst), 9 => PATCHED.load(SeqCst), 10 => unsafe { ORIG },
+              11 => REPLACE_ON.load(SeqCst), 12 => ENVN.load(SeqCst), 13 => WSEEN.load(SeqCst), 14 => unsafe { WORLD_ORIG }, 15 => FILTER_ALL.load(SeqCst),
+              // load-speed timers (QPC ticks; 22 = ticks per second): 16 file, 17 decode, 18 engine upload (replaced), 19 our GL work,
+              // 20 engine world upload, 21 PNG bytes read, 23 lookups that missed; cache: 24 hits, 25 written, 26 its read + write time, 27 on
+              16 => T_FILE.load(SeqCst), 17 => T_DEC.load(SeqCst), 18 => T_ORIG.load(SeqCst), 19 => T_GL.load(SeqCst),
+              20 => T_WORIG.load(SeqCst), 21 => B_READ.load(SeqCst), 22 => unsafe { qpf() }, 23 => N_MISS.load(SeqCst),
+              24 => C_HIT.load(SeqCst), 25 => C_WRITE.load(SeqCst), 26 => T_CACHE.load(SeqCst), 27 => CACHE_ON.load(SeqCst), 28 => NO_GHOST.load(SeqCst), _ => 0 }
 }

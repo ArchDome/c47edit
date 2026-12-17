@@ -30,7 +30,7 @@ def main():
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f:
         f.write("[Menu]\nQuickItems=1\n[Controller]\nEnabled=1\nGameplay=1\nRumble=0\nWeaponWheel=1\n")
     asi = os.path.join(PLUG, "c47menu.asi")
-    g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1", "giveall"], plugins=[asi])
+    g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1"], plugins=[asi])
     res = {}
     def run(secs, frames=0):
         end = time.time() + secs; n = 0
@@ -49,6 +49,9 @@ def main():
         return False
     try:
         g.advance(2); g.press("esc"); g.advance(1)
+        import test_checkpoint as tc
+        tc.wait_limo(g)                  # C1_2 starts in the limo: giveall gives nothing until 47 has left the car
+        g.cmd("giveall"); run(1.0, 10)
         import test_quick_items as Q
         before = Q.held(g)[0]; run(0.5, 15)
         try: mp = (g.plugin_call(asi, "c47menu_padmap", (17,)), g.plugin_call(asi, "c47menu_padmap", (6,)))

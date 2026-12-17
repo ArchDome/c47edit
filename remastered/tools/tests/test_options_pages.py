@@ -20,7 +20,7 @@ OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "options_pages_plugins")
 KEYS = (207, 250)
 B = 0x2000
-ROW = lambda i: 132 + 21 * i + 10                 # options.rs PG_TOP / PG_ROW: item i's centre (its column)
+ROW = lambda i: 90 + 16 * i + 8                   # options.rs PG_TOP / PG_ROW: item i's centre (its column)
 
 def ini(name):
     p = os.path.join(PLUG, name)
@@ -41,7 +41,7 @@ def main():
     def go(xy, want):
         for _ in range(3):
             g.menu_click(*G.OPTIONS); g.advance(1.5); g.menu_click(*xy); g.advance(1.5)
-            if opt() & 0xf == want: return True
+            if G.wait_opt(opt, want): return True
             g.press("esc"); g.advance(1.0); g.press("esc"); g.advance(1.0)
         return False
     def back(): g.press("esc"); g.advance(1.2); g.press("esc"); g.advance(1.2)
@@ -60,7 +60,7 @@ def main():
         mask = g.plugin_call(gfx, "c47gfx_post_count", (0,))
         res["bloom subtle"] = "Bloom=1" in ini("c47gfx.ini") and "BloomStrength=35" in ini("c47gfx.ini") and mask & 4 != 0
         res["preset is Custom after one change"] = "Preset=2" in ini("c47gfx.ini")
-        g.menu_click(150, ROW(10)); g.advance(0.6)                      # Camera sway (after Depth haze, Tonemap)
+        g.menu_click(150, ROW(12)); g.advance(0.6)                      # Camera sway (after Depth haze, Tonemap, Character light / shadows)
         sw = g.plugin_call(gfx, "c47gfx_sway")
         res["sway 75"] = "SwayStrength=75" in ini("c47gfx.ini") and (sw >> 16) == 75 and (sw >> 8) & 1 == 1
         f0 = opt() >> 24; g.advance(0.5); f1 = opt() >> 24; print("overlay frames %d -> %d, menu state %#x" % (f0, f1, g.plugin_call(asi, "c47menu_state")))
@@ -70,7 +70,7 @@ def main():
         res["esc closes the page only"] = page() & 0xf == 0 and opt() & 0xf == 2
         back()
         res["keys up"] = go(KEYS, 3)
-        g.menu_click(540, 96 + 26 + 19 * 16 + 9); g.advance(0.8)
+        g.menu_click(540, 96 + 26 + 19 * 11 + 9); g.advance(0.8)
         res["mod page open"] = page() & 0xf == 2
         g.menu_click(150, ROW(4)); g.advance(0.6)                       # Number key
         res["quick take at once"] = "QuickTake=1" in ini("c47menu.ini") and (page() >> (4 + 8)) & 3 == 1
