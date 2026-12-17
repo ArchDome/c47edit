@@ -363,6 +363,7 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
         tracks, nfr = built[srcname]
         mt = MR.mirror(tracks, order, rest)
         k = MR.best_shift(tracks, mt, order) if shifted else 0
+        if os.environ.get("C47_MIR_SHIFT") and shifted: k = int(os.environ["C47_MIR_SHIFT"])   # experiments only (walk-compare.md 4b)
         if k: mt = MR.shift(mt, k)   # same foot down first as the source (see shift)
         root = append(new, tmpl, mt, nfr)
         mir.append((new, srcname, nfr, root, tracks["Ground"][1][-1], k))

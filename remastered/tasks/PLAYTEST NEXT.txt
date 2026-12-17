@@ -20,6 +20,8 @@ New: "Playtest Companion.lnk" in the C47 folder. In it: Ctrl+N opens / closes an
 91. Draw each pistol (Silverballer, SD, Hardballer, Beretta, Desert Eagle): the slide is there BEFORE the first shot,
     in first and third person. Guards' pistols too.
 92. C2_1 (Plutonium Runs Loose): the far haze now fades to black instead of grey. Better with the black skyline?
+93. C2_2 (the harbour): walk off the pier into the water; 47 should now fall in and drown, not walk on it. Bodies and dropped items now sink too (no splash yet). OK, or keep them floating?
+94. C2_2 pier: the second ladder (the one you couldn't climb in 030, snapshot 015) should climb now. Not seen in game.
 90. Die (any mission). Expect: no "Press space to continue" text, and Space does nothing; Enter still respawns.
 
 FOR PLAYTEST 031 (fixes from your playtest 030 notes; 030's list follows below for anything you didn't get to)

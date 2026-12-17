@@ -404,6 +404,20 @@ pub(crate) unsafe fn level_from(nm: usize, out: &mut [u8; 24]) -> bool {
     true
 }
 
+/// "c2_rotterdamharbor\c2_2_pre" (airport.rs: the last level scene pushed) -> "C2_2". None: no scene yet / no mission code.
+unsafe fn level_from_scene() -> Option<[u8; 24]> {
+    let mut nm = [0u8; 64];
+    let n = crate::airport::am_level_scene(&mut nm);
+    let mut st = 0; for i in 0..n { if nm[i] == b'\\' || nm[i] == b'/' { st = i + 1; } }
+    let c = |k: usize| if st + k < n { nm[st + k] } else { 0 };
+    if !(c(0) == b'c' && c(1).is_ascii_digit() && c(2) == b'_' && c(3).is_ascii_digit()) { return None; }
+    let mut k = 4; while k < 6 && c(k).is_ascii_alphanumeric() { k += 1; }
+    if c(k) != b'_' && c(k) != b'-' && c(k) != b'.' && c(k) != 0 { return None; }
+    let mut out = [0u8; 24];
+    for i in 0..k { out[i] = c(i).to_ascii_uppercase(); }
+    Some(out)
+}
+
 unsafe fn scan(nv: &Nav) {
     let vt_tlo = rl(nv, VT_TLO); let vt_pl = rl(nv, VT_PLAYER); let vt_sub = rl(nv, VT_SUBTITLES);
     let (mut hero, mut subs) = (0usize, 0usize);
@@ -425,7 +439,10 @@ unsafe fn scan(nv: &Nav) {
     });
     // the level name: only when it is not known yet or 47's object is new (every probe of a bad pointer is a first-chance exception:
     // slow under a debugger, so never scan all objects' names every second)
-    if hero != 0 && (hero != HERO || level_str().is_empty()) && now_ms().wrapping_sub(LVL_TRY) >= 3000 {
+    // The level scene the engine pushed last is the truth (playtest 030: the object scan below labelled a loaded C2_2 as C2_1 -
+    // it takes the first object whose name looks like a level zip, and a stale one from the old load / mission list matched)
+    if hero != 0 { if let Some(l) = level_from_scene() { lvl = l; have_lvl = true; } }
+    if !have_lvl && hero != 0 && (hero != HERO || level_str().is_empty()) && now_ms().wrapping_sub(LVL_TRY) >= 3000 {
         LVL_TRY = now_ms();
         for_objects(nv, &mut |p| { if !have_lvl { let nm = u32at(p + 0x34); if nm > 0x10000 && nm < 0x7fff_0000 && level_from(nm, &mut lvl) { have_lvl = true; } } });
     }

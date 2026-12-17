@@ -338,7 +338,10 @@ def patch_level(src, dst, tag, from_handmade):
         import c47_eax
         ne = c47_eax.apply(lv, variant=os.environ.get("C47_EAX_VARIANT") or None)
         if ne: lv.dirty.add(lv.objects[0]); notes.append("EAX rooms tuned x%d" % ne)
-    if tag == "C2_2" and F.get("water_splash", False) is True:   # harbour water is no floor: items and bodies sink (default off; splash: see notes)
+    if tag == "C2_2" and on("pier_ladder"):             # the pier's second ladder gets the climb guide the first one has (playtest 030 / 015)
+        import rr_pier_ladder
+        if rr_pier_ladder.apply(lv, tag): notes.append("pier ladder guide")
+    if tag == "C2_2" and on("water_splash"):           # harbour water is no floor: 47 falls in and drowns, items and bodies sink (playtest 030 / 014)
         import rr_water_walls
         nf = rr_water_walls.open_floor(lv, tag)
         if nf: notes.append("harbour water sheets opened x%d" % nf)

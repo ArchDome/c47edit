@@ -140,6 +140,26 @@ Measured (`tools/capture_bvh.py strafe_l strafe_r`, then pose-matching every gam
   drop: the engine's foot-sync may want the stance foot of the right slot to be the other one.
   `capture_bvh.py strafe_r --set Move.<key>=<v>` + the pose-error snippet in this note's history (`walk_gifs.py` + `_poseerr`) rate each try in 1 minute.
 
+## 4b. Follow-up (2026-12-17): the three strafe-right steps
+1. **Slot dump** (right slot +0x1ebd vs left +0x1e19 after swap_slot, A / D held): same layout, same speed double (+0x1c = 5.1537),
+   root motion x +-149.46; the two step lengths come out the other way round (+0x34 / +0x3c: left 79.12 / 71.18, right 71.11 /
+   79.24) and the plant points (+0x68.., +0x98..) are the mirror image with the plant times swapped (left 8.38 / 0.41, right
+   0.45 / 8.71). Nothing stale or missing: a consistent mirror, so no data fix.
+2. **0x80c a frame later**: not tried. The slot data above is already the engine's own analysis of the clip, so a second pass should
+   not change it, and no game slot was free for ~40 min at the end (another lane's regression run).
+3. **Mirror phase sweep** (`C47_MIR_SHIFT=k` env override in anm_crouch_port -> built level -> capture_bvh strafe_r -> pose error /
+   worst one-frame ankle step against the clip): k = 15 (shipped, best_shift) 11.5 cm / 27.6; k = 11 11.6 / 18.5; k = 7 7.1 / 16.6;
+   k = 22 7.3 / 23.6; **k = 0 (unshifted) 6.8 cm / 13.0**: no pop, but then 47 moves at 0.84 cm a frame against 0.95 (left): planted toe
+   slide 95 % 1.39 cm a frame (test_walk_feet strafe_r FAIL, as the 023 commit said). Swapping or equalising the slot's step lengths
+   +0x34 / +0x3c after the recalc (plugin experiment with the k = 0 clip, 0.85 cm a frame) did not change the pace: not the lever.
+   None reached strafe-left quality (2.9 cm / 11 cm; stock right 6.1 / 12). Shipped state unchanged (k = 15).
+   Open: what sets the 0.89 pace of an unshifted mirror (not +0x1c, not the step lengths): diff the whole hero struct between A and D,
+   or trace hero vfunc 0x80c / the picker for what reads the plant times.
+- New assertion: `tools/tests/test_strafe_pose.py [--sneak]` (A, D, optional mirrored sneak W+D: mean joint error <= 5 cm and worst
+  one-frame ankle step <= 16 cm against the clip each plays; `tools/walk_gifs.pose_error`). Expected to FAIL on strafe_r today. The
+  scoring function is checked offline on the recorded captures (strafe_l 2.9 / 11.2, strafe_r 11.6 / 27.1); the game run of the
+  test script itself did not get a slot, so it is untested end to end.
+
 ## 5. What to change (in order)
 1. Right strafe pop (section 4). Same fix probably cures the mirrored sneak W+D (42 cm foot jump).
 2. Crouch / sneak hip height: the engine lifts the hips 11-17 cm over Contracts' crouch (c47menu crouch.rs / the sneak slots keep

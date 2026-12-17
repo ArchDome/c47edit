@@ -351,6 +351,25 @@ def rig(out):
     print("skeleton_rig %d KB" % (os.path.getsize(path) // 1024))
 
 
+POSE_JOINTS = ("LFoot", "RFoot", "LCalf", "RCalf", "LHand", "RHand", "LToe", "RToe")
+
+
+def pose_error(cap_bvh, clip_bvh, skip=30):
+    """(mean joint error cm, worst one-frame ankle step cm): every in-game frame (after `skip`) against the closest phase of the
+    clip it plays (hips-relative joints), and the largest hips-relative ankle move between two game frames."""
+    s = Seq(cap_bvh); c = clip_seq(clip_bvh); r = s.idx("Bip01"); cr = c.idx("Bip01")
+    ks = [s.idx(k) for k in POSE_JOINTS]; kc = [c.idx(k) for k in POSE_JOINTS]
+    rel = lambda P, rr, kk: [[P[k][a] - P[rr][a] for a in range(3)] for k in kk]
+    cand = [rel(c.raw(q / 2), cr, kc) for q in range(c.n * 2)]
+    tot = 0.0; n = 0
+    for i in range(skip, s.n):
+        p = rel(s.P[i], r, ks)
+        tot += min(sum(math.dist(a, b) for a, b in zip(p, q)) / len(ks) for q in cand); n += 1
+    worst = max(max(math.dist([s.P[i + 1][k][a] - s.P[i + 1][r][a] for a in range(3)], [s.P[i][k][a] - s.P[i][r][a] for a in range(3)])
+                    for k in ks[:2]) for i in range(skip, s.n - 1))
+    return tot / n, worst
+
+
 def main():
     args = sys.argv[1:]; out = OUT
     if "--out" in args: i = args.index("--out"); out = args[i + 1]; del args[i:i + 2]

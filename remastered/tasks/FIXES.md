@@ -27,7 +27,7 @@ Everything is now built from the clean GOG install: `python tools/build_mod.py` 
 - [x] (merged cb4e593: bake_pistol_slides; 1st person checked, 3rd person / NPC guns not screenshotted; stock low-res Deagle in C1_1/C2_1/C2_2 skipped) Slide missing before the first shot on ALL pistols, at one point or another (seen on the Silverballer too; widens the Desert Eagle item above)
 - [ ] (fixed, test_recoil PASS; owner to feel it) Recoil seems active only in first person: third person now kicks the camera up (rises dist x tan(deg), settles in ~120 ms)
 - [x] (merged a38eb36: full meter -> same-outfit guard attacks; Contracts GIFs skipped by owner) Same disguise: suspicion rises next to a guard but cover is never blown. Research Hitman Contracts: how suspicion builds with distance while in the same disguise; GIFs of walking past a guard at several distances; then emulate it
-- [~] (research done 646e894: tasks/notes/walk-compare.md, GIFs in tools/test-results/walk-gifs/; strafe RIGHT pops = slot timing after the mirror swap, fix in progress; crouch-walk off its clip) Research Contracts' sneak and crouch walk cycles and the normal walk: comparison GIFs, a GIF of the skeleton data, side by side with the mod's. Strafing is still broken
+- [~] (research done 646e894: tasks/notes/walk-compare.md, GIFs in tools/test-results/walk-gifs/; strafe RIGHT pops = slot timing after the mirror swap; follow-up d260821: slot data is clean, mirror-phase sweep found no shift that keeps both pace and pose (k=0 no pop but too slow), no fix shipped, see walk-compare.md 4b, tools/tests/test_strafe_pose.py fails on it today; crouch-walk off its clip) Research Contracts' sneak and crouch walk cycles and the normal walk: comparison GIFs, a GIF of the skeleton data, side by side with the mod's. Strafing is still broken
 - [x] (fixed: a menu frame older than 8 s is re-grabbed; test_playtest_debug PASS) F12 snapshot on the debrief laptop showed 47's death frame from earlier, not the laptop screen (stale capture outside 3D scenes)
 - [x] (fixed e2e8211: "Red Dragon members", same 3000 fee) C1_4 debrief: "C1_4/Post_laptop/Kills/2  1 x -3000" - stock locale has no label for kill category 2 in C1_4, so the raw key shows (stock bug). Add the label (likely the guards) to locale
 - [ ] Mercers LCD purple pixels: not visible in the compressed Windows screenshot; need the original full-size PNG
@@ -78,9 +78,10 @@ Gameplay:
 - [x] C5_1 exploit: send the elevator up from inside and step out before the doors shut (skips the CIA agent). The car
       door now slides in 0.35 s instead of 0.78 (elevator.rs c5_doors; tests/test_c5_1_elevator_door.py PASS).
 C2_1 Plutonium Runs Loose:
-- [ ] (2026-12-16 night: not reproduced; teleports there fall - collision likely streams in; owner ran at y~437 x -8300..-6900 z up to 4800. Next: hold-place until loaded) 47 walks on water where he should fall in and die (snapshot 014).
+- [x] (merged 2026-12-17: it was C2_2, not C2_1 - the F12 label is wrong; C2_2's water sheets were solid; water_splash now on by default, bodies/items sink too, no splash effect; tests/test_c2_2_water_walk.py PASS) 47 walks on water where he should fall in and die (snapshot 014).
 - [~] (merged: C2_1 depth haze colour black, c47gfx hazeblack; not seen in game) Distant haze fades to grey/white but far objects are black (012-013): make this level's haze black.
-- [ ] A ladder 47 can't climb (snapshot 015).
+- [~] (merged 2026-12-17: C2_2 pier ladder 01 had no climb guide; rr_pier_ladder.py clones it; static test PASS, climb NOT seen in game) A ladder 47 can't climb (snapshot 015).
+- [x] (merged 2026-12-17: label now from the pushed level scene; tests/test_playtest_level_label.py PASS for C2_2 + C1_4) F12 snapshots / pos log label C2_2 as "C2_1" (snapshots 014-015, playtest 030).
 Tools:
 - [ ] Voice notes while playing: record the owner's spoken observations, speech-to-text, timestamped like the F12 snapshots / crashes.
 - [x] FieldOfView 125 for future playtests (tools/presets/playtest/playtest023.ini [c47menu.ini Menu]).
