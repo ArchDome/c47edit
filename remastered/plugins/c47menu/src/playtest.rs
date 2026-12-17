@@ -405,7 +405,7 @@ pub(crate) unsafe fn level_from(nm: usize, out: &mut [u8; 24]) -> bool {
 }
 
 /// "c2_rotterdamharbor\c2_2_pre" (airport.rs: the last level scene pushed) -> "C2_2". None: no scene yet / no mission code.
-unsafe fn level_from_scene() -> Option<[u8; 24]> {
+pub(crate) unsafe fn level_from_scene() -> Option<[u8; 24]> {
     let mut nm = [0u8; 64];
     let n = crate::airport::am_level_scene(&mut nm);
     let mut st = 0; for i in 0..n { if nm[i] == b'\\' || nm[i] == b'/' { st = i + 1; } }

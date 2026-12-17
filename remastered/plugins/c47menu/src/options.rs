@@ -114,7 +114,7 @@ const PAGE_POST: [Opt; 17] = [
     Opt { label: b"Bloom\0", file: F_GFX, sec: b"Post\0", key: b"Bloom\0", key2: b"BloomStrength\0", def: (0, 60),
           ch: &[(b"Off\0", 0, 60), (b"Subtle\0", 1, 35), (b"Medium\0", 1, 60), (b"Strong\0", 1, 90)], live: L_POST, bit: 4, param: 2, col: 0 },
     Opt { label: b"Colour grade\0", file: F_GFX, sec: b"Post\0", key: b"ColorGrade\0", key2: b"GradeStrength\0", def: (0, 100),
-          ch: &[(b"Off\0", 0, 100), (b"Half\0", 1, 50), (b"Full\0", 1, 100)], live: L_POST, bit: 1, param: 0, col: 0 },
+          ch: &[(b"Off\0", 0, 100), (b"Half\0", 1, 50), (b"Full\0", 1, 100), (b"Strong 150%\0", 1, 150), (b"Max 200%\0", 1, 200)], live: L_POST, bit: 1, param: 0, col: 0 },
     Opt { label: b"Film grain\0", file: F_GFX, sec: b"Post\0", key: b"FilmGrain\0", key2: b"GrainStrength\0", def: (0, 30),
           ch: &[(b"Off\0", 0, 30), (b"Subtle\0", 1, 15), (b"Medium\0", 1, 30), (b"Heavy\0", 1, 60)], live: L_POST, bit: 2, param: 1, col: 0 },
     Opt { label: b"Sharpen\0", file: F_GFX, sec: b"Post\0", key: b"Sharpen\0", key2: b"SharpenStrength\0", def: (0, 40),

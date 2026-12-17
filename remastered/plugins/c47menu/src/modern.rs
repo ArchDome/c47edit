@@ -4,8 +4,9 @@
 //! "the colour grade off in ALL menus, the laptop too"); checked every 100 ms, so it switches with the menu.
 //! Inert unless c47gfx is loaded and has that mode on (c47gfx_post_count(10) != 0): then, about once a second, it checks
 //! whether the hero object is still the same one; a new hero (a level was loaded) triggers one lookup of the level name
-//! from the object names ("<Dir>/C1_2-Facade.zip" -> chapter 1), retried a few times when nothing is found yet.
-//! The lookup walks the object table, so it runs once per level load, never every second (see tasks/notes/graphics.md:
+//! from the last pushed level scene, else the object names ("<Dir>/C1_2-Facade.zip" -> chapter 1, or a chapter pack name
+//! "C4_<Dir>/C4_Sound.zip" -> 4), retried for up to 30 s when nothing is found yet (playtest 032: C3 / C4 were never found).
+//! The lookup walks the object table, so it runs at most every 3 s and only until found (once per level load normally) (see tasks/notes/graphics.md:
 //! per-second probing made the game crawl under a debugger).
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -66,26 +67,53 @@ pub(crate) unsafe fn lvl_tick(now: u32) {
     if gfx_call(b"c47gfx_post_count\0", 10) == 0 { return; }          // c47gfx absent, or the per-chapter grade is off
     if h == 0 { return; }                                            // menus: keep the last chapter
     if h != LAST_HERO { LAST_HERO = h; TRIES = 0; CHAPTER = 0; }
-    if CHAPTER == 0 && TRIES < 4 {
+    // playtest 032 ("no level tints"): the object-name scan alone never found C3_1 or C4_1..C4_3 - their packs have no
+    // "<Dir>/C4_1-*.zip" names (only e.g. "C4_ColombianRainForest/C4_Sound.zip") - so Budapest and Colombia always got
+    // chapter 0 (the built-in default tones, not grades\c3 / c4.bmp; test_fog_grade). Now: the level scene the engine
+    // pushed last first (airport.rs, as playtest.rs since 030), then the level-name scan, then a chapter-only match on a
+    // chapter pack name ("C4_<Dir>/C4_*"); retried for 30 s (intro cutscenes).
+    if CHAPTER == 0 && TRIES < 30 {
         TRIES += 1;
         let mut lvl = [0u8; 24];
         let mut found = false;
-        for_objects(nv, &mut |p| {
-            if found { return; }
-            let nm = u32at(p + 0x34);
-            if nm > 0x10000 && nm < 0x7fff_0000 && level_from(nm, &mut lvl) { found = true; }
-        });
+        if let Some(l) = crate::playtest::level_from_scene() { lvl = l; found = true; }
+        if !found && TRIES % 3 == 1 {                                  // the object walk: every 3 s at most
+            for_objects(nv, &mut |p| {
+                if found { return; }
+                let nm = u32at(p + 0x34);
+                if nm > 0x10000 && nm < 0x7fff_0000 && level_from(nm, &mut lvl) { found = true; }
+            });
+        }
+        let mut ch_only = 0usize;
+        if !found && TRIES % 3 == 1 {
+            for_objects(nv, &mut |p| {
+                if ch_only != 0 { return; }
+                let nm = u32at(p + 0x34);
+                if nm > 0x10000 && nm < 0x7fff_0000 { ch_only = chapter_from(nm); }
+            });
+        }
         if found && lvl[1].is_ascii_digit() { CHAPTER = (lvl[1] - b'0') as usize; }
+        else if ch_only != 0 { CHAPTER = ch_only; }
         // playtest 030: C2_1's far haze is black (its far skyline is black; the grey-blue haze washed the rest out)
         if found { gfx_call(b"c47gfx_post_haze_black\0", (&lvl[..4] == b"C2_1") as usize); }
     }
     if CHAPTER != SENT { SENT = CHAPTER; gfx_call(b"c47gfx_post_level\0", CHAPTER); }
 }
 
+/// "C4_ColombianRainForest/C4_Sound.zip" -> 4: a chapter folder "C<d>_..." then "/C<d>_" with the same digit; else 0.
+unsafe fn chapter_from(nm: usize) -> usize {
+    if !ok(nm, 40) { return 0; }
+    let c = |k: usize| *((nm + k) as *const u8);
+    if !(c(0) == b'C' && (b'1'..=b'5').contains(&c(1)) && c(2) == b'_') { return 0; }
+    let mut i = 3usize;
+    while i < 36 && c(i) != b'/' { if c(i) == 0 { return 0; } i += 1; }
+    if c(i) == b'/' && c(i + 1) == b'C' && c(i + 2) == c(1) && c(i + 3) == b'_' { (c(1) - b'0') as usize } else { 0 }
+}
+
 // ---------------------------------------------------------------- colour grade debug keys (playtest 021)
 // Owner: "colour grade debug toggle on/off in game + in-game intensity adjust". [Menu] GradeToggleKey (118 = F7):
 // the grade on / off; Ctrl + it: LevelGrade (the chapter's own grade) on / off. GradeStrengthKey (119 = F8):
-// strength +10 %, Shift + it: -10 % (0..100, GradeStrength's scale). Each press shows the state for 1.5 s. Nothing
+// strength +10 %, Shift + it: -10 % (0..200, GradeStrength's scale; playtest 032: above 100 pushes past the grade). Each press shows the state for 1.5 s. Nothing
 // is saved: the ini's ColorGrade / GradeStrength / LevelGrade are back at the next start. 0 = off. Needs c47gfx
 // (OpenGL); without it the keys go on to the game. Ctrl + GradeStrengthKey (Ctrl+F8): the CRT filter experiment, next
 // preset (Off -> Clean monitor -> Arcade -> Old TV -> Off; c47gfx CRT=, not saved either).
@@ -125,7 +153,7 @@ unsafe fn grade_text(s: usize) {
     let mut put = |b: &[u8]| { for &c in b { if n < 62 { t[n] = c; n += 1; } } };
     put(if s & 1 != 0 { b"Colour grade ON  " } else { b"Colour grade OFF  " });
     let k = (s >> 8) & 0xff;
-    if k >= 100 { put(b"100"); } else if k >= 10 { put(&[b'0' + (k / 10) as u8, b'0' + (k % 10) as u8]); } else { put(&[b'0' + k as u8]); }
+    if k >= 100 { put(&[b'0' + (k / 100) as u8, b'0' + (k / 10 % 10) as u8, b'0' + (k % 10) as u8]); } else if k >= 10 { put(&[b'0' + (k / 10) as u8, b'0' + (k % 10) as u8]); } else { put(&[b'0' + k as u8]); }
     put(b" %  ");
     put(if (s >> 16) & 1 != 0 { b"(chapter grade)" } else { b"(one grade)" });
     t[n] = 0;

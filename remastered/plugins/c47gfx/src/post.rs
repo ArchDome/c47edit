@@ -24,7 +24,7 @@
 //! game looks original. No FBOs: only grade + grain. AO needs the pass before the HUD (it reads the 3D view's
 //! projection and viewport there; letterboxed scenes work); world units are ~cm (near 5, far 6000..12000).
 //! Settings (c47gfx.ini [Post], all default OFF = original graphics; without any effect on, nothing is patched):
-//!   ColorGrade=0|1, GradeStrength=0..100 (100), LutFile=<bmp next to the plugin> (empty = built-in grade),
+//!   ColorGrade=0|1, GradeStrength=0..200 (100; above 100 = mix(c, lut(c), k) extrapolated, clamped), LutFile=<bmp next to the plugin> (empty = built-in grade),
 //!   FilmGrain=0|1, GrainStrength=0..100 (30),
 //!   Bloom=0|1, BloomStrength=0..100 (60), BloomThreshold=0..95 (50, brightest channel in %),
 //!   Antialias=0|1 (FXAA),
@@ -304,7 +304,7 @@ void main() {
     if (crt.w > 0.0) c += texture2D(bloom, t).rgb * crt.w;                    /* CRT glow: phosphor halo */
     c = haze(c);
     c = tonemap(c);
-    if (grade > 0.0) c = mix(c, lookup(clamp(c, 0.0, 1.0)), grade);
+    if (grade > 0.0) c = clamp(mix(c, lookup(clamp(c, 0.0, 1.0)), grade), 0.0, 1.0);   /* grade > 1: extrapolated */
     if (crt.x > 0.0 || crt.y > 0.0 || crt.z > 0.0) c = crt_apply(c, t);
     gl_FragColor = vec4(clamp(add_grain(vignette(c)), 0.0, 1.0), 1.0);
 }
@@ -887,7 +887,7 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             AO_K = (gp(s, b"AOStrength\0".as_ptr(), 70, ini).min(100)) as f32 / 100.0;
             AO_CONTACT = (gp(s, b"AOContact\0".as_ptr(), 0, ini).min(100)) as f32 / 100.0;
             AO_R = (gp(s, b"AORadius\0".as_ptr(), 100, ini).clamp(10, 400)) as f32 / 100.0 * AO_R;
-            GRADE_K = (gp(s, b"GradeStrength\0".as_ptr(), 100, ini).min(100)) as f32 / 100.0;
+            GRADE_K = (gp(s, b"GradeStrength\0".as_ptr(), 100, ini).min(200)) as f32 / 100.0;   // > 100: extrapolated (playtest 032)
             GRAIN_K = (gp(s, b"GrainStrength\0".as_ptr(), 30, ini).min(100)) as f32 / 400.0;
             let gs = export(module(b"kernel32.dll"), b"GetPrivateProfileStringA");
             if gs != 0 {
@@ -1043,13 +1043,13 @@ pub extern "system" fn c47gfx_post_crt_param(i: usize, v: usize) -> usize {
     1
 }
 /// The colour grade's in-game debug keys (c47menu grade_keys: F7 / F8, playtest 021 "debug toggle + intensity").
-/// cmd 1 = grade on / off (mask bit 1; on also asks for the pass), 2 = strength +10, 3 = strength -10 (0..100, the
-/// ini's GradeStrength scale), 4 = LevelGrade (the chapter's grade) on / off; 0 = only read. Nothing is written to
+/// cmd 1 = grade on / off (mask bit 1; on also asks for the pass), 2 = strength +10, 3 = strength -10 (0..200, the
+/// ini's GradeStrength scale; above 100 the grade is pushed past the LUT, playtest 032), 4 = LevelGrade (the chapter's grade) on / off; 0 = only read. Nothing is written to
 /// the ini. Returns on | strength << 8 | LevelGrade << 16 | chapter << 20.
 #[no_mangle]
 pub extern "system" fn c47gfx_post_grade(cmd: usize) -> usize {
     unsafe {
-        let step = |d: i32| { GRADE_K = ((((GRADE_K * 100.0 + 0.5) as i32 + d).clamp(0, 100)) as f32) / 100.0; };
+        let step = |d: i32| { GRADE_K = ((((GRADE_K * 100.0 + 0.5) as i32 + d).clamp(0, 200)) as f32) / 100.0; };
         match cmd {
             1 => { let old = MASK.fetch_xor(1, SeqCst); if old & 1 == 0 { WANT.store(1, SeqCst); } }
             2 => step(10),
@@ -1068,7 +1068,7 @@ pub extern "system" fn c47gfx_post_grade(cmd: usize) -> usize {
 pub extern "system" fn c47gfx_post_param(i: usize, v: usize) -> usize {
     let f = v as f32 / 100.0;
     unsafe { match i {
-        0 => GRADE_K = f.min(1.0), 1 => GRAIN_K = f.min(1.0) / 4.0, 2 => BLOOM_K = f.min(1.0),
+        0 => GRADE_K = f.min(2.0), 1 => GRAIN_K = f.min(1.0) / 4.0, 2 => BLOOM_K = f.min(1.0),
         3 => BLOOM_T = f.min(0.95), 4 => AO_K = f.min(1.0), 5 => AO_R = f.clamp(0.1, 4.0) * 64.0,
         6 => SHARP_K = f.min(1.0), 7 => VIG_K = f.min(1.0), 8 => AO_CONTACT = f.min(1.0),
         9 => HAZE_K = f.min(1.0), 10 => TONE_K = f.min(1.0),

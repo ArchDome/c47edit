@@ -133,6 +133,7 @@ def transplant(donor_zip, target_zip, out_zip, suffixes, log=print, skip_missing
             assert len(uv2) == 32 * M.uv2_slots(faces), suf
             for f in faces:
                 if f[0] & 0x30: f[2] = map_tex(f[2])
+                if f[0] & 0x1000: f[4] = map_tex(f[4])   # second texture (shine map; see c47lvl.copy_mesh)
             rev, caf, xtf, cvu = (bytearray(R(t).maindata) for t in ("REVP", "CAFP", "XTFP", "CVUP"))
             vx = vert_xform.get(suf)
             verts = vx(m["verts"]) if vx else m["verts"]

@@ -56,6 +56,11 @@ CANDIDATES = {
         ("greenorange", "Green and orange: green shadows and mids, orange highlights, light haze",
          dict(wb=[1.0, 1.04, 0.96], contrast=0.22, sat=1.0,
               shadows=[-0.02, 0.05, 0.0], highs=[0.08, 0.03, -0.06], haze=[0.40, 0.52, 0.36, 0.07])),
+        # playtest 032 (owner: "I want the jungle levels to look more green"): greenorange at 85 % moved mid grey only
+        # 130/138/116. This one: grey 0.5 -> 109/141/115, skin 204/153/122 -> 183/167/108 (still warm), red stays red.
+        ("jungle", "Jungle green: a clear overall green tint, red pulled down, skin still warm (playtest 032)",
+         dict(wb=[0.93, 1.07, 0.96], contrast=0.2, sat=1.05,
+              shadows=[-0.03, 0.07, 0.0], highs=[0.0, 0.03, -0.02], haze=[0.20, 0.45, 0.26, 0.12])),
     ],
     5: [
         ("coldblue", "Cold blue: blue white balance, less colour",

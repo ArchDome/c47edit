@@ -15,9 +15,9 @@
   "text": ""
  },
  "4": {
-  "choice": "greenorange",
-  "strength": 85,
-  "text": ""
+  "choice": "jungle",
+  "strength": 100,
+  "text": "playtest 032: owner wants clearly greener jungle (was greenorange 85)"
  },
  "5": {
   "choice": "current",

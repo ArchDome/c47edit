@@ -1,3 +1,16 @@
+FOR PLAYTEST 035 (after 034):
+120. C4_1 in your jungle suit, no gun out: Colombian soldiers open fire as soon as they see you. The U'wa still greet you and the idol cut scene plays. In a soldier's uniform they leave you alone. Too hard? Set jungle_suit_range (metres) in features.ini.
+
+FOR PLAYTEST 034 (after 033):
+110. Jungle (C4_1-C4_3): distant fog now green. Right green? If you still see WHITE fog anywhere, F12 there.
+111. Colour grade strength up to 200%: F8 steps (+10 %), options page Colour grade 'Strong 150%' / 'Max 200%'. Colombia and Budapest now get their own grade (they never did).
+
+FOR PLAYTEST 033 (fixes from your 032 notes):
+100. C4_1 Find the Uwa Tribe: open the briefing laptop several times (it crashed in 032). Also C2_1 / C2_2 / C4_2 / C4_3 / C5_1 laptops and F11 restart in C2_1.
+101. Controller left stick: walk 47 in all directions; small pushes do nothing.
+102. Controller right stick: up/down and left/right feel matched, no drift when let go. Half push is slow on purpose (LookCurve=2; set LookCurve=1 in scripts\c47menu.ini if sluggish).
+(032's list 80-96 still applies below.)
+
 FOR PLAYTEST 032 (fixes from your playtest 031 notes; 031's list follows below for anything you didn't get to)
 For each: do it, look, then tell me the number + OK or what was wrong. Saves from 031 should load.
 New: "Playtest Companion.lnk" in the C47 folder. In it: Ctrl+N opens / closes an issue; "Send to Claude" sends your notes.

@@ -128,6 +128,7 @@ def validate(zpath, game_dir=None):
             for j in range(k):
                 f = struct.unpack_from("<6H", x, f0 - 1 + 12 + 12 * j)
                 if f[0] & 0x30 and not f[2] & 0x8000: used.add(f[2])
+                if f[0] & 0x1000 and not f[4] & 0x8000: used.add(f[4])   # second texture (shine map): playtest 032 crash
                 if f[0] & 0xC0 and f[3] not in (0, 0xFFFF) and not f[3] & 0x8000: lit.add(f[3])
         lg = set(ids or [])
         for ext, lst in tex.items():

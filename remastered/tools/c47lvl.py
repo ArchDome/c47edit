@@ -475,6 +475,10 @@ def import_subtree(dst, src, so, parent, index=None, name=None, pos=None, missin
             for f in faces:                          # textures and real lightmaps travel with the mesh
                 if f[0] & 0x30: f[2] = f[2] if same_lgt and f[2] in src_lgt_ids() else map_tex(f[2])
                 if f[0] & 0xC0 and f[3] not in (0, 0xFFFF) and not same_lgt: f[3] = map_tex(f[3])
+                # flag 0x1000: f[4] is a SECOND texture id (the Oyabun knife blade's shine map: C1_1 tex 1029 + 1030).
+                # Left unmapped it pointed past the target's texture table: the engine read a garbage handle while
+                # building the laptop scene -> System.dll+0x12baa crash (playtest 032 C4_1 laptop, 030 C2_1 F11)
+                if f[0] & 0x1000: f[4] = f[4] if same_lgt and f[4] in src_lgt_ids() else map_tex(f[4])
             rev, caf, xtf, cvu = (bytearray(R(t).maindata) for t in ("REVP", "CAFP", "XTFP", "CVUP"))
             voff = len(rev) // 4; rev += m["verts"]
             qoff = len(caf) // 2; caf += m["quads"]

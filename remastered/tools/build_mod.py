@@ -23,6 +23,10 @@ from rr_laptop_hires import add_hires
 from PIL import Image
 
 C47 = os.path.normpath(os.path.join(HERE, ".."))
+# Work files go on this checkout's own build\tmp (J:), never the system temp on C:, and parallel
+# builds in other worktrees can't clash over the same c47_*.zip names (2026-12-17).
+tempfile.tempdir = os.path.join(C47, "build", "tmp")
+os.makedirs(tempfile.tempdir, exist_ok=True)
 FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
 HANDMADE = os.path.join(C47, "mod", "handmade")
 SETUP = os.path.join(C47, "mod", "setup")             # your preferred setup ("c47 best set up": widescreen fix etc.)
@@ -97,7 +101,7 @@ def load_features(path):
     out = {}
     for sec in cp.sections():
         for k, v in cp.items(sec):
-            out[k] = v.strip() if k == "skip_levels" else v.strip().lower() in ("yes", "true", "1", "on")
+            out[k] = v.strip() if k in ("skip_levels", "jungle_suit_range") else v.strip().lower() in ("yes", "true", "1", "on")
     return out
 
 LOG = []
@@ -345,6 +349,10 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_water_walls
         nf = rr_water_walls.open_floor(lv, tag)
         if nf: notes.append("harbour water sheets opened x%d" % nf)
+    if on("fog_colours"):                               # per-level distance fog colour: the ZDEF CameraBackColor (playtest 032:
+        import rr_fog_colour                            # jungle fog green, tools/rr_fog_colour.py)
+        nf = rr_fog_colour.apply(lv, tag)
+        if nf: notes.append(nf)
     if lv.dirty: lv.save(dst)
     else: shutil.copy2(src, dst)
     if tag == "C1_4" and on("brothel_patdown"):        # the pimp (Skeleton 03) gets the guards' Frisk_Search clips
@@ -507,6 +515,12 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_recognize
         out = rr_recognize.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("recognised")
+    if tag == "C4_1" and on("jungle_suit_hostile") and BIG_SCRIPTS:   # C4_1 soldiers attack 47 in his jungle suit on sight (as C4_2 / C4_3 do)
+        import rr_jungle_hostile
+        try: jr = float(F.get("jungle_suit_range") or 0)
+        except ValueError: jr = 0.0
+        out = rr_jungle_hostile.patch(tag, read, zr.namelist(), range_m=jr)
+        if out: swap.update(out); notes.append("jungle suit hostile" + (" (%g m)" % jr if jr > 0 else ""))
     if on("body_blame") and BIG_SCRIPTS:               # 47 found standing by a body gets the blame; known targets cool down
         import rr_body_blame
         out = rr_body_blame.patch(tag, read, zr.namelist())
@@ -1012,7 +1026,7 @@ def main():
                         "NoGhosting=1\n"
                         + "ScreenSway=%d\nSwayStrength=50\n" % on("camera_sway") +
                         "\n; Post-processing (OpenGL only; needs a graphics card with OpenGL 2.0). All 0 = original graphics.\n"
-                        "; ColorGrade=1: a film-like colour grade (GradeStrength 0-100). LutFile: your own grade as a .bmp\n"
+                        "; ColorGrade=1: a film-like colour grade (GradeStrength 0-200; above 100 pushes it further). LutFile: your own grade as a .bmp\n"
                         ";   LUT strip next to this file (e.g. LutFile=mylut.bmp; 1024x32 or 256x16, ReShade's LUT layout).\n"
                         "; FilmGrain=1: fine film grain (GrainStrength 0-100).\n"
                         "; Bloom=1: bright lights glow (BloomStrength 0-100; BloomThreshold 0-95 = how bright, in %).\n"
@@ -1171,7 +1185,8 @@ def main():
                         "; GradeToggleKey (118 = F7): colour grade on / off (Ctrl + it: LevelGrade, the chapter's own grade,\n"
                         ";   on / off). GradeStrengthKey (119 = F8): grade strength +10 %%, Shift + it: -10 %%, Ctrl + it: the\n"
                         ";   CRT filter experiment, next preset (off, Clean monitor, Arcade, Old TV). Debug keys for tuning\n"
-                        ";   the look (c47gfx [Post]); not saved, the ini values are back at the next start.\n"
+                        ";   the look (c47gfx [Post]; strength 0-200 %%, above 100 pushes the grade further); not saved, the ini\n"
+                        ";   values are back at the next start.\n"
                         ";   Windows virtual key codes, 0 = off.\n"
                         "; FirstShotAccurate=1: 47's first shot after FirstShotPauseMs (ms) without firing has no spread.\n"
                         "; Messages=1: short text on screen (\"Fast forward x4\" while held, a quick key with nothing of\n"
