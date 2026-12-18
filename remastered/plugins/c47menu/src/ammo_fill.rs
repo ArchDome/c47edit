@@ -90,6 +90,10 @@ unsafe fn plus_buttons(nv: &Nav, out: &mut [(usize, u32); 32]) -> usize {
 
 /// Make the label once per page (a new page = new objects; the old label went with its parent).
 unsafe fn af_label(nv: &Nav, state: usize) {
+    // AF_STATE outlives its page: after a death or a new mission it points at freed memory, and the next laptop's
+    // WM_AF read a font object from it - playtest 034 crashed entering C3_1 after C4_1 (c47menu+0x38211, vfunc 0x4b0
+    // on a null vtable). Only a live Equipment page goes on.
+    if !ok(state, 0x58) || u32at(state) != rl(nv, VT_EQUIP) { AF_STATE.store(0, SeqCst); AF_LABEL.store(0, SeqCst); return; }
     let mut b = [(0usize, 0u32); 32];
     let n = plus_buttons(nv, &mut b);
     if n == 0 { return; }                                         // a page without ammo rows
@@ -110,7 +114,7 @@ unsafe fn af_label(nv: &Nav, state: usize) {
     if l != 0 && ok(l, 0x217) && u32at(l) == rl(nv, 0x0feb_4b48) && u32at(l + 0x44) == par { af_place(nv, l); return; }   // made already
     AF_LABEL.store(0, SeqCst);
     let fo = u32at(state + 0xe);
-    if !ok(fo, 4) { return; }
+    if !ok(fo, 4) || !ok(u32at(fo), 0x4b4) || !ok(u32at(u32at(fo) + 0x4b0), 1) { return; }
     let f: unsafe extern "thiscall" fn(usize, *const u8) -> usize = core::mem::transmute(u32at(u32at(fo) + 0x4b0));
     let font = f(fo, b"BankGothic12\0".as_ptr());
     if font == 0 { return; }
@@ -177,6 +181,15 @@ pub extern "system" fn c47menu_ammo_rows(out: *mut u32) -> usize {
         k
     }
 }
+
+/// Test export (test_shop_stale_state): point the shop state at `p` (a stale / fake page) and return the old one; the
+/// worker's next WM_AF then runs af_label on it, as after a death / a new mission (playtest 034 C3_1 crash).
+#[no_mangle]
+pub extern "system" fn c47menu_ammo_poke_state(p: usize) -> usize { AF_STATE.swap(p, SeqCst) }
+
+/// Test export: AF_STATE now (0 = cleared).
+#[no_mangle]
+pub extern "system" fn c47menu_ammo_state() -> usize { AF_STATE.load(SeqCst) }
 
 /// menu_proc: a left click on the shown label fills (game thread).
 pub(crate) unsafe fn af_msg(_h: usize, msg: u32, _wp: usize, _lp: isize) -> Option<isize> {

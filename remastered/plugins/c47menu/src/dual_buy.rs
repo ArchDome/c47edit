@@ -123,7 +123,7 @@ unsafe fn db_sync(nv: &Nav, state: usize) {
     });
     let font = {
         let fo = u32at(state + 0xe);
-        if ok(fo, 4) {
+        if ok(fo, 4) && ok(u32at(fo), 0x4b4) && ok(u32at(u32at(fo) + 0x4b0), 1) {   // a live font holder (playtest 034 crash)
             let f: unsafe extern "thiscall" fn(usize, *const u8) -> usize = core::mem::transmute(u32at(u32at(fo) + 0x4b0));
             f(fo, b"BankGothic12\0".as_ptr())
         } else { 0 }
