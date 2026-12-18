@@ -350,7 +350,7 @@ def patch_level(src, dst, tag, from_handmade):
         nf = rr_water_walls.open_floor(lv, tag)
         if nf: notes.append("harbour water sheets opened x%d" % nf)
     if on("fog_colours"):                               # per-level distance fog colour: the ZDEF CameraBackColor (playtest 032:
-        import rr_fog_colour                            # jungle fog green, tools/rr_fog_colour.py)
+        import rr_fog_colour                            # C2_1 black; the jungle green is c47gfx's, with the grade: 034)
         nf = rr_fog_colour.apply(lv, tag)
         if nf: notes.append(nf)
     if lv.dirty: lv.save(dst)
@@ -521,6 +521,10 @@ def patch_level(src, dst, tag, from_handmade):
         except ValueError: jr = 0.0
         out = rr_jungle_hostile.patch(tag, read, zr.namelist(), range_m=jr)
         if out: swap.update(out); notes.append("jungle suit hostile" + (" (%g m)" % jr if jr > 0 else ""))
+    if on("hunt_ai") and BIG_SCRIPTS:                  # guards who lose 47 call others, flank, search his last known spot (c47menu hunt.rs)
+        import rr_hunt_ai
+        out = rr_hunt_ai.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("hunt AI")
     if on("body_blame") and BIG_SCRIPTS:               # 47 found standing by a body gets the blame; known targets cool down
         import rr_body_blame
         out = rr_body_blame.patch(tag, read, zr.namelist())
@@ -1033,6 +1037,8 @@ def main():
                         "; Antialias=1: smooths jagged edges (FXAA).\n"
                         "; AmbientOcclusion=1: soft shadows in corners and where things meet (AOStrength 0-100;\n"
                         ";   AORadius 10-400, bigger = wider shadows; AOContact 0-100 = extra darkness right where objects touch).\n"
+                        ";   AODistance 0-500: metres at which the shadows have faded out (far-off AO only shimmers; 0 = no fade).\n"
+                        "; FogFollowsGrade=1: in the jungle the distance fog turns greener as the colour grade gets stronger (0 = stock fog).\n"
                         ";   The HUD and menus are never changed by [Post].\n"
                         "; DepthHaze=1 (test): distant surfaces fade toward a cool grey-blue (HazeStrength 0-100; needs the post layer's FBO; the sky is left alone).\n"
                         "; Tonemap=1 (test): a soft highlight shoulder + gentle contrast curve (TonemapStrength 0-100). Both are opt-in looks, off in Original and Modern.\n"
@@ -1056,6 +1062,8 @@ def main():
                         "BloomThreshold=50\n"
                         "Antialias=0\n"
                         "AmbientOcclusion=0\nAOStrength=70\nAORadius=100\nAOContact=0\n"
+                        "AODistance=40\n"
+                        "FogFollowsGrade=1\n"
                         "Sharpen=0\nSharpenStrength=40\nVignette=0\nVignetteStrength=35\nLevelGrade=0\nPreset=0\n"
                         "DepthHaze=0\nHazeStrength=50\nTonemap=0\nTonemapStrength=50\nCRT=0\nCrtOnHud=1\nAlphaDepth=1\nAlphaCoverage=1\n"
                         + "LutFile0=%s\n" % glut(0)
@@ -1619,6 +1627,23 @@ def main():
                              "; the alert level (alert_levels) starts at 1 from Level1At, at 2 from Level2At. Show=1: on the rating screen.\n"
                              "Enabled=%d\nWBody=10\nWAlarm=15\nWWitness=5\nWSpotted=3\nWCivKill=8\nWGuardKill=2\nCleanDecay=15\n"
                              "DecayPerMission=5\nMax=100\nSusPerPoint=5\nLevel1At=50\nLevel2At=90\nShow=1\n" % on("notoriety")
+                           + "[Hunt]\n"
+                             "; hunting AI (c47menu hunt.rs + Guard.sdl rr_hunt_ai.py; feature hunt_ai): a guard who loses sight of 47 calls the\n"
+                             "; characters within JoinCm (nearest first, at most Ask); up to Allies who already know 47 as the threat join, the\n"
+                             "; first three via a flank point FlankCm left / right / behind his last known spot. Everyone searches around the\n"
+                             "; spot (RadiusCm, growing) for SearchS s; 47 within SenseCm (RunSenseCm running) moves the search to him and adds\n"
+                             "; time up to MaxS; 47 farther than LoseCm ends it within 6 s.\n"
+                             "Enabled=%d\n" % on("hunt_ai")
+                           + "Allies=3\n"
+                             "Ask=10\n"
+                             "JoinCm=4000\n"
+                             "FlankCm=1200\n"
+                             "SearchS=30\n"
+                             "MaxS=90\n"
+                             "SenseCm=800\n"
+                             "RunSenseCm=2000\n"
+                             "LoseCm=5000\n"
+                             "RadiusCm=600\n"
                            + "[Takedowns]\n; Contracts takedown clips per close kill (installer's takedown step; Knife=1 also the knife /\n"
                              "; cleaver - their victims keep the stock death clip)\nEnabled=%d\nKnife=0\n" % on("takedown_anims")
                            + __import__("detection_tuning").ini_text(on("detection_tuning"))))

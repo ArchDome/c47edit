@@ -193,6 +193,7 @@ pub(crate) unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
     da_frame();                                                     // disarm by shooting: drops / pickups (disarm.rs)
     fh_frame();                                                     // 47's hands: two-handed holster, always-aim (fp_hands.rs)
     co_frame();                                                     // coin throws / landings (coin.rs)
+    hu_frame();                                                     // hunting AI: a guard lost 47 -> call the others (hunt.rs)
     sg_frame();                                                     // guards secure loose guns (secure_gun.rs)
     ta_frame();                                                     // hold-G throws of any item (throw_any.rs)
     crate::elevator::el_frame();                                    // a dragged body rides the elevator (elevator.rs)

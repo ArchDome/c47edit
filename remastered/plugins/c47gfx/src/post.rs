@@ -16,7 +16,8 @@
 //! How: the frame (back buffer) and, for AO, its depth buffer are copied into textures (glCopyTexSubImage2D), then
 //! a few full-screen quads with GLSL 1.10 programs (GL 2.0 entry points via wglGetProcAddress, in the game's legacy
 //! context) render through one FBO (GL 3.0) into textures of ours and finally the back buffer:
-//!   AO (half size, from depth: normal from the depth neighbours + 12 spiral samples, then a depth-aware 9x9 blur)
+//!   AO (half size, from depth: normal from the depth neighbours + 12 spiral samples on a 4x4 ordered rotation
+//!   pattern, faded out with distance, then a depth-aware 9x9 blur)
 //!   -> bloom (bright pass at 1/4 size, two separable gaussian blurs) -> composite (scene x AO, + bloom as a screen
 //!   blend, colour grade LUT, grain) -> FXAA (+ grain) when on.
 //! All GL state is saved with glPushAttrib / glPushClientAttrib and restored (the renderer caches texture state, e.g.
@@ -29,6 +30,8 @@
 //!   Bloom=0|1, BloomStrength=0..100 (60), BloomThreshold=0..95 (50, brightest channel in %),
 //!   Antialias=0|1 (FXAA),
 //!   AmbientOcclusion=0|1, AOStrength=0..100 (70), AORadius=10..400 (100 = 64 units, about 64 cm).
+//!   AODistance=0..500 (40, metres: AO fades out from 35 % of it and is gone at it; 0 = no fade, playtest 034 shimmer).
+//!   FogFollowsGrade=0|1 (1): the level's distance fog colour shifts with the grade strength (fog_follow; Colombia only).
 //!   Sharpen=0|1 (SharpenStrength 0..100, 40: after FXAA), Vignette=0|1 (VignetteStrength 0..100, 35),
 //!   LevelGrade=0|1 (the built-in grade follows the chapter c47menu reports: modern.rs -> c47gfx_post_level),
 //!   Preset=0|1|2 (1 = Modern: grade + FXAA + sharpen + vignette + LevelGrade; 2 = Custom, written by the options page).
@@ -95,6 +98,19 @@ static mut AO_CONTACT: f32 = 0.0;                 // AOContact 0..100: extra dar
 static mut AO_R: f32 = 64.0;                     // view-space units at AORadius=100 (world units ~ cm: near 5, far 12000)
 static AO_RAN: AtomicUsize = AtomicUsize::new(0);    // the last pass drew AO
 static NO_LEVEL: AtomicUsize = AtomicUsize::new(0);  // c47menu: no level running (main menu): no pass, like the other 2D UI
+// Fog follows the grade (playtest 034: "as I adjust the color grade the fog color shifts too"). See fog_follow.
+static FOG_FOLLOW: AtomicUsize = AtomicUsize::new(1);    // ini [Post] FogFollowsGrade (default 1)
+static FOG_CAM: AtomicUsize = AtomicUsize::new(0);       // the camera whose colour we track
+static FOG_STOCK: AtomicUsize = AtomicUsize::new(0);     // its own colour (packed 0xRRGGBB), as the engine set it
+static FOG_SET: AtomicUsize = AtomicUsize::new(usize::MAX);   // the colour we last wrote there (MAX = none)
+static FOG_SEEN: AtomicUsize = AtomicUsize::new(0);      // tests: 3D views the fog code looked at
+/// Fog colour shift per chapter at GradeStrength 100 (r, g, b added to the level's own fog colour; 200 % = twice).
+/// Chapter 4 Colombia: C4_1..C4_3 stock (36, 42, 28) -> (42, 66, 35) at 100 %, (48, 90, 42) at 200 %
+/// (playtest 032 had a fixed (46, 82, 40) baked into the levels; 034: "a little too green").
+const FOG_SHIFT: [[i32; 3]; 6] = [[0; 3], [0; 3], [0; 3], [0; 3], [6, 24, 7], [0; 3]];
+/// AO distance fade (ini [Post] AODistance, metres, default 40; 0 = no fade): AO is full up to 35 % of it and gone at it.
+static mut AO_FADE: f32 = 4000.0;
+static mut AO_LEGACY: f32 = 0.0;                 // tests: 1 = the pre-034 AO (white-noise rotation, no bias, no fade)
 static mut FINISH_SLOT: usize = 0;
 static mut ENTRY_CELL: usize = 0;                // the call's new operand points here
 // LUT files: 0..5 = LutFile0..LutFile5 (per chapter, used with LevelGrade), 6 = LutFile (every level). Empty = none.
@@ -315,9 +331,16 @@ void main() {
 static FS_AO: &[u8] = b"uniform sampler2D depth;
 uniform float radius;
 uniform float contact;
+uniform float fade;              /* AODistance in view units: AO full up to 35 % of it, gone at it (0 = no fade) */
+uniform float legacy;            /* tests only (c47gfx_post_param 13): the AO as it was before playtest 034 */
 vec3 pos(vec2 t) {
     float z = lin(texture2D(depth, t).r);
     return vec3(((t - vp.xy) / vp.zw * 2.0 - 1.0) * z / proj.xy, z);
+}
+/* 4x4 ordered (Bayer) index 0..15 of a pixel: 2x2 Bayer [[0,2],[3,1]] of the low bit, x4 plus the same of the next bit */
+float bayer4(vec2 f) {
+    vec2 a = mod(f, 4.0), lo = mod(a, 2.0), hi = floor(a * 0.5);
+    return 4.0 * mod(2.0 * lo.x + 3.0 * lo.y, 4.0) + mod(2.0 * hi.x + 3.0 * hi.y, 4.0);
 }
 void main() {
     /* this pass is half size: its pixel centre uv lies exactly on the border of two full-size depth texels, and the
@@ -329,30 +352,44 @@ void main() {
     vec2 q = (c - vp.xy) / vp.zw;
     if (d > 0.99995 || q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) { gl_FragColor = vec4(1.0); return; }
     vec3 p = pos(c);
+    /* playtest 034 (shimmering static far away, C4_1): far off, the 12 samples fall within a few pixels of sub-pixel
+       foliage and 24-bit depth steps, so the AO there is noise that changes with every small camera move. It fades out
+       with distance (fade) and as its screen radius shrinks to a few pixels (was a hard cut at 1.5 px: popping). */
+    float fd = fade > 0.0 && legacy <= 0.0 ? 1.0 - smoothstep(0.35 * fade, fade, p.z) : 1.0;
+    float sr = min(radius * proj.x * 0.5 * vp.z / p.z, 0.12);
+    fd *= legacy > 0.0 ? step(1.5, sr / px.x) : smoothstep(2.0, 6.0, sr / px.x);
+    if (fd <= 0.0) { gl_FragColor = vec4(1.0); return; }
     vec3 r = pos(c + vec2(px.x, 0.0)) - p, l = p - pos(c - vec2(px.x, 0.0));
     vec3 u = pos(c + vec2(0.0, px.y)) - p, w = p - pos(c - vec2(0.0, px.y));
     vec3 dx = abs(r.z) < abs(l.z) ? r : l;
     vec3 dy = abs(u.z) < abs(w.z) ? u : w;
     vec3 nrm = normalize(cross(dx, dy));
     if (dot(nrm, p) > 0.0) nrm = -nrm;
-    float sr = min(radius * proj.x * 0.5 * vp.z / p.z, 0.12);
-    if (sr < px.x * 1.5) { gl_FragColor = vec4(1.0); return; }
-    float a0 = hash(floor(gl_FragCoord.xy)) * 6.2832;
+    /* sample rotation + radial offset: a 4x4 ordered pattern (was white noise per pixel). The 9x9 blur (sigma 2 AO
+       texels) removes a 4-pixel period almost completely (gain ~0.007), white noise it only halves: the leftover was
+       a fixed screen-space grain the surfaces slid under ('a flat shadow texture that shimmers', playtest 034). */
+    float b = bayer4(floor(gl_FragCoord.xy));
+    float a0 = legacy > 0.0 ? hash(floor(gl_FragCoord.xy)) * 6.2832 : (b + 0.5) * 0.3926991;
+    float j = mod(b * 7.0, 16.0) / 16.0;
+    /* beyond 10 m a sample's height above the surface's plane counts from eps up (0.2 % of the distance past 10 m):
+       there the samples span few pixels of foliage and depth steps, and the shallow ones only add flicker. Nearer the
+       AO keeps its full strength (tried a bias near too: it also took the creases, test_post_ssao). */
+    float eps = legacy > 0.0 ? 0.0 : 0.002 * max(p.z - 1000.0, 0.0);
     float occ = 0.0, occn = 0.0;
     for (int i = 0; i < 12; i++) {
         float fi = float(i);
         float a = a0 + fi * 2.39996;
-        float k = (fi + 0.5) / 12.0;
+        float k = legacy > 0.0 ? (fi + 0.5) / 12.0 : (fi + j) / 12.0 + 0.02;
         vec2 o = vec2(cos(a), sin(a) * px.y / px.x) * sr * k;
         vec3 v = pos(c + o) - p;
         float vv = dot(v, v);
         float fall = clamp(1.0 - vv / (radius * radius), 0.0, 1.0);
-        float term = max(0.0, dot(nrm, v) * inversesqrt(vv + 1e-6) - 0.15) * fall;
+        float term = max(0.0, (dot(nrm, v) - eps) * inversesqrt(vv + 1e-6) - 0.15) * fall;
         occ += term;
         if (k < 0.34) occn += term;                  /* the nearest samples: contact darkening */
     }
     float ao = clamp(1.0 - 2.4 * (occ + contact * 3.0 * occn) / 12.0, 0.0, 1.0);
-    gl_FragColor = vec4(ao * ao, 0.0, 0.0, 1.0);
+    gl_FragColor = vec4(mix(1.0, ao * ao, fd), 0.0, 0.0, 1.0);
 }
 \0";
 // 2: depth-aware blur of the AO (separable, dir = one texel of the AO texture along x or y)
@@ -712,6 +749,7 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
         target(3, hw, hh);
         let p = use_prog(P_AO, w, h);
         u1i(p, b"depth\0", 0); u1f(p, b"radius\0", AO_R); u1f(p, b"contact\0", AO_CONTACT);
+        u1f(p, b"fade\0", AO_FADE); u1f(p, b"legacy\0", AO_LEGACY);
         bind(0, TEX[1]); quad();
         for (src, dst, dx, dy) in [(3usize, 4usize, 1.0f32, 0.0f32), (4, 3, 0.0, 1.0)] {
             target(dst, hw, hh);
@@ -779,6 +817,39 @@ const AT_PRESENT: usize = 0x80;
 /// The "Modern" preset: colour grade (per chapter), FXAA, sharpen, vignette. Original = no switch on, nothing patched.
 const MODERN: usize = 1 | 8 | 0x20 | 0x100;
 
+/// The distance fog colour follows the colour grade (playtest 034). How the engine sets the fog, found 2026-12-17:
+/// BeginView 0xfb98a40 reads the camera's packed 0xRRGGBB colour at camera +0x18e on every view and passes it, with
+/// the fog distances (+0x192 / +0x196 x far), to device vfunc 0x11c = 0xfb734d0 (glFogfv GL_FOG_COLOR, GL_FOG_START /
+/// END). HitmanDlc's camera control 0xfce4d90 copies the level's colour (ZDEF CameraBackColor, kept in the control
+/// at +0x76) onto the gameplay camera's +0x18e every frame, so a poke between frames is overwritten (why the 032 probe
+/// "changed nothing"), but a write here, just before the engine's BeginView reads it, is what that view's fog uses.
+/// Colour = stock + FOG_SHIFT[chapter] x GradeStrength / 100 while the grade is on; grade off / 0 % = stock. The value
+/// stays written (the background quad drawn later in the frame uses it too); stock = whatever the engine put there
+/// since our last write (so a cutscene's *_OverrideBackCol white is shifted, clamped, and handed back unchanged when off).
+unsafe fn fog_follow(cam: usize) {
+    FOG_SEEN.fetch_add(1, SeqCst);
+    let at = cam + 0x18e;
+    let cur = u32at(at);
+    if FOG_CAM.swap(cam, SeqCst) != cam { FOG_SET.store(usize::MAX, SeqCst); }
+    let set = FOG_SET.load(SeqCst);
+    if cur != set { FOG_STOCK.store(cur, SeqCst); }  // the engine (re)wrote it: its own colour
+    let stock = FOG_STOCK.load(SeqCst);
+    let m = MASK.load(SeqCst);
+    let k = if FOG_FOLLOW.load(SeqCst) != 0 && m & 1 != 0 && NO_LEVEL.load(SeqCst) == 0 { GRADE_K } else { 0.0 };
+    let sh = FOG_SHIFT[CH_WANT.load(SeqCst).min(5)];
+    let mut want = stock;
+    if k > 0.0 && (sh[0] | sh[1] | sh[2]) != 0 && stock >> 24 == 0 {
+        let mut v = 0usize;
+        for (i, s) in sh.iter().enumerate() {
+            let c = ((stock >> (16 - 8 * i)) & 0xff) as f32 + *s as f32 * k;
+            v |= ((c + 0.5).clamp(0.0, 255.0) as usize) << (16 - 8 * i);
+        }
+        want = v;
+    }
+    if want != cur { (at as *mut u32).write_unaligned(want as u32); }
+    FOG_SET.store(if want != stock { want } else { usize::MAX }, SeqCst);
+}
+
 /// Device vtable slot 0x30, BeginView(camera, clear) (thiscall). Views nest (device +0xa7 = depth). A frame is: the
 /// 3D view (camera +0xbd = 0: depth test on), with nested views inside, then the HUD view (camera +0xbd != 0: the
 /// view sets glDepthFunc(GL_ALWAYS)), then text. The pass runs once, just before the first top-level no-depth view
@@ -790,7 +861,7 @@ unsafe extern "thiscall" fn begin_view(this: usize, cam: usize, clear: u32) {
     if u32at(this + 0xa7) == 0 { crate::rast::view_tick(); crate::focus::console_font(); }   // lookup-array wrappers, console text size: on this (the render) thread
     if u32at(this + 0xa7) == 0 && cam != 0 {
         crate::pixfmt::view(*((cam + 0xbd) as *const u8) != 0);   // 2D views without multisampling (pixfmt.rs)
-        if *((cam + 0xbd) as *const u8) == 0 { if !SCENE { crate::stencil::new_frame(); } SCENE = true; }
+        if *((cam + 0xbd) as *const u8) == 0 { if !SCENE { crate::stencil::new_frame(); } SCENE = true; fog_follow(cam); }
         else if SCENE && !DONE {
             crate::stencil::draw();                  // stencil shadow volumes (default off), before the post pass
             let m = MASK.load(SeqCst);
@@ -887,6 +958,8 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             AO_K = (gp(s, b"AOStrength\0".as_ptr(), 70, ini).min(100)) as f32 / 100.0;
             AO_CONTACT = (gp(s, b"AOContact\0".as_ptr(), 0, ini).min(100)) as f32 / 100.0;
             AO_R = (gp(s, b"AORadius\0".as_ptr(), 100, ini).clamp(10, 400)) as f32 / 100.0 * AO_R;
+            AO_FADE = (gp(s, b"AODistance\0".as_ptr(), 40, ini).min(500)) as f32 * 100.0;   // metres -> units (~cm)
+            FOG_FOLLOW.store((gp(s, b"FogFollowsGrade\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
             GRADE_K = (gp(s, b"GradeStrength\0".as_ptr(), 100, ini).min(200)) as f32 / 100.0;   // > 100: extrapolated (playtest 032)
             GRAIN_K = (gp(s, b"GrainStrength\0".as_ptr(), 30, ini).min(100)) as f32 / 400.0;
             let gs = export(module(b"kernel32.dll"), b"GetPrivateProfileStringA");
@@ -970,14 +1043,17 @@ pub extern "system" fn c47gfx_post() -> usize {
 }
 /// Test export: 0 mask, 1 frames drawn, 2 frames drawn before the HUD, 3 shader error text address, 4 FBOs usable,
 /// 5 the last pass drew AO, 6..9 the 3D view's projection P0, P5, P10, P14 (f32 bits), 10 LevelGrade on, 11 chapter
-/// wanted, 12 chapter built, 13 no level running (c47gfx_post_menu).
+/// wanted, 12 chapter built, 13 no level running (c47gfx_post_menu), 14 the 3D camera's own fog colour (0xRRGGBB),
+/// 15 the fog colour fog_follow wrote (usize::MAX = none: stock), 16 3D views fog_follow saw, 17 AO fade end (units).
 #[no_mangle]
 pub extern "system" fn c47gfx_post_count(i: usize) -> usize {
     unsafe { match i {
         0 => MASK.load(SeqCst), 1 => FRAMES.load(SeqCst), 2 => PRE_HUD.load(SeqCst),
         3 => core::ptr::addr_of!(SHADER_LOG) as usize, 4 => FBO_OK as usize, 5 => AO_RAN.load(SeqCst),
         6..=9 => PROJ[i - 6].to_bits() as usize, 10 => LEVEL_MODE.load(SeqCst), 11 => CH_WANT.load(SeqCst),
-        12 => CH_BUILT.load(SeqCst), 13 => NO_LEVEL.load(SeqCst), _ => 0 } }
+        12 => CH_BUILT.load(SeqCst), 13 => NO_LEVEL.load(SeqCst),
+        14 => FOG_STOCK.load(SeqCst), 15 => FOG_SET.load(SeqCst), 16 => FOG_SEEN.load(SeqCst),
+        17 => (AO_FADE + 0.5) as usize, _ => 0 } }
 }
 /// Set the effect mask (see the header) at run time; returns the old one. An effect on = the pass is wanted: the
 /// watcher patches RenderOpenGL now if it had nothing on at start (c47menu's Options > Graphics > Post FX page).
@@ -1062,8 +1138,9 @@ pub extern "system" fn c47gfx_post_grade(cmd: usize) -> usize {
     }
 }
 /// Test export: set a strength like the ini does (0 GradeStrength, 1 GrainStrength, 2 BloomStrength,
-/// 3 BloomThreshold, 4 AOStrength, 5 AORadius, 6 SharpenStrength, 7 VignetteStrength; v in the ini's 0..100 scale);
-/// returns 1 if i is known.
+/// 3 BloomThreshold, 4 AOStrength, 5 AORadius, 6 SharpenStrength, 7 VignetteStrength, 8 AOContact, 9 HazeStrength,
+/// 10 TonemapStrength, 11 AODistance (metres), 12 FogFollowsGrade 0/1, 13 the pre-034 AO 0/1 (test_ao_shimmer --stock);
+/// v in the ini's scale); returns 1 if i is known.
 #[no_mangle]
 pub extern "system" fn c47gfx_post_param(i: usize, v: usize) -> usize {
     let f = v as f32 / 100.0;
@@ -1072,6 +1149,9 @@ pub extern "system" fn c47gfx_post_param(i: usize, v: usize) -> usize {
         3 => BLOOM_T = f.min(0.95), 4 => AO_K = f.min(1.0), 5 => AO_R = f.clamp(0.1, 4.0) * 64.0,
         6 => SHARP_K = f.min(1.0), 7 => VIG_K = f.min(1.0), 8 => AO_CONTACT = f.min(1.0),
         9 => HAZE_K = f.min(1.0), 10 => TONE_K = f.min(1.0),
+        11 => AO_FADE = v.min(500) as f32 * 100.0,                 // AODistance in metres (v as given; 0 = no fade)
+        12 => FOG_FOLLOW.store((v != 0) as usize, SeqCst),
+        13 => AO_LEGACY = (v != 0) as u32 as f32,
         _ => return 0 } }
     1
 }

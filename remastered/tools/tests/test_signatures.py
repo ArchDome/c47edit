@@ -48,6 +48,7 @@ checks = [
     ("c47menu disarm Item 0x284(name) remove component", dlc, dlc.u32(0x0fec78fc + 0x284), 1),
     ("c47menu disarm character (TLO) 0x690(name) find clip", dlc, dlc.u32(0x0feca998 + 0x690), 1),
     ("c47menu disarm TLO 0x78c() hand item (test export)", dlc, dlc.u32(0x0feca998 + 0x78c), 0),
+    ("c47menu disarm / hunt ref -> object 0x0fdf3380 (fastcall, ecx = ref)", dlc, 0x0fdf3380, 0),
     ("c47menu badass TLO 0x6c0(out, &pos, &dir) hit zone", dlc, dlc.u32(0x0feca998 + 0x6c0), 3),
     ("c47menu ck hero 0x7d8(w)", dlc, dlc.u32(HERO_VT + 0x7d8), 1),
     ("c47menu ck hero 0x7dc(w, n)", dlc, dlc.u32(HERO_VT + 0x7dc), 2),

@@ -1,4 +1,8 @@
 FOR PLAYTEST 035 (after 034):
+122. Jungle fog at grade 100%: a bit less green than 034. Press F8 up to 200% and back: the fog colour should shift with it.
+123. AO: walk along walls/steps (C1_4 restaurant) - no blotchy shimmering shadow texture; C4_1 looking far - no static shimmer. If AO now stops too close, raise AODistance (metres, scripts\c47gfx.ini [Post], default 40).
+124. Hunt AI (new, all levels): in C4_1 get spotted by a patrol, break line of sight, hide nearby. Guards should come to where you vanished, call others (up to 4), spread out and search ~30 s; running within 20 m or staying within 8 m brings them back on you; 50 m away or a change of clothes ends it. Flanking doesn't work in the jungle yet. In towns: a disguised 47 must never be hunted; tower guards stay on towers. Tune in scripts\c47menu.ini [Hunt] (SearchS, LoseCm).
+121. Traditions of the Trade (C3_1) after dying in another level (034 crashed there): play C4_1, open the shop page, die or quit, then start C3_1. No crash.
 120. C4_1 in your jungle suit, no gun out: Colombian soldiers open fire as soon as they see you. The U'wa still greet you and the idol cut scene plays. In a soldier's uniform they leave you alone. Too hard? Set jungle_suit_range (metres) in features.ini.
 
 FOR PLAYTEST 034 (after 033):

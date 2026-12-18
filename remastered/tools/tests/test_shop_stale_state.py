@@ -8,7 +8,8 @@ briefing laptop in the same session, with the freed page's memory reused.
 Route: C1_2 -> laptop Equipment page (c47menu [Menu] AmmoFill=1). Then c47menu_ammo_poke_state points the plugin's
 page state at a fake object built like the crash (its +0xe holds an object whose vtable is 0) and the worker's next
 label check (WM_AF, every 200 ms while the laptop is up) runs on it. Expected: the game lives, the plugin drops the
-bad state (c47menu_ammo_state -> 0), and the real page's label comes back once the page is opened again.
+bad state (c47menu_ammo_state -> 0).
+`--asi PATH`: test another c47menu.asi (an unfixed build with the exports crashes here - checked 2026-12-17).
 """
 import os, sys, shutil, struct
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -21,7 +22,8 @@ SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.
 PLUG = os.path.join(OUT, "shop_stale_plugin")
 
 def main():
-    os.makedirs(PLUG, exist_ok=True); shutil.copy2(SRC, os.path.join(PLUG, "c47menu.asi"))
+    src = sys.argv[sys.argv.index("--asi") + 1] if "--asi" in sys.argv else SRC     # --asi: an unfixed build (expected to crash)
+    os.makedirs(PLUG, exist_ok=True); shutil.copy2(src, os.path.join(PLUG, "c47menu.asi"))
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f:
         f.write("[Menu]\nAmmoFill=1\nDualBuy=0\n")
     asi = os.path.join(PLUG, "c47menu.asi")

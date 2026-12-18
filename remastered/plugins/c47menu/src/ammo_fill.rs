@@ -185,7 +185,7 @@ pub extern "system" fn c47menu_ammo_rows(out: *mut u32) -> usize {
 /// Test export (test_shop_stale_state): point the shop state at `p` (a stale / fake page) and return the old one; the
 /// worker's next WM_AF then runs af_label on it, as after a death / a new mission (playtest 034 C3_1 crash).
 #[no_mangle]
-pub extern "system" fn c47menu_ammo_poke_state(p: usize) -> usize { AF_STATE.swap(p, SeqCst) }
+pub extern "system" fn c47menu_ammo_poke_state(p: usize) -> usize { AF_LABEL.store(0, SeqCst); AF_STATE.swap(p, SeqCst) }   // the old label went with its page
 
 /// Test export: AF_STATE now (0 = cleared).
 #[no_mangle]

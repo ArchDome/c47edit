@@ -130,6 +130,8 @@ mod notoriety;
 pub(crate) use notoriety::*;
 mod patrol;
 pub(crate) use patrol::*;
+mod hunt;                                         // hunting AI: guards call others to 47's last known spot (hunt_ai)
+pub(crate) use hunt::*;
 mod meter;
 pub(crate) use meter::*;
 mod rating;
@@ -648,6 +650,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         kn_init();                                             // throwing knives (knives.rs; [Knives])
         da_init();                                             // disarm by shooting (disarm.rs; [Disarm])
         co_init();                                             // the coin distraction (coin.rs; [Coin])
+        hu_init();                                             // hunting AI: backup calls (hunt.rs; [Hunt])
         ta_init();
         crate::elevator::el_init();                            // ride an elevator with a dragged body (elevator.rs; [Elevator] BodyRide)
         sg_init();                                             // guards secure loose guns (secure_gun.rs; [Throw] Secure)                                             // throw any item, hold G (throw_any.rs; [Throw])

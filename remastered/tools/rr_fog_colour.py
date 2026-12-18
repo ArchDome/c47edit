@@ -19,11 +19,18 @@ Where the fog colour comes from (2026-12-17, worktree agent-afc5c4547ddf189ed):
 apply(lv, tag) rewrites the three longs in place (same size) for the levels in COLOURS. The C2_1 entry keeps it black
 (already the stock value: 7e08b40's C2_1 "hazeblack" only acts inside c47gfx's DepthHaze; the engine fog there was
 black all along).
+
+Playtest 034 ("distant fog might be a little too green, it might be nice if as I adjust the color grade the fog color
+shifts too"): the jungle green is no longer baked in. C4_1..C4_3 keep their stock colour here, and c47gfx shifts it at
+run time with the grade strength (post.rs fog_follow: BeginView reads the camera's colour at +0x18e on every view, so a
+write just before it sets that frame's fog). JUNGLE_SHIFT mirrors post.rs FOG_SHIFT[4] (the shift at 100 %).
 """
 import re, struct
 
-JUNGLE = (46, 82, 40)                          # a clear jungle green, mid-dark so far trees melt into the canopy
-COLOURS = {"C4_1": JUNGLE, "C4_2": JUNGLE, "C4_3": JUNGLE, "C2_1": (0, 0, 0)}
+JUNGLE_STOCK = (36, 42, 28)                    # C4_1..C4_3's own CameraBackColor
+JUNGLE_SHIFT = (6, 24, 7)                      # c47gfx FOG_SHIFT[4]: 100 % -> (42, 66, 35), 200 % -> (48, 90, 42)
+JUNGLE = (46, 82, 40)                          # the 032 baked colour (history; no longer applied)
+COLOURS = {"C2_1": (0, 0, 0)}
 DECL = b"long CameraBackColor[3]"
 # a long[3] in a DBL: type byte 0x83 (int, first of an array) then 0x43 / 0x43 (int, continued), 4 bytes each
 TRIPLE = re.compile(rb"\x83([\x00-\xff]{4})\x43([\x00-\xff]{4})\x43([\x00-\xff]{4})")

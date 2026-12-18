@@ -1,21 +1,26 @@
-"""Automated headless test (playtest 032): the jungle's distance fog is green, and the colour grade goes past 100 %.
+"""Automated headless test (playtest 032 + 034): the jungle's distance fog follows the colour grade, and the grade goes
+past 100 %.
 
-Owner: "I want the jungle levels to look more green ... the draw distance fog: in the jungle levels the fog is a white
-color, but I think it should be green" and "crank [the grade] up in game more than 100 %".
+Owner 032: "the draw distance fog: in the jungle levels the fog is a white color, but I think it should be green" and
+"crank [the grade] up in game more than 100 %". Owner 034: "Distant fog might be a little too green, it might be nice if
+as I adjust the color grade the fog color shifts too."
 
-The fog colour is the level's ZDEF scene value CameraBackColor (tools/rr_fog_colour.py; build_mod switch fog_colours).
-  1. static: the test install's C4_1 / C4_2 / C4_3 carry rr_fog_colour.JUNGLE, C2_1 black, every other level the clean
-     install's value (C1_2 unchanged etc.).
+The fog colour is the level's ZDEF scene value CameraBackColor (tools/rr_fog_colour.py; build_mod switch fog_colours),
+which the engine copies onto the gameplay camera (+0x18e) every frame; BeginView hands it to glFog per view. Since 034
+c47gfx (post.rs fog_follow) writes stock + FOG_SHIFT[chapter] x GradeStrength/100 there just before BeginView reads it.
+  1. static: the test install's levels carry the table's colours (C2_1 black) and every other level the clean install's
+     (C4_1..C4_3 stock (36, 42, 28) since 034; 032 baked (46, 82, 40) in).
   2. C4_1 (1280x720 + widescreen fix, muted, lockstep, `god 1` + `invisible 1`), c47menu + c47gfx with [Post] Preset=1
-     (the owner's preset: the chapter's LUT, mod/assets/grades/c4.bmp), once the intro is over and 47 walks: c47menu has fed
-     chapter 4 to c47gfx (modern.rs; before 032 it never found C3 / C4 and the default tones ran), the gameplay camera (MouseConCam)
-     holds the jungle colour at +0x18e, and the far-fog area of the frame (FOG_BOX: deep forest at the start spot, grade off)
-     is green: median G - R and G - B over it above FOG_MIN. Stock (36, 42, 28) measured G-R 8, G-B 3 there.
-  3. Same frozen instant, grade off / GradeStrength 100 / 200 (c47gfx_post_param 0): the mean change from the ungraded
-     frame at 200 must be over 1.6x the one at 100 (the shader extrapolates mix(c, lut(c), k)); and c47menu's F8 action
-     (c47menu_grade 2) steps the strength from 100 up to 200 and no further.
-Shots: test-results/fog_grade/C4_1_{grade0,grade100,grade200}.png.
-`--stock`: C4_1 swapped for one with the stock fog colour, and the strength capped at 100 as before (expected FAIL).
+     (the chapter's LUT, mod/assets/grades/c4.bmp), once the intro is over and 47 walks: c47menu fed chapter 4 to c47gfx;
+     fog_follow saw the gameplay camera with the stock colour (c47gfx_post_count 14).
+  3. Same frozen instant, GradeStrength 0 / 100 / 200 (c47gfx_post_param 0), each with FogFollowsGrade on and off
+     (param 12): the colour fog_follow writes (count 15) is none (stock) at 0 % and with the switch off, stock + shift at
+     100 %, + 2 x shift at 200 %; in the far-fog area of the frame (FOG_BOX: deep forest at the start spot) the median G - R with the fog
+     following minus without it grows: > FOG_D100 at 100 %, and at 200 % > 1.5 x the 100 % gain (the fog alone, the grade
+     is the same in both shots). The grade itself: the mean change from the 0 % frame at 200 % is over 1.6x the one at
+     100 % (the shader extrapolates mix(c, lut(c), k)); c47menu's F8 (c47menu_grade 2) steps 100 -> 200 and no further.
+Shots: test-results/fog_grade/C4_1_grade{0,100,200}[_nofog].png.
+`--stock`: FogFollowsGrade=0 in the ini and the strength capped at 100 as before (expected FAIL).
 exit 0 = pass
 """
 import os, shutil, struct, sys
@@ -36,7 +41,7 @@ FRESH = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH")
 LEVEL = "C4_ColombianRainForest/C4_1.zip"
 GRADES = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "grades")
 FOG_BOX = (1060, 230, 1200, 400)     # x0, y0, x1, y1 in the 1280x720 frame: the deep forest right of the start spot
-FOG_MIN = 15                         # median G - R and G - B there (stock 8 / 3, jungle green ~25+)
+FOG_D100 = 2                         # median G - R gain from the fog following the grade at 100 % (shift +18 G-R in the fog colour)
 
 def load(p): return np.asarray(Image.open(p).convert("RGB")).astype(np.int16)
 
@@ -56,23 +61,24 @@ def static_check():
             ok &= good
     return ok
 
+def packed(c): return c[0] << 16 | c[1] << 8 | c[2]
+
+def shifted(k):
+    return packed(tuple(max(0, min(255, int(st + sh * k / 100.0 + 0.5))) for st, sh in zip(R.JUNGLE_STOCK, R.JUNGLE_SHIFT)))
+
 def main():
     stock = "--stock" in sys.argv
     os.makedirs(PLUG, exist_ok=True)
-    res = {}
-    if not stock: res["built levels carry the table's fog colours"] = static_check()
+    res = {"built levels carry the table's fog colours": static_check()}
     for n in ("c47menu.asi", "c47gfx.asi"): shutil.copy2(os.path.join(G.PLUGINS, n), os.path.join(PLUG, n))
     open(os.path.join(PLUG, "c47menu.ini"), "w").write("[Menu]\nGradeToggleKey=118\nGradeStrengthKey=119\n")
     # the chapter LUTs as build_mod ships them (scripts\grades\c<ch>.bmp + LutFile<ch>): without them the chapter mode
     # falls back to the built-in tones(ch), which darken this frame instead of tinting it
     gd = os.path.join(PLUG, "grades"); shutil.rmtree(gd, ignore_errors=True); shutil.copytree(GRADES, gd)
     luts = "".join("LutFile%d=grades\\c%d.bmp\n" % (c, c) for c in range(1, 6) if os.path.exists(os.path.join(gd, "c%d.bmp" % c)))
-    open(os.path.join(PLUG, "c47gfx.ini"), "w").write("[Post]\nPreset=1\nVignette=0\nSharpen=0\nAntialias=0\n" + luts)
+    open(os.path.join(PLUG, "c47gfx.ini"), "w").write("[Post]\nPreset=1\nVignette=0\nSharpen=0\nAntialias=0\nFogFollowsGrade=%d\n"
+                                                       % (0 if stock else 1) + luts)
     asi, gfx = os.path.join(PLUG, "c47menu.asi"), os.path.join(PLUG, "c47gfx.asi")
-    zp = os.path.join(headless.GAME, LEVEL); keep = zp + ".fogtest"
-    if stock:                                                     # the same level with the clean install's fog colour
-        shutil.copy2(zp, keep)
-        lv = S.Level(keep); R.apply(lv, "C4_1", {"C4_1": R.get(S.Level(os.path.join(FRESH, LEVEL)))}); lv.save(zp)
     os.environ["C47_WIDE"] = "1"
     g = headless.Game(LEVEL, lock=True, cmds=["god 1", "invisible 1"], plugins=[asi, gfx], timeout=240)
     try:
@@ -85,34 +91,51 @@ def main():
             g.advance(2.0)
         g.advance(1.0)
         cam = find_cam(g)
-        col = g.p.u32(cam + 0x18e) & 0xffffff if cam else 0
-        want = R.JUNGLE[0] << 16 | R.JUNGLE[1] << 8 | R.JUNGLE[2]
-        print("  C4_1 at %s: gameplay camera %x colour %06x (jungle %06x)" % (p1.round(), cam or 0, col, want))
-        res["camera has the jungle fog colour"] = col == want
-
-        lm, ch = g.plugin_call(gfx, "c47gfx_post_count", (10,)), g.plugin_call(gfx, "c47gfx_post_count", (11,))
+        call = lambda *a: g.plugin_call(gfx, a[0], a[1:])
+        lm, ch = call("c47gfx_post_count", 10), call("c47gfx_post_count", 11)
         print("  c47gfx chapter grade mode %d, chapter %d (c47menu feeds it)" % (lm, ch))
         res["c47menu fed chapter 4 to the grade"] = lm == 1 and ch == 4
-        def shot(k):
-            if stock: k = min(k, 100)                             # the old cap
-            g.plugin_call(gfx, "c47gfx_post_param", (0, k)); p = os.path.join(OUT, "C4_1_grade%d.png" % k)
-            g.shot(p); return load(p)
-        a0 = shot(0)
-        x0, y0, x1, y1 = FOG_BOX; box = a0[y0:y1, x0:x1].reshape(-1, 3)
-        gr, gb = float(np.median(box[:, 1] - box[:, 0])), float(np.median(box[:, 1] - box[:, 2]))
-        print("  far fog area (grade off): mean RGB %s, median G-R %.1f, G-B %.1f (need > %d)" % (box.mean(0).round(1), gr, gb, FOG_MIN))
-        res["distant fog is green"] = gr > FOG_MIN and gb > FOG_MIN
-        a100, a200 = shot(100), shot(200)
+        st, seen = call("c47gfx_post_count", 14), call("c47gfx_post_count", 16)
+        print("  fog_follow: %d 3D views seen, camera's own colour %06x (stock %06x); gameplay camera %x"
+              % (seen, st, packed(R.JUNGLE_STOCK), cam or 0))
+        res["fog_follow sees the camera's stock fog colour"] = seen > 0 and st == packed(R.JUNGLE_STOCK)
+        imgs, cols = {}, {}
+        for k in (0, 100, 200):
+            for fol in (1, 0):
+                kk = min(k, 100) if stock else k                  # the old cap
+                call("c47gfx_post_param", 0, kk); call("c47gfx_post_param", 12, 0 if stock else fol)
+                p = os.path.join(OUT, "C4_1_grade%d%s.png" % (k, "" if fol else "_nofog"))
+                g.shot(p); imgs[(k, fol)] = load(p)
+                wrote = call("c47gfx_post_count", 15)
+                # (the camera's +0x18e itself is no witness: between frames the engine has copied its stock colour back)
+                cols[(k, fol)] = (wrote if wrote != 0xffffffff else None, 0)
+        x0, y0, x1, y1 = FOG_BOX
+        def gr(a):
+            b = a[y0:y1, x0:x1].reshape(-1, 3); return float(np.median(b[:, 1] - b[:, 0]))
+        ok_cols = True
+        for k in (0, 100, 200):
+            want = shifted(k) if k else packed(R.JUNGLE_STOCK)
+            w, c = cols[(k, 1)]; wn, cn = cols[(k, 0)]
+            good = (w == want or (w is None and want == packed(R.JUNGLE_STOCK))) and wn is None
+            print("  grade %3d %%: fog colour written %s (want %06x); fog-follow off: %s  %s"
+                  % (k, "%06x" % w if w is not None else "none", want, "%06x" % wn if wn is not None else "none",
+                     "ok" if good else "BAD"))
+            ok_cols &= good
+        res["fog colour = stock + shift x strength"] = ok_cols
+        g1, g2 = gr(imgs[(100, 1)]) - gr(imgs[(100, 0)]), gr(imgs[(200, 1)]) - gr(imgs[(200, 0)])
+        print("  far fog area median G-R, follow minus off: 100 %% %+.1f, 200 %% %+.1f (need > %d and > 1.5x)"
+              % (g1, g2, FOG_D100))
+        res["far fog greener with the grade"] = g1 > FOG_D100 and g2 > 1.5 * g1
+        a0, a100, a200 = imgs[(0, 0)], imgs[(100, 0)], imgs[(200, 0)]
         d100, d200 = float(np.abs(a100 - a0).mean()), float(np.abs(a200 - a0).mean())
         print("  grade change from off: 100 %% -> %.2f, 200 %% -> %.2f (x%.2f, need > 1.6)" % (d100, d200, d200 / max(d100, 1e-6)))
         res["200 % grades more than 100 %"] = d100 > 1.0 and d200 > 1.6 * d100
-        g.plugin_call(gfx, "c47gfx_post_param", (0, 100))
+        call("c47gfx_post_param", 0, 100)
         ks = [g.plugin_call(asi, "c47menu_grade", (2,)) >> 8 & 0xff for _ in range(12)]
         print("  F8 x12 from 100: %s" % ks)
         res["F8 steps up to 200"] = ks[9] == 200 and ks[-1] == 200 and ks[0] == 110
     finally:
         g.close()
-        if stock and os.path.exists(keep): shutil.move(keep, zp)
     for k, v in res.items(): print("  %-45s %s" % (k, "ok" if v else "FAIL"))
     ok = all(res.values())
     print("PASS" if ok else "FAIL")
