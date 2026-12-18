@@ -83,6 +83,10 @@ def strip_any(text):
     i = t.find(H.HUNT_HEAD)
     if i >= 0 and "RRHUNT" in t[i:i + 3000]:
         k = t.find("RRHUNT give up", i); j = t.find(H.HUNT_TAIL, k); t = t[:i] + H.STOCK_HUNT + t[j + len(H.HUNT_TAIL):]
+    i = t.find("\t\tstate AttackTargetNoPath() {\n")
+    if i >= 0 and "RRHUNT" in t[i:i + 2000]:
+        j = t.find("\n\t\t}\n", t.find("RRHUNT nopath", i))
+        t = t[:i] + H.STOCK_NOPATH + t[j + 5:]
     i = t.find("case 31: { // R&R hunt AI")
     if i >= 0:
         i = t.rfind("\n", 0, i) + 1

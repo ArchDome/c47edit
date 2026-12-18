@@ -64,6 +64,11 @@ def sd_frame(lv):
     for a, b in pairs:
         hb_h = lv.header(b.hoff)
         L._set_hword(lv, a, 3, hb_h[3]); L._set_hword(lv, a, 4, hb_h[4])
+        # word 1 = the PEXC extra chunk: on the slide parts the ZGEOM_MatPosAnim keys ("KEYS"), which hold the slide's
+        # position in the group (the Beretta SD's: 16.13, 0.89, -0.51 vs the Hardballer's 15.79, -1.44, 0). With the
+        # Beretta's keys the SD's slide jumped 2.3 up when fired and stayed there (owner playtest 035: "With the
+        # silverballer SD the slide height position is too high"); take the Hardballer's keys with its placement.
+        L._set_hword(lv, a, 1, hb_h[1])
     r = L.get_rot(lv, kid(hb, "Hardballer"))          # the barrel (local +z) in the group: row 2
     d = [SILENCER_LEN * r[2][k] for k in range(3)]
     sop = lv.root.find("SOPP").maindata

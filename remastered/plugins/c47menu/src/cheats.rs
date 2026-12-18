@@ -22,7 +22,7 @@ pub(crate) static mut CH_TEXT: [u8; 64] = [0; 64];
 pub(crate) const TOAST_CHEAT: usize = 70;
 
 struct Cheat { phrase: &'static [u8], name: &'static [u8], on: &'static [u8], off: &'static [u8] }   // off "" = one-shot
-const CHEATS: [Cheat; 7] = [
+const CHEATS: [Cheat; 8] = [
     Cheat { phrase: b"prodigalson", name: b"Give all", on: b"giveall\0", off: b"" },
     Cheat { phrase: b"isitbulletproof", name: b"God mode", on: b"god 1\0", off: b"god 0\0" },
     Cheat { phrase: b"tobiasrieper", name: b"Invisible", on: b"invisible 1\0", off: b"invisible 0\0" },
@@ -30,6 +30,7 @@ const CHEATS: [Cheat; 7] = [
     Cheat { phrase: b"somethingtotakeout", name: b"Turbo x2", on: b"#turbo\0", off: b"#normal\0" },   // the time scale (below)
     Cheat { phrase: b"kimbokastekniv", name: b"Debug mode", on: b"ip_debug 1\0", off: b"ip_debug 0\0" },
     Cheat { phrase: b"gobananas", name: b"Banana pistol", on: b"#banana\0", off: b"#nobanana\0" },   // below
+    Cheat { phrase: b"bullettime", name: b"Endless slow-mo", on: b"#slowinf\0", off: b"#slowfin\0" },   // slowmo.rs SM_INF (playtest 035)
 ];
 
 unsafe fn enabled() -> bool {
@@ -48,7 +49,8 @@ unsafe fn enabled() -> bool {
 /// game time per frame (headless check 2026-12-12). Bullet time sets it back to 1 when it ends.
 unsafe fn console(text: &[u8]) -> bool {
     if text[0] == b'#' {                                                   // applied by ch_frame
-        match text[1] { b't' => TURBO.store(1, SeqCst), b'b' => BANANA.store(1, SeqCst), b'n' if text[3] == b'b' => BANANA.store(0, SeqCst),
+        match text[1] { b's' => { crate::slowmo::SM_INF.store((text[5] == b'i') as usize, SeqCst); return true; }
+                        b't' => TURBO.store(1, SeqCst), b'b' => BANANA.store(1, SeqCst), b'n' if text[3] == b'b' => BANANA.store(0, SeqCst),
                         _ => TURBO.store(0, SeqCst) }
         BN_NEXT.store(0, SeqCst);
         return true;

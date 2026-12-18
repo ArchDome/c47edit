@@ -49,19 +49,21 @@ def main():
     o_zip, o_notes, o_names = build(False)
     lv = S.Level(o_zip)
     same = {s.split("/")[-1]: mesh(lv, s) == mesh(hm, s) for s in (SLIDE, SLIDE2)}
-    same["Hardballer"] = mesh(lv, FRAME) == mesh(hm, FRAME) + mesh(hm, SLIDE)       # bake_pistol_slides: every frame carries its slide
-    # the SD frame carries its slide (bake_slide: the engine draws the Slide object only after the first shot)
-    same["Beretta92Silenced"] = mesh(lv, SD) == mesh(hm, SD) + mesh(hm, SD + "_Slide")
+    # bake_pistol_slides: every frame carries its slide (off since playtest 035: pistol_slide_at_rest draws the slide
+    # object from the start and the frame stays as modelled - test_pistol_slides)
+    baked = B.on("bake_pistol_slides")
+    same["Hardballer"] = mesh(lv, FRAME) == mesh(hm, FRAME) + (mesh(hm, SLIDE) if baked else b"")
+    same["Beretta92Silenced"] = mesh(lv, SD) == mesh(hm, SD) + (mesh(hm, SD + "_Slide") if baked else b"")
     good = all(same.values()) and o_names == FRESH_NAMES and not any("icon" in n for n in o_notes)
     print("original: hand-made hi-res parts %s; names %s; notes %s" % (same, o_names, [n for n in o_notes if "model" in n or "icon" in n or "SD" in n]))
     ok = ok and good
     s_zip, s_notes, s_names = build(True)
     lv = S.Level(s_zip)
     nframe = len(mesh(lv, FRAME)) // 12; nslide = len(mesh(lv, SLIDE)) // 12
-    sd_same = mesh(lv, SD) == mesh(sbd, SD) + mesh(sbd, SD + "_Slide")
-    good = (nframe == 540 + 347 and nslide == 347 and sd_same and s_names == (["Silverballer"] * 2, ["Silverballer SD"] * 2)
+    sd_same = mesh(lv, SD) == mesh(sbd, SD) + (mesh(sbd, SD + "_Slide") if baked else b"")
+    good = (nframe == 540 + (347 if baked else 0) and nslide == 347 and sd_same and s_names == (["Silverballer"] * 2, ["Silverballer SD"] * 2)
             and "loud icon" in s_notes and "SD icon" in s_notes)
-    print("silverballer: frame %d verts, slide %d (final model 540 + 347 baked / 347), SD from C1_3 %s; names %s; notes %s"
+    print("silverballer: frame %d verts, slide %d (final model 540, + 347 when baked / 347), SD from C1_3 %s; names %s; notes %s"
           % (nframe, nslide, sd_same, s_names, [n for n in s_notes if "model" in n or "icon" in n or "SD" in n]))
     ok = ok and good
     if "--no-game" not in sys.argv:

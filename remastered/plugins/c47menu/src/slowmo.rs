@@ -21,6 +21,7 @@ use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 pub(crate) static SM_ON: AtomicUsize = AtomicUsize::new(0);         // [SlowMo] Meter
+pub(crate) static SM_INF: AtomicUsize = AtomicUsize::new(0);        // cheat "bullet time" (cheats.rs): the bar never drains
 static mut SECS: f32 = 3.0;
 static mut V_KILL: f32 = 15.0;
 static mut V_HEAD: f32 = 35.0;
@@ -93,11 +94,13 @@ pub(crate) unsafe fn sm_frame(nv: &Nav, s: &Stats) {
     }
     // bullet time drains the bar; an empty bar ends it
     ACTIVE = false;
+    if SM_INF.load(SeqCst) != 0 { FILL = 100.0; }                  // the endless slow-mo cheat: always full
     if let Some(p) = scale_ptr(nv) {
         let sc = p.read_unaligned();
         *d(7) = (sc * 1000.0) as i32;
         if (sc - BULLET).abs() < 0.002 {
-            if FILL > 0.0 { FILL = (FILL - dt / (SECS * 1000.0) * 100.0).max(0.0); *d(2) += 1; ACTIVE = true; }
+            if SM_INF.load(SeqCst) != 0 { FILL = 100.0; *d(2) += 1; ACTIVE = true; }   // the endless slow-mo cheat
+            else if FILL > 0.0 { FILL = (FILL - dt / (SECS * 1000.0) * 100.0).max(0.0); *d(2) += 1; ACTIVE = true; }
             if FILL <= 0.0 { p.write_unaligned(1.0); *d(3) += 1; ACTIVE = false; }
         }
     }

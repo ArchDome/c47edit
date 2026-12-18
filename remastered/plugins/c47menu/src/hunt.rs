@@ -26,9 +26,9 @@ const MAXC: usize = 48;
 static HU_ON: AtomicUsize = AtomicUsize::new(0);
 static HU_FRAMES: AtomicUsize = AtomicUsize::new(0);
 struct Cfg { allies: i32, ask: usize, join_cm: f32, flank_cm: f32, search_s: i32, max_s: i32, sense_cm: i32,
-             run_sense_cm: i32, lose_cm: i32, radius_cm: i32 }
+             run_sense_cm: i32, lose_cm: i32, radius_cm: i32, direct: i32 }
 static mut CFG: Cfg = Cfg { allies: 3, ask: 10, join_cm: 4000.0, flank_cm: 1200.0, search_s: 30, max_s: 90, sense_cm: 800,
-                            run_sense_cm: 2000, lose_cm: 5000, radius_cm: 600 };
+                            run_sense_cm: 2000, lose_cm: 5000, radius_cm: 600, direct: 1 };
 
 #[no_mangle]
 pub static mut c47menu_hunt: [i32; 8] = [0; 8];
@@ -69,6 +69,7 @@ unsafe fn write_cfg(nv: &Nav) {
     set_si(nv, b"RR_HuntRunSenseCm\0", c.run_sense_cm);
     set_si(nv, b"RR_HuntLoseCm\0", c.lose_cm);
     set_si(nv, b"RR_HuntRadiusCm\0", c.radius_cm);
+    set_si(nv, b"RR_HuntDirect\0", if c.direct != 0 { 1 } else { 2 });   // Guard.sdl RRHuntLeg: 2 = no straight legs off the paths
 }
 
 /// Game thread (SwapBuffers hook), every frame.
@@ -152,7 +153,7 @@ pub(crate) unsafe fn hu_init() {
         join_cm: g(b"JoinCm\0", 4000).max(0) as f32, flank_cm: g(b"FlankCm\0", 1200).max(0) as f32,
         search_s: g(b"SearchS\0", 30).max(1), max_s: g(b"MaxS\0", 90).max(1), sense_cm: g(b"SenseCm\0", 800).max(1),
         run_sense_cm: g(b"RunSenseCm\0", 2000).max(1), lose_cm: g(b"LoseCm\0", 5000).max(1),
-        radius_cm: g(b"RadiusCm\0", 600).max(1),
+        radius_cm: g(b"RadiusCm\0", 600).max(1), direct: g(b"ChaseDirect\0", 1),
     };
     HU_ON.store(1, SeqCst);
 }

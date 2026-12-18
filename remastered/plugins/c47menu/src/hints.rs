@@ -37,6 +37,36 @@ const BASES: [&[u8]; NJ] = [b"Take clothes", b"Drag"];
 // per text: (chars address, node address, length last written); 0 = not found (yet) in this level
 static mut KH_SLOT: [(usize, usize, usize); NJ] = [(0, 0, 0); NJ];
 
+// playtest 035: the mission-failed info text is the locale's "Mission failed\r\nPress SHIFT+ESCAPE to restart", but the mod
+// turns Shift+Esc off (window.rs) - the restart is QuickRestartKey pressed twice (restart.rs, rebindable in Options).
+// The text is rewritten the same way as the hints (its pooled block's header byte 0 is the room, >= its length):
+// "Mission failed\r\nPress F11 twice to restart", or "Mission failed" alone with no restart key.
+const MF_OLD: &[u8] = b"Mission failed\nPress SHIFT+ESCAPE to restart";   // in memory the locale line break is \n alone
+const MF_BASE: &[u8] = b"Mission failed";
+static mut MF_SLOT: (usize, usize, usize, usize) = (0, 0, 0, 0);    // chars, node, length last written, room
+
+unsafe fn mf_text(out: &mut [u8; 64], room: usize) -> usize {
+    *out = [0; 64];
+    out[..MF_BASE.len()].copy_from_slice(MF_BASE);
+    let vk = RS_KEY.load(SeqCst);
+    if vk == 0 { return MF_BASE.len(); }
+    let mut nm = [0u8; 12]; vk_name(vk, &mut nm);
+    let n = nm.iter().position(|&c| c == 0).unwrap_or(12);
+    let (a, b) = (&b"\nPress "[..], &b" twice to restart"[..]);
+    let total = MF_BASE.len() + a.len() + n + b.len();
+    if n == 0 || total > room || total > 63 { return MF_BASE.len(); }
+    let mut p = MF_BASE.len();
+    out[p..p + a.len()].copy_from_slice(a); p += a.len();
+    out[p..p + n].copy_from_slice(&nm[..n]); p += n;
+    out[p..p + b.len()].copy_from_slice(b); p + b.len()
+}
+unsafe fn mf_write() -> bool {
+    let (t, node, _, room) = MF_SLOT;
+    let mut s = [0u8; 64]; let m = mf_text(&mut s, room);
+    let len = (m as u32).to_le_bytes();
+    if wr(t, s.as_ptr(), m + 1) && wr(node + 4, len.as_ptr(), 4) { MF_SLOT.2 = m; true } else { false }
+}
+
 pub(crate) unsafe fn kh_init(on: bool) {
     if !on { return; }
     let k = module(b"kernel32.dll");
@@ -88,11 +118,11 @@ pub(crate) unsafe fn kh_tick(now: u32) {
     if at == 0 { KH_AT.store(now as usize | 1, SeqCst); return; }                // first seen: wait a little
     if now.wrapping_sub(at as u32) < 300 { return; }
     KH_AT.store(0, SeqCst);
-    if KH_TRIES.load(SeqCst) == 0 { KH_SLOT = [(0, 0, 0); NJ]; }
+    if KH_TRIES.load(SeqCst) == 0 { KH_SLOT = [(0, 0, 0); NJ]; MF_SLOT = (0, 0, 0, 0); }
     let done = scan();
     KH_DONE.fetch_add(done | (1 << 16), SeqCst);
     // done (or tried 3 times on this CUI): wait for the next level's CUI
-    let all = (0..NJ).all(|i| KH_SLOT[i].0 != 0);
+    let all = (0..NJ).all(|i| KH_SLOT[i].0 != 0) && MF_SLOT.0 != 0;
     if all || KH_TRIES.fetch_add(1, SeqCst) >= 2 {
         KH_CUI.store(cui, SeqCst); KH_TRIES.store(0, SeqCst); KH_GEN_DONE.store(KH_GEN.load(SeqCst), SeqCst);
     }
@@ -115,6 +145,13 @@ unsafe fn rewrite() -> usize {
         let len = (n as u32).to_le_bytes();
         if wr(t, s.as_ptr(), n + 1) && wr(node + 4, len.as_ptr(), 4) { KH_SLOT[i].2 = n; done += 1; }
     }
+    let (t, node, cur, _) = MF_SLOT;
+    if t != 0 {
+        let mut chk = [0u8; 16]; let mut nd = [0u8; 8];
+        let still = rd(t, chk.as_mut_ptr(), MF_BASE.len()) && &chk[..MF_BASE.len()] == MF_BASE && rd(node, nd.as_mut_ptr(), 8)
+            && u32::from_le_bytes([nd[0], nd[1], nd[2], nd[3]]) as usize == t && u32::from_le_bytes([nd[4], nd[5], nd[6], nd[7]]) as usize == cur;
+        if !still { MF_SLOT.0 = 0; } else if mf_write() { done += 1; }
+    }
     done
 }
 
@@ -124,7 +161,7 @@ unsafe fn scan() -> usize {
     let mut done = 0usize;
     let mut a = 0x10000usize;
     let mut mbi = [0usize; 7];
-    while a < 0x7fff_0000 && (0..NJ).any(|i| KH_SLOT[i].0 == 0) {
+    while a < 0x7fff_0000 && ((0..NJ).any(|i| KH_SLOT[i].0 == 0) || MF_SLOT.0 == 0) {
         if vq(a, &mut mbi, 28) == 0 { break; }
         let (base, size, state, prot, typ) = (mbi[0], mbi[3], mbi[4], mbi[5], mbi[6]);
         if size == 0 { break; }
@@ -148,6 +185,22 @@ unsafe fn scan() -> usize {
                                 let mut s = [0u8; 34]; let m = text_for(ji, &mut s);
                                 let len = (m as u32).to_le_bytes();
                                 if wr(t, s.as_ptr(), m + 1) && wr(node + 4, len.as_ptr(), 4) { KH_SLOT[ji].2 = m; done += 1; }
+                                break;
+                            }
+                        }
+                        i += 1;
+                    }
+                }
+                if MF_SLOT.0 == 0 {
+                    let ol = MF_OLD.len();
+                    let mut i = 9;
+                    while i + ol + 1 <= n && i < CHUNK + 9 {
+                        if b[i] == b'M' && &b[i..i + ol] == MF_OLD && b[i + ol] == 0 && b[i - 8..i] == HDR[1..]
+                            && b[i - 9] as usize >= ol {
+                            let t = base + off + i;
+                            if let Some(node) = find_node(base, size, t, ol) {
+                                MF_SLOT = (t, node, ol, b[i - 9] as usize);
+                                if mf_write() { done += 1; }
                                 break;
                             }
                         }
@@ -179,6 +232,16 @@ unsafe fn find_node(base: usize, size: usize, t: usize, old_len: usize) -> Optio
         off += 4096;
     }
     None
+}
+
+/// Test export: the current mission-failed text copied to `out` (64 bytes); its length (0 = not found in this level).
+#[no_mangle]
+pub extern "system" fn c47menu_mf_text(out: *mut u8) -> usize {
+    unsafe {
+        let (t, _, n, _) = MF_SLOT;
+        if t == 0 || out.is_null() || n > 63 || !rd(t, out, n + 1) { return 0; }
+        n
+    }
 }
 
 /// Test export: texts rewritten so far (low 16 bits) | scans << 16.

@@ -99,7 +99,10 @@ unsafe fn load_level(nv: &Nav, now: f32) {
     }
     TAG_TRY = now;
     let mut tag = [0u8; 8]; let mut have = false;
-    for_objects(nv, &mut |p| { if !have { let nm = u32at(p + 0x34); if nm > 0x10000 && nm < 0x7fff_0000 && level_tag_from(nm, &mut tag) { have = true; } } });
+    // the pushed level scene first (playtest 035: C3_1 and C4_1 never matched the object-name scan below - no rating,
+    // no live timer, no slow-mo drain all mission); the name scan stays as the fallback
+    if let Some(l) = crate::playtest::level_from_scene() { tag.copy_from_slice(&l[..8]); have = true; }
+    if !have { for_objects(nv, &mut |p| { if !have { let nm = u32at(p + 0x34); if nm > 0x10000 && nm < 0x7fff_0000 && level_tag_from(nm, &mut tag) { have = true; } } }); }
     if !have { return; }
     TAG = tag; TAG_TRY = f32::MAX;
     let mut key = [0u8; 9]; key[..8].copy_from_slice(&tag);

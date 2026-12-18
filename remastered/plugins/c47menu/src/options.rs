@@ -623,7 +623,7 @@ unsafe fn put_entry_key(e: usize, vk: usize) {
             if vk != 0 && FF_ON.load(SeqCst) == 0 { if !(FF_SPEED > 1.0) { FF_SPEED = 4.0; } FF_ON.store(1, SeqCst); }
             if vk == 0 { FF_ON.store(0, SeqCst); }
         }
-        E_RESTART => { RS_KEY.store(vk, SeqCst); write_ini(b"Menu\0", b"QuickRestartKey\0", vk); }
+        E_RESTART => { RS_KEY.store(vk, SeqCst); write_ini(b"Menu\0", b"QuickRestartKey\0", vk); KH_GEN.fetch_add(1, SeqCst); }   // hints.rs: the "Mission failed" text
         E_BINO => { QI_KEY[7] = vk; write_ini(b"Menu\0", QKEYS[7], vk); }
         _ if e >= E_CAM0 => { cam_key_var(e - E_CAM0).store(vk, SeqCst); write_ini(b"Menu\0", CAM_INI[e - E_CAM0], vk); }
         _ => { QI_KEY[e] = vk; write_ini(b"Menu\0", QKEYS[e], vk); }

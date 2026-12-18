@@ -67,7 +67,7 @@ call but just runs its own `HuntTarget` (e.g. tower guards: stand down).
 
 ## ini keys (`[Hunt]`, c47menu.ini; written by build_mod)
 `Enabled`, `Allies=3`, `Ask=10`, `JoinCm=4000`, `FlankCm=1200`, `SearchS=30`, `MaxS=90`, `SenseCm=800`,
-`RunSenseCm=2000`, `LoseCm=5000`, `RadiusCm=600`.
+`RunSenseCm=2000`, `LoseCm=5000`, `RadiusCm=600`, `ChaseDirect=1` (0 = no straight legs; see Jungle chase).
 
 ## Results (tools/tests/test_hunt_ai.py, C4_1 built zip, headless; 2026-12-17)
 Setup: 47 attacks a patrol, runs 45 m back toward the level start (out of sight), waits up to 60 m away for 30 s,
@@ -111,3 +111,59 @@ then leaves for the U'wa village. Stock = the same built level with the hunt pat
 6. **Alert memory**: a level-wide alert that raises SearchS / sight range for a while after a hunt, and lowers it as
    time passes.
 7. Not possible: grenades (the engine has no AI throw).
+
+## Jungle chase (playtest 035 follow-up, branch `jungle-chase`)
+Owner, 035: "Lets work on pathfinding in the jungle. Its unsatisfying that guards dont chase you." The 035 session log
+(C4_1) showed ColumbianSoldier_01/02 going `Guard > AttackTargetNoPath`, `Dist15Meters > AttackTargetNoPath` and
+`RRHUNT at lkp path -1` again and again: the pathfinder found no path to 47, so they stood still.
+
+**Why paths fail.** C4_1's pathfinder (`ZPathFinder2`, read with `tools/c47pf.py`): 238 rooms placed 867 times on the
+ground pieces (`C4-1_GroundHill*`, village houses), each a grid of 80-320 cm cells. Moving between pieces likely needs
+their doors (not checked in detail), and in game the routes follow the trails. Either way, many spots in the bushes have
+no path. The engine then sends
+`OBS_PathError` (iPathResult -1).
+- Stock `AttackTarget` (OBS_PathError) -> `AttackTargetNoPath`: stand and shoot 3 s, back to `AttackTarget` -> `Dist15Meters`
+  -> the same path -> error again. He never comes closer than his post. When 47 is out of sight, `HuntTarget`'s run
+  fails at once and he stands down where he is.
+- The engine lets a script switch the pathfinder off: `TrackLinkObj.EnablePathFinder(0)` and then a plain move walks a straight
+  line (the stock C4_3 TowerGuard does this between its tower spots). It is a straight line with no pathfinding.
+
+**Fix (rr_hunt_ai.py, same `hunt_ai` switch):**
+- `RRHuntLeg(x, y, z, run, leg m, max s)`: pathfinder off, a straight run of at most `leg` m toward the point (the vector
+  is halved until it fits: GSC has no square root), stop when within 1.5 m, when stuck (moved < 70 cm in 1.2 s) or on
+  timeout, pathfinder back on. It refuses a point more than 3 m above or below him (no running off ledges / into the river
+  bank), and does nothing with `[Hunt] ChaseDirect=0` (scene int `RR_HuntDirect` = 2).
+- `RRHuntGo` (every hunt / flank / search move): on a path error it no longer returns -1. It runs a 6 m leg toward the point
+  and asks the pathfinder again from there. If stuck (a tree), it tries a side leg of up to 4 m, at most 3 times per move.
+- `AttackTargetNoPath` (47 in sight, no path, farther than 6 m): a 0.4-1.0 s burst, then an 8 m leg at 47's current
+  position, then back to `AttackTarget` (which re-paths, so a guard that got back onto the network uses it).
+  Within 6 m: stock behaviour. Log `RRHUNT nopath leg N`.
+- If a guard changes state in the middle of a leg (he sees 47), the pathfinder would stay off. So `EnablePathFinder(1)` is also
+  called at the start of `AttackTarget` (after `OnAttackTarget();`, so the rr_stats / disarm anchors stay intact), at the start of
+  `StandDown`, and at the start of every `RRHuntGo`.
+
+**Test `tools/tests/test_jungle_chase.py`** (8 directions, one fresh game each): trigger the paired guards at 10 m, 47
+runs (6 m/s) 30 m off the trail and stands there 25 s; counted only where a guard was alerted.
+
+| C4_1, 8 directions | stock (`--stock`) | jungle chase |
+|---|---|---|
+| a guard within 10 m (firing range, Dist15 stops at 10 m) | 4 of 8 | 7 of 8 |
+| a guard within 6 m | 1 of 8 | 3 of 8 |
+| typical distance track (m every 5 s), a no-path direction | 26, 26, 26, 30, 31, 31 (stands down, walks back) | 27, 21, 15, 7, 7, 7 |
+
+An earlier 8-direction run gave stock 1 of 8 / new 5 of 8 within 6 m; the paired guards' chat partner logic makes single
+runs vary. compile_check all 13 levels OK; test_hunt_ai PASS; test_jungle_suit_hostile PASS.
+
+**Flanks (ranked idea 1) are still not solved.** In test_hunt_ai the flank runs still end by timeout (10 s, `flank N
+path 0`) and the arrival angles still differ by only about 6 degrees. The legs get the flankers moving off the trail, but
+not to the flank point in time. Flank points taken from path nodes would need the pathfinder cells in world space at run
+time (the room instance -> ground piece transform; c47pf has the cells, not the placement): not done.
+
+**Owner check:** C4_1, get spotted by the first two soldiers (the talking pair), run 20-40 m into the bushes and crouch.
+They should keep coming in short straight dashes, firing, instead of standing at the trail. Watch for guards
+stuck on trees or running into the river. `ChaseDirect=0` in c47menu.ini `[Hunt]` turns the dashes off for a
+comparison.
+
+**Next:** (1) flank points on the walkable grid (place c47pf rooms in world space at build time, write a per-level point
+list the plugin can pick from); (2) longer flank timeouts now that legs work; (3) keep a guard firing while on a leg
+(`AutoFireWeapon` as DashForTarget does); (4) check C4_2 / C4_3 (same Guard.sdl, so the legs are in; not tested there).

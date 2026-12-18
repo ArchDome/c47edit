@@ -102,6 +102,8 @@ def load_features(path):
     for sec in cp.sections():
         for k, v in cp.items(sec):
             out[k] = v.strip() if k in ("skip_levels", "jungle_suit_range") else v.strip().lower() in ("yes", "true", "1", "on")
+    import c47_transplant                               # off: transplant(bake_slide=...) bakes no slide into the frames
+    c47_transplant.BAKE = out.get("bake_pistol_slides", True) is True      # (pistol_slide_at_rest; playtest 035)
     return out
 
 LOG = []
@@ -401,6 +403,10 @@ def patch_level(src, dst, tag, from_handmade):
         import c47_transplant                           # otherwise: Silverballer, Desert Eagle, clones; playtest 031)
         n = c47_transplant.bake_all_slides(dst)
         if n: notes.append("slide baked into %d pistol frame(s)" % n)
+    if on("pistol_slide_at_rest"):                      # one slide, the moving one, drawn from the start; none in the frame
+        import c47_transplant                           # (owner playtest 035: "you see two slides"; tasks/notes/pistol-slides.md)
+        st, sh = c47_transplant.slides_at_rest(dst, log=lambda m: None)
+        if st or sh: notes.append("pistol slides: %d frame(s) without a slide copy, %d moving slide(s) shown at rest" % (st, sh))
     if on("hero_voice"):                                # 47 grunts when hit again in C1_1 / C1_4 / C2_1 / C4_3 / C5_1 (rr_extra_sounds.py)
         import rr_extra_sounds
         n = rr_extra_sounds.apply_hero(dst, REPEAT_DIR or FRESH, FRESH)
@@ -1632,7 +1638,8 @@ def main():
                              "; characters within JoinCm (nearest first, at most Ask); up to Allies who already know 47 as the threat join, the\n"
                              "; first three via a flank point FlankCm left / right / behind his last known spot. Everyone searches around the\n"
                              "; spot (RadiusCm, growing) for SearchS s; 47 within SenseCm (RunSenseCm running) moves the search to him and adds\n"
-                             "; time up to MaxS; 47 farther than LoseCm ends it within 6 s.\n"
+                             "; time up to MaxS; 47 farther than LoseCm ends it within 6 s. ChaseDirect=1: where the pathfinder has no path\n"
+                             "; (jungle, off the trails) they close in on straight legs of up to 6 m instead of standing still.\n"
                              "Enabled=%d\n" % on("hunt_ai")
                            + "Allies=3\n"
                              "Ask=10\n"
@@ -1644,6 +1651,7 @@ def main():
                              "RunSenseCm=2000\n"
                              "LoseCm=5000\n"
                              "RadiusCm=600\n"
+                             "ChaseDirect=1\n"
                            + "[Takedowns]\n; Contracts takedown clips per close kill (installer's takedown step; Knife=1 also the knife /\n"
                              "; cleaver - their victims keep the stock death clip)\nEnabled=%d\nKnife=0\n" % on("takedown_anims")
                            + __import__("detection_tuning").ini_text(on("detection_tuning"))))

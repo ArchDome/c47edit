@@ -43,12 +43,16 @@ def data_check():
             fv = np.frombuffer(f["verts"], "<f4").reshape(-1, 3); sv = np.frombuffer(s["verts"], "<f4").reshape(-1, 3)
             have = {tuple(v) for v in fv.round(4)}
             missing = sum(1 for v in sv.round(4) if tuple(v) not in have)
-            good = missing == 0 and f["p"][12] > s["p"][12] and f["p"][10] > s["p"][10]
+            act = [byp[q] for q in byp if q.startswith(path + "_Slide") and q != path + "_Slide"]
+            main = TP.slide_at_rest_ok(o, sl, act)
+            # baked (bake_pistol_slides) or the moving slide drawn from the start (pistol_slide_at_rest, playtest 035;
+            # test_pistol_slides checks that frame then holds no copy of the slide)
+            good = main or (missing == 0 and f["p"][12] > s["p"][12] and f["p"][10] > s["p"][10])
             key = (os.path.basename(z)[:4], "/".join(path.split("/")[-2:]))
             if key not in pairs:
                 pairs.add(key)
-                print("%s %s: frame %d verts, slide %d, slide verts missing from the frame: %d%s"
-                      % (key[0], o.name, f["p"][10], s["p"][10], missing, "" if good else "   <-- FAIL"))
+                print("%s %s: frame %d verts, slide %d, slide verts missing from the frame: %d, moving slide drawn at rest %s%s"
+                      % (key[0], o.name, f["p"][10], s["p"][10], missing, main, "" if good else "   <-- FAIL"))
             ok &= good; n += 1
     return ok and n >= 1
 

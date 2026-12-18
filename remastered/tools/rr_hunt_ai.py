@@ -49,10 +49,94 @@ FUNC = """
 	// A path replaced or removed sends OBS_PathCanceled a moment later, and in a fight paths get cancelled often (C4_1
 	// headless: 2-3 cancels per run): flush the old path first and send the move again after every cancel until fMax, or
 	// the move would "end" at once - the stock RunToAbsLocationWait after a fight can return at once like that.
+	// R&R hunt AI: one straight leg towards (x, y, z) with the pathfinder off (the stock C4_3 TowerGuard does that), at most
+	// fLeg m long. In the jungle the pathfinder only knows the trails and the ground pieces' joins, so a spot in the bushes
+	// has no path (OBS_PathError) and the stock guard just stands there. Returns 1 (leg done), 3 (stuck), 0 (timed out),
+	// -1 (switched off with [Hunt] ChaseDirect=0, or the spot is more than 3 m above / below him: no jumping off cliffs).
+	function int RRHuntLeg(float x, float y, float z, bool bRun, float fLeg, float fMax) {
+		int iRRLNo = 0 - 1;   // GSC: no negative literal after return
+		if (Com.GetSceneInt("RR_HuntDirect") == 2) {
+			return iRRLNo;
+		}
+		Position tRRLg = TrackLinkObj.GetPosition();
+		float fRRLx = x - tRRLg.fx;
+		float fRRLz = z - tRRLg.fz;
+		float fRRLy = y - tRRLg.fy;
+		if (fRRLy * fRRLy > 90000.0) {
+			return iRRLNo;
+		}
+		float fRRLd = fRRLx * fRRLx + fRRLz * fRRLz;
+		float fRRLm = fLeg * 100.0;
+		while (fRRLd > fRRLm * fRRLm) {
+			// no square root in GSC: halve until the leg is at most fLeg m (so it is fLeg / 2 .. fLeg)
+			fRRLx = fRRLx * 0.5;
+			fRRLz = fRRLz * 0.5;
+			fRRLd = fRRLd * 0.25;
+		}
+		fRRLx = tRRLg.fx + fRRLx;
+		fRRLz = tRRLg.fz + fRRLz;
+		float fRRLEnd = System.GetTime() + fMax;
+		float fRRLsx = tRRLg.fx;
+		float fRRLsz = tRRLg.fz;
+		float fRRLst = System.GetTime();
+		float fRRLdx = 0.0;
+		float fRRLdz = 0.0;
+		int iRRLRes = 0;
+		TrackLinkObj.RemovePath();
+		TrackLinkObj.EnablePathFinder(0);
+		StartPath();
+		if (bRun) {
+			TrackLinkObj.RunToAbsolute(fRRLx, tRRLg.fy, fRRLz);
+		}
+		else {
+			TrackLinkObj.WalkToAbsolute(fRRLx, tRRLg.fy, fRRLz);
+		}
+		while (iRRLRes == 0) {
+			sleep(0.2);
+			tRRLg = TrackLinkObj.GetPosition();
+			fRRLdx = tRRLg.fx - fRRLx;
+			fRRLdz = tRRLg.fz - fRRLz;
+			if (fRRLdx * fRRLdx + fRRLdz * fRRLdz < 22500.0) {
+				iRRLRes = 1;
+			}
+			if (iPathResult == 1) {
+				iRRLRes = 1;
+			}
+			fRRLdx = tRRLg.fx - fRRLsx;
+			fRRLdz = tRRLg.fz - fRRLsz;
+			if (fRRLdx * fRRLdx + fRRLdz * fRRLdz > 4900.0) {
+				fRRLsx = tRRLg.fx;
+				fRRLsz = tRRLg.fz;
+				fRRLst = System.GetTime();
+			}
+			if (iRRLRes == 0) {
+				if (System.GetTime() - fRRLst > 1.2) {
+					iRRLRes = 3;
+				}
+			}
+			if (iRRLRes == 0) {
+				if (System.GetTime() > fRRLEnd) {
+					iRRLRes = 2;
+				}
+			}
+		}
+		TrackLinkObj.RemovePath();
+		TrackLinkObj.EnablePathFinder(1);
+		if (iRRLRes == 2) {
+			iRRLRes = 0;
+		}
+		return iRRLRes;
+	}
+
 	function int RRHuntGo(float x, float y, float z, bool bRun, float fMax) {
 		TrackLinkObj.RemovePath();
+		TrackLinkObj.EnablePathFinder(1);
 		sleep(0.1);
 		float fRRGoEnd = System.GetTime() + fMax;
+		int iRRGoLeg = 0;
+		int iRRGoSide = 0;
+		float fRRGoSx = 0.0;
+		float fRRGoSz = 0.0;
 		float fRRGoDx = 0.0;
 		float fRRGoDz = 0.0;
 		float fRRStuckX = 0.0;
@@ -82,7 +166,33 @@ FUNC = """
 				return 3;
 			}
 			if (iPathResult < 0) {
-				return iPathResult;
+				// no path (off the trail): a straight leg towards it, then ask the pathfinder again from there
+				iRRGoLeg = RRHuntLeg(x, y, z, bRun, 6.0, 3.0);
+				if (iRRGoLeg < 0) {
+					return iRRGoLeg;
+				}
+				if (iRRGoLeg == 3) {
+					// a tree / rock in the way: a leg of up to 4 m to one side, at most 3 times per move
+					iRRGoSide = iRRGoSide + 1;
+					if (iRRGoSide > 3) {
+						return 3;
+					}
+					tRRMe = TrackLinkObj.GetPosition();
+					fRRGoSx = z - tRRMe.fz;
+					fRRGoSz = tRRMe.fx - x;
+					if (System.Random() < 0.5) {
+						fRRGoSx = 0.0 - fRRGoSx;
+						fRRGoSz = 0.0 - fRRGoSz;
+					}
+					fRRGoSx = tRRMe.fx + fRRGoSx;
+					fRRGoSz = tRRMe.fz + fRRGoSz;
+					iRRGoLeg = RRHuntLeg(fRRGoSx, tRRMe.fy, fRRGoSz, bRun, 4.0, 2.0);
+				}
+				tRRMe = TrackLinkObj.GetPosition();
+				fRRStuckX = tRRMe.fx;
+				fRRStuckZ = tRRMe.fz;
+				fRRStuckT = System.GetTime();
+				iPathResult = 2;
 			}
 			if (iPathResult > 1) {
 				// cancelled: go on towards the same point
@@ -301,6 +411,55 @@ NEW_HUNT = """		state HuntTarget() {
 			switchAbsDerivedState(Alert.StandDown);
 """
 
+STOCK_NOPATH = """		state AttackTargetNoPath() {
+			LockAim(iRefTarget);
+			LockFacing(iRefTarget);
+			PlayAnimLoop("Shoot_Pose_standing");
+			float time = system.getTime() + 3.0;
+			while(time > system.getTime()) {
+				PrepareStdGuardAttack();
+				sleep(system.random()*1.5);
+			}
+			switchAbsDerivedState(AttackTarget);
+		}
+"""
+# AttackTarget's OBS_PathError (no path to 47: in the jungle, any spot off the trail) -> the stock state stands and shoots
+# for 3 s and tries the same path again: he never comes closer (playtest 035: "Dist15Meters > AttackTargetNoPath" over
+# and over). Now, 47 farther than 6 m: a short burst, then a straight leg of up to 8 m at him (RRHuntLeg).
+NEW_NOPATH = """		state AttackTargetNoPath() {
+			LockAim(iRefTarget);
+			LockFacing(iRefTarget);
+			PlayAnimLoop("Shoot_Pose_standing");
+			float time = system.getTime() + 3.0;
+			// R&R hunt AI (rr_hunt_ai.py): no path to 47 - shoot a moment, then close in on a straight leg
+			int iRRNp = 0;
+			float fRRNpD = TrackLinkObj.GetDistanceToObject(iRefTarget);
+			if (fRRNpD > 6.0) {
+				if (Com.GetSceneInt("RR_HuntDirect") != 2) {
+					time = system.getTime() + 0.4 + system.random() * 0.6;
+					iRRNp = 1;
+				}
+			}
+			while(time > system.getTime()) {
+				PrepareStdGuardAttack();
+				sleep(system.random()*0.7);
+			}
+			if (iRRNp) {
+				UnLockFacing();
+				tRRHeroPos = TrackLinkObj.GetObjectPos(iRefTarget);
+				iRRNp = RRHuntLeg(tRRHeroPos.fx, tRRHeroPos.fy, tRRHeroPos.fz, true, 8.0, 4.0);
+				System.print("RRHUNT nopath leg " # iRRNp # " @" # iRefThis);
+			}
+			switchAbsDerivedState(AttackTarget);
+		}
+"""
+
+# RRHuntLeg turns the pathfinder off for a leg; a state switch in the middle of one (he sees 47 again) would leave it off:
+# back on whenever a fight, a hunt or a stand-down starts
+PF_LINE = "TrackLinkObj.EnablePathFinder(1);   // R&R hunt AI: on again after a straight leg (rr_hunt_ai.py)\n"
+PF_ANCHORS = (("\n\t\tOnAttackTarget();\n", "\t\t"),   # after it: rr_stats / rr_disarm anchor on "state AttackTarget() {" + this line
+              ("\n\t\tstate StandDown() {\n", "\t\t\t"))
+
 CASE = """						case 31: { // R&R hunt AI: a guard who lost 47 calls the others (c47menu hunt.rs)
 							if (iStatus != 1) {
 								if (System.GetTime() > fRRHuntUntil) {
@@ -368,6 +527,11 @@ def patch_guard(text):
     j = t.find(HUNT_TAIL, i)
     if j < 0 or "RunToAbsLocationWait(tLastSuspectPos.fx" not in t[i:j] or "handleEvent" in t[i:j]: return None
     t = t[:i] + NEW_HUNT + t[j + len(HUNT_TAIL):]
+    if t.count(STOCK_NOPATH) != 1: return None
+    t = t.replace(STOCK_NOPATH, NEW_NOPATH)
+    for a, ind in PF_ANCHORS:
+        if t.count(a) != 1: return None
+        t = t.replace(a, a + ind + PF_LINE)
     a = re.search(MEMBER_ANCHOR, t)
     if not a: return None
     t = t[:a.end()] + MEMBER + t[a.end():]
@@ -398,7 +562,10 @@ def unpatch(text):
     if C41_LINE in t: return t.replace(C41_LINE, "").replace("\n", nl)
     if ORDER_NOTE in t:
         return re.sub(r"if \(iStatus == 0\) \{ (switchState\s*\([^)]*\)\s*;) \}   " + re.escape(ORDER_NOTE), r"\1", t).replace("\n", nl)
-    for piece, back in ((NEW_HUNT, STOCK_HUNT), (CASE, ""), (FUNC, ""), (MEMBER, "")):
+    for a, ind in PF_ANCHORS:
+        if t.count(a + ind + PF_LINE) != 1: return None
+        t = t.replace(a + ind + PF_LINE, a)
+    for piece, back in ((NEW_HUNT, STOCK_HUNT), (NEW_NOPATH, STOCK_NOPATH), (CASE, ""), (FUNC, ""), (MEMBER, "")):
         if t.count(piece) != 1: return None
         t = t.replace(piece, back)
     return t.replace("\n", nl)

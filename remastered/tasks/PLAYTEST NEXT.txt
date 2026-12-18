@@ -1,3 +1,10 @@
+FOR PLAYTEST 036 (after 035):
+130. C4_1 and Traditions of the Trade: the slow-mo meter, live timer and SA circle are there from the start; slow-mo drains again.
+134. Jungle chase (C4_1): get spotted by the first talking pair, run 20-40 m into the bushes and crouch. They should keep coming in short dashes and bursts instead of standing at the trail. Watch for guards stuck on trees or running into the river. ([Hunt] ChaseDirect=0 in scripts\c47menu.ini turns the dashes off.)
+133. Pistols: fire each one (Silverballer, SD, Hardballer, Berettas, Deagle) in first and third person - only ONE slide, moving back on a shot; the SD slide sits on the frame. The slide is visible before the first shot too.
+132. Mission failed text: says 'Press F11 twice to restart' (or whatever restart key you set in Options), not SHIFT+ESCAPE.
+131. Cheat 'bullet time' (type it in the pause menu): slow-mo bar never empties. Type again to turn off.
+
 FOR PLAYTEST 035 (after 034):
 122. Jungle fog at grade 100%: a bit less green than 034. Press F8 up to 200% and back: the fog colour should shift with it.
 123. AO: walk along walls/steps (C1_4 restaurant) - no blotchy shimmering shadow texture; C4_1 looking far - no static shimmer. If AO now stops too close, raise AODistance (metres, scripts\c47gfx.ini [Post], default 40).

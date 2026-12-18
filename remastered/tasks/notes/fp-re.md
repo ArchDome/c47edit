@@ -168,3 +168,5 @@ vtfind.py (find a pointer value in the DLL's sections -> vtable slot), vtslots.p
   stays put while firing, the moving slide goes over it.
 - Tests: test_fp_slide (data: every pair in every built mission; game: all six pistols in first person), test_gun_choice and
   test_silverballer_sd_model updated for frame + baked slide.
+- Superseded (playtest 035, the baked slide doubled the moving one): tasks/notes/pistol-slides.md - the moving
+  slide now draws from the start, bake_pistol_slides = no.
