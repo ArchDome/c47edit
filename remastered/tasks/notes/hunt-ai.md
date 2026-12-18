@@ -69,6 +69,8 @@ call but just runs its own `HuntTarget` (e.g. tower guards: stand down).
 `Enabled`, `Allies=3`, `Ask=10`, `JoinCm=4000`, `FlankCm=1200`, `SearchS=30`, `MaxS=90`, `SenseCm=800`,
 `RunSenseCm=2000`, `LoseCm=5000`, `RadiusCm=600`, `ChaseDirect=1` (0 = no straight legs; see Jungle chase).
 
+**Flank points data file:** the per-level walkable points (`[Hunt_<level>]`, `Cells=N`, `C1..Cn` = "x,z,y;" metres, ~127 KB) live in `scripts/c47hunt.ini`, next to c47menu.ini (build_mod writes it from `rr_hunt_ai.ini_text`; hunt.rs `load_cells` reads it via the c47menu.ini folder). The owner-edited c47menu.ini keeps only `[Hunt]`. test_hunt_ai writes its own c47hunt.ini beside its private c47menu.ini (`[Hunt] Level=` names the level headless).
+
 ## Results (tools/tests/test_hunt_ai.py, C4_1 built zip, headless; 2026-12-17)
 Setup: 47 attacks a patrol, runs 45 m back toward the level start (out of sight), waits up to 60 m away for 30 s,
 then leaves for the U'wa village. Stock = the same built level with the hunt patch taken out (`--stock`).
@@ -167,3 +169,11 @@ comparison.
 **Next:** (1) flank points on the walkable grid (place c47pf rooms in world space at build time, write a per-level point
 list the plugin can pick from); (2) longer flank timeouts now that legs work; (3) keep a guard firing while on a leg
 (`AutoFireWeapon` as DashForTarget does); (4) check C4_2 / C4_3 (same Guard.sdl, so the legs are in; not tested there).
+
+## 2026-12-18 morning: patrol mates first + search sectors (NOT merged)
+Branch `worktree-agent-aa80a823825736894` (532ced5): allies = the caller's own patrol (name prefix) first, then nearest;
+search alternates between per-slot sector points 11 / 16 m out. Result: mates joined in 6 of 9 runs (the rest were told
+but did not join - probably not IsTarget yet when the call came); the search spread did not measurably improve (hunters
+stay 4-8 m from the spot); and the flank spread FELL to 0-14 deg, because the patrol's own men all come down the same
+trail and take the slots the nearer off-trail soldiers used to flank with. Main (01d370f) stays: 111 deg in 2 of 2
+runs. If mates are wanted, give them the search slots only and keep the flank slots for the nearest others.

@@ -26,7 +26,7 @@ const RESOLVE: usize = 0x0fdf_3380;                    // ref -> object (fastcal
 const SND_NAME: usize = 0x0fef_2d90;                   // "Msg_Sound" (the engine's own string; coin.rs / hunt.rs)
 const MAXZ: usize = 16;
 const MAXP: usize = 12;
-const MAXU: usize = 32;
+const MAXU: usize = 48;
 const MAXM: usize = 8;
 const MAXQ: usize = 12;
 const LINE: usize = 160;
@@ -35,11 +35,11 @@ const HIST: usize = 16;                                // 47's positions, one pe
 #[derive(Clone, Copy)]
 struct Zone { id: i32, name: [u8; 32], n: usize, p: [[f32; 2]; MAXP] }
 #[derive(Clone, Copy)]
-struct Unit { name: [u8; 24], mobile: bool, n: usize, mname: [[u8; 24]; MAXM], mpos: [[f32; 2]; MAXM], tlo: [usize; MAXM] }
+struct Unit { name: [u8; 24], mobile: bool, n: usize, mname: [[u8; 40]; MAXM], mpos: [[f32; 2]; MAXM], tlo: [usize; MAXM] }
 #[derive(Clone, Copy)]
 struct Tx { at: f32, unit: usize, sound: u8, commit: bool, text: [u8; LINE] }   // sound: 1 report, 2 copy, 3 hold, 4 lost
 const Z0: Zone = Zone { id: 0, name: [0; 32], n: 0, p: [[0.0; 2]; MAXP] };
-const U0: Unit = Unit { name: [0; 24], mobile: false, n: 0, mname: [[0; 24]; MAXM], mpos: [[0.0; 2]; MAXM], tlo: [0; MAXM] };
+const U0: Unit = Unit { name: [0; 24], mobile: false, n: 0, mname: [[0; 40]; MAXM], mpos: [[0.0; 2]; MAXM], tlo: [0; MAXM] };
 const T0: Tx = Tx { at: 0.0, unit: 0, sound: 0, commit: false, text: [0; LINE] };
 
 struct Cfg { delay: f32, reply: f32, gap: f32, commit: usize, reserve: usize, search_s: i32, go_s: i32, radius_cm: i32,
@@ -179,7 +179,7 @@ unsafe fn load(nv: &Nav) {
             let Some(at) = man.iter().position(|&c| c == b'@') else { continue };
             let mut j = at + 1;
             let (Some(x), Some(z)) = (parse_i(man, &mut j), parse_i(man, &mut j)) else { continue };
-            let m = at.min(23); u.mname[u.n][..m].copy_from_slice(&man[..m]);
+            let m = at.min(39); u.mname[u.n][..m].copy_from_slice(&man[..m]);
             u.mpos[u.n] = [x as f32, z as f32]; u.n += 1;
         }
         if u.n > 0 { s.units[s.nu] = u; s.nu += 1; }
@@ -203,7 +203,7 @@ unsafe fn resolve_units(nv: &Nav) {
         if !ok(nm, 24) { return; }
         cs[nc] = (t, nm, [f32at(g + 8), f32at(g + 0x10)], false); nc += 1;
     });
-    let same = |nm: usize, want: &[u8; 24]| -> bool {
+    let same = |nm: usize, want: &[u8; 40]| -> bool {
         let n = zlen(want);
         (0..n).all(|k| *((nm + k) as *const u8) == want[k]) && *((nm + n) as *const u8) == 0
     };

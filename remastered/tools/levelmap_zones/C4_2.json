@@ -1,0 +1,269 @@
+{
+ "level": "C4_2",
+ "units": "cm (x, z); +Z = north",
+ "note": "Hand-placed zones for the jungle radio (tasks/notes/levelmap.md). id = the number a guard says; first polygon that contains a point wins.",
+ "grid": {
+  "origin": [
+   0,
+   21000
+  ],
+  "cell_m": 100,
+  "cols": 7,
+  "rows": 5
+ },
+ "zones": [
+  {
+   "id": 1,
+   "name": "Ledge",
+   "desc": "the rock ledge in the south where the tribe and the Jaguar God wait",
+   "poly": [
+    [
+     49500,
+     -14000
+    ],
+    [
+     56000,
+     -14000
+    ],
+    [
+     56000,
+     -9500
+    ],
+    [
+     49500,
+     -9500
+    ]
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Jaguar temple",
+   "desc": "the central temple pyramid",
+   "poly": [
+    [
+     45500,
+     -4000
+    ],
+    [
+     52500,
+     -4000
+    ],
+    [
+     52500,
+     1000
+    ],
+    [
+     45500,
+     1000
+    ]
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Pig pens",
+   "desc": "the pig pens and their watcher, west of the ruins",
+   "poly": [
+    [
+     38500,
+     1500
+    ],
+    [
+     44500,
+     1500
+    ],
+    [
+     44500,
+     6000
+    ],
+    [
+     38500,
+     6000
+    ]
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Landing",
+   "desc": "the north-east landing where 47 starts",
+   "poly": [
+    [
+     47000,
+     14500
+    ],
+    [
+     61000,
+     14500
+    ],
+    [
+     61000,
+     21500
+    ],
+    [
+     47000,
+     21500
+    ]
+   ]
+  },
+  {
+   "id": 5,
+   "name": "North bank",
+   "desc": "the bank north of the ruins, the east patrol's beat",
+   "poly": [
+    [
+     47000,
+     9500
+    ],
+    [
+     61000,
+     9500
+    ],
+    [
+     61000,
+     14500
+    ],
+    [
+     47000,
+     14500
+    ]
+   ]
+  },
+  {
+   "id": 6,
+   "name": "North ruins",
+   "desc": "the north ruin blocks, the square guards",
+   "poly": [
+    [
+     44500,
+     5000
+    ],
+    [
+     57000,
+     5000
+    ],
+    [
+     57000,
+     9500
+    ],
+    [
+     44500,
+     9500
+    ]
+   ]
+  },
+  {
+   "id": 7,
+   "name": "River bend",
+   "desc": "the river where it bends past the ruins",
+   "poly": [
+    [
+     43600,
+     11700
+    ],
+    [
+     46700,
+     7300
+    ],
+    [
+     35500,
+     -700
+    ],
+    [
+     32100,
+     4300
+    ]
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Central ruins",
+   "desc": "the middle ruin blocks around the temple",
+   "poly": [
+    [
+     37000,
+     -4000
+    ],
+    [
+     57000,
+     -4000
+    ],
+    [
+     57000,
+     5000
+    ],
+    [
+     37000,
+     5000
+    ]
+   ]
+  },
+  {
+   "id": 9,
+   "name": "South ruins",
+   "desc": "the southern ruin blocks",
+   "poly": [
+    [
+     40000,
+     -9500
+    ],
+    [
+     57000,
+     -9500
+    ],
+    [
+     57000,
+     -4000
+    ],
+    [
+     40000,
+     -4000
+    ]
+   ]
+  },
+  {
+   "id": 10,
+   "name": "West jungle",
+   "desc": "the open jungle west of the river",
+   "poly": [
+    [
+     7000,
+     -8000
+    ],
+    [
+     34000,
+     -8000
+    ],
+    [
+     34000,
+     10000
+    ],
+    [
+     7000,
+     10000
+    ]
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Old bridge",
+   "desc": "the old bridge far down the river",
+   "poly": [
+    [
+     2000,
+     -23000
+    ],
+    [
+     13000,
+     -23000
+    ],
+    [
+     13000,
+     -14000
+    ],
+    [
+     2000,
+     -14000
+    ]
+   ]
+  }
+ ]
+}

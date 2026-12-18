@@ -6,6 +6,8 @@ Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a leve
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
 ## Found by tests 2026-12-18 (night)
+- [ ] test_cinematic_cursor fails in the ship batch twice (038, 038b), passes alone (also with C47_CRASHLOG=1, 2 of 2: not the crash catcher). Same for drop_sound, playtest_debug, saves_bodies, saves_c1_4 in 038. Suspect parallel load or shared files like test_sprint_modifier's NO_CRASHLOG.
+- [x] Hunt flank points ([Hunt_<level>], 127 KB for 13 levels) live in c47menu.ini, the owner-edited file (42 -> ~170 KB). Move them to their own data file (e.g. scripts/c47hunt.dat) read by hunt.rs load_cells. DONE: scripts/c47hunt.ini (same section format, written by build_mod, read by hunt.rs load_cells from c47menu.ini's folder; c47menu.ini keeps [Hunt]). Release walk copies it into the install, so installer/make_playtest/manifest need nothing.
 - [x] (fixed 2026-12-18: release waits 2 frames, 200 ms cap; old-timing test 3/3 PASS, was 1/6) Controller weapon wheel (wheel.rs ww_input state 1) and quick items (items.rs qi_tick, the W_STATE path): PageDown down/up are posted 40 ms apart in WALL time; when frames are slow both can land in one frame, the game ignores the press, and the wheel only opens on the plugin's retry ~1.5 s later. Release one game frame after the press instead. (found by test_weapon_wheel's flake)
 
 ## Owner notes 2026-12-16 (afternoon)

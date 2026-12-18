@@ -41,3 +41,7 @@ a shot you see two slides. With the silverballer SD the slide height position is
 person at rest / mid-shot / after per pistol (test-results/pistol_slides/<item>_{rest,mid,after}.png); `--stock` = the
 same on a private C1_4 made as before the fix (expected FAIL, PNGs `*_stock_*`). test_fp_slide / test_gun_choice
 accept unbaked frames.
+
+## Armory Desert Eagle (2026-12-18)
+`armory_hires_deagle = yes`: build_mod.armory_pistol_models also transplants the hi-res Deagle (DEAGLE_PARTS, C1_4 donor) into
+the armory's low-res one (C1_1 / C2_1 / C2_2) before slides_at_rest. test_pistol_slides fails on a low-res GunDeserteagle left in.

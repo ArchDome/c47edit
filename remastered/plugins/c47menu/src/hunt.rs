@@ -27,11 +27,14 @@ static HU_ON: AtomicUsize = AtomicUsize::new(0);
 static HU_FRAMES: AtomicUsize = AtomicUsize::new(0);
 struct Cfg { allies: i32, ask: usize, join_cm: f32, flank_cm: f32, search_s: i32, max_s: i32, sense_cm: i32,
              run_sense_cm: i32, lose_cm: i32, radius_cm: i32, direct: i32 }
+const MAXCELL: usize = 5120;
+struct Cells { hero: usize, n: usize, p: [[i16; 3]; MAXCELL] }           // the level's walkable points, metres (x, z, y)
+static mut CELLS: Cells = Cells { hero: 0, n: 0, p: [[0; 3]; MAXCELL] };
 static mut CFG: Cfg = Cfg { allies: 3, ask: 10, join_cm: 4000.0, flank_cm: 1200.0, search_s: 30, max_s: 90, sense_cm: 800,
                             run_sense_cm: 2000, lose_cm: 5000, radius_cm: 600, direct: 1 };
 
 #[no_mangle]
-pub static mut c47menu_hunt: [i32; 8] = [0; 8];
+pub static mut c47menu_hunt: [i32; 16] = [0; 16];
 unsafe fn dbg(i: usize) -> *mut i32 { (core::ptr::addr_of_mut!(c47menu_hunt) as *mut i32).add(i) }
 
 unsafe fn set_si(nv: &Nav, name: &[u8], v: i32) {
@@ -58,6 +61,87 @@ unsafe fn tlo_of_ref(nv: &Nav, r: i32) -> usize {
     let mut hit = 0;
     for_objects(nv, &mut |t| { if hit == 0 && alive(nv, t) && u32at(t + 0x44) == o { hit = t; } });
     hit
+}
+
+
+fn parse_i(b: &[u8], i: &mut usize) -> Option<i32> {
+    while *i < b.len() && (b[*i] == b' ' || b[*i] == b',' || b[*i] == b';') { *i += 1; }
+    let neg = *i < b.len() && b[*i] == b'-'; if neg { *i += 1; }
+    let s = *i; let mut v: i64 = 0;
+    while *i < b.len() && b[*i].is_ascii_digit() { v = v * 10 + (b[*i] - b'0') as i64; *i += 1; }
+    if *i == s { return None; }
+    Some(if neg { -v } else { v } as i32)
+}
+unsafe fn put(b: &mut [u8], n: &mut usize, t: &[u8]) { for &c in t { if *n + 1 < b.len() { b[*n] = c; *n += 1; } } b[*n] = 0; }
+unsafe fn put_i(b: &mut [u8], n: &mut usize, v: i32) {
+    let mut d = [0u8; 12]; let mut k = 0; let mut x = v.unsigned_abs() as u64;
+    if x == 0 { d[0] = b'0'; k = 1; }
+    while x > 0 { d[k] = b'0' + (x % 10) as u8; x /= 10; k += 1; }
+    if v < 0 { put(b, n, b"-"); }
+    while k > 0 { k -= 1; put(b, n, &[d[k]]); }
+}
+/// The level's walkable points from c47hunt.ini [Hunt_<level>] next to c47menu.ini (written by build_mod, rr_hunt_ai.ini_text): Cells=N,
+/// C1..: "x,z,y;" metres. Read once per mission (the hero object changes with the level).
+unsafe fn load_cells(h: usize) {
+    let cl = &mut *core::ptr::addr_of_mut!(CELLS);
+    if cl.hero == h { return; }
+    cl.hero = h; cl.n = 0;
+    let mut buf = [0u8; 1200];
+    let mut tag = [0u8; 24];
+    match crate::playtest::level_from_scene() {
+        Some(t) => tag = t,
+        None => {
+            crate::rating::ini_str(b"Hunt\0", b"Level\0", &mut buf);      // a headless test's private level copy names none
+            if buf[0] == 0 { return; }
+            let n = buf.iter().position(|&c| c == 0).unwrap_or(0).min(23); tag[..n].copy_from_slice(&buf[..n]);
+        }
+    }
+    let tn = tag.iter().position(|&c| c == 0).unwrap_or(24);
+    let mut path = [0u8; 300];                                       // c47menu.ini's folder + c47hunt.ini
+    let ini = core::ptr::addr_of!(crate::INI) as *const u8;
+    let mut pn = 0; while pn < 270 && *ini.add(pn) != 0 { path[pn] = *ini.add(pn); pn += 1; }
+    while pn > 0 && path[pn - 1] != b'\\' && path[pn - 1] != b'/' { pn -= 1; }
+    for (j, c) in b"c47hunt.ini\0".iter().enumerate() { path[pn + j] = *c; }
+    let path = path.as_ptr();
+    let mut sect = [0u8; 40]; let mut sn = 0;
+    put(&mut sect, &mut sn, b"Hunt_"); put(&mut sect, &mut sn, &tag[..tn]);
+    crate::rating::ini_str_in(path, &sect, b"Cells\0", &mut buf);
+    let mut i = 0; let total = parse_i(&buf, &mut i).unwrap_or(0).clamp(0, MAXCELL as i32) as usize;
+    let mut k = 0;
+    while cl.n < total {
+        let mut key = [0u8; 12]; let mut kn = 0;
+        put(&mut key, &mut kn, b"C"); put_i(&mut key, &mut kn, k as i32 + 1); k += 1;
+        crate::rating::ini_str_in(path, &sect, &key, &mut buf);
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        if n == 0 { break; }
+        let b = &buf[..n]; let mut j = 0;
+        while cl.n < total {
+            let Some(x) = parse_i(b, &mut j) else { break };
+            let Some(z) = parse_i(b, &mut j) else { break };
+            let Some(y) = parse_i(b, &mut j) else { break };
+            cl.p[cl.n] = [x as i16, z as i16, y as i16]; cl.n += 1;
+        }
+    }
+}
+/// A reachable flank point for the direction (dx, dz) (unit) from the spot: the walkable point nearest the ideal point
+/// `f` cm along it, on that side (within ~35 degrees), 0.5 to 2.2 f from the spot and at about its height.
+/// None = no such point (the caller keeps the free point).
+unsafe fn flank_cell(spot: [f32; 3], dx: f32, dz: f32, f: f32) -> Option<(f32, f32)> {
+    let cl = &*core::ptr::addr_of!(CELLS);
+    let (ix, iz) = (spot[0] + dx * f, spot[2] + dz * f);
+    let mut best: Option<(f32, f32)> = None; let mut bd = f32::MAX;
+    for k in 0..cl.n {
+        let c = cl.p[k];
+        let (cx, cz, cy) = (c[0] as f32 * 100.0, c[1] as f32 * 100.0, c[2] as f32 * 100.0);
+        if (cy - spot[1]).abs() > 350.0 { continue; }
+        let (vx, vz) = (cx - spot[0], cz - spot[2]);
+        let d = sqrt(vx * vx + vz * vz);
+        if d < 0.5 * f || d > 2.2 * f { continue; }
+        if (vx * dx + vz * dz) / d < 0.82 { continue; }
+        let e = (cx - ix) * (cx - ix) + (cz - iz) * (cz - iz);
+        if e < bd { bd = e; best = Some((cx, cz)); }
+    }
+    best
 }
 
 unsafe fn write_cfg(nv: &Nav) {
@@ -87,7 +171,10 @@ pub(crate) unsafe fn hu_frame() {
     if scene_int(nv, b"RR_HuntOff\0") != 0 { return; }
     write_cfg(nv);
     let c = &*core::ptr::addr_of!(CFG);
-    let spot = [f32at(h + 0x8e8), f32at(h + 0x8ec), f32at(h + 0x8f0)];
+    let spot = match root(h) { Some(p) => p, None => [f32at(h + 0x8e8), f32at(h + 0x8ec), f32at(h + 0x8f0)] };   // the object's own position (h+0x8e8 lags a teleport)
+    // the spot the caller's script took (47 may have moved since; a teleport in a test)
+    let (sx, sz) = (scene_int(nv, b"RR_HuntSpotX\0"), scene_int(nv, b"RR_HuntSpotZ\0"));
+    let spot = if sx != 0 || sz != 0 { [sx as f32, spot[1], sz as f32] } else { spot };
     let caller = tlo_of_ref(nv, req);
     let cp = if caller != 0 { root(caller) } else { None };
     // the caller's line to the spot: flanks to its left / right, and behind the spot
@@ -95,7 +182,15 @@ pub(crate) unsafe fn hu_frame() {
     let l = sqrt(dx * dx + dz * dz);
     if l < 1.0 { dx = 1.0; dz = 0.0; } else { dx /= l; dz /= l; }
     let f = c.flank_cm;
-    let pts = [(spot[0] - dz * f, spot[2] + dx * f), (spot[0] + dz * f, spot[2] - dx * f), (spot[0] + dx * f, spot[2] + dz * f)];
+    let dirs = [(-dz, dx), (dz, -dx), (dx, dz)];
+    load_cells(h);
+    let mut pts = [(0f32, 0f32); 3]; let mut real = 0;
+    for i in 0..3 {
+        pts[i] = (spot[0] + dirs[i].0 * f, spot[2] + dirs[i].1 * f);      // free point (the old behaviour)
+        if let Some(c) = flank_cell(spot, dirs[i].0, dirs[i].1, f) { pts[i] = c; real += 1; }
+    }
+    for i in 0..3 { *dbg(8 + 2 * i) = pts[i].0 as i32; *dbg(9 + 2 * i) = pts[i].1 as i32; }   // flank points (cm), for the test
+    *dbg(5) = real; *dbg(6) = (*core::ptr::addr_of!(CELLS)).n as i32;
     let names: [(&[u8], &[u8]); 3] = [(b"RR_HuntF1X\0", b"RR_HuntF1Z\0"), (b"RR_HuntF2X\0", b"RR_HuntF2Z\0"), (b"RR_HuntF3X\0", b"RR_HuntF3Z\0")];
     for i in 0..3 {
         set_si(nv, names[i].0, pts[i].0 as i32);

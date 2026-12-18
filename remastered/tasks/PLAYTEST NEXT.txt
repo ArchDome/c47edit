@@ -1,4 +1,7 @@
 FOR PLAYTEST 038 (after 037):
+153. Hunt AI flanks (C4_1 first): get spotted, break line of sight and hide. Hunters should now come at your hiding spot from different sides (left / right / behind), not all along one trail. Scary enough?
+152. Jungle radio now in C4_2 (temple ruins) and C4_3 (drug lord compound) too: get seen, break line of sight, listen for the radio call and watch patrols sweep that zone. (C4_2's square guards answer but may not move.)
+151. Desert Eagle from the armory in C1_1, C2_1 or C2_2: one slide only, moving back on a shot (it showed two).
 150. Controller: hold LB for the weapon wheel, or use the quick item keys: the item menu opens at once every time (it sometimes took ~1.5 s).
 
 FOR PLAYTEST 037 (after 036):

@@ -16,7 +16,9 @@ static (default, instant): every Items/Gun* pistol (frame + <frame>_Slide mesh, 
     the moving one while firing);
   - GunSilverballerSD's slide sits on its frame as on GunSilverballer (same placement relative to the frame, same
     slide mesh; the SD's slide offset is printed).
-  Stock low-res frames (quads / lit faces, their own slide modelled in) are listed and skipped.
+  Stock low-res frames (quads / lit faces, their own slide modelled in) are listed and skipped, except the Desert Eagle:
+  with armory_hires_deagle (build_mod.armory_pistol_models) a low-res GunDeserteagle left in any mission (the armory
+  brought it into C1_1 / C2_1 / C2_2) fails: it showed two slides on a shot.
 --game: C1_4 + giveall, each pistol from the item menu in first person: at rest before any shot, mid-shot (2 frames
   after the click) and after; PNGs in tools/test-results/pistol_slides/<item>_{rest,mid,after}.png - look at them
   (a slide on the gun at rest, ONE slide while it is back). Passes when every pistol was drawn and the game lived.
@@ -103,6 +105,15 @@ def stockify(src, dst):
     tmp = dst + ".tmp.zip"; lv.save(tmp); os.replace(tmp, dst)
 
 
+def feature_on(name, default=True):
+    """A switch of mod/features.ini (any section)."""
+    import configparser
+    cp = configparser.ConfigParser(inline_comment_prefixes=(";",)); cp.read(os.path.join(ROOT, "mod", "features.ini"))
+    for sec in cp.sections():
+        if cp.has_option(sec, name): return cp.getboolean(sec, name)
+    return default
+
+
 def static_check(zips=None):
     ok = True; n = 0; seen = set(); skipped = set()
     for z in zips or level_zips():
@@ -134,6 +145,9 @@ def static_check(zips=None):
                       % (tag, delta.round(3).tolist(), [k.round(3).tolist() for k in keys], same_rot, same_mesh, "" if good else "   <-- FAIL"))
             ok &= good
     if skipped: print("  stock low-res frames skipped: %s" % ", ".join(sorted(skipped)))
+    low = sorted(k for k in skipped if k.endswith("GunDeserteagle"))
+    if low and feature_on("armory_hires_deagle"):
+        print("  low-res Desert Eagle still in: %s   <-- FAIL (two slides on a shot; armory_hires_deagle)" % ", ".join(low)); ok = False
     print("static: %d pistol frames checked" % n)
     return ok and n > 0
 

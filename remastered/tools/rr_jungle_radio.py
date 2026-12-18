@@ -6,7 +6,7 @@ could hear that ... hey intruder last spotted moving east in zone 4 ... another 
 patrols should commit to the search, some should stay out and about." Voices: the game's own barks (owner's choice),
 subtitles carry the details.
 
-Three parts, C4_1 only for now (LEVELS):
+Three parts, the three jungle levels C4_1 / C4_2 / C4_3 (LEVELS):
   - Scripts (Guard.sdl, on top of rr_hunt_ai's patch):
       AttackTarget start      scene int RR_RadioSpot = his ref (contact: radio.rs reports it, rate-limited) and
                               iRRRadio = 0 (a fight ends a radio sweep).
@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 MARK = "R&R jungle radio"
-LEVELS = ("C4_1",)
+LEVELS = ("C4_1", "C4_2", "C4_3")
 SOUND_TYPE = 33                      # c47menu radio.rs RADIO_TYPE
 RANGE_M = 500.0                      # default range of the radio sounds (features.ini jungle_radio_range)
 ZONES_DIR = os.path.join(HERE, "levelmap_zones")
@@ -267,7 +267,97 @@ def _world_pos(lv):
     return out
 
 
-def units(zpath):
+def _chars(zpath):
+    """[(engine name, path tuple, world (x, y, z), {script variable: value})] of the level's scripted characters."""
+    import c47lvl as L, c47spk as S
+    lv = L.open_level(zpath)
+    wp = _world_pos(lv)
+    out = []
+    for o in lv.objects:
+        if o.classname != "ZTRACKLNKOBJ" or not o.path or o.path[0] == "<clip>": continue
+        try: d, names = L.script_vars(o)
+        except ValueError: continue
+        vals = {n: d.entries[2 + i][2] for i, n in enumerate(names) if 2 + i < len(d.entries) and d.entries[2 + i][0] in (S.T_REF, S.T_INT, S.T_FLOAT)}
+        out.append((o.path[-1], tuple(o.path), wp.get(o.id, (0.0, 0.0, 0.0)), vals))
+    return lv, wp, out
+
+
+def _man(name, p): return (name, int(round(p[0])), int(round(p[2])))
+
+
+def units_c42(zpath):
+    """C4_2 (the temple): the two patrols, the talking pair and the two square guards walk (mobile), the 180-degree guard
+    and the pig watcher stand. Engine names = the object names (PatrolGuardA ...); starts = the level positions."""
+    lv, wp, cs = _chars(zpath)
+    pos = {c[0]: c[2] for c in cs}
+    spec = [("Patrol A", 1, ["PatrolGuardA"]), ("Patrol B", 1, ["PatrolGuardB", "PatrolGuardB_Follower"]),
+            ("Talking guards", 1, ["TalkingGuard1", "TalkingGuard2"]), ("Square guard 2", 1, ["SquareGuard2"]),
+            ("Square guard 3", 1, ["SquareGuard3"]), ("Square guard 1", 0, ["SquareGuard1"]), ("Pig guard", 0, ["PigWatchingGuard"])]
+    return [(n, m, [_man(x, pos[x]) for x in men if x in pos]) for n, m, men in spec if any(x in pos for x in men)]
+
+
+# C4_3 post groups (the character's parent group in the level) -> unit name; every tower guard is a unit of his own
+C43_POSTS = [("MansionGuards_outside", "Mansion yard"), ("MansionGuards", "Mansion"), ("LabGuards", "Lab"),
+             ("OuterEntranceGuards", "South gate"), ("InnerEntranceGuards", "West gate"), ("PlaneGuards", "Plane")]
+
+
+def units_c43(zpath):
+    """C4_3 (the drug lord's compound): the 12 patrol teams (officer + 2 soldiers; PatrolPath_Outer and
+    PatrolPath_Perimeter, 6 teams each, all parked at one point in the level - their start is the path point number
+    StartPathPos, as PatrolGuard.sdl's constructor places them) are the mobile units; the mansion, lab, gates, plane,
+    jungle groups and each tower guard stand. A man whose engine name is not unique (the patrols' ColumbianSoldier_01
+    ...) is only listed with a trusted start position (a patrol's path point, or a level position nobody else shares)."""
+    import c47lvl as L, c47spk as S
+    lv, wp, cs = _chars(zpath)
+    byid = lv.byid
+    count = {}
+    shared = {}
+    for n, path, p, v in cs:
+        count[n] = count.get(n, 0) + 1
+        k = (round(p[0]), round(p[2])); shared[k] = shared.get(k, 0) + 1
+    def pts(lid):
+        for x in byid[lid].dbl.entries:
+            if x[0] == S.T_REFTAB: return x[2]
+        return []
+    teams = {}
+    for o in lv.objects:
+        if o.classname != "ZTRACKLNKOBJ" or not o.path or o.path[0] == "<clip>" or o.path[-2:-1] == []: continue
+        if not (len(o.path) > 1 and re.match(r"Team\d+$", o.path[-2])): continue
+        try: d, names = L.script_vars(o)
+        except ValueError: continue
+        v = {n: d.entries[2 + i][2] for i, n in enumerate(names) if 2 + i < len(d.entries)}
+        lid = v.get("WayPoints"); spp = v.get("StartPathPos", 0)
+        if lid not in byid: continue
+        ids = pts(lid)
+        if not ids or spp >= len(ids): continue
+        route = byid[lid].path[-1] if byid[lid].path else "Path"      # PatrolPath_Outer / PatrolPath_Perimeter
+        kind = "Outer patrol" if "outer" in route.lower() else "Perimeter patrol"
+        teams.setdefault((kind, int(o.path[-2][4:])), []).append((0 if "Officer" in o.path[-1] else 1, _man(o.path[-1], wp[ids[spp]])))
+    out = [("%s %d" % k, 1, [m for _, m in sorted(v)]) for k, v in sorted(teams.items())]
+    posts = {}
+    for n, path, p, v in cs:
+        grp = path[-2] if len(path) > 1 else ""
+        if grp == "TowerGuards": key = "Tower"
+        else: key = next((u for g, u in C43_POSTS if g == grp), None)
+        if key is None: continue
+        if count[n] > 1 and shared[(round(p[0]), round(p[2]))] > 1: continue          # no trusted start position
+        posts.setdefault(key, []).append((0 if "Officer" in n else 1, p[0], _man(n, p)))
+    for key, u in [("Mansion yard", "Mansion yard"), ("Mansion", "Mansion"), ("Lab", "Lab"), ("South gate", "South gate"),
+                   ("West gate", "West gate"), ("Plane", "Plane")]:
+        men = [m for _, _, m in sorted(posts.get(key, []))]
+        for i in range(0, len(men), 7):
+            out.append((u if len(men) <= 7 else "%s %d" % (u, i // 7 + 1), 0, men[i:i + 7]))
+    for k, (_, _, m) in enumerate(sorted(posts.get("Tower", []), key=lambda x: (x[2][1], x[2][2]))):
+        out.append(("Tower %d" % (k + 1), 0, [m]))
+    return out
+
+
+def units(zpath, tag="C4_1"):
+    """[(unit name, mobile, [(engine name, x, z)])] of a jungle level's soldiers (see the three level functions)."""
+    return {"C4_1": units_c41, "C4_2": units_c42, "C4_3": units_c43}[tag](zpath)
+
+
+def units_c41(zpath):
     """[(unit name, mobile, [(engine name, x, z)])] of a C4 level's soldiers: Patrol N (officer first), the paired
     posts, the bridge, the escort. Script refs differ per run (object table index | generation << 18), so c47menu finds
     each man by the name the engine gives his character ([tlo+0x44]+0x34: "Patrol_01_Officer", "ColumbianSoldier_01"
@@ -332,7 +422,7 @@ def ini_text(enabled, fresh, levels=LEVELS):
         for k, z in enumerate(zones):
             name = re.sub(r"[|;%\r\n]", "", z["name"])
             s += "Z%d=%d|%s|%s\n" % (k + 1, z["id"], name, ";".join("%d,%d" % (p[0], p[1]) for p in z["poly"]))
-        us = units(zs[0])
+        us = units(zs[0], tag)
         s += "Units=%d\n" % len(us)
         for k, (name, mob, men) in enumerate(us):
             s += "U%d=%s|%d|%s\n" % (k + 1, name, mob, ";".join("%s@%d,%d" % m for m in men))

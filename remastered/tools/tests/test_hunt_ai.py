@@ -10,7 +10,8 @@ Live (headless, muted, god 1; a private copy of the built C4_1 (jungle_suit_host
      waits up to 60 m from S towards the level start (out of sight; the test's plugin copy has LoseCm 80 m: no slip-away).
      - a guard reaches S (<= 3 m);
      - at least 2 guards come within 6 m of S, at least one by a hunt call (RRHUNT join);
-     - (reported only) their arrival directions (from where each first came within 9 m): > 45 deg apart = a flank;
+     - their arrival directions (from where each first came within 9 m): >= 60 deg apart for two guards = a flank (with the
+       walkable flank points; --nocells = the old free points, reported only);
      - the search lasts: a guard is still within 10 m of S 25 s after losing 47 (stock stands down after ~5 s).
   3. 47 goes to the U'wa village (~500 m, > LoseCm): every hunter gives up (RRHUNT give up) within 40 s.
 Prints the numbers both ways; `--stock` = expected FAIL. GIF-free; numbers only.
@@ -27,9 +28,12 @@ REFRESH = "--refresh" in sys.argv     # use the current rr_hunt_ai on the built 
 FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
 REL = os.path.join(C47, "build", "release")
 ASI = os.path.join(C47, "mod", "assets", "plugins", "c47menu.asi")
+if not os.path.isfile(ASI):                                           # a worktree that has not run build_plugins.py: the cargo output
+    ASI = os.path.join(C47, "plugins", "c47menu", "target", "i686-pc-windows-gnu", "release", "c47menu.dll")
+NOCELLS = "--nocells" in sys.argv    # the old free flank points (no [Hunt_C4_1] walkable points in c47hunt.ini): the "before" numbers
 PLUG = os.path.join(TOOLS, "test-results", "hunt_plugins")
 INI = ("[Hunt]\nEnabled=1\nAllies=3\nAsk=10\nJoinCm=4000\nFlankCm=1200\nSearchS=30\nMaxS=90\nSenseCm=800\n"
-       "RunSenseCm=2000\nLoseCm=8000\nRadiusCm=600\n")      # LoseCm 80 m: 47 waits 67 m away in phase 2
+       "RunSenseCm=2000\nLoseCm=8000\nRadiusCm=600\nLevel=C4_1\n")      # LoseCm 80 m: 47 waits 67 m away in phase 2
 ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print("%-4s %s %s" % ("ok" if cond else "FAIL", name, extra))
@@ -120,12 +124,14 @@ def live():
         os.makedirs(PLUG, exist_ok=True)               # c47menu (hunt.rs) with only [Hunt] on (headless loads no scripts\*.asi)
         shutil.copy2(ASI, os.path.join(PLUG, "c47menu.asi"))
         with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write(INI)
+        hunt_ini = os.path.join(PLUG, "c47hunt.ini")     # the flank points: their own file next to c47menu.ini
+        with open(hunt_ini, "w") as f: f.write("" if NOCELLS or STOCK else H.ini_text(True, FRESH, ("C4_1",)))
         asi = os.path.join(PLUG, "c47menu.asi")
         g = headless.Game(rel.replace("\\", "/"), cmds=["god 1"], lock=True, timeout=180, plugins=[asi])
         def hunt_dbg():
             k = g.p.modules()["kernel32.dll"] + headless.Game._k32["GetProcAddress"]
             base = g.remote.call(k, (g.plugin_handles[asi], g.remote.alloc(b"c47menu_hunt\x00")))
-            return struct.unpack("<8i", g.p.read(base, 32)) if base else None
+            return struct.unpack("<16i", g.p.read(base, 64)) if base else None
         try:
             g.advance(5.0); g._hero = 0
             g.capture_log(); g.take_log()
@@ -171,6 +177,14 @@ def live():
             g.advance(2.0); pump()
             # 2. lost at S
             S = (ga[0] + ux * 4500, ga[1] + 120, ga[2] + uz * 4500)
+            # the call reaches the nearest characters to S too (other patrols): follow everyone within 50 m of S / the group
+            for t in g.characters():
+                if t != g.hero() and t not in group.values():
+                    try: pp = g.char_pos(t)
+                    except OSError: continue
+                    nm = name_of(g, t) or "char_%x" % t
+                    if nm.startswith("Tribe"): continue
+                    if hdist(pp, S) < 5000 or hdist(pp, ga) < 5000: group[nm] = t
             place(g, S)
             tl = g.time(); lost = None
             while g.time() - tl < 6 and lost is None:
@@ -201,7 +215,9 @@ def live():
             print("log: LOST TARGET %d, RRHUNT lost %d, join %d, flank %d, at lkp %d, sense %d, far %d, give up %d"
                   % tuple(cnt(s) for s in ("LOST TARGET", "RRHUNT lost", "RRHUNT join", "RRHUNT flank", "RRHUNT at lkp",
                                            "RRHUNT sense", "RRHUNT far", "RRHUNT give up")))
-            print("c47menu_hunt [calls, told last, told all, last caller, frames]:", hunt_dbg())
+            dbg = hunt_dbg()
+            if dbg: print("flank points (cm from the spot, left / right / behind):", [(dbg[8 + 2 * i] - round(S[0]), dbg[9 + 2 * i] - round(S[2])) for i in range(3)])
+            print("c47menu_hunt [calls, told last, told all, last caller, frames, flank slots on walkable points, cells]:", dbg)
             if VERBOSE:
                 who = {}
                 for n, t in group.items():
@@ -238,6 +254,9 @@ def live():
             # reported, not judged: on C4_1's jungle trails the flank points 12 m off the trail are mostly unreachable, so
             # the flankers come along the same trail (tasks/notes/hunt-ai.md); an urban level is the next test
             print("info two approach directions differ by up to %.0f deg (> 45 = a real flank)" % best)
+            if not NOCELLS and not STOCK:
+                check("flank slots took walkable points (hunt.rs, [Hunt_C4_1] cells)", dbg and dbg[6] > 0 and dbg[5] >= 1, "slots %s of 3, cells %s" % (dbg and dbg[5], dbg and dbg[6]))
+                check("two guards arrive from clearly different directions (>= 60 deg)", best >= 60.0, "%.0f deg" % best)
             last = max((v[3] for v in arrive.values() if v[3] is not None), default=0.0)
             check("the search lasts: a guard within 10 m of the spot 25 s after losing 47", last >= 25.0, "last at %.1f s" % last)
             gu = [t - t_lost for t, l in logs if "RRHUNT give up" in l]

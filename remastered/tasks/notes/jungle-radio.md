@@ -1,4 +1,4 @@
-# Jungle radio (feature `jungle_radio`, C4_1; 2026-12-18)
+# Jungle radio (feature `jungle_radio`, C4_1 / C4_2 / C4_3; 2026-12-18)
 
 Owner (2026-12-17): "guards in the jungle communicated with eachother over the radio and you could hear that ... hey
 intruder last spotted moving east in zone 4 ... another patrol would say ok moving to intercept ... multiple patrols
@@ -88,8 +88,29 @@ the U'wa village:
 - Tune: c47menu.ini `[Radio]` (`Commit`, `Reserve`, `SearchS`, `DelayMs`); louder/farther: `jungle_radio_range`
   (rebuild). Off: `jungle_radio = no`.
 
+## C4_2 and C4_3 (added 2026-12-18)
+Same Guard.sdl patch and sounds (both levels' soldiers extend Guard.sdl and have the Colombian sound bank); the plugin picks
+`[Radio_<level>]` from the scene name. Per level: a zone file (tools/levelmap_zones/C4_2.json / C4_3.json, 11 zones each,
+drawn on the tools/levelmap.py top-down maps) and a unit list in rr_jungle_radio.units_c42 / units_c43.
+- **C4_2 (temple)**: only 9 hostile guards. Mobile: Patrol A, Patrol B (+ follower), Talking guards (pair), Square guard 2 / 3;
+  posts: Square guard 1 (180 degrees), Pig guard. Zones: Landing, North bank, North ruins, Central ruins, Jaguar temple,
+  South ruins, Ledge, Pig pens, River bend, West jungle, Old bridge. The patrols (A, B, talking pair) stand still until 47
+  has been in and left `Box_HMLeavesBridge` (CheckInsideLeave, the landing at x 519 m z 145 m) - the test does that first.
+- **C4_3 (compound)**: 12 patrol teams (officer + 2 soldiers) = mobile units "Outer patrol 1-6" (PatrolPath_Outer) and
+  "Perimeter patrol 1-6"; posts: Mansion (2), Mansion yard, Lab (2), South gate, West gate, Plane, and each tower guard
+  "Tower N" (17). The teams are parked at one point in the level file; their start = path point number StartPathPos of their
+  WayPoints list (PatrolGuard.sdl constructor), which is what the ini carries. Men whose engine name is not unique and who
+  have no trusted start position are left out (83 of 89 listed men resolve in game). Zones: Mansion, Lab, Plane field,
+  South gate, West gate, Airstrip, South fence, Compound yard, Start ridge, River bridge, West jungle.
+- plugin: `MAXU` 32 -> 48 units, man names 24 -> 40 chars ("ColumbianSoldier_02#druglordoffice").
+- Test: `python tools/tests/test_jungle_radio.py C4_2 C4_3` (C4_1 by default). C4_2 / C4_3 are built from the clean install by
+  this checkout's build_mod.patch_level into tools/test-results/jungle_radio/build/ (needs the mind-palace tools dir that
+  c47_pics imports). After the loss 47 stays where he is, invisible, instead of going to a far spot; S is a pathfinder cell
+  35-55 m from the speaker, farthest from the other patrols (next cell if nobody loses him within 12 s).
+
 ## Limits / next
-- C4_1 only (C4_2 / C4_3 need zone files + unit naming; same Guard.sdl, the plugin is level-agnostic).
+- C4_2's square guards override AttackTarget / states: they answer on the radio but did not move in the test (the talking pair
+  did); their own contact is not reported (the RR_RadioSpot line is in Guard.sdl's AttackTarget only).
 - Posts (paired guards) report but never move (mobile=0); only patrols are sent. The hunt AI's own call still pulls
   nearby posts in.
 - The bark's own subtitle is not shown (sound bank sound, not a speech line); the RADIO line is the text.

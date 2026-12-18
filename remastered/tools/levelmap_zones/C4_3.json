@@ -1,0 +1,269 @@
+{
+ "level": "C4_3",
+ "units": "cm (x, z); +Z = north",
+ "note": "Hand-placed zones for the jungle radio (tasks/notes/levelmap.md). id = the number a guard says; first polygon that contains a point wins.",
+ "grid": {
+  "origin": [
+   -2000,
+   -10000
+  ],
+  "cell_m": 100,
+  "cols": 8,
+  "rows": 3
+ },
+ "zones": [
+  {
+   "id": 1,
+   "name": "Mansion",
+   "desc": "the drug lord's mansion",
+   "poly": [
+    [
+     47000,
+     -23500
+    ],
+    [
+     52000,
+     -23500
+    ],
+    [
+     52000,
+     -19500
+    ],
+    [
+     47000,
+     -19500
+    ]
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Lab",
+   "desc": "the lab buildings",
+   "poly": [
+    [
+     37500,
+     -19500
+    ],
+    [
+     43000,
+     -19500
+    ],
+    [
+     43000,
+     -16500
+    ],
+    [
+     37500,
+     -16500
+    ]
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Plane field",
+   "desc": "the plane and its guards",
+   "poly": [
+    [
+     52500,
+     -21500
+    ],
+    [
+     58000,
+     -21500
+    ],
+    [
+     58000,
+     -18500
+    ],
+    [
+     52500,
+     -18500
+    ]
+   ]
+  },
+  {
+   "id": 4,
+   "name": "South gate",
+   "desc": "the south-west gate",
+   "poly": [
+    [
+     37500,
+     -28000
+    ],
+    [
+     43000,
+     -28000
+    ],
+    [
+     43000,
+     -25000
+    ],
+    [
+     37500,
+     -25000
+    ]
+   ]
+  },
+  {
+   "id": 5,
+   "name": "West gate",
+   "desc": "the west gate and its inner entrance",
+   "poly": [
+    [
+     34200,
+     -23500
+    ],
+    [
+     40000,
+     -23500
+    ],
+    [
+     40000,
+     -20000
+    ],
+    [
+     34200,
+     -20000
+    ]
+   ]
+  },
+  {
+   "id": 6,
+   "name": "Airstrip",
+   "desc": "the long airstrip along the east side",
+   "poly": [
+    [
+     60000,
+     -25000
+    ],
+    [
+     73500,
+     -25000
+    ],
+    [
+     73500,
+     -15800
+    ],
+    [
+     60000,
+     -15800
+    ]
+   ]
+  },
+  {
+   "id": 7,
+   "name": "South fence",
+   "desc": "the south fence line",
+   "poly": [
+    [
+     34200,
+     -28000
+    ],
+    [
+     60000,
+     -28000
+    ],
+    [
+     60000,
+     -23500
+    ],
+    [
+     34200,
+     -23500
+    ]
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Compound yard",
+   "desc": "the yard between the buildings",
+   "poly": [
+    [
+     34200,
+     -23500
+    ],
+    [
+     60000,
+     -23500
+    ],
+    [
+     60000,
+     -15800
+    ],
+    [
+     34200,
+     -15800
+    ]
+   ]
+  },
+  {
+   "id": 9,
+   "name": "Start ridge",
+   "desc": "the ridge north of the compound where 47 starts",
+   "poly": [
+    [
+     34200,
+     -15800
+    ],
+    [
+     73500,
+     -15800
+    ],
+    [
+     73500,
+     -10500
+    ],
+    [
+     34200,
+     -10500
+    ]
+   ]
+  },
+  {
+   "id": 10,
+   "name": "River bridge",
+   "desc": "the river and the road tower bridge",
+   "poly": [
+    [
+     4000,
+     -18500
+    ],
+    [
+     15000,
+     -18500
+    ],
+    [
+     15000,
+     -11000
+    ],
+    [
+     4000,
+     -11000
+    ]
+   ]
+  },
+  {
+   "id": 11,
+   "name": "West jungle",
+   "desc": "the jungle west of the compound",
+   "poly": [
+    [
+     15000,
+     -28000
+    ],
+    [
+     34200,
+     -28000
+    ],
+    [
+     34200,
+     -10000
+    ],
+    [
+     15000,
+     -10000
+    ]
+   ]
+  }
+ ]
+}

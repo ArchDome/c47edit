@@ -292,6 +292,10 @@ NEW_HUNT = """		state HuntTarget() {
 				else {
 					Com.SetSceneFloat("RR_HuntCallT", fRRNow);
 					Com.SetSceneInt("RR_HuntJoined", 0);
+					iRRFx = fRRCx;
+					iRRFz = fRRCz;
+					Com.SetSceneInt("RR_HuntSpotX", iRRFx);
+					Com.SetSceneInt("RR_HuntSpotZ", iRRFz);
 					Com.SetSceneInt("RR_HuntReq", iRefThis);
 					System.print("RRHUNT lost" # " @" # iRefThis);
 				}
@@ -333,12 +337,12 @@ NEW_HUNT = """		state HuntTarget() {
 					fRRFx = iRRFx;
 					fRRFz = iRRFz;
 					TrackLinkObj.SetStopDistance2(1.5);
-					iRRRes = RRHuntGo(fRRFx, fRRCy, fRRFz, true, 10.0);
+					iRRRes = RRHuntGo(fRRFx, fRRCy, fRRFz, true, 20.0);
 					if (iRRRes < 0) {
 						// no path there (bushes, water): a flank half as wide
 						fRRFx = (fRRFx + fRRCx) * 0.5;
 						fRRFz = (fRRFz + fRRCz) * 0.5;
-						iRRRes = RRHuntGo(fRRFx, fRRCy, fRRFz, true, 6.0);
+						iRRRes = RRHuntGo(fRRFx, fRRCy, fRRFz, true, 8.0);
 					}
 					System.print("RRHUNT flank " # iRRSlot # " path " # iRRRes # " @" # iRefThis);
 				}
@@ -586,3 +590,48 @@ def patch(tag, read, names):
             r = patch_orders(read(n).decode("latin-1"), C41_ORDERS[b])
             if r: out[n] = r.encode("latin-1")
     return out
+
+
+# ------------------------------------------------------------------ flank cells (c47menu hunt.rs)
+CELL_M = 10                     # one point per CELL_M x CELL_M metres and 3 m of height
+CELL_LEVELS = ("C0_1", "C1_1", "C1_2", "C1_3", "C1_4", "C2_1", "C2_2", "C3_1", "C4_1", "C4_2", "C4_3", "C5_1", "C5_2")
+_CELL_CACHE = {}
+
+def flank_cells(zip_path):
+    """Walkable pathfinder cells of a level (levelmap.pf_cells, world cm), thinned to one per CELL_M metres: [(x, z, y)] in m."""
+    import numpy as np
+    here = os.path.dirname(os.path.abspath(__file__))
+    import sys
+    if here not in sys.path: sys.path.insert(0, here)
+    if os.path.join(here, "re") not in sys.path: sys.path.insert(0, os.path.join(here, "re"))
+    import levelmap as LM
+    cells, _ = LM.pf_cells(LM.Level(zip_path))
+    if len(cells) == 0: return []
+    k = np.c_[np.floor(cells[:, 0] / (CELL_M * 100)), np.floor(cells[:, 2] / (CELL_M * 100)), np.floor(cells[:, 1] / 300)].astype(int)
+    _, idx = np.unique(k, axis=0, return_index=True)
+    return [(int(round(cells[i][0] / 100)), int(round(cells[i][2] / 100)), int(round(cells[i][1] / 100))) for i in sorted(idx)]
+
+def ini_text(enabled, fresh, levels=CELL_LEVELS):
+    """[Hunt_<tag>] sections: the level's walkable points (metres), 40 per key, for the flank slots (hunt.rs picks the
+    points left / right / behind the last known spot from them, so the flankers can reach them)."""
+    import glob
+    if not enabled: return ""
+    s = ""
+    for tag in levels:
+        if tag not in _CELL_CACHE:
+            zs = glob.glob(os.path.join(fresh, "C*", tag + ".zip"))
+            try: _CELL_CACHE[tag] = flank_cells(zs[0]) if zs else []
+            except Exception as e:
+                print("hunt flank cells %s: %s" % (tag, e)); _CELL_CACHE[tag] = []
+        pts = _CELL_CACHE[tag]
+        if not pts: continue
+        s += "[Hunt_%s]\nCells=%d\n" % (tag, len(pts))
+        for i in range(0, len(pts), 40):
+            s += "C%d=%s\n" % (i // 40 + 1, ";".join("%d,%d,%d" % p for p in pts[i:i + 40]))
+    return s
+
+if __name__ == "__main__":
+    import sys
+    fresh = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Hitman Codename 47 GOG FRESH")
+    t = ini_text(True, fresh, tuple(sys.argv[1:]) or CELL_LEVELS)
+    sys.stdout.write("%d bytes\n" % len(t))

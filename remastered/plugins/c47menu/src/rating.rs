@@ -60,11 +60,15 @@ static mut TAG_TRY: f32 = -100.0;
 static mut TAG_TICK: u32 = 0;            // GetTickCount of the last tag scan (load_level)
 
 pub(crate) unsafe fn ini_str(sect: &[u8], key: &[u8], out: &mut [u8]) {
+    ini_str_in(core::ptr::addr_of!(INI) as *const u8, sect, key, out)
+}
+/// Same, from another ini file (NUL-terminated path), e.g. c47hunt.ini (hunt.rs).
+pub(crate) unsafe fn ini_str_in(path: *const u8, sect: &[u8], key: &[u8], out: &mut [u8]) {
     out[0] = 0;
     let f = RT_GPS.load(SeqCst);
     if f == 0 { return; }
     let gps: FnGetPrivateProfileStringA = core::mem::transmute(f);
-    gps(sect.as_ptr(), key.as_ptr(), b"\0".as_ptr(), out.as_mut_ptr(), out.len() as u32, core::ptr::addr_of!(INI) as *const u8);
+    gps(sect.as_ptr(), key.as_ptr(), b"\0".as_ptr(), out.as_mut_ptr(), out.len() as u32, path);
 }
 fn in_list(list: &[u8], word: &[u8]) -> bool {
     let n = list.iter().position(|&c| c == 0).unwrap_or(list.len());
