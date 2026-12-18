@@ -393,11 +393,16 @@ def patch_level(src, dst, tag, from_handmade):
         if n: notes.append(n)
     if on("derringer_sounds"):                          # the Derringer: shot, break-open reload, dry fire (rr_extra_sounds.py)
         import rr_extra_sounds
-        n = rr_extra_sounds.apply_derringer(dst, REPEAT_DIR or FRESH)
+        n = rr_extra_sounds.apply_derringer(dst, REPEAT_DIR or FRESH, fresh=FRESH,   # shot: the stock Beretta's, pitched up
+                                            shot="python" if F.get("derringer_python_shot", False) is True else "beretta")
         if n: notes.append(n)
     if on("dual_pistols"):                              # a hidden second copy of every pistol (the shop's 2x box),
         import rr_second_pistols                        # after the new Silverballers and the Derringer sounds
         n = rr_second_pistols.apply_zip(dst, dst)
+        if n: notes.append(n)
+    if on("weapon_sounds"):                             # after every step that adds weapons: a weapon new to the mission
+        import rr_weapon_sounds                         # gets the sound objects its states name (it was silent; playtest 035)
+        n = rr_weapon_sounds.apply_zip(dst, REPEAT_DIR or FRESH, FRESH, log=log)
         if n: notes.append(n)
     if on("bake_pistol_slides"):                        # every pistol frame carries its slide (drawn only after the 1st shot
         import c47_transplant                           # otherwise: Silverballer, Desert Eagle, clones; playtest 031)
@@ -415,6 +420,13 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_extra_sounds
         n = rr_extra_sounds.apply_snore(dst, REPEAT_DIR or FRESH)
         if n: notes.append(n)
+    if on("jungle_radio") and on("hunt_ai"):            # jungle radio: walkie-talkie versions of the soldiers' barks (rr_jungle_radio.py)
+        import rr_jungle_radio
+        if tag in rr_jungle_radio.LEVELS:
+            try: rm = float(F.get("jungle_radio_range") or rr_jungle_radio.RANGE_M)
+            except ValueError: rm = rr_jungle_radio.RANGE_M
+            n = rr_jungle_radio.apply_sounds(dst, REPEAT_DIR or FRESH, range_m=rm)
+            if n: notes.append(n)
     if on("disarm") and BIG_SCRIPTS:                    # 47's floor pick-up on every humanoid NPC skeleton (RR_PickUp_Gun)
         import rr_pickup_anim
         n = rr_pickup_anim.apply_zip(dst, REPEAT_DIR or FRESH)
@@ -531,6 +543,10 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_hunt_ai
         out = rr_hunt_ai.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("hunt AI")
+        if on("jungle_radio"):                         # patrols radio 47's zone, others move in to secure it (c47menu radio.rs)
+            import rr_jungle_radio
+            out = rr_jungle_radio.patch(tag, read, zr.namelist())
+            if out: swap.update(out); notes.append("jungle radio")
     if on("body_blame") and BIG_SCRIPTS:               # 47 found standing by a body gets the blame; known targets cool down
         import rr_body_blame
         out = rr_body_blame.patch(tag, read, zr.namelist())
@@ -1652,6 +1668,50 @@ def main():
                              "LoseCm=5000\n"
                              "RadiusCm=600\n"
                              "ChaseDirect=1\n"
+                           + "[Spotting]\n"
+                             "; warning before a guard attacks on sight (c47menu spotting.rs; needs Suspicion=1; tasks/notes/detection-warning.md):\n"
+                             "; a gun out, a body, or a hostile outfit (the jungle suit in C4) fills the guard's meter first; he attacks when it\n"
+                             "; is full. Ms2m..Ms30m = ms to fill at that distance (walking, middle of his view, Normal); closer than InstantCm\n"
+                             "; = at once. *Percent = x rate (100 = as is): running, crouched, sneak walk, standing still, the edge of his view,\n"
+                             "; and per reason (Armed / Body / Suit). Enabled=0 = the old gates (a gun within [Detection] WeaponCm at once).\n"
+                             "Enabled=1\n"
+                             "InstantCm=150\n"
+                             "Ms2m=300\n"
+                             "Ms5m=900\n"
+                             "Ms10m=1800\n"
+                             "Ms20m=3500\n"
+                             "Ms30m=6000\n"
+                             "RunPercent=170\n"
+                             "CrouchPercent=50\n"
+                             "SneakPercent=70\n"
+                             "StillPercent=80\n"
+                             "PeripheryPercent=35\n"
+                             "ArmedPercent=150\n"
+                             "BodyPercent=250\n"
+                             "SuitPercent=100\n"
+                             "; outfits guards attack on sight (name prefixes); watchers who never do (the U'wa, C4_2's natives, pigs)\n"
+                             "HostileSuits=Jungle\n"
+                             "SpareWatchers=Tribe,Indian,Jaguar,Pig\n"
+                             "; blending in (C5_1): in a patient's clothes (PatientSuits) the staff (PatientStaff) examine 47 (PatientWatched=1); within\n"
+                             "; BlendCm of another calm living patient every rise is x BlendPercent (\"BLENDING IN\")\n"
+                             "PatientSuits=Madman,Madchild,MadRun,CIA_Agent_Madman\n"
+                             "PatientWatched=1\n"
+                             "PatientStaff=SP_,Police SWAT\n"
+                             "BlendCm=200\n"
+                             "BlendPercent=30\n"
+                             "; jungle camo (CamoSuits): still within CamoTreeCm of a tree x CamoStill, crouched (or sneak walk) within CamoLeafCm of\n"
+                             "; undergrowth x CamoCrouch (percent); fades in over CamoFadeMs below CamoSpeed cm/s, gone when he moves or fires\n"
+                             "CamoSuits=Jungle\n"
+                             "CamoStill=15\n"
+                             "CamoCrouch=25\n"
+                             "CamoTreeCm=120\n"
+                             "CamoLeafCm=150\n"
+                             "CamoFadeMs=1000\n"
+                             "CamoSpeed=40\n"
+                             "CamoTrees=BigTree,TreeBig,Tree,ThinTree,SmallTree,FallenTree,TreeCluster\n"
+                             "CamoLeaves=Leaves,Fern,Plant,ParaPlant,ParaSiteBush,Bush\n"
+                             "CamoSkip=TreeTop,Tree_Top,TreeTops\n"
+                           + __import__("rr_jungle_radio").ini_text(on("jungle_radio") and on("hunt_ai"), FRESH)
                            + "[Takedowns]\n; Contracts takedown clips per close kill (installer's takedown step; Knife=1 also the knife /\n"
                              "; cleaver - their victims keep the stock death clip)\nEnabled=%d\nKnife=0\n" % on("takedown_anims")
                            + __import__("detection_tuning").ini_text(on("detection_tuning"))))

@@ -103,6 +103,7 @@ pub(crate) unsafe fn hu_frame() {
     }
     set_si(nv, b"RR_HuntBarked\0", 0);
     set_si(nv, b"RR_HuntCaller\0", req);
+    crate::radio::rd_lost(nv, req);                            // jungle radio: "lost visual" report (radio.rs)
     // the nearest characters (to the spot or to the caller)
     let mut cand = [(0usize, 0f32); MAXC];
     let mut n = 0usize;

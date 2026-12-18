@@ -125,7 +125,7 @@ pub(crate) unsafe fn ww_input(h: usize, held: bool, rx: i32, ry: i32, now: u32) 
             qi_key(h, 0x22, false);                       // PageDown: the game opens its item menu on the held item
             WW_STATE.store(1, SeqCst); WW_AT.store(now.wrapping_add(40) as usize, SeqCst);
         }
-        1 => if due(WW_AT.load(SeqCst)) { qi_key(h, 0x22, true); WW_STATE.store(2, SeqCst); },
+        1 => if crate::items::key_release_ok(WW_AT.load(SeqCst).wrapping_sub(40) as u32, now) { qi_key(h, 0x22, true); WW_STATE.store(2, SeqCst); },
         2 => {
             if !open { return; }
             let hi = read_entries(nv, list);

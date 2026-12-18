@@ -530,7 +530,11 @@ class Game:
         # died crashed (module + offset) - otherwise a test only says "read failed" when its game is gone
         # (unique_class already attached the catcher with an empty list: report through it too - menu-route tests
         # like test_shop_buy lost their game with no report, 2026-11-30)
-        crashlog = os.environ.get("C47_CRASHLOG") == "1" and (crash is None or (unique_class and crash == [] and not crash_hook and not crash_bp))
+        # A test whose main module says NO_CRASHLOG = True runs without the catcher even under run_all: the attached debugger
+        # changes the first frames' timing (test_sprint_modifier: 47 starts elsewhere and the run-strafe hits a wall, 41 cm/s
+        # instead of 525; it passed alone, failed in every run_all batch - 2026-12-18).
+        no_crashlog = getattr(sys.modules.get("__main__"), "NO_CRASHLOG", False)
+        crashlog = os.environ.get("C47_CRASHLOG") == "1" and not no_crashlog and (crash is None or (unique_class and crash == [] and not crash_hook and not crash_bp))
         if crashlog: crash = []
         self._crash = crash if crashlog else None
         if crash is not None:                    # debugger thread from the very start (watch.catch_crash)

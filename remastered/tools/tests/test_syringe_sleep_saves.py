@@ -212,13 +212,21 @@ def main():
         try:
             lst0 = Q.menu(g)[0]; print("   item list flags %#x, rows %d" % (g.p.u32(lst0 + 0x3c), len(Q.menu(g)[1])))
         except Exception as e: print("   item list: %r" % e)
-        for _ in range(40):
-            g.press("pagedown"); g.step(3)
-            try: row = Q.bar_row(g)[1]
-            except Exception: row = None
-            bar_ok = bar_ok or row is not None
-            if row and row.lower().startswith("gun"): gun = row; break
-        if gun: u32.PostMessageW(g.hwnd, 0x0201, 1, centre); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, centre); g.advance(1.0)
+        for attempt in range(4):             # the click sometimes leaves the old item in hand (~1 run in 3: a bar read / click
+            gun = None                       # landing in the wrong frame); check what is in hand and take the gun again
+            for _ in range(40):
+                g.press("pagedown"); g.step(3)
+                try: row = Q.bar_row(g)[1]
+                except Exception: row = None
+                bar_ok = bar_ok or row is not None
+                if row and row.lower().startswith("gun"): gun = row; break
+            if not gun: break
+            g.advance(0.3)
+            u32.PostMessageW(g.hwnd, 0x0201, 1, centre); g.step(6); u32.PostMessageW(g.hwnd, 0x0202, 0, centre); g.advance(1.0)
+            try: nm = Q.in_hand(g, g.hero())
+            except Exception: nm = "?"
+            if nm and not nm.startswith("PoisonInjection") and nm not in ("-", "?", "InvNothing"): break
+            print("   gun click %d left %r in hand, again" % (attempt + 1, nm))
         try: print("   ammo after the load: %s" % [(nm, a) for _, nm, a in tc.inventory(g) if a])
         except Exception as e: print("   ammo after the load: %r" % e)
         print("after the load: item bar %s, gun taken %s, in hand %s" % ("up" if bar_ok else "NEVER UP", gun, Q.in_hand(g, g.hero())))

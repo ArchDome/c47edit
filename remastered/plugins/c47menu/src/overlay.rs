@@ -194,13 +194,14 @@ pub(crate) unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
     fh_frame();                                                     // 47's hands: two-handed holster, always-aim (fp_hands.rs)
     co_frame();                                                     // coin throws / landings (coin.rs)
     hu_frame();                                                     // hunting AI: a guard lost 47 -> call the others (hunt.rs)
+    crate::radio::rd_frame();                                       // jungle radio: reports, answers, patrols sent (radio.rs)
     sg_frame();                                                     // guards secure loose guns (secure_gun.rs)
     ta_frame();                                                     // hold-G throws of any item (throw_any.rs)
     crate::elevator::el_frame();                                    // a dragged body rides the elevator (elevator.rs)
     dh_frame();                                                     // shorter death camera (death.rs DeathCamSecs)
     hud_frame();                                                    // HUD auto-hide: game thread, mission frames only (hud_hide.rs)
     if let Some(t) = TICKS { tt_frame(t()); }                       // training tips: seen list + input device (training_tips.rs)
-    if let Some(g) = &GL { pt_swap(g, hdc); if !(ls_draw(g, hdc) || ck_curtain(g, hdc)) { sv_swap(g, hdc); sq_draw(g, hdc); sus_draw(g, hdc); ww_draw(g, hdc); ww_arrows(g, hdc); pf_frame(); crate::cheats::ch_frame(); nt_frame(); al_frame(); lp_frame(); fm_draw(g, hdc); rt_draw(g, hdc); crate::markers::mk_draw(g, hdc); map_pad_draw(g, hdc); sw_draw(g, hdc); air_draw(g, hdc); ng_draw(g, hdc); op_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } pt_draw(g, hdc); } }   // checkpoint.rs curtain hides the rest
+    if let Some(g) = &GL { pt_swap(g, hdc); if !(ls_draw(g, hdc) || ck_curtain(g, hdc)) { sv_swap(g, hdc); sq_draw(g, hdc); sus_draw(g, hdc); ww_draw(g, hdc); ww_arrows(g, hdc); pf_frame(); crate::cheats::ch_frame(); nt_frame(); al_frame(); lp_frame(); fm_draw(g, hdc); rt_draw(g, hdc); crate::markers::mk_draw(g, hdc); crate::radio::rd_draw(g, hdc); map_pad_draw(g, hdc); sw_draw(g, hdc); air_draw(g, hdc); ng_draw(g, hdc); op_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } pt_draw(g, hdc); } }   // checkpoint.rs curtain hides the rest
     crate::modern::crt_frame();                                     // c47gfx: the CRT over the HUD + these overlays (CrtOnHud)
     let real: FnSwap = core::mem::transmute(OV_REAL);
     real(hdc)

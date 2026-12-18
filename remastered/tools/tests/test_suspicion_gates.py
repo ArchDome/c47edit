@@ -5,7 +5,8 @@ reason at all (before: x2.5 at any range).
 C1_4 as test_suspicion: 47 (giveall, a pistol drawn with quick key 2) is put on test_escort's spot in the VIP
 corridor's NoGo box, 1.5 m from RedDragonMember_sf_vip_Corr01Elevator (trespass zone). Normal, lockstep.
   near   default gates (1.5 m < 5 m): the meter is full within 0.4 s of its first rise, reason 2 (weapon).
-  gated  [Detection] Enabled=1 WeaponCm=100 (1.5 m > 1 m): the gun counts as nothing - the rise rate is the unarmed
+  gated  [Detection] Enabled=1 WeaponCm=100, [Spotting] Enabled=0 (the old gates; spotting.rs fills a gun-out meter
+         along its curve instead) (1.5 m > 1 m): the gun counts as nothing - the rise rate is the unarmed
          standing-in-a-trespass-zone rate 0.300/s (base 0.5 x still 0.6), reason 1 (zone), not full within 1 s.
   body   no gun; another NPC killed (ragdoll + Being.SleepForEver) and his body put 1 m from 47's spot, away from
          the guard: 47 seen beside a body (BodyCm 300) = full within 0.4 s of the first rise, reason 3 (body).
@@ -31,7 +32,7 @@ def plugin_dir(case):
     with open(os.path.join(d, "c47menu.ini"), "w") as f:
         f.write("[Menu]\nSuspicion=1\nDifficulty=1\nDifficultyFromProfile=0\nQuickItems=1\nQuickTake=1\n"
                 "Quick2Key=50\nQuick2=GunBeretta92*,GunHardBaller,-GunSawnOff*,Gun*\n"
-                + ("[Detection]\nEnabled=1\nWeaponCm=100\n" if case == "gated" else ""))
+                + ("[Detection]\nEnabled=1\nWeaponCm=100\n[Spotting]\nEnabled=0\n" if case == "gated" else ""))
     return os.path.join(d, "c47menu.asi")
 
 def name_of(g, t):

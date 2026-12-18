@@ -1,0 +1,41 @@
+{
+ "level": "C2_2",
+ "units": "cm (x, z); +Z = north",
+ "note": "Views only so far (ship decks); add zones like C4_1.json when the radio comes here.",
+ "grid": {
+  "origin": [
+   -22000,
+   32000
+  ],
+  "cell_m": 50,
+  "cols": 12,
+  "rows": 10
+ },
+ "views": [
+  {
+   "name": "ship_deck",
+   "crop": [
+    -2500,
+    -5000,
+    3500,
+    4500
+   ],
+   "floor": 700,
+   "cut": 1300,
+   "mpp": 0.05
+  },
+  {
+   "name": "ship_below",
+   "crop": [
+    -2500,
+    -5000,
+    3500,
+    4500
+   ],
+   "floor": 100,
+   "cut": 690,
+   "mpp": 0.05
+  }
+ ],
+ "zones": []
+}

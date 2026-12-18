@@ -1,5 +1,17 @@
+FOR PLAYTEST 038 (after 037):
+150. Controller: hold LB for the weapon wheel, or use the quick item keys: the item menu opens at once every time (it sometimes took ~1.5 s).
+
+FOR PLAYTEST 037 (after 036):
+144. Jungle radio (C4_1): get seen by a patrol (north trail or the crossing), break line of sight. ~1 s later a crackly radio bark from the soldier + a green RADIO line ('Patrol 1: Contact! Intruder in zone 10, North trail, moving north'). Two patrols answer 'moving to intercept' and fan out in that zone; one keeps walking its route. Stay hidden far away: 'Caramba!' + 'Lost him' after ~30-60 s. Tune [Radio] Commit / Reserve / SearchS in scripts\c47menu.ini.
+140. C4_1 jungle suit, walk toward a soldier: the suspicion bar + triangle fill first (seconds at mid range, near-instant under 1.5 m), THEN he opens fire. Too fast/slow? Tune [Spotting] Ms2m..Ms30m in scripts\c47menu.ini (no rebuild).
+141. Draw a gun near any guard: the meter fills before he attacks (was instant).
+142. C4_1 camo: freeze right beside a tree trunk, or sneak (Space) in the leaves: 'HIDDEN' shows, the meter crawls; moving cancels it at once.
+143. C5_1 in patient clothes: orderlies get suspicious; stand next to a patient: 'BLENDING IN', meter ~1/3 speed.
+
 FOR PLAYTEST 036 (after 035):
 130. C4_1 and Traditions of the Trade: the slow-mo meter, live timer and SA circle are there from the start; slow-mo drains again.
+135. Weapon sounds: carry/buy a gun into a mission that never had it (Deagle in C1_1, M16 or AK in C1_2): shot, reload and empty-click sounds play, and guards react to the shot.
+136. Derringer: sounds like a smaller, higher Beretta.
 134. Jungle chase (C4_1): get spotted by the first talking pair, run 20-40 m into the bushes and crouch. They should keep coming in short dashes and bursts instead of standing at the trail. Watch for guards stuck on trees or running into the river. ([Hunt] ChaseDirect=0 in scripts\c47menu.ini turns the dashes off.)
 133. Pistols: fire each one (Silverballer, SD, Hardballer, Berettas, Deagle) in first and third person - only ONE slide, moving back on a shot; the SD slide sits on the frame. The slide is visible before the first shot too.
 132. Mission failed text: says 'Press F11 twice to restart' (or whatever restart key you set in Options), not SHIFT+ESCAPE.

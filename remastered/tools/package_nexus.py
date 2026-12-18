@@ -108,7 +108,8 @@ def main():
     cmd = [sys.executable, "-m", "PyInstaller", "--onefile", "--console", "--noconfirm", "--name", NAME,
            "--distpath", OUT, "--workpath", work, "--specpath", work,
            "--paths", HERE, "--paths", os.path.join(C47, "..", "mind palace", "tools"),
-           "--add-data", os.path.join(HERE, "classes.json") + os.pathsep + ".", "--add-data", os.path.join(HERE, "handmade_groups.json") + os.pathsep + ".", "--add-data", os.path.join(os.path.dirname(HERE), "tasks", "notes", "training-tips.md") + os.pathsep + ".", *hidden_imports(),
+           "--add-data", os.path.join(HERE, "classes.json") + os.pathsep + ".", "--add-data", os.path.join(HERE, "levelmap_zones") + os.pathsep + "levelmap_zones",   # rr_jungle_radio: the radio zones (037 install-check)
+           "--add-data", os.path.join(HERE, "handmade_groups.json") + os.pathsep + ".", "--add-data", os.path.join(os.path.dirname(HERE), "tasks", "notes", "training-tips.md") + os.pathsep + ".", *hidden_imports(),
            os.path.join(HERE, "installer", "c47rr_install.py")]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode: print(r.stdout[-3000:], r.stderr[-3000:]); raise SystemExit("PyInstaller failed")

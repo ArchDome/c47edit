@@ -49,7 +49,7 @@ def add_sound(lv, types, sndr, wav, nid, base, wavname, params):
     wid, sid = nid, nid + 1
     R.add(types["WAVC"], wid, WAVE_DIR + base + ".wav", [])
     w = S.Chunk(); w.tag = S.tag("WPCM"); w.has_sub = w.has_multi = False; w.subchunks = []; w.multidata = []
-    w.maindata = R.game_wav(source(wavname)); wav.subchunks.append(w)
+    w.maindata = wavname if isinstance(wavname, bytes) else R.game_wav(source(wavname)); wav.subchunks.append(w)
     R.add(types["SNDC"], sid, base, [struct.pack("<I", wid)] + list(params))
     sndr.multidata += [struct.pack("<I", wid), (WAVE_DIR + base + ".wav").encode("latin-1") + b"\0",
                        struct.pack("<I", sid), base.encode("latin-1") + b"\0"]
@@ -101,9 +101,50 @@ def _gun(lv, name):
 def children_of(lv, g):
     return [x for x in lv.objects if any(x.chunk is sc for sc in g.chunk.subchunks)]
 
-def apply_derringer(zpath, repeat_dir, log=print):
+# The shot (owner playtest 035: "Derringer audio should be a gun that sounds weaker. Maybe a slightly pitched up beretta
+# shot?"): shot = "beretta" takes the stock loud Beretta's shot wave ("Beretta - Shot", Beretta_Shot2.wav, from the first
+# clean mission that has it), plays it DR_SEMITONES higher (resampled: shorter too), at DR_GAIN, with a short fade-out.
+# shot = "python" = Hitman 2's Colt Python shot (the owner's HitmanAudioTool export; 009 - 035).
+DR_SEMITONES = 3.0
+DR_GAIN = 0.7
+DR_FADE_S = 0.08
+
+def _wav_data(riff):
+    """(fmt tuple, data bytes) of a RIFF wave."""
+    p = 12; fmt = None; data = b""
+    while p + 8 <= len(riff):
+        cid, n = riff[p:p + 4], struct.unpack_from("<I", riff, p + 4)[0]
+        if cid == b"fmt ": fmt = struct.unpack_from("<HHIIHHHH", riff, p + 8) if n >= 20 else struct.unpack_from("<HHIIHH", riff, p + 8)
+        elif cid == b"data": data = riff[p + 8:p + 8 + n]
+        p += 8 + n + (n & 1)
+    return fmt, data
+
+def beretta_shot(fresh, repeat_dir, semitones=DR_SEMITONES, gain=DR_GAIN):
+    """The Derringer's shot: the stock Beretta shot pitched up (game wave bytes, 22050 Hz mono IMA ADPCM), or None."""
+    import rr_weapon_sounds as W, rr_voice as V
+    d = W.find_sound("Beretta - Shot", fresh, repeat_dir)
+    if d is None: return None
+    fmt, data = _wav_data(d[2])
+    if not fmt or fmt[0] != 17 or fmt[1] != 1 or fmt[4] != V.BLOCK: return None
+    x = V.adpcm_decode(data)
+    r = 2.0 ** (semitones / 12.0); n = int(len(x) / r)                 # read r samples per output sample: higher + shorter
+    out = []
+    fade = int(DR_FADE_S * 22050)
+    for i in range(n):
+        t = i * r; k = int(t); f = t - k
+        v = x[k] * (1 - f) + (x[k + 1] if k + 1 < len(x) else x[k]) * f
+        g = gain * (min(1.0, (n - i) / fade) if fade else 1.0)
+        out.append(int(max(-32768, min(32767, round(v * g)))))
+    enc, ns = V.adpcm_encode(out)
+    f2 = struct.pack("<HHIIHHHH", 17, 1, 22050, 11100, V.BLOCK, 4, 2, V.PER_BLOCK)
+    body = b"WAVE" + b"fmt " + struct.pack("<I", 20) + f2 + b"fact" + struct.pack("<II", 4, ns) + b"data" + struct.pack("<I", len(enc)) + enc
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+def apply_derringer(zpath, repeat_dir, log=print, fresh=None, shot="beretta"):
     """Shot + empty + reload states for the Derringer of level `zpath` (rewritten in place). Returns a note or ''."""
-    if not have(DR_FILES): return ""
+    shot_wav = beretta_shot(fresh or repeat_dir, repeat_dir) if shot == "beretta" else None
+    if shot_wav is None: shot_wav = "Derringer_Shot.wav"
+    if not have([f for f in DR_FILES if f != shot_wav]): return ""
     lv, types, sndr, wav, snds, nid, names = _open(zpath, repeat_dir)
     gun = _gun(lv, "GunDerringer"); deag = _gun(lv, "GunDeserteagle")
     if gun is None or deag is None or wav is None: return ""
@@ -120,7 +161,7 @@ def apply_derringer(zpath, repeat_dir, log=print):
     for new, t, base, f in DR_STATES:
         cloned[new] = lv.clone_subtree(tmpl[t], new, gun)
     shot_params = by_name["Gun_Empty"][1:]                                       # range 50 / 2.5 like the stock pistols
-    nid, shot = add_sound(lv, types, sndr, wav, nid, "RR_DR_Shot", "Derringer_Shot.wav", [struct.pack("<f", 75.0), struct.pack("<f", 4.0)] + list(shot_params[2:]))
+    nid, shot = add_sound(lv, types, sndr, wav, nid, "RR_DR_Shot", shot_wav, [struct.pack("<f", 75.0), struct.pack("<f", 4.0)] + list(shot_params[2:]))
     made = ["Shot=%d" % shot]
     lv.unshare(muzzle); muzzle.dbl.entries[_sound_idx(muzzle)][2] = shot; lv.dirty.add(muzzle)
     for new, t, base, f in DR_STATES:

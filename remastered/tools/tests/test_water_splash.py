@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, c47spk as S, rr_water_walls as W
 RUN_ALONE = False
+FRESH = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH")   # read only
 
 def bg(o):
     try: return o.get("Background")
@@ -15,7 +16,8 @@ def bg(o):
 
 def main():
     stock = "--stock" in sys.argv
-    src = os.path.join(headless.GAME, "C2_RotterdamHarbor", "C2_2.zip")
+    # the clean install's C2_2: the test install is built with water_splash on (default since playtest 030), its sheets are open already
+    src = os.path.join(FRESH, "C2_RotterdamHarbor", "C2_2.zip")
     lv = S.Level(src)
     before = {i: bg(o) for i, o in enumerate(lv.objects)}
     sheets = [i for i, o in enumerate(lv.objects) if W.harbour_floor("C2_2", o)]

@@ -120,6 +120,8 @@ mod drown;
 pub(crate) use drown::*;
 mod suspicion;
 pub(crate) use suspicion::*;
+mod spotting;                                     // warning before attack-on-sight, the distance curve, blending in, jungle camo
+pub(crate) use spotting::*;
 mod detection;
 pub(crate) use detection::*;
 mod noise;
@@ -132,6 +134,7 @@ mod patrol;
 pub(crate) use patrol::*;
 mod hunt;                                         // hunting AI: guards call others to 47's last known spot (hunt_ai)
 pub(crate) use hunt::*;
+mod radio;                                        // jungle radio: patrols report 47's zone, others move in (jungle_radio)
 mod meter;
 pub(crate) use meter::*;
 mod rating;
@@ -479,6 +482,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     lean_init(gpi, k);                                            // lean.rs: first-person lean + Lean_Left / Lean_Right (off unless the ini says so)
     if LEAN_ON.load(SeqCst) != 0 { let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40); lean_wall_hook(mem, dlc, vprot, fic); }   // lean.rs: no leaning into walls
     fm_click_init(gpi, k);                                        // firemode.rs: the fire-mode click (X)
+    sp_init(k);                                                   // spotting.rs: [Spotting]
     dtn_init(dlc, vprot, fic as usize);                           // detection.rs: [Detection] numbers + engine sites (before the suspicion hook)
     if gpi != 0 {                                                 // suspicion.rs: off unless the ini says so
         let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
@@ -651,6 +655,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         da_init();                                             // disarm by shooting (disarm.rs; [Disarm])
         co_init();                                             // the coin distraction (coin.rs; [Coin])
         hu_init();                                             // hunting AI: backup calls (hunt.rs; [Hunt])
+        crate::radio::rd_init();                               // jungle radio (radio.rs; [Radio])
         ta_init();
         crate::elevator::el_init();                            // ride an elevator with a dragged body (elevator.rs; [Elevator] BodyRide)
         sg_init();                                             // guards secure loose guns (secure_gun.rs; [Throw] Secure)                                             // throw any item, hold G (throw_any.rs; [Throw])

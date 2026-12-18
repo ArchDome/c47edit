@@ -118,6 +118,7 @@ Only picking a level in the list needs the mouse.
 | `c47ed.py` | Level editor journal + CLI: a level = a clean base level + `mod/levels/<name>.json` (ops: move, rotate, duplicate, delete, import, set). `new / list / add / undo / ops / build / boot / bisect [--boot]`; run with no arguments for the full usage. Builds go through the gate. |
 | `c47ed_server.py` | Level editor in the browser: `python tools/c47ed_server.py <journal>` then open http://127.0.0.1:8747/ (local only). 3D view (free camera / top-down), object tree + search, properties; edits go into the journal (page: `tools/c47ed_web/`). |
 | `c47pf.py` | Read a level's pathfinder data (rooms, walkable cells; format from c47edit): `python tools/c47pf.py LEVEL.zip [x z ...]` lists rooms and which contain each point. |
+| `levelmap.py` | Top-down level map PNG: ground, walls, bushes, water, pathfinder cells, patrol routes, guards' view cones, named zones (`levelmap_zones/<LEVEL>.json`); `--live N [--gif]` adds a headless run's positions and trails. `python tools/levelmap.py C4_1` -> `test-results/levelmap/`. See tasks/notes/levelmap.md. |
 | `rr_street_civilians.py` | C1_4 street civilians (WIP, feature street_civilians): writes the journal mod/levels/c1_4_street_civilians.json (`--write`); build_mod applies it. |
 | `python c47_set.py LEVEL.zip --show GunHardBaller` | Show an object's properties. |
 | `python c47_set.py IN.zip OUT.zip GunHardBaller ProjectilesPerMagazine=9 DamageMul=1.6` | Change properties (verified after saving). |

@@ -1,0 +1,328 @@
+{
+ "level": "C4_1",
+ "units": "cm (x, z); +Z = north",
+ "note": "Hand-placed zones for the jungle radio (tasks/notes/levelmap.md). id = the number a guard says; first polygon that contains a point wins.",
+ "grid": {
+  "origin": [
+   -42000,
+   44000
+  ],
+  "cell_m": 100,
+  "cols": 10,
+  "rows": 8
+ },
+ "zones": [
+  {
+   "id": 1,
+   "name": "Bridge",
+   "desc": "the south bridge and its two guard towers (47 starts here)",
+   "poly": [
+    [
+     3500,
+     -19000
+    ],
+    [
+     13500,
+     -19000
+    ],
+    [
+     13500,
+     -9000
+    ],
+    [
+     3500,
+     -9000
+    ]
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Crash site",
+   "desc": "the plane wreck clearing, the delegation's walk",
+   "poly": [
+    [
+     6000,
+     -9000
+    ],
+    [
+     20000,
+     -9000
+    ],
+    [
+     20000,
+     8000
+    ],
+    [
+     6000,
+     8000
+    ]
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Village bridge",
+   "desc": "the rope bridge below the U'wa village",
+   "poly": [
+    [
+     47000,
+     11000
+    ],
+    [
+     57500,
+     11000
+    ],
+    [
+     57500,
+     17500
+    ],
+    [
+     47000,
+     17500
+    ]
+   ]
+  },
+  {
+   "id": 4,
+   "name": "U'wa village",
+   "desc": "the U'wa village (friendly to 47 unless he is armed)",
+   "poly": [
+    [
+     40000,
+     16000
+    ],
+    [
+     58000,
+     16000
+    ],
+    [
+     58000,
+     34500
+    ],
+    [
+     40000,
+     34500
+    ]
+   ]
+  },
+  {
+   "id": 5,
+   "name": "South bank",
+   "desc": "the jungle south of the river",
+   "poly": [
+    [
+     -17000,
+     -27500
+    ],
+    [
+     -3000,
+     -27500
+    ],
+    [
+     5000,
+     -20500
+    ],
+    [
+     15000,
+     -11000
+    ],
+    [
+     26000,
+     -8000
+    ],
+    [
+     26000,
+     -34500
+    ],
+    [
+     -17000,
+     -34500
+    ]
+   ]
+  },
+  {
+   "id": 6,
+   "name": "Central trail",
+   "desc": "the trail from the bridge north to the patrol crossing",
+   "poly": [
+    [
+     -6000,
+     -20000
+    ],
+    [
+     3500,
+     -20000
+    ],
+    [
+     3500,
+     -9000
+    ],
+    [
+     6000,
+     -9000
+    ],
+    [
+     6000,
+     500
+    ],
+    [
+     -6000,
+     500
+    ]
+   ]
+  },
+  {
+   "id": 7,
+   "name": "Southwest jungle",
+   "desc": "the jungle west of the bridge, north of the river",
+   "poly": [
+    [
+     -42000,
+     -27500
+    ],
+    [
+     -17000,
+     -27500
+    ],
+    [
+     -6000,
+     -26000
+    ],
+    [
+     -6000,
+     500
+    ],
+    [
+     -42000,
+     500
+    ]
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Patrol crossing",
+   "desc": "where Patrol 02 and Patrol 03 loop and meet",
+   "poly": [
+    [
+     -14000,
+     500
+    ],
+    [
+     6000,
+     500
+    ],
+    [
+     6000,
+     19000
+    ],
+    [
+     -14000,
+     19000
+    ]
+   ]
+  },
+  {
+   "id": 9,
+   "name": "West cliffs",
+   "desc": "the western jungle, cliffs and statues",
+   "poly": [
+    [
+     -42000,
+     500
+    ],
+    [
+     -14000,
+     500
+    ],
+    [
+     -14000,
+     25000
+    ],
+    [
+     -42000,
+     25000
+    ]
+   ]
+  },
+  {
+   "id": 10,
+   "name": "North trail",
+   "desc": "the long trail north (Patrol 01)",
+   "poly": [
+    [
+     -14000,
+     19000
+    ],
+    [
+     6000,
+     19000
+    ],
+    [
+     6000,
+     43000
+    ],
+    [
+     -14000,
+     43000
+    ]
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Northeast cliffs",
+   "desc": "the north-east jungle, cliffs and statues",
+   "poly": [
+    [
+     6000,
+     8000
+    ],
+    [
+     40000,
+     8000
+    ],
+    [
+     40000,
+     43000
+    ],
+    [
+     6000,
+     43000
+    ]
+   ]
+  },
+  {
+   "id": 12,
+   "name": "East river bend",
+   "desc": "the north bank east of the crash site",
+   "poly": [
+    [
+     20000,
+     -8000
+    ],
+    [
+     40000,
+     -8000
+    ],
+    [
+     47000,
+     11000
+    ],
+    [
+     47000,
+     16000
+    ],
+    [
+     40000,
+     16000
+    ],
+    [
+     40000,
+     8000
+    ],
+    [
+     20000,
+     8000
+    ]
+   ]
+  }
+ ]
+}

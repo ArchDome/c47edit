@@ -18,6 +18,7 @@ import c47spk as S, c47mesh as M
 def levels(root):
     out = []
     for z in sorted(glob.glob(os.path.join(root, "C*", "*.zip"))):
+        if os.path.basename(z).startswith("rrtest_"): continue      # other tests' private level copies (gone mid-scan under run_all)
         try:
             if any(n.lower() == "pack.spk" for n in zipfile.ZipFile(z).namelist()): out.append(z)
         except zipfile.BadZipFile: pass

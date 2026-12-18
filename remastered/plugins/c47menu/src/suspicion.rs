@@ -65,6 +65,8 @@ pub(crate) const R_WEAPON: u8 = 2;
 pub(crate) const R_BODY: u8 = 3;
 pub(crate) const R_ACTION: u8 = 4;
 pub(crate) const R_DISGUISE: u8 = 5;
+/// a hostile outfit (spotting.rs HostileSuits: the jungle suit in C4)
+pub(crate) const R_SUIT: u8 = 6;
 /// rate(): no rise yet but hold the record (an examination's first look): released, the engine won't send it again
 const HOLD: u8 = 0xff;
 /// rate() for "spotted at once" (sus_seen fills the meter)
@@ -189,6 +191,7 @@ unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32, w: &mut 
     // turned into world space by tlo vfunc 0x1a0(&dir)
     let vd = u32at(tlo + 4);
     let mut fv = 1.0;
+    let mut deg = 0.0f32;
     if ok(vd, 12) && dist > 200.0 {
         let mut dir = [f32at(vd), f32at(vd + 4), f32at(vd + 8)];
         let tw: unsafe extern "thiscall" fn(usize, *mut [f32; 3]) = core::mem::transmute(u32at(u32at(tlo) + 0x1a0));
@@ -196,8 +199,11 @@ unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32, w: &mut 
         let (vx, vz) = (dir[0], dir[2]);
         let (l1, l2) = (sqrt(vx * vx + vz * vz), sqrt(dx * dx + dz * dz));
         if l1 > 0.01 && l2 > 0.01 {
-            let c = (vx * dx + vz * dz) / (l1 * l2);
-            let deg = acos_deg(c);
+            // (tlo[1] through 0x1a0 points BEHIND the watcher: 47 placed along it was seen only by a partner facing the
+            // other way, at a computed 140-165 degrees - detection_rig probe, C4_1 paired guards 2026-12-18; so the
+            // angle to 47 is taken against the reversed vector)
+            let c = -(vx * dx + vz * dz) / (l1 * l2);
+            deg = acos_deg(c);
             *dbg(9) = deg as u32;
             fv = if deg <= t.cone_full { 1.0 } else if deg <= t.cone_edge { t.cone_edge_f } else { 0.0 };
         }
@@ -218,7 +224,32 @@ unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32, w: &mut 
     // reasons by priority with range gates (Blood Money, suspicion-port-plan.md step 2): a gun out close by or a body
     // dragged in sight = spotted at once (INSTANT); a gun out further away counts as nothing; running only up close
     let wrange = match SUS_DIFF.load(SeqCst) { 0 => t.weapon_easy, 2 => t.weapon_pro, _ => t.weapon_normal };
-    if fv > 0.0 && fd > 0.0 {
+    // spotting.rs: the warning - these grounds fill the meter along the [Spotting] curve instead of at once (closer
+    // than InstantCm: at once); a hostile outfit (the jungle suit) is one of them; the cover factor (blending in,
+    // jungle camo) slows it
+    let hd = suit(nv, hero); let wd = suit(nv, tlo);
+    let sp = sp();
+    if sp.on {
+        let (k, why) = if dragging || near_body(nv, hero, hp, now) { (sp.body, R_BODY) }
+                       else if armed { (sp.armed, R_WEAPON) }
+                       else if sp_hostile_suit(hd) && !sp_spare(group_name(tlo)) { (sp.suit, R_SUIT) }
+                       else { (0.0, R_NONE) };
+        if k > 0.0 {
+            if why == R_SUIT { *spdbg(15) += 1; }
+            let secs = sp_secs(dist);
+            *spdbg(11) = (secs * 1000.0) as u32; *spdbg(10) = why as u32;
+            if secs <= 0.0 { *dbg(13) = 999; *spdbg(9) = 999_999; return (INSTANT, why); }
+            let fview = if dist <= 200.0 || deg <= t.cone_full { 1.0 } else { sp.periph };
+            let crouch = CROUCH_ON.load(SeqCst) != 0;
+            let fst = if crouch { sp.crouch } else if sneak { sp.sneak } else { 1.0 };
+            let fmove = if SUS_SPEED > t.run_speed { sp.run } else if SUS_SPEED < t.still_speed { sp.still } else { 1.0 };
+            let fdiff = match SUS_DIFF.load(SeqCst) { 0 => t.easy, 2 => t.pro, _ => 1.0 };
+            let r = k / secs * fview * fst * fmove * fdiff * al_suspicion_factor() * nt_suspicion_factor() * sp_cover();
+            *spdbg(9) = (r * 1000.0) as u32;
+            return (r, why);
+        }
+    }
+    if !sp.on && fv > 0.0 && fd > 0.0 {
         if dragging { *dbg(13) = 999; return (INSTANT, R_BODY); }
         if near_body(nv, hero, hp, now) { *dbg(13) = 998; return (INSTANT, R_BODY); }   // seen beside a body
         if armed && dist <= wrange { *dbg(13) = 999; return (INSTANT, R_WEAPON); }
@@ -233,11 +264,12 @@ unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32, w: &mut 
     let fdiff = match SUS_DIFF.load(SeqCst) { 0 => t.easy, 2 => t.pro, _ => 1.0 };
     // disguise (Contracts, port plan step 3): in a disguise only a guard in the same outfit examines 47; everyone
     // else reacts only to the gates above
-    let hd = suit(nv, hero); let wd = suit(nv, tlo);
     let own = hd == 0 || same_str(hd, b"Hero\0".as_ptr() as usize) || same_str(hd, b"Hitman\0".as_ptr() as usize);
     if !own {
         *dbg(12) = 0;
-        if !peer(hd, wd) { return (0.0, R_NONE); }      // (sight = the engine sent the record: no extra cone)
+        // spotting.rs PatientWatched: in a patient's clothes (C5_1) the staff (PatientStaff) examine him like a peer
+        let watched = sp.on && sp.patient_watch && sp_patient(hd) && sp_staff(group_name(tlo));
+        if !peer(hd, wd) && !watched { return (0.0, R_NONE); }      // (sight = the engine sent the record: no extra cone)
         // the examination window: opens within exam_cm, lasts exam_s; the meter fills only while it's open, or once
         // past 0.75; a new window starts from 0
         if w.exam < 0.0 || now < w.exam || now - w.exam > t.exam_s {
@@ -246,7 +278,7 @@ unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32, w: &mut 
         }
         if !fast && w.s < 0.75 && now - w.exam < t.exam_delay { return (0.0, HOLD); }   // walking: a moment's look first
         let dm = (dist / 100.0).max(0.3);
-        let r = t.exam_rate / dm * (1.0 + 3.0 * SUS_RUN) * fdiff * al_suspicion_factor() * nt_suspicion_factor();
+        let r = t.exam_rate / dm * (1.0 + 3.0 * SUS_RUN) * fdiff * al_suspicion_factor() * nt_suspicion_factor() * sp_cover();
         *dbg(12) = (r * 100.0) as u32;
         return (r, R_DISGUISE);
     }
@@ -260,7 +292,10 @@ unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32, w: &mut 
     let zone = if scene_int(nv, b"RR_HostileZone\0") != 0 { 2 } else if scene_int(nv, b"HitmanNotAllowedHere\0") != 0 { 1 } else { 0 };
     *dbg(10) = zone;
     let fz = match zone { 2 => t.hostile, 1 => t.trespass, _ => if act_reason != R_NONE { 1.0 } else { 0.0 } };
-    let r = t.base * fd * fv * fs * fa * fz * fdiff * al_suspicion_factor() * nt_suspicion_factor();   // alert.rs: alert level / blown outfit
+    // spotting.rs: past ConeEdgeDeg (up to the engine's own 70 degrees) the edge factor, not 0 (0 let the stock event
+    // through at once: detection-tuning.md finding 4.1)
+    let fv = if sp.on && fv <= 0.0 { sp.periph } else { fv };
+    let r = t.base * fd * fv * fs * fa * fz * fdiff * al_suspicion_factor() * nt_suspicion_factor() * sp_cover();   // alert.rs: alert level / blown outfit
     // reason: the biggest contributor
     let reason = if act_reason != R_NONE { act_reason } else if zone > 0 { R_ZONE } else { R_NONE };
     (r, reason)

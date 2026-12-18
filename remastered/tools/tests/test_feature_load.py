@@ -47,7 +47,9 @@ def run(name):
     path, rel = headless.private_level(chapter)
     shots = []
     try:
-        lv = S.Level(os.path.join(headless.GAME, chapter, level + ".zip"))
+        # water_splash: the test install is built with it on (its sheets are open already) -> the clean install's level (read only)
+        base = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH") if name == "water_splash" else headless.GAME
+        lv = S.Level(os.path.join(base, chapter, level + ".zip"))
         n = edit(lv)
         lv.dirty.add(lv.objects[0]); lv.save(path)
         g = headless.Game(rel.replace("\\", "/"), cmds=["god 1"], lock=True, timeout=180)

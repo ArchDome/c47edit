@@ -52,7 +52,7 @@ def live():
         g = headless.Game(rel, cmds=["god 1"], text=True, lock=True)
         try:
             g.capture_log()
-            for _ in range(440):                                  # up to 220 s (exchanges are 60-120 s apart)
+            for _ in range(1200):                                 # up to 600 s (random timers: the first exchange came at 16 s .. 176 s in alone runs, and later than 220 s in a batch run)
                 g.advance(0.5)
                 for l in g.take_log():
                     if os.environ.get("CHAT_DEBUG"): print(l)

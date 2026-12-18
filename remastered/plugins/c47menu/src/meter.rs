@@ -87,6 +87,8 @@ pub(crate) unsafe fn sus_draw(g: &Gl, hdc: usize) {
     let nv = match &NAV { Some(n) => n, None => return };
     let now = sus_now(nv);
     sus_decay(now);
+    sp_tick(nv, now);                                                    // spotting.rs: camo / blending in
+    sp_draw(g, hdc);
     let preview = SUS_PREVIEW.load(SeqCst) != 0;
     let (s, wp, reason, full) = match sus_top() {
         Some(t) => t,

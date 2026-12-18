@@ -5,7 +5,7 @@ view tilted until the context menu has entries: "Pick up UZI / Take clothes / Ca
 frame, up - a tap, not a fast-forward hold): the plugin opens the context menu, steps it to "Take clothes" and
 chooses it -> 47 wears the guard's outfit, the menu is closed, the counter says one take chosen and no cancel.
 Key hints (playtest 005): before that, the menu opened with a right click shows "Take clothes (T)" (the level locale
-rewritten in place, hints.rs; "Drag (B)" too: 2 texts rewritten).
+rewritten in place, hints.rs; "Drag (B)" too, and the "Mission failed" restart line since 69c6fbf: 3 texts rewritten).
 Then T again at the same body (no clothes left to take): the menu closes again within 1 s (Cancel; review
 2026-12-01: it used to step 13 notches first). The plugin runs from a copy with ThirdPersonMode=1 (the classic
 centred view the set-up aims for: over the shoulder, the default since 007, the camera ray passes 35 cm to the right of
@@ -63,7 +63,7 @@ def main():
         n2 = g.plugin_call(ASI, "c47menu_take"); s2 = cs(g, cui)
         print("second T (no clothes left): takes %d tries %d cancels %d, menu open %d" % (n2 & 0xff, (n2 >> 8) & 0xff, (n2 >> 16) & 0xff, s2["open"]))
         quick_cancel = (n2 & 0xff) == 1 and ((n2 >> 8) & 0xff == 1 or (n2 >> 16) & 0xff == 1) and s2["open"] == 0
-        ok = quick_cancel and "Take clothes (T)" in texts and (hints & 0xffff) == 2 and s0["count"] > 0 and d1 != d0 and s1["open"] == 0 and (n & 0xff) == 1 and (n >> 16) & 0xff == 0 and g.alive()
+        ok = quick_cancel and "Take clothes (T)" in texts and (hints & 0xffff) == 3 and s0["count"] > 0 and d1 != d0 and s1["open"] == 0 and (n & 0xff) == 1 and (n >> 16) & 0xff == 0 and g.alive()
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

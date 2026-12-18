@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 
+NO_CRASHLOG = True      # run_all's crash catcher (a debugger on the game) changes the start frames: the run-strafe then hits a wall
 PL = os.path.join(C47, "mod", "assets", "plugins")
 STOCK = "--stock" in sys.argv
 PLUGINS = [os.path.join(PL, "c47menu.asi")] if STOCK else [os.path.join(PL, "c47turn.asi"), os.path.join(PL, "c47menu.asi")]

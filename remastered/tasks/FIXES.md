@@ -5,6 +5,9 @@ Started 2026-11-28 from playtesting with Claude. The older task lists are `Level
 Testing tools: see `C47/tools/README.md` (`play C1_3` boots straight into a level in ~20 s).
 Everything is now built from the clean GOG install: `python tools/build_mod.py` (see `C47/README.md`).
 
+## Found by tests 2026-12-18 (night)
+- [x] (fixed 2026-12-18: release waits 2 frames, 200 ms cap; old-timing test 3/3 PASS, was 1/6) Controller weapon wheel (wheel.rs ww_input state 1) and quick items (items.rs qi_tick, the W_STATE path): PageDown down/up are posted 40 ms apart in WALL time; when frames are slow both can land in one frame, the game ignores the press, and the wheel only opens on the plugin's retry ~1.5 s later. Release one game frame after the press instead. (found by test_weapon_wheel's flake)
+
 ## Owner notes 2026-12-16 (afternoon)
 - [x] (342edfb [FILL]; in 032) Laptop shop: a button next to the ammo count that fills max ammo for all selected weapons (helper working on it, with the controller items)
 - [x] (342edfb; in 032, owner to try) Controller: Select tap = cycle camera modes (every zoom level, then first person); Select hold = unlocked camera; R3 = camera side left / right / center (helper)

@@ -44,7 +44,8 @@ def main():
     def wait(cond, secs=3.0):
         t = time.time()
         while time.time() - t < secs:
-            run(0.05, 2)
+            run(0.3, 2)       # dense frames: the plugin's PageDown down/up are 40 ms apart in wall time, and a plugin_call
+                              # poll (~100 ms) between short bursts of steps lets both land in ONE frame = no menu (flaky)
             if cond(): return True
         return False
     try:

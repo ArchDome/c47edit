@@ -240,7 +240,19 @@ pub(crate) static QI_NONE_DBG: AtomicUsize = AtomicUsize::new(0);
 #[no_mangle]
 pub extern "system" fn c47menu_quick_none() -> usize { QI_NONE_DBG.load(SeqCst) | (QI_OWNS_DBG.load(SeqCst) << 16) }
 
+/// A posted key-down needs a game frame of its own before its key-up: posted 40 ms apart in wall time, both landed in one
+/// frame when frames were slow and the game ignored the press (the menu then opened only on a retry ~1.5 s later; found
+/// by test_weapon_wheel, 2026-12-18). The press records the mission frame count; the release waits for 2 more frames
+/// (or 200 ms, so a paused / frameless game never keeps the key down).
+static QI_DOWN_MS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static KEY_DOWN_FRAME: AtomicUsize = AtomicUsize::new(0);
+pub(crate) unsafe fn key_release_ok(pressed_ms: u32, now: u32) -> bool {
+    let ms = now.wrapping_sub(pressed_ms);
+    if ms >= 200 { return true; }
+    ms >= 40 && (CUI_PTR.load(SeqCst) == 0 || CUI_FRAMES.load(SeqCst).wrapping_sub(KEY_DOWN_FRAME.load(SeqCst)) >= 2)
+}
 pub(crate) unsafe fn qi_key(h: usize, vk: usize, up: bool) {
+    if !up { KEY_DOWN_FRAME.store(CUI_FRAMES.load(SeqCst), SeqCst); }
     if let Some(nv) = &NAV {
         let sc: isize = if vk == 0x22 { 0x51 } else { 0x49 };
         let lp = 1 | (sc << 16) | (1 << 24) | if up { 3 << 30 } else { 0 };
@@ -269,9 +281,10 @@ pub(crate) unsafe fn qi_tick(now: u32) {
             QI_PRESSES.store(0, SeqCst);
             if open { QI_PHASE.store(2, SeqCst); return; }
             qi_key(h, 0x22, false); QI_DIR.store(0x22, SeqCst);
-            QI_PHASE.store(1, SeqCst); QI_AT.store(now.wrapping_add(40) as usize, SeqCst);
+            QI_PHASE.store(1, SeqCst); QI_AT.store(now.wrapping_add(40) as usize, SeqCst); QI_DOWN_MS.store(now as usize, SeqCst);
         }
-        1 => { qi_key(h, 0x22, true); QI_DIR.store(0, SeqCst); QI_PHASE.store(2, SeqCst);
+        1 => { if !key_release_ok(QI_DOWN_MS.load(SeqCst) as u32, now) { return; }
+               qi_key(h, 0x22, true); QI_DIR.store(0, SeqCst); QI_PHASE.store(2, SeqCst);
                QI_AT.store(now.wrapping_add(30) as usize, SeqCst); }
         2 => {                                                   // wait for the menu, read rows + held item
             if !open { QI_AT.store(now.wrapping_add(10) as usize, SeqCst); return; }
