@@ -79,7 +79,7 @@ def one(rel, k, TR):
         chars = [t for t in g.characters() if t != g.hero() and "Heli" not in J.state(g, t)
                  and T.hdist(g.char_pos(t), a0) < 10000]
         prev = {}; slow = {}; R = {}; TR_ = {t: [] for t in chars}
-        for t in chars: R[t] = dict(stops=0, mov=0, back=0, tmin=1e9, tin=0, hunt=0, close=0, hstops=0)
+        for t in chars: R[t] = dict(stops=0, mov=0, back=0, tmin=1e9, tin=0, hunt=0, close=0, hstops=0, still=0)
         pairs = 0; samples = 0
         steps = 20 + 100
         for s in range(steps):
@@ -98,6 +98,7 @@ def one(rel, k, TR):
                     r = R[t]; r["hunt"] += 1; hs = "Hunt" in st
                     if sp < 40:
                         slow[t] = slow.get(t, 0) + 0.25
+                        if slow[t] > 0.3: r["still"] += 1     # sample inside a stop (> 0.3 s)
                         if abs(slow[t] - 0.5) < 0.01:
                             r["stops"] += 1        # 2 samples = > 0.3 s
                             if hs: r["hstops"] += 1
@@ -116,16 +117,18 @@ def one(rel, k, TR):
             if act: samples += 1
             if any(T.hdist(act[i], act[j]) < 100 for i in range(len(act)) for j in range(i + 1, len(act))): pairs += 1
         logs = g.take_log() if hasattr(g, "take_log") else []
+        print("   'unable to locate object 0' lines: %d" % sum(1 for l in logs if "unable to locate object 0" in l))
         if TRACE:
             for t in chars:
                 if R[t]["hunt"]:
                     print(T.name_of(g, t), " ".join("%d%s" % (v, s[0]) for v, s, d, tt in TR_[t]))
                     if "--times" in sys.argv: print("   ", " ".join("%.1f:%d%s" % (tt, v, s[0]) for v, s, d, tt in TR_[t]))
             print("\n".join(l.strip() for l in logs if "RRHUNT" in l or "RRDBG" in l)[:3000])
-        tot = {x: sum(R[t][x] for t in R) for x in ("stops", "hstops", "mov", "back", "tin", "hunt")}
+            print("\n".join(l.strip() for l in logs if "RRDBG lat" in l))
+        tot = {x: sum(R[t][x] for t in R) for x in ("stops", "hstops", "mov", "back", "tin", "hunt", "still")}
         tmin = min(R[t]["tmin"] for t in R if R[t]["hunt"]) if any(R[t]["hunt"] for t in R) else -1
-        print("dir %3d: guards hunting %d, hunting samples %d, stops %d (in HuntTarget %d), moving %d backwards %d (%.0f%%), trunk min %.0f cm, "
-              "<60cm samples %d, pair<1m %d of %d" % (k, sum(1 for t in R if R[t]["hunt"]), tot["hunt"], tot["stops"], tot["hstops"], tot["mov"], tot["back"],
+        print("dir %3d: still %.1f s, guards hunting %d, hunting samples %d, stops %d (in HuntTarget %d), moving %d backwards %d (%.0f%%), trunk min %.0f cm, "
+              "<60cm samples %d, pair<1m %d of %d" % (k, tot["still"] * 0.25, sum(1 for t in R if R[t]["hunt"]), tot["hunt"], tot["stops"], tot["hstops"], tot["mov"], tot["back"],
               100.0 * tot["back"] / max(1, tot["mov"]), tmin, tot["tin"], pairs, samples))
         return tot, tmin, pairs, samples
     finally:
@@ -143,8 +146,8 @@ def main():
         res = [r for r in (one(rel, k, TR) for k in DIRS) if r]
         if res:
             S = lambda x: sum(r[0][x] for r in res)
-            print("TOTAL %d dirs: stops %d (%.1f per dir, %d in HuntTarget), backwards %d of %d moving (%.1f%%), moving %d of %d hunting samples, trunk min %.0f cm, <60cm samples %d, "
-                  "pair<1m samples %d of %d" % (len(res), S("stops"), S("stops") / len(res), S("hstops"), S("back"), S("mov"),
+            print("TOTAL %d dirs: still %.0f s, stops %d (%.1f per dir, %d in HuntTarget), backwards %d of %d moving (%.1f%%), moving %d of %d hunting samples, trunk min %.0f cm, <60cm samples %d, "
+                  "pair<1m samples %d of %d" % (len(res), S("still") * 0.25, S("stops"), S("stops") / len(res), S("hstops"), S("back"), S("mov"),
                   100.0 * S("back") / max(1, S("mov")), S("mov"), S("hunt"), min(r[1] for r in res), S("tin"), sum(r[2] for r in res), sum(r[3] for r in res)))
     finally:
         if os.path.exists(path):

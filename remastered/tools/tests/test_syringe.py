@@ -50,7 +50,7 @@ def place_live(g, pos, deg):
     """Put 47 at pos facing deg (x/z world angle, 0 = +x, 90 = +z; test_suspicion's convention)."""
     import math
     h = g.hero(); yaw = math.radians(deg - 180.0); c, s = math.cos(yaw), math.sin(yaw)
-    m = struct.pack("<9f", c, 0, s, 0, 1, 0, -s, 0, c)
+    m = struct.pack("<9f", c, 0, s, 0, 1, 0, s, 0, -c)
     g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (g.remote.alloc(m + bytes(16)), g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))), this=h)
 
 def main():

@@ -31,7 +31,7 @@ ORIG = bytes.fromhex("8b858a010000")
 
 def place(g, pos, yaw):
     h = g.hero(); c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
-    bm = g.remote.alloc(struct.pack("<9f", c, 0, s, 0, 1, 0, -s, 0, c) + bytes(16))
+    bm = g.remote.alloc(struct.pack("<9f", c, 0, s, 0, 1, 0, s, 0, -c) + bytes(16))
     bp = g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))
     g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (bm, bp), this=h)
 

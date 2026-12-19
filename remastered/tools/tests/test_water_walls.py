@@ -67,7 +67,7 @@ def data():
 def place(g, pos, deg):
     # a placed matrix's yaw t walks 47 towards world angle 180 + t (x/z plane), same in every level
     yaw = math.radians(deg - 180.0); h = g.hero(); c, s = math.cos(yaw), math.sin(yaw)
-    m = struct.pack("<9f", c, 0, s, 0, 1, 0, -s, 0, c)
+    m = struct.pack("<9f", c, 0, s, 0, 1, 0, s, 0, -c)
     g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (g.remote.alloc(m + bytes(16)), g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))), this=h)
 
 def walk(g, secs):

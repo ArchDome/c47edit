@@ -163,7 +163,7 @@ def new(title, check, preset=None, note=""):
     elif pr["features"]: sys.exit("preset %s needs an installer copy (hard links on J:) - none could be made" % pr["name"])
     src_state = prev[-1][1] if prev else None
     date = datetime.date.today().isoformat()
-    safe = re.sub(r"[^A-Za-z0-9 _.-]", "", title).strip()[:40] or "build"
+    safe = re.sub(r"[^A-Za-z0-9 _.-]", "", title).strip()[:40].rstrip(" .") or "build"
     dest = os.path.join(ROOT, "%03d %s %s" % (num, date, safe))
     if os.path.exists(dest): sys.exit("exists already: " + dest)
     t0 = time.time()

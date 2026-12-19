@@ -386,4 +386,6 @@ FOR PLAYTEST 039 (after 038)
 157. Debug overlay moved to Ctrl+Shift+F12 (Ctrl+F12 alone now does nothing). Plain F12 snapshots as before.
 158. Dual pistols: one reload now refills BOTH guns.
 159. Binoculars: a "42 m" distance readout under the centre (haze unchanged). The stock overlay already had a small "DIST." number at the top; tell me if two readouts look odd and I will drop one.
+161. Console spam fixed: the C4_1 "unable to locate object 0" flood came from guards forgetting 47 after 2 minutes while still fighting him. A guard who is fighting you now keeps you as his target.
+162. C5_1 in your own suit: run around near guards. The suspicion bar should stay empty (it filled with nobody reacting in 038). Not proven by a test, so please check, and press F12 if it moves.
 160. New cheat: Esc, type needamedic -> health and armour back to full once (not god mode).

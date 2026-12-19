@@ -130,9 +130,19 @@ ISTARGET_NEW = """	function bool IsTarget(int rObject) {
 						Com.SetSceneFloat("RR_ThreatSeenAt", fRRNow);
 					}
 					if (fRRNow - fRRSeen > %.1f) {
-						System.print("RRCOOL");
-						iRefTarget = 0;
-						return false;
+						// not while he sees 47. An engaged guard (iStatus 1) keeps iRefTarget and only loses the outfit: iRefTarget 0
+						// under a running attack made every GetDistanceToObject / GetObjectPos / LockAim in AttackTarget log
+						// "unable to locate object 0" (7448 times in playtest 038) and broadcast target 0 to the other guards
+						if (!bHitmanVisible) {
+							System.print("RRCOOL");
+							if (iStatus == 1) {
+								sTargetDressName = "";
+							}
+							else {
+								iRefTarget = 0;
+							}
+							return false;
+						}
 					}
 					// only a guard who SEES him keeps the clock running (an unseen lure shot must not)
 					if (bHitmanVisible) {

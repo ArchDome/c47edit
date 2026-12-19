@@ -292,7 +292,10 @@ unsafe fn rate(nv: &Nav, tlo: usize, rec: usize, hero: usize, now: f32, w: &mut 
     // zone: scene ints (C1_4's NoGo boxes set HitmanNotAllowedHere; RR_HostileZone marks hostile areas)
     let zone = if scene_int(nv, b"RR_HostileZone\0") != 0 { 2 } else if scene_int(nv, b"HitmanNotAllowedHere\0") != 0 { 1 } else { 0 };
     *dbg(10) = zone;
-    let fz = match zone { 2 => t.hostile, 1 => t.trespass, _ => if act_reason != R_NONE { 1.0 } else { 0.0 } };
+    // playtest 038 (C5_1, 47 in his own suit): running / dragging alone filled the bar to full although nobody there
+    // reacts to either (stock: no zone = no ValidateAttack ground), so a bar and arrows that cried wolf. Outside a zone
+    // the own-outfit path gives no rise; the reactions that really exist (gun out, body, hostile outfit) returned above.
+    let fz = match zone { 2 => t.hostile, 1 => t.trespass, _ => 0.0 };
     // spotting.rs: past ConeEdgeDeg (up to the engine's own 70 degrees) the edge factor, not 0 (0 let the stock event
     // through at once: detection-tuning.md finding 4.1)
     let fv = if sp.on && fv <= 0.0 { sp.periph } else { fv };
@@ -337,11 +340,21 @@ pub(crate) unsafe extern "stdcall" fn sus_seen(tlo: usize, rec: usize) -> u32 {
     0
 }
 
+/// Could a guard react to 47 here at all? A trespass / hostile zone, an alert level, or 47 in a hostile outfit (the
+/// same grounds rate() and the level scripts use). Plain walking / running / footsteps in public are no ground.
+unsafe fn reacts_here(nv: &Nav) -> bool {
+    if scene_int(nv, b"RR_HostileZone\0") != 0 || scene_int(nv, b"HitmanNotAllowedHere\0") != 0 { return true; }
+    if scene_int(nv, b"RR_AlertLevel\0") >= 1 { return true; }
+    let hero = sus_hero(nv);
+    hero != 0 && sp_hostile_suit(suit(nv, hero))
+}
+
 /// noise.rs (game thread, the sound loop): this watcher heard 47 - add `amt` to his suspicion (at most once per `gap`
 /// seconds). A full meter means the next sight of 47 goes straight to the stock reaction. true = added.
 pub(crate) unsafe fn sus_heard(nv: &Nav, tlo: usize, amt: f32, gap: f32) -> bool {
     if SUS_ON.load(SeqCst) == 0 || amt <= 0.0 || !ok(tlo, 0xa50) { return false; }
     if ok(tlo, 0x780) && u32at(tlo + 0x76e) == 1 { return false; }       // dead watcher
+    if gap > 0.0 && !reacts_here(nv) { return false; }                   // footsteps in a place nobody reacts to: no rise (playtest 038)
     let now = game_time(nv);
     sus_decay(now);
     let i = slot(tlo, now);

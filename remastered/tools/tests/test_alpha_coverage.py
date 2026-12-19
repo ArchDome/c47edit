@@ -43,10 +43,10 @@ def burst(a2c, tag):
     try:
         run(g, 3.0)
         h = g.hero(); c, s = math.cos(math.radians(YAW)), math.sin(math.radians(YAW))
-        bm = g.remote.alloc(struct.pack("<9f", c, 0, s, 0, 1, 0, -s, 0, c) + bytes(16))
+        bm = g.remote.alloc(struct.pack("<9f", c, 0, s, 0, 1, 0, s, 0, -c) + bytes(16))
         bp = g.remote.alloc(struct.pack("<3f", *POS) + bytes(4))
         g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (bm, bp), this=h)
-        run(g, 2.5)
+        run(g, 6.0)
         fr = []
         for k in range(SHOTS):
             p = os.path.join(OUT, "%s_t%d.png" % (tag, k)); g.shot(p)
