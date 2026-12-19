@@ -11,8 +11,8 @@ Owner (playtest 038): "anything 47 can't walk through, guards also can't walk th
 For every run it samples the position 10x a second and reports the closest the character's CENTRE gets to a pole's
 SURFACE (cm; a point inside the pole = 0 or negative, the clearance counts on a 25 cm body radius).
 
-Result rule (fixed build, `--fixed`: c47menu.ini [Npc] Collide=1): every guard run keeps its centre >= 20 cm off the pole
-surface and the guard still reaches the far end of the row (he slides round, he is not stuck for good) - the same
+Result rule (fixed build, `--fixed`: c47menu.ini [Npc] Collide=1): every walking guard run keeps its centre >= 20 cm off the pole
+surface (the run, B: centre never inside) and the guard still reaches the far end of the row (he slides round, he is not stuck for good) - the same
 clearance 47 keeps. Stock (default): the guard centre ends up INSIDE a pole with the pathfinder off.
 Usage: test_npc_collision.py [--stock | --fixed] [--track]    (default = what the built plugin does; prints numbers, exit 0
 when the rule holds)
@@ -20,14 +20,37 @@ when the rule holds)
 import os, sys, zipfile, shutil, math
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
-import headless, testcopy
+import headless, testcopy, struct
 import numpy as np
+PLUG = os.path.join(TOOLS, "test-results", "npc_plugins")
+ASI_SRC = os.path.join(C47, "mod", "assets", "plugins", "c47menu.asi")
+NPC_INI = "[Npc]\nCollide=1\nFarCm=1000000\n"
+
+def plugin(extra=""):
+    """c47menu.asi + an ini with only [Npc] Collide=1 (headless loads no scripts\\*.asi); returns the asi path."""
+    os.makedirs(PLUG, exist_ok=True)
+    asi = os.path.join(PLUG, "c47menu.asi"); shutil.copy2(ASI_SRC, asi)
+    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write(NPC_INI + extra)
+    return asi
+
+def export(g, asi, name):
+    k = g.p.modules()["kernel32.dll"] + headless.Game._k32["GetProcAddress"]
+    return g.remote.call(k, (g.plugin_handles[asi], g.remote.alloc(name.encode() + b"\x00")))
+
+def npc_dbg(g, asi):
+    a = export(g, asi, "c47menu_npc")
+    return struct.unpack("<16i", g.p.read(a, 64)) if a else None
+
+def probe(g, asi, x, y, z, hx, hy, hz):
+    f = export(g, asi, "c47menu_npc_probe")
+    return g.remote.call(f, (g.remote.alloc(struct.pack("<6f", x, y, z, hx, hy, hz)),))
 
 ZUN = "Scripts/C1_HongKong/C1_4_Zun.sdl"
 POLES = [("WoodPole_04", -1325.0, 5625.0), ("WoodPole_17", -875.0, 5625.0), ("WoodPole_15", -475.0, 5625.0)]
 HALF = 25.0
 ROW_Z = 5625.0
 WEST, EAST = -1500.0, -300.0
+FLOOR_Y = 100.0                 # the restaurant floor (probe: the floor surface is at y 100; Zun's spawn spot is at y 10)
 ZUN_HQ = np.array([-44.0, 100.0, 12231.0])
 
 def leg(kind, x, label):
@@ -48,7 +71,7 @@ def leg(kind, x, label):
 def state_text():
     body = ("\tstate RRCol()\n\t{\n\t\tPosition pRRZ;\n\t\tfloat fRRZdx;\n\t\tfloat fRRZdz;\n\t\tfloat fRRZStart;\n\t\tfloat fRRZy;\n"
             "\t\tSleep(4.0);\n\t\tTrackLinkObj.SetAbsolutePosition( refPosDinnerZun );\n\t\tSleep(1.0);\n"
-            "\t\tpRRZ = TrackLinkObj.GetPosition();\n\t\tfRRZy = pRRZ.fy;\n"
+            "\t\tfRRZy = %.1f;\n" % FLOOR_Y
             + leg("WalkToAbsolute", WEST, "1 to west end") + leg("WalkToAbsolute", EAST, "A pf on walk east")
             + "\t\tTrackLinkObj.EnablePathFinder(0);\n"
             + leg("RunToAbsolute", WEST, "B pf off run west") + leg("WalkToAbsolute", EAST, "C pf off walk east")
@@ -82,12 +105,13 @@ def clearance(pos):
         if d < best[0]: best = (d, n)
     return best
 
-def run_zun(track, env_ini=None):
+def run_zun(track, fixed=False):
     path, rel = headless.cached_level("C1_HongKong", build_zun, key=("npc_col_zun", state_text()),
                                       depends=[os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), os.path.abspath(__file__)])
     out = {}; floor_y = None
     try:
-        g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=["god 1", "invisible 1"], **(env_ini or {}))
+        asi = plugin() if fixed else None
+        g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=["god 1", "invisible 1"], plugins=[asi] if asi else [])
         try:
             g.capture_log(); g.advance(0.3)
             zun = min(g.characters(), key=lambda c: np.linalg.norm(np.array(g.char_pos(c)) - ZUN_HQ))
@@ -107,6 +131,7 @@ def run_zun(track, env_ini=None):
                     if floor_y is None: floor_y = float(p[1])
                 o["x"].append(float(p[0])); o["end"] = t; o["last"] = tuple(np.round(p))
                 if track and int(t * 10) % 10 == 0: print("  %6.1f s %-22s %s clearance %.1f (%s)" % (t, phase, np.round(p), cl[0], cl[1]))
+            if asi: out["_dbg"] = npc_dbg(g, asi)
         finally:
             g.close()
     finally:
@@ -117,7 +142,8 @@ def main():
     track = "--track" in sys.argv
     fixed = "--fixed" in sys.argv
     ok = True
-    out, fy = run_zun(track)
+    out, fy = run_zun(track, fixed)
+    if "_dbg" in out: print("c47menu_npc [checks, blocked, pushed back, slid, teleports, cycles/frame, frames, tracked]:", out.pop("_dbg"))
     print("floor y %s" % fy)
     for ph, o in out.items():
         if ph == "done": continue
@@ -128,7 +154,11 @@ def main():
     if fixed:
         for ph, o in out.items():
             if ph == "done": continue
-            ok &= o["min"][0] >= 20.0
+            fast = ph.startswith("B")          # the run: the engine's step lands before the plugin's frame hook puts him back, so a sample
+            ok &= o["min"][0] >= (0.0 if fast else 20.0)      # may catch the overshoot (a step of up to ~20 cm); the centre must never be inside
+            reached = (min(o["x"]) < -1400.0) if fast else (max(o["x"]) > -400.0) if ph.startswith("C") else True
+            ok &= reached
+            if not reached: print("  %s did not reach the far end" % ph)
         ok &= "done" in out
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

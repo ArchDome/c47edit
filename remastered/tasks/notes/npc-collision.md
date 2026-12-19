@@ -80,6 +80,66 @@ re-lean note's idea: a scene ray from chest to muzzle at fire time and start the
 A guard already INSIDE a pillar gets out of it only by a position fix; no shot-side fix needed once he cannot be there.
 
 ## Status
-Prototype NOT built (the check's behaviour with the 0x3d8 box on NPC-sized extents is unverified; and the 47 reference numbers
-need a real walk to the restaurant). Test file `tools/tests/test_npc_collision.py` runs the guard side today (stock numbers
+Prototype built, see "Prototype" below (the first sentence of this status is out of date). Test file `tools/tests/test_npc_collision.py` runs the guard side today (stock numbers
 above); with a fix it should be run with `--fixed` (rule: clearance >= 20 cm on every leg, he still reaches the end).
+
+## Prototype (built 2026-12-18; features.ini `npc_collision`, default OFF -> c47menu.ini [Npc] Collide=1)
+Code: `plugins/c47menu/src/npc_collide.rs` (one call from overlay.rs `ov_swap`, one init line + `mod` line in lib.rs).
+What it does, every frame (game thread): the object table is scanned every 30 frames for living characters (TLO vtable, +0x76e = 0:
+bodies / dragged / ragdoll are skipped); per NPC the world position (vfunc 0x190) is compared with the last FREE position. Free test =
+the hero's scene call `0x3d8(identity matrix, centre, half extents, 1, 0x200000, 1)` + iterator vfunc 0x14 + release 0x3dc, box half
+extents 25 x 50 x 25 cm centred 60 cm above the feet (ini HalfX / HalfY / HalfZ / BoxY). A step is tested as a SWEEP (samples <= 8 cm
+apart: the box is narrower than a 50 cm pole, so a 40 cm step would otherwise land in the pole's inside where no face is touched).
+A step from free into blocked is undone: first the sliding moves (keep the x part / keep the z part), else a side step (the same
+length, perpendicular, either side) so a dead-on push into a flat face walks round it, else back to the last free spot. The correction is
+written as a delta into the group position (+8..+0x10 of [tlo+0x44]); the path / root-motion drivers carry on from there (no 0x5a0
+placement: that stops the path movement). Left alone: anyone inside geometry when first seen (until he is free), steps > TeleportCm
+(150) in one frame (spawn, scripted entry, elevator; the new spot becomes the free one), NPCs farther than FarCm (6000) from 47.
+Cheap: a not-moving NPC costs a distance check; a walker one box query per frame. Measured (test_npc_collision --fixed, 110 NPCs
+in the object list, hero static, FarCm huge so all were checked): ~570k cycles per frame on average (about 0.15-0.2 ms).
+Test export `c47menu_npc` = [checks, blocked frames, pushed back, slid, teleports, cycles/frame, frames, NPCs]; `c47menu_npc_probe(float[6])`.
+
+Measured facts (scene probes, tests/test_npc_collision.py helpers):
+- The query hits FACES of the mesh, not the inside: a 3 cm probe at the centre of WoodPole_04 hits nothing, on the faces (x -1350 / -1300) it
+  does. The pole is solid for 25 cm boxes from 3 cm above the floor up to > 3 m. The floor itself (y 100 in the restaurant) is hit by
+  any box that dips to it: the box starts 10 cm above the feet.
+- A 25 cm half-width box touching the pole face is blocked at centre-to-face 24 cm and free at 25 cm; a 20 cm one (the hero's) at 18 / 20.
+- 47's reference: NOT measured by a real walk (walk_c1_4 + Walk.place into the restaurant killed the game twice during the first `face`,
+  before any pole contact; the driver is marked "not yet run in the game"). From the code: the hero's box is 20 x 60 x 20 half extents
+  (0x0fde56c0 `local_20`), so he stops ~20 cm from a face (centre to surface); the guards use 25 (the notes' proposal), so they keep >= 25.
+- Tree trunks (C4_1): the same query finds them (BigTree_01/02, ThinTree_01/02, SmallTree_01/02 give face hits on rows through the pivot,
+  trunk radius about 35-40 cm for the thin ones; TreeBig_01 showed none at those heights, TreeBig_02 only at y+150: not all trunks are
+  in class 0x200000 / probes at pivot height miss some). A real guard-through-trunk run was NOT done (needs a scripted C4_1 guard leg).
+
+Results, C1_4 restaurant poles (Zun, spawned in the garden; tools/tests/test_npc_collision.py; closest centre-to-pole-surface, cm):
+| leg | stock (no plugin) | fixed ([Npc] Collide=1) |
+| A pathfinder on, walk east along the row | -8.3 (through WoodPole_04) | 28.0, reaches x -366 (he goes round) |
+| B pathfinder off, run west | -25.0 (dead centre of the pole) | 5.9 (one sample), ends x -1435 |
+| C pathfinder off, walk east | -25.0 | 23.9, reaches x -329 (rounds WoodPole_15 by a side step) |
+The test (--fixed) passes: walking legs >= 20 cm, run leg never inside (centre > 0), every leg reaches its end. The run leg's 6 cm sample is the
+hook order: `nc_frame` runs in ov_swap (after the frame's render), the engine's run step (up to ~20 cm) lands first and is undone
+after it was drawn; so a fast guard can be seen 5-20 cm into a face for one frame. Fix would need a hook before the render (not done).
+(The test setup was wrong before: Zun's spawn y is 10 and the restaurant floor y is 100, so the "stock" legs walked 90 cm under the floor.
+They now go to y 100; stock numbers above are from that corrected walk.)
+
+Regression, switch ON (harness: tools/test-results/run_npc.py, scratch, not committed; c47menu with [Npc] Collide=1, FarCm huge):
+- test_hunt_ai --refresh: PASS (a group attacks, flank slots, all guards lose / give up; nothing stuck).
+- test_jungle_chase: PASS (guards alerted 8 of 8 directions, within firing range in 8 of 8).
+- test_dinner_paths / test_dinner: these tests load NO plugin. With a bare c47menu loaded (switch ON or OFF!) test_dinner_paths
+  already fails (Tzun is found 434 cm from his post and the herbalist's dinner message is never seen), so it cannot judge the switch;
+  plain (no plugin): test_dinner_paths PASS, test_dinner FAIL already on this branch (dialogue lines differ, unrelated).
+- test_signatures: PASS with the new 0x3d8 (6 args) / 0x3dc (1 arg) lines.
+The coordinator's remark that hunting guards on pathfinder-off legs in C4_1 slow down and stop at trees (15-19 cm from a trunk centre):
+consistent with these notes, not in conflict - the engine has no NPC world collision (Zun ran through the pole centres with the
+pathfinder on AND off); a guard 15-19 cm from a trunk centre is INSIDE a trunk of ~35 cm radius. The stopping / slowing is the script
+side (stuck logic, animation), not a collision. Not verified further.
+
+Bullets: not measured. A guard whose body is kept 25 cm from a face can still have the muzzle (arm ~40-60 cm) inside a pole when he
+stands right against it; the shot start then is inside the solid. Not handled (idea: the chest-to-muzzle ray at fire time from the
+re-lean notes, or a bigger front extent).
+
+Not handled / open: elevator riders and moving platforms (a 150 cm step is a teleport, slow movers are tested like walkers: unverified),
+doors that are closed solid (class 0x200000 doors would block guards that the script opens them for: unverified), stairs / ramps
+(the box is 10 cm off the floor; steep steps may count as blocked: unverified), the C1_3 target's boundary entry (he starts outside:
+left alone until free, so he should be exempt; unverified in game), vehicles, NPCs sitting on chairs (seat geometry), cutscene
+actors, one real playtest with the switch on.

@@ -194,6 +194,7 @@ pub(crate) unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
     fh_frame();                                                     // 47's hands: two-handed holster, always-aim (fp_hands.rs)
     co_frame();                                                     // coin throws / landings (coin.rs)
     hu_frame();                                                     // hunting AI: a guard lost 47 -> call the others (hunt.rs)
+    crate::npc_collide::nc_frame();                                 // NPCs cannot walk into solid scenery (npc_collide.rs)
     crate::radio::rd_frame();                                       // jungle radio: reports, answers, patrols sent (radio.rs)
     sg_frame();                                                     // guards secure loose guns (secure_gun.rs)
     ta_frame();                                                     // hold-G throws of any item (throw_any.rs)

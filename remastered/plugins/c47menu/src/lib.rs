@@ -134,6 +134,7 @@ mod patrol;
 pub(crate) use patrol::*;
 mod hunt;                                         // hunting AI: guards call others to 47's last known spot (hunt_ai)
 pub(crate) use hunt::*;
+mod npc_collide;                                  // guards / NPCs cannot walk into solid scenery (npc_collision)
 mod radio;                                        // jungle radio: patrols report 47's zone, others move in (jungle_radio)
 mod meter;
 pub(crate) use meter::*;
@@ -656,6 +657,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         da_init();                                             // disarm by shooting (disarm.rs; [Disarm])
         co_init();                                             // the coin distraction (coin.rs; [Coin])
         hu_init();                                             // hunting AI: backup calls (hunt.rs; [Hunt])
+        crate::npc_collide::nc_init();                         // NPC world collision (npc_collide.rs; [Npc] Collide)
         crate::radio::rd_init();                               // jungle radio (radio.rs; [Radio])
         ta_init();
         crate::elevator::el_init();                            // ride an elevator with a dragged body (elevator.rs; [Elevator] BodyRide)

@@ -1654,6 +1654,11 @@ def main():
                              "; the alert level (alert_levels) starts at 1 from Level1At, at 2 from Level2At. Show=1: on the rating screen.\n"
                              "Enabled=%d\nWBody=10\nWAlarm=15\nWWitness=5\nWSpotted=3\nWCivKill=8\nWGuardKill=2\nCleanDecay=15\n"
                              "DecayPerMission=5\nMax=100\nSusPerPoint=5\nLevel1At=50\nLevel2At=90\nShow=1\n" % on("notoriety")
+                           + "[Npc]\n"
+                             "; NPC world collision (c47menu npc_collide.rs; feature npc_collision): characters are put back / slid along when a step\n"
+                             "; would end inside solid scenery. Box half extents HalfX / HalfY / HalfZ cm centred BoxY cm above the feet; TeleportCm:\n"
+                             "; a bigger step in one frame is a teleport and accepted; FarCm: not checked farther from 47.\n"
+                             "Collide=%d\n" % on("npc_collision")
                            + "[Hunt]\n"
                              "; hunting AI (c47menu hunt.rs + Guard.sdl rr_hunt_ai.py; feature hunt_ai): a guard who loses sight of 47 calls the\n"
                              "; characters within JoinCm (nearest first, at most Ask); up to Allies who already know 47 as the threat join, the\n"

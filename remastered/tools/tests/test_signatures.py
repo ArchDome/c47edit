@@ -134,6 +134,8 @@ try:
                ("c47gfx store 0xc4(name, 0) has", live, vf(store, 0xc4), 2),
                ("c47gfx store 0x8c(name, buf) get", live, vf(store, 0x8c), 2),
                ("c47menu fp scene 0x3c0(ray, mask, -1)", live, vf(scene, 0x3c0), 3),
+               ("c47menu npc_collide scene 0x3d8(mtx, pos, ext, 1, mask, 1) box query", live, vf(scene, 0x3d8), 6),
+               ("c47menu npc_collide scene 0x3dc(iterator) release", live, vf(scene, 0x3dc), 1),
                ("c47menu ck mgr 0xf8(name, file, line)", live, vf(mgr, 0xf8), 3),
                ("c47menu ck mgr 0x30() db", live, vf(mgr, 0x30), 0),
                ("c47menu airport mgr 0x88(name, 0, 0) load scene (hooked)", live, vf(mgr, 0x88), 3)]
