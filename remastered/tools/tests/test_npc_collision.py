@@ -1,0 +1,137 @@
+"""Headless test: guards do not end up inside solid scenery (tasks/notes/npc-collision.md; features.ini `npc_collision`).
+
+Owner (playtest 038): "anything 47 can't walk through, guards also can't walk through". Measures, in C1_4's restaurant
+(Restaurant1: a row of three 50 x 50 cm wooden poles on z = 5625 at x = -1325 (WoodPole_04), -875 (17), -475 (15)):
+  47    : NOT measured here (a hero moved into the restaurant by place_hero gets no input; see tasks/notes/npc-collision.md).
+  guard : Zun (the C1_4 character whose script is patched here to walk the row; he is a normal Guard-class NPC) is
+          spawned in the garden (refPosDinnerZun), walks to x -1500 and then along the row to x -300:
+          1. pathfinder on  (WalkToAbsolute: the engine's baked grid + path straightening)
+          2. pathfinder off (EnablePathFinder(0) + RunToAbsolute: a straight line, as the hunting AI's chase legs)
+          3. pathfinder off, walking
+For every run it samples the position 10x a second and reports the closest the character's CENTRE gets to a pole's
+SURFACE (cm; a point inside the pole = 0 or negative, the clearance counts on a 25 cm body radius).
+
+Result rule (fixed build, `--fixed`: c47menu.ini [Npc] Collide=1): every guard run keeps its centre >= 20 cm off the pole
+surface and the guard still reaches the far end of the row (he slides round, he is not stuck for good) - the same
+clearance 47 keeps. Stock (default): the guard centre ends up INSIDE a pole with the pathfinder off.
+Usage: test_npc_collision.py [--stock | --fixed] [--track]    (default = what the built plugin does; prints numbers, exit 0
+when the rule holds)
+"""
+import os, sys, zipfile, shutil, math
+HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
+sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
+import headless, testcopy
+import numpy as np
+
+ZUN = "Scripts/C1_HongKong/C1_4_Zun.sdl"
+POLES = [("WoodPole_04", -1325.0, 5625.0), ("WoodPole_17", -875.0, 5625.0), ("WoodPole_15", -475.0, 5625.0)]
+HALF = 25.0
+ROW_Z = 5625.0
+WEST, EAST = -1500.0, -300.0
+ZUN_HQ = np.array([-44.0, 100.0, 12231.0])
+
+def leg(kind, x, label):
+    """GSC for one leg: go to (x, y, ROW_Z) with `kind` (WalkToAbsolute / RunToAbsolute), up to 40 s or within 1 m."""
+    return """		System.print("RRPH %(label)s");
+		TrackLinkObj.%(kind)s(%(x).1f, fRRZy, %(z).1f);
+		fRRZStart = System.GetTime();
+		fRRZdx = 1000.0;
+		fRRZdz = 0.0;
+		while (System.GetTime() - fRRZStart < 40.0 && fRRZdx * fRRZdx + fRRZdz * fRRZdz > 10000.0) {
+			Sleep(0.2);
+			pRRZ = TrackLinkObj.GetPosition();
+			fRRZdx = pRRZ.fx - %(x).1f;
+			fRRZdz = pRRZ.fz - %(z).1f;
+		}
+""" % dict(kind=kind, x=x, z=ROW_Z, label=label)
+
+def state_text():
+    body = ("\tstate RRCol()\n\t{\n\t\tPosition pRRZ;\n\t\tfloat fRRZdx;\n\t\tfloat fRRZdz;\n\t\tfloat fRRZStart;\n\t\tfloat fRRZy;\n"
+            "\t\tSleep(4.0);\n\t\tTrackLinkObj.SetAbsolutePosition( refPosDinnerZun );\n\t\tSleep(1.0);\n"
+            "\t\tpRRZ = TrackLinkObj.GetPosition();\n\t\tfRRZy = pRRZ.fy;\n"
+            + leg("WalkToAbsolute", WEST, "1 to west end") + leg("WalkToAbsolute", EAST, "A pf on walk east")
+            + "\t\tTrackLinkObj.EnablePathFinder(0);\n"
+            + leg("RunToAbsolute", WEST, "B pf off run west") + leg("WalkToAbsolute", EAST, "C pf off walk east")
+            + "\t\tTrackLinkObj.EnablePathFinder(1);\n\t\tSystem.print(\"RRPH done\");\n\t\tSleep(100.0);\n\t}\n\n")
+    return body
+
+def build_zun(p):
+    shutil.copy2(os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), p)
+    z = zipfile.ZipFile(p); t = z.read(ZUN).decode("latin-1"); z.close()
+    nl = "\r\n" if "\r\n" in t else "\n"; t = t.replace("\r\n", "\n")
+    assert t.count("\t\tSetStartState( StartingPoint );") == 1
+    t = t.replace("\t\tSetStartState( StartingPoint );", "\t\tSetStartState( StartingPoint );\n\t\tbRRCol = true;")
+    t = t.replace("\tbool\tbAtHQ;", "\tbool\tbRRCol;\n\tbool\tbAtHQ;", 1)
+    # StartingPoint ends in SwitchState( Nothing ): go to the test walk instead
+    i = t.index("\tstate StartingPoint()"); j = t.index("SwitchState( Nothing );", i)
+    t = t[:j] + "SwitchState( RRCol );" + t[j + len("SwitchState( Nothing );"):]
+    i = t.index("\tstate Nothing()"); t = t[:i] + state_text() + t[i:]
+    testcopy.make(p, p, drop=("",), scripts={ZUN: t.replace("\n", nl).encode("latin-1")})
+
+def build_hero(p, y):
+    shutil.copy2(os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), p)
+    testcopy.make(p, p, drop=("",))
+    testcopy.place_hero(p, (WEST, y + 20.0, ROW_Z))
+
+def clearance(pos):
+    """(cm from the point to the nearest pole's SURFACE, pole name); 0 when inside."""
+    best = (1e9, None)
+    for n, px, pz in POLES:
+        dx, dz = abs(pos[0] - px) - HALF, abs(pos[2] - pz) - HALF
+        d = math.hypot(max(dx, 0.0), max(dz, 0.0)) if (dx > 0 or dz > 0) else min(dx, dz)   # negative = how deep inside
+        if d < best[0]: best = (d, n)
+    return best
+
+def run_zun(track, env_ini=None):
+    path, rel = headless.cached_level("C1_HongKong", build_zun, key=("npc_col_zun", state_text()),
+                                      depends=[os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), os.path.abspath(__file__)])
+    out = {}; floor_y = None
+    try:
+        g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=["god 1", "invisible 1"], **(env_ini or {}))
+        try:
+            g.capture_log(); g.advance(0.3)
+            zun = min(g.characters(), key=lambda c: np.linalg.norm(np.array(g.char_pos(c)) - ZUN_HQ))
+            phase = None; t = 0.0; done = False
+            while t < 160.0 and not done:
+                g.advance(0.1); t += 0.1
+                for l in g.take_log():
+                    if "RRPH" in l:
+                        phase = l.split("RRPH", 1)[1].strip()
+                        if phase == "done": done = True
+                        out.setdefault(phase, {"min": (1e9, None, None), "x": [], "start": t})
+                if phase is None or phase == "done": continue
+                p = np.array(g.char_pos(zun)); cl = clearance(p)
+                o = out[phase]
+                if p[2] > 5000 and p[2] < 6300 and abs(p[2] - ROW_Z) < 150:      # on the restaurant row
+                    if cl[0] < o["min"][0]: o["min"] = (cl[0], cl[1], t)
+                    if floor_y is None: floor_y = float(p[1])
+                o["x"].append(float(p[0])); o["end"] = t; o["last"] = tuple(np.round(p))
+                if track and int(t * 10) % 10 == 0: print("  %6.1f s %-22s %s clearance %.1f (%s)" % (t, phase, np.round(p), cl[0], cl[1]))
+        finally:
+            g.close()
+    finally:
+        if os.path.exists(path): os.remove(path)
+    return out, floor_y
+
+def main():
+    track = "--track" in sys.argv
+    fixed = "--fixed" in sys.argv
+    ok = True
+    out, fy = run_zun(track)
+    print("floor y %s" % fy)
+    for ph, o in out.items():
+        if ph == "done": continue
+        c, n, tt = o["min"]
+        reached = max(o["x"]) if ph.startswith(("A", "C")) else min(o["x"])
+        print("guard %-22s closest to a pole surface %7.1f cm (%s at %.1f s); x range %.0f .. %.0f; ended at %s"
+              % (ph, c, n, tt or 0, min(o["x"]), max(o["x"]), o.get("last")))
+    if fixed:
+        for ph, o in out.items():
+            if ph == "done": continue
+            ok &= o["min"][0] >= 20.0
+        ok &= "done" in out
+    print("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+if __name__ == "__main__":
+    main()

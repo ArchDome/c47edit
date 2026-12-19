@@ -40,177 +40,259 @@ MEMBER_ANCHOR = r"\n\tint\s+rDeadBody;[^\n]*\n"
 MEMBER = ("\tint        iRRHuntJoin = 0;   // R&R hunt AI: 1 = HuntTarget entered from a hunt call, 2 = came along with a caller (rr_hunt_ai.py)\n"
           "\tfloat      fRRHuntUntil = 0.0; // R&R hunt AI: busy hunting until this game time (no calls taken)\n"
           "\tint        iRRHuntSlot = 0;   // R&R hunt AI: flank slot reserved when he took the call\n"
-          "\tPosition   tRRHeroPos;        // R&R hunt AI: where 47 is (distance checks)\n")
+          "\tPosition   tRRHeroPos;        // R&R hunt AI: where 47 is (distance checks)\n"
+          "\tint        iRRHuntKeep = 0;   // R&R hunt AI: 1 = the next RRHuntGo leaves him running on arrival (chained moves)\n"
+          "\tint        iRRHuntWasDir = 0; // R&R hunt AI: the last move ended in direct mode (no path there): the next one within 20 s starts direct\n"
+          "\tfloat      fRRDirT = 0.0;     // R&R hunt AI: last time a direct run was under way (iRRHuntWasDir)\n"
+          "\tfloat      fRRSpX = 0.0;      // R&R hunt AI: his own offset from every goal (cm), so the squad spreads out\n"
+          "\tfloat      fRRSpZ = 0.0;      // R&R hunt AI: (see fRRSpX)\n")
 
 FUNC_ANCHOR = "\tfunction OnHuntTarget() {}\n"
 FUNC = """
-	// R&R hunt AI (rr_hunt_ai.py): go to (x, y, z) running or walking; a stuck path gives up after fMax s.
-	// Returns 1 (there or within 2.5 m), -1 (path error), 3 (stuck 2.5 s) or 0 (timed out).
-	// A path replaced or removed sends OBS_PathCanceled a moment later, and in a fight paths get cancelled often (C4_1
-	// headless: 2-3 cancels per run): flush the old path first and send the move again after every cancel until fMax, or
-	// the move would "end" at once - the stock RunToAbsLocationWait after a fight can return at once like that.
-	// R&R hunt AI: one straight leg towards (x, y, z) with the pathfinder off (the stock C4_3 TowerGuard does that), at most
-	// fLeg m long. In the jungle the pathfinder only knows the trails and the ground pieces' joins, so a spot in the bushes
-	// has no path (OBS_PathError) and the stock guard just stands there. Returns 1 (leg done), 3 (stuck), 0 (timed out),
-	// -1 (switched off with [Hunt] ChaseDirect=0, or the spot is more than 3 m above / below him: no jumping off cliffs).
-	function int RRHuntLeg(float x, float y, float z, bool bRun, float fLeg, float fMax) {
-		int iRRLNo = 0 - 1;   // GSC: no negative literal after return
-		if (Com.GetSceneInt("RR_HuntDirect") == 2) {
-			return iRRLNo;
+	// R&R hunt AI (rr_hunt_ai.py): go to (x, y, z) running or walking, and keep the momentum. Returns 1 (there or within
+	// 2.5 m / 1 m in direct mode), -1 (path error and no direct run possible), 3 (stuck) or 0 (timed out).
+	// Off the trails the pathfinder has no path (OBS_PathError). The first version ran 6 m legs with the pathfinder off and
+	// RemovePath + pathfinder on after each one: every leg ended in a standstill (playtest 038: "run and then stop"). Now a
+	// path error switches to DIRECT mode for the rest of the move: pathfinder off, one run straight at the point (no leg
+	// limit, no RemovePath in between). A tree / rock in the way (a run that moved < 2 m in 0.6 s) is rounded by a 3 m diagonal side
+	// point (alternating sides, at most 5) and the run goes on from there. iRRHuntKeep = 1 before a call (a flank, then the
+	// spot) leaves him running on arrival; the next call within 20 s of a direct run (iRRHuntWasDir / fRRDirT) starts in direct mode at once instead of
+	// stopping to ask the pathfinder again. fRRSpX / fRRSpZ: his own offset (+-3 m) from every goal, so the squad does not
+	// pile up on one point.
+	function int RRHuntGo(float x, float y, float z, bool bRun, float fMax) {
+		float fRRGoEnd = System.GetTime() + fMax;
+		int iRRKeep = iRRHuntKeep;
+		int iRRDir = 0;
+		int iRRGoRes = 0;
+		int iRRGoSide = 0;
+		int iRRGoCar = 0;
+		float fRRGoSg = 1.0;
+		float fRRGx = x;
+		float fRRGz = z;
+		float fRRCarX = 0.0;
+		float fRRCarZ = 0.0;
+		float fRRCarEnd = 0.0;
+		float fRRGoDx = 0.0;
+		float fRRGoDz = 0.0;
+		float fRRGoL = 0.0;
+		float fRRGoVx = 0.0;
+		float fRRGoVz = 0.0;
+		float fRRStuckX = 0.0;
+		float fRRStuckZ = 0.0;
+		float fRRStuckT = System.GetTime() + 1.0;
+		float fRRStuckD = 10000.0;
+		float fRRStuckW = 2.5;
+		Position tRRMe = TrackLinkObj.GetPosition();
+		iRRHuntKeep = 0;
+		UnLockFacing();
+		UnLockAim();
+		if (iRRHuntWasDir == 1) {
+			if (System.GetTime() - fRRDirT < 20.0) {
+				if (Com.GetSceneInt("RR_HuntDirect") != 2) {
+					iRRDir = 1;
+					fRRGx = x + fRRSpX;
+					fRRGz = z + fRRSpZ;
+					fRRStuckD = 1600.0;
+					fRRStuckW = 0.6;
+					if (bRun) {
+						fRRStuckD = 40000.0;
+					}
+					TrackLinkObj.EnablePathFinder(0);
+				}
+			}
 		}
+		if (iRRDir == 0) {
+			TrackLinkObj.RemovePath();
+			TrackLinkObj.EnablePathFinder(1);
+			sleep(0.1);
+		}
+		if (System.Random() < 0.5) {
+			fRRGoSg = 0.0 - 1.0;
+		}
+		fRRStuckX = tRRMe.fx;
+		fRRStuckZ = tRRMe.fz;
+		iPathResult = 2;
+		while (iRRGoRes == 0) {
+			tRRMe = TrackLinkObj.GetPosition();
+			fRRGoDx = tRRMe.fx - fRRGx;
+			fRRGoDz = tRRMe.fz - fRRGz;
+			fRRGoL = fRRGoDx * fRRGoDx + fRRGoDz * fRRGoDz;
+			if (iRRDir == 1) {
+				fRRDirT = System.GetTime();
+				if (fRRGoL < 10000.0) {
+					iRRGoRes = 1;
+				}
+			}
+			else {
+				if (fRRGoL < 62500.0) {
+					iRRGoRes = 1;
+				}
+			}
+			if (iRRGoRes == 0) {
+				fRRGoDx = tRRMe.fx - fRRStuckX;
+				fRRGoDz = tRRMe.fz - fRRStuckZ;
+				if (fRRGoDx * fRRGoDx + fRRGoDz * fRRGoDz > fRRStuckD) {
+					fRRStuckX = tRRMe.fx;
+					fRRStuckZ = tRRMe.fz;
+					fRRStuckT = System.GetTime();
+				}
+				if (System.GetTime() - fRRStuckT > fRRStuckW) {
+					if (iRRDir == 0) {
+						iRRGoRes = 3;
+					}
+					else {
+						iRRGoSide = iRRGoSide + 1;
+						if (iRRGoSide > 8) {
+							iRRGoRes = 3;
+						}
+						else {
+							// a side point 3 m off, a little ahead: round the trunk, then on to the goal
+							fRRGoVx = fRRGx - tRRMe.fx;
+							fRRGoVz = fRRGz - tRRMe.fz;
+							fRRGoL = fRRGoVx * fRRGoVx + fRRGoVz * fRRGoVz;
+							while (fRRGoL > 90000.0) {
+								fRRGoVx = fRRGoVx * 0.5;
+								fRRGoVz = fRRGoVz * 0.5;
+								fRRGoL = fRRGoL * 0.25;
+							}
+							fRRGoSg = 0.0 - fRRGoSg;
+							fRRCarX = tRRMe.fx + fRRGoVx + fRRGoVz * fRRGoSg;
+							fRRCarZ = tRRMe.fz + fRRGoVz - fRRGoVx * fRRGoSg;
+							fRRCarEnd = System.GetTime() + 1.6;
+							iRRGoCar = 1;
+							iPathResult = 2;
+							fRRStuckX = tRRMe.fx;
+							fRRStuckZ = tRRMe.fz;
+							fRRStuckT = System.GetTime() + 0.6;
+						}
+					}
+				}
+			}
+			if (iRRGoRes == 0) {
+				if (iRRGoCar == 1) {
+					if (System.GetTime() > fRRCarEnd) {
+						iRRGoCar = 0;
+						iPathResult = 2;
+					}
+				}
+				if (iPathResult < 0) {
+					if (iRRDir == 0) {
+						// no path (off the trail): switch to a direct run, unless switched off or he would jump off a cliff
+						fRRGoDx = y - tRRMe.fy;
+						if (Com.GetSceneInt("RR_HuntDirect") == 2) {
+							iRRGoRes = 0 - 1;
+						}
+						if (fRRGoDx * fRRGoDx > 90000.0) {
+							iRRGoRes = 0 - 1;
+						}
+						if (iRRGoRes == 0) {
+							iRRDir = 1;
+							fRRGx = x + fRRSpX;
+							fRRGz = z + fRRSpZ;
+							fRRStuckD = 1600.0;
+							fRRStuckW = 0.6;
+							if (bRun) {
+								fRRStuckD = 40000.0;
+							}
+							fRRStuckX = tRRMe.fx;
+							fRRStuckZ = tRRMe.fz;
+							fRRStuckT = System.GetTime() + 1.0;
+							TrackLinkObj.EnablePathFinder(0);
+							fRRDirT = System.GetTime();
+						}
+					}
+					iPathResult = 2;
+				}
+				if (iPathResult == 1) {
+					if (iRRGoCar == 1) {
+						iRRGoCar = 0;
+						iPathResult = 2;
+					}
+					else {
+						iRRGoRes = 1;
+					}
+				}
+			}
+			if (iRRGoRes == 0) {
+				if (iPathResult > 1) {
+					// new or cancelled: (re)issue the move, to the side point while rounding a trunk
+					StartPath();
+					if (iRRGoCar == 1) {
+						fRRGoVx = fRRCarX;
+						fRRGoVz = fRRCarZ;
+					}
+					else {
+						fRRGoVx = fRRGx;
+						fRRGoVz = fRRGz;
+					}
+					if (bRun) {
+						TrackLinkObj.RunToAbsolute(fRRGoVx, y, fRRGoVz);
+					}
+					else {
+						TrackLinkObj.WalkToAbsolute(fRRGoVx, y, fRRGoVz);
+					}
+				}
+				if (System.GetTime() > fRRGoEnd) {
+					iRRGoRes = 2;
+				}
+			}
+			if (iRRGoRes == 0) {
+				sleep(0.2);
+			}
+		}
+		if (iRRGoRes == 2) {
+			iRRGoRes = 0;
+		}
+		iRRHuntWasDir = iRRDir;
+		if (iRRDir == 1) {
+			fRRDirT = System.GetTime();
+		}
+		if (iRRDir == 1) {
+			if (iRRKeep == 1) {
+				if (iRRGoRes != 1) {
+					TrackLinkObj.RemovePath();
+					TrackLinkObj.EnablePathFinder(1);
+				}
+			}
+			else {
+				TrackLinkObj.RemovePath();
+				TrackLinkObj.EnablePathFinder(1);
+			}
+		}
+		else {
+			if (iRRGoRes != 1) {
+				StopPath();
+			}
+		}
+		return iRRGoRes;
+	}
+
+	// R&R hunt AI: closing in on 47 with no path (AttackTargetNoPath): a direct run of at most fLeg m at the point, left
+	// running (the state that follows asks the pathfinder again). Returns what RRHuntGo returns.
+	function int RRHuntLeg(float x, float y, float z, bool bRun, float fLeg, float fMax) {
 		Position tRRLg = TrackLinkObj.GetPosition();
 		float fRRLx = x - tRRLg.fx;
 		float fRRLz = z - tRRLg.fz;
-		float fRRLy = y - tRRLg.fy;
-		if (fRRLy * fRRLy > 90000.0) {
-			return iRRLNo;
-		}
 		float fRRLd = fRRLx * fRRLx + fRRLz * fRRLz;
 		float fRRLm = fLeg * 100.0;
+		int iRRLRes = 0 - 1;
+		float fRRLy = y - tRRLg.fy;
+		if (fRRLy * fRRLy > 90000.0) {
+			return iRRLRes;
+		}
 		while (fRRLd > fRRLm * fRRLm) {
 			// no square root in GSC: halve until the leg is at most fLeg m (so it is fLeg / 2 .. fLeg)
 			fRRLx = fRRLx * 0.5;
 			fRRLz = fRRLz * 0.5;
 			fRRLd = fRRLd * 0.25;
 		}
-		fRRLx = tRRLg.fx + fRRLx;
-		fRRLz = tRRLg.fz + fRRLz;
-		float fRRLEnd = System.GetTime() + fMax;
-		float fRRLsx = tRRLg.fx;
-		float fRRLsz = tRRLg.fz;
-		float fRRLst = System.GetTime();
-		float fRRLdx = 0.0;
-		float fRRLdz = 0.0;
-		int iRRLRes = 0;
-		TrackLinkObj.RemovePath();
-		TrackLinkObj.EnablePathFinder(0);
-		StartPath();
-		if (bRun) {
-			TrackLinkObj.RunToAbsolute(fRRLx, tRRLg.fy, fRRLz);
-		}
-		else {
-			TrackLinkObj.WalkToAbsolute(fRRLx, tRRLg.fy, fRRLz);
-		}
-		while (iRRLRes == 0) {
-			sleep(0.2);
-			tRRLg = TrackLinkObj.GetPosition();
-			fRRLdx = tRRLg.fx - fRRLx;
-			fRRLdz = tRRLg.fz - fRRLz;
-			if (fRRLdx * fRRLdx + fRRLdz * fRRLdz < 22500.0) {
-				iRRLRes = 1;
-			}
-			if (iPathResult == 1) {
-				iRRLRes = 1;
-			}
-			fRRLdx = tRRLg.fx - fRRLsx;
-			fRRLdz = tRRLg.fz - fRRLsz;
-			if (fRRLdx * fRRLdx + fRRLdz * fRRLdz > 4900.0) {
-				fRRLsx = tRRLg.fx;
-				fRRLsz = tRRLg.fz;
-				fRRLst = System.GetTime();
-			}
-			if (iRRLRes == 0) {
-				if (System.GetTime() - fRRLst > 1.2) {
-					iRRLRes = 3;
-				}
-			}
-			if (iRRLRes == 0) {
-				if (System.GetTime() > fRRLEnd) {
-					iRRLRes = 2;
-				}
-			}
-		}
-		TrackLinkObj.RemovePath();
-		TrackLinkObj.EnablePathFinder(1);
-		if (iRRLRes == 2) {
-			iRRLRes = 0;
-		}
+		fRRDirT = System.GetTime();
+		iRRHuntWasDir = 1;
+		iRRHuntKeep = 1;
+		fRRLx = tRRLg.fx + fRRLx - fRRSpX;
+		fRRLz = tRRLg.fz + fRRLz - fRRSpZ;
+		iRRLRes = RRHuntGo(fRRLx, y, fRRLz, bRun, fMax);
 		return iRRLRes;
-	}
-
-	function int RRHuntGo(float x, float y, float z, bool bRun, float fMax) {
-		TrackLinkObj.RemovePath();
-		TrackLinkObj.EnablePathFinder(1);
-		sleep(0.1);
-		float fRRGoEnd = System.GetTime() + fMax;
-		int iRRGoLeg = 0;
-		int iRRGoSide = 0;
-		float fRRGoSx = 0.0;
-		float fRRGoSz = 0.0;
-		float fRRGoDx = 0.0;
-		float fRRGoDz = 0.0;
-		float fRRStuckX = 0.0;
-		float fRRStuckZ = 0.0;
-		float fRRStuckT = System.GetTime();
-		Position tRRMe = TrackLinkObj.GetPosition();
-		fRRStuckX = tRRMe.fx;
-		fRRStuckZ = tRRMe.fz;
-		iPathResult = 2;
-		while (iPathResult != 1) {
-			// close enough (a spot in the bushes is never "reached"), or stuck on the spot for 2.5 s
-			tRRMe = TrackLinkObj.GetPosition();
-			fRRGoDx = tRRMe.fx - x;
-			fRRGoDz = tRRMe.fz - z;
-			if (fRRGoDx * fRRGoDx + fRRGoDz * fRRGoDz < 62500.0) {
-				return 1;
-			}
-			fRRGoDx = tRRMe.fx - fRRStuckX;
-			fRRGoDz = tRRMe.fz - fRRStuckZ;
-			if (fRRGoDx * fRRGoDx + fRRGoDz * fRRGoDz > 10000.0) {
-				fRRStuckX = tRRMe.fx;
-				fRRStuckZ = tRRMe.fz;
-				fRRStuckT = System.GetTime();
-			}
-			if (System.GetTime() - fRRStuckT > 2.5) {
-				StopPath();
-				return 3;
-			}
-			if (iPathResult < 0) {
-				// no path (off the trail): a straight leg towards it, then ask the pathfinder again from there
-				iRRGoLeg = RRHuntLeg(x, y, z, bRun, 6.0, 3.0);
-				if (iRRGoLeg < 0) {
-					return iRRGoLeg;
-				}
-				if (iRRGoLeg == 3) {
-					// a tree / rock in the way: a leg of up to 4 m to one side, at most 3 times per move
-					iRRGoSide = iRRGoSide + 1;
-					if (iRRGoSide > 3) {
-						return 3;
-					}
-					tRRMe = TrackLinkObj.GetPosition();
-					fRRGoSx = z - tRRMe.fz;
-					fRRGoSz = tRRMe.fx - x;
-					if (System.Random() < 0.5) {
-						fRRGoSx = 0.0 - fRRGoSx;
-						fRRGoSz = 0.0 - fRRGoSz;
-					}
-					fRRGoSx = tRRMe.fx + fRRGoSx;
-					fRRGoSz = tRRMe.fz + fRRGoSz;
-					iRRGoLeg = RRHuntLeg(fRRGoSx, tRRMe.fy, fRRGoSz, bRun, 4.0, 2.0);
-				}
-				tRRMe = TrackLinkObj.GetPosition();
-				fRRStuckX = tRRMe.fx;
-				fRRStuckZ = tRRMe.fz;
-				fRRStuckT = System.GetTime();
-				iPathResult = 2;
-			}
-			if (iPathResult > 1) {
-				// cancelled: go on towards the same point
-				StartPath();
-				if (bRun) {
-					TrackLinkObj.RunToAbsolute(x, y, z);
-				}
-				else {
-					TrackLinkObj.WalkToAbsolute(x, y, z);
-				}
-			}
-			if (System.GetTime() > fRRGoEnd) {
-				StopPath();
-				return 0;
-			}
-			sleep(0.2);
-		}
-		return iPathResult;
 	}
 
 	// R&R hunt AI: a scene int setting written by c47menu hunt.rs, or the default when it is 0 / unset
@@ -337,17 +419,42 @@ NEW_HUNT = """		state HuntTarget() {
 					fRRFx = iRRFx;
 					fRRFz = iRRFz;
 					TrackLinkObj.SetStopDistance2(1.5);
+					iRRHuntKeep = 1;
 					iRRRes = RRHuntGo(fRRFx, fRRCy, fRRFz, true, 20.0);
 					if (iRRRes < 0) {
 						// no path there (bushes, water): a flank half as wide
 						fRRFx = (fRRFx + fRRCx) * 0.5;
 						fRRFz = (fRRFz + fRRCz) * 0.5;
+						iRRHuntKeep = 1;
 						iRRRes = RRHuntGo(fRRFx, fRRCy, fRRFz, true, 8.0);
 					}
 					System.print("RRHUNT flank " # iRRSlot # " path " # iRRRes # " @" # iRefThis);
 				}
 			}
 			TrackLinkObj.SetStopDistance2(1.0);
+			iRRFx = Com.GetSceneInt("RR_HuntSnapX");
+			iRRFz = Com.GetSceneInt("RR_HuntSnapZ");
+			if (iRRSlot > 0) {
+				if (iRRRes == 1) {
+					// came off a flank: straight on to the spot, no stop to ask the pathfinder
+					iRRFx = 0;
+					iRRFz = 0;
+					iRRHuntWasDir = 1;
+					fRRDirT = System.GetTime();
+				}
+			}
+			if (iRRFx != 0) {
+				// the spot is in the bushes: the pathfinder takes him to the nearest trail point (hunt.rs writes it), then a direct run
+				fRRFx = iRRFx;
+				fRRFz = iRRFz;
+				iRRHuntKeep = 1;
+				iRRRes = RRHuntGo(fRRFx, fRRCy, fRRFz, true, 20.0);
+				System.print("RRHUNT snap path " # iRRRes # " @" # iRefThis);
+				if (iRRRes == 1) {
+					iRRHuntWasDir = 1;
+					fRRDirT = System.GetTime();
+				}
+			}
 			iRRRes = RRHuntGo(fRRCx, fRRCy, fRRCz, true, 25.0);
 			System.print("RRHUNT at lkp path " # iRRRes # " @" # iRefThis);
 			Ctrl.QueryAttackTarget(iRefThis);
@@ -429,7 +536,7 @@ STOCK_NOPATH = """		state AttackTargetNoPath() {
 """
 # AttackTarget's OBS_PathError (no path to 47: in the jungle, any spot off the trail) -> the stock state stands and shoots
 # for 3 s and tries the same path again: he never comes closer (playtest 035: "Dist15Meters > AttackTargetNoPath" over
-# and over). Now, 47 farther than 6 m: a short burst, then a straight leg of up to 8 m at him (RRHuntLeg).
+# and over). Now, 47 farther than 6 m: a short burst, then straight legs of up to 12 m at him, one after the other (RRHuntLeg).
 NEW_NOPATH = """		state AttackTargetNoPath() {
 			LockAim(iRefTarget);
 			LockFacing(iRefTarget);
@@ -437,6 +544,8 @@ NEW_NOPATH = """		state AttackTargetNoPath() {
 			float time = system.getTime() + 3.0;
 			// R&R hunt AI (rr_hunt_ai.py): no path to 47 - shoot a moment, then close in on a straight leg
 			int iRRNp = 0;
+			int iRRNpGo = 0;
+			float fRRNpEnd = 0.0;
 			float fRRNpD = TrackLinkObj.GetDistanceToObject(iRefTarget);
 			if (fRRNpD > 6.0) {
 				if (Com.GetSceneInt("RR_HuntDirect") != 2) {
@@ -451,8 +560,24 @@ NEW_NOPATH = """		state AttackTargetNoPath() {
 			if (iRRNp) {
 				UnLockFacing();
 				tRRHeroPos = TrackLinkObj.GetObjectPos(iRefTarget);
-				iRRNp = RRHuntLeg(tRRHeroPos.fx, tRRHeroPos.fy, tRRHeroPos.fz, true, 8.0, 4.0);
-				System.print("RRHUNT nopath leg " # iRRNp # " @" # iRefThis);
+				// leg after leg without a stop (each stop = the pathfinder asked again, 1-2 s standing) until he is within 8 m
+				fRRNpEnd = system.getTime() + 14.0;
+				iRRNpGo = 1;
+				while (iRRNpGo) {
+					tRRHeroPos = TrackLinkObj.GetObjectPos(iRefTarget);
+					iRRNp = RRHuntLeg(tRRHeroPos.fx, tRRHeroPos.fy, tRRHeroPos.fz, true, 12.0, 4.0);
+					System.print("RRHUNT nopath leg " # iRRNp # " @" # iRefThis);
+					if (iRRNp != 1) {
+						iRRNpGo = 0;
+					}
+					fRRNpD = TrackLinkObj.GetDistanceToObject(iRefTarget);
+					if (fRRNpD < 8.0) {
+						iRRNpGo = 0;
+					}
+					if (system.getTime() > fRRNpEnd) {
+						iRRNpGo = 0;
+					}
+				}
 			}
 			switchAbsDerivedState(AttackTarget);
 		}

@@ -144,6 +144,21 @@ unsafe fn flank_cell(spot: [f32; 3], dx: f32, dz: f32, f: f32) -> Option<(f32, f
     best
 }
 
+/// The walkable point nearest the spot (same height band, within `max` cm): where the pathfinder can take a guard when the
+/// spot itself is in the bushes (the scripts run the rest straight). None = no point that close.
+unsafe fn snap_cell(spot: [f32; 3], max: f32) -> Option<(f32, f32)> {
+    let cl = &*core::ptr::addr_of!(CELLS);
+    let mut best: Option<(f32, f32)> = None; let mut bd = max * max;
+    for k in 0..cl.n {
+        let c = cl.p[k];
+        let (cx, cz, cy) = (c[0] as f32 * 100.0, c[1] as f32 * 100.0, c[2] as f32 * 100.0);
+        if (cy - spot[1]).abs() > 350.0 { continue; }
+        let e = (cx - spot[0]) * (cx - spot[0]) + (cz - spot[2]) * (cz - spot[2]);
+        if e < bd { bd = e; best = Some((cx, cz)); }
+    }
+    best
+}
+
 unsafe fn write_cfg(nv: &Nav) {
     let c = &*core::ptr::addr_of!(CFG);
     set_si(nv, b"RR_HuntCap\0", c.allies);
@@ -196,6 +211,9 @@ pub(crate) unsafe fn hu_frame() {
         set_si(nv, names[i].0, pts[i].0 as i32);
         set_si(nv, names[i].1, pts[i].1 as i32);
     }
+    let (snx, snz) = match snap_cell(spot, 3500.0) { Some((x, z)) => (x as i32, z as i32), None => (0, 0) };
+    set_si(nv, b"RR_HuntSnapX\0", snx);                      // Guard.sdl: path to this point first, then straight to the spot
+    set_si(nv, b"RR_HuntSnapZ\0", snz);
     set_si(nv, b"RR_HuntBarked\0", 0);
     set_si(nv, b"RR_HuntCaller\0", req);
     crate::radio::rd_lost(nv, req);                            // jungle radio: "lost visual" report (radio.rs)

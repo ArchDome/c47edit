@@ -16,7 +16,8 @@ RedDragonMember_sf_vip_Corr01Elevator (a trespass zone). Lockstep; c47menu with 
           rise rate 1.4 x Normal's.
   needle  (Normal) 47 turned to face 4 ways: the needle (degrees, + = right of ahead) matches the top watcher's
           (c47menu_sus[5]: two guards see him there) real bearing
-          within 20 degrees; 47's right is found by stepping him with the "right" key (no sign assumed).
+          within 20 degrees (47's right = facing + 90 in atan2(z, x) terms, checked on screenshots).
+          Also at least one direction arrow is drawn (c47menu_meter[6]); facing 90: tools/test-results/suspicion_arrows.png.
 `--stock`: no plugin - the warning comes at once (< 1.5 s); expected FAIL.
 usage: python test_suspicion.py [--stock] [normal easy pro needle]
 """
@@ -46,7 +47,7 @@ def place(g, pos, deg=None):
     if deg is None: m = g.p.read(h + 0x8c4, 36)
     else:
         yaw = math.radians(deg - 180.0); c, s = math.cos(yaw), math.sin(yaw)   # (test_water_walls: forward = 180 + yaw)
-        m = struct.pack("<9f", c, 0, s, 0, 1, 0, -s, 0, c)
+        m = struct.pack("<9f", c, 0, s, 0, 1, 0, s, 0, -c)   # the game's own matrices are mirrored (det -1); -s,0,c stood 47 on his head
     g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (g.remote.alloc(m + bytes(16)), g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))), this=h)
 
 def sym(g, asi, name):
@@ -94,10 +95,11 @@ def needle(g, sus, met, rd):
     tg = [t for t in g.characters() if g.p.cstr(g.p.u32(g.p.u32(t + 0x44) + 0x34), 60) == GUARD]
     ok = bool(tg)
     if not ok: print("  needle: guard not found   <- FAIL"); return False, None, 0
-    # 47's right: face +x, step with "right", see which way he went
-    place(g, SPOT, 0.0); g.advance(0.5); a = np.array(g.hero_pos()); g.hold("right", 0.5); b = np.array(g.hero_pos())
-    rgt = math.degrees(math.atan2(b[2] - a[2], b[0] - a[0]))          # world angle of "right" when facing 0
-    side = 1 if math.sin(math.radians(rgt - 0.0)) > 0 else -1           # +1: right = facing + 90 (counter-clockwise)
+    # 47's right = facing + 90 in atan2(z, x) terms. Checked on screenshots (2026-12-18, suspicion_arrows.png): a watcher
+    # the plugin puts at -109 (left) stands on the screen's left. The old "step with the right key" check only agreed while
+    # place() wrote a mirrored matrix that stood 47 on his head; with him upright it flipped, so the sign is fixed here.
+    side = 1
+    place(g, SPOT, 0.0); g.advance(1.0)                                 # let the watcher start noticing (the old step check did this)
     for deg in (0.0, 90.0, 180.0, 270.0):
         place(g, SPOT, deg); g.advance(0.6)
         h = np.array(g.hero_pos())
@@ -109,9 +111,12 @@ def needle(g, sus, met, rd):
         want *= side                                                     # + = to his right
         got = rd(met, 8, "i")[1]; fill = rd(met, 8, "i")[2]
         err = abs(((got - want + 180) % 360) - 180)
-        good = fill > 0 and err < 20
-        print("  needle facing %3.0f: top watcher %s at %+.0f deg (his right +), needle %+d, fill %d%s" % (
-            deg, who, want, got, fill, "" if good else "   <- FAIL"))
+        arrows = rd(met, 8, "i")[6]                                      # playtest 038: per-watcher direction arrows
+        good = fill > 0 and err < 20 and arrows >= 1
+        print("  needle facing %3.0f: top watcher %s at %+.0f deg (his right +), needle %+d, fill %d, arrows %d%s" % (
+            deg, who, want, got, fill, arrows, "" if good else "   <- FAIL"))
+        if deg == 90.0:
+            out = os.path.join(TOOLS, "test-results", "suspicion_arrows.png"); g.shot(out); print("  screenshot: " + out)
         ok &= good
     return ok, None, 0
 

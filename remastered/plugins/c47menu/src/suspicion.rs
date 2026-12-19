@@ -25,6 +25,7 @@ const N: usize = 48;
 pub(crate) static SUS_ON: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static SUS_DIFF: AtomicUsize = AtomicUsize::new(1);   // 0 Easy, 1 Normal, 2 Professional
 pub(crate) static SUS_METER: AtomicUsize = AtomicUsize::new(1);  // meter drawn (hidden on Professional regardless)
+pub(crate) static SUS_ARROWS: AtomicUsize = AtomicUsize::new(1); // playtest 038: per-watcher direction arrows (meter.rs)
 
 #[derive(Clone, Copy)]
 pub(crate) struct Watch { pub(crate) tlo: usize, pub(crate) s: f32, pub(crate) last_rise: f32, pub(crate) last_seen: f32,

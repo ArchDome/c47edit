@@ -490,6 +490,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if f(b"Menu\0".as_ptr(), b"Suspicion\0".as_ptr(), 0, ini) != 0 {
             SUS_DIFF.store(f(b"Menu\0".as_ptr(), b"Difficulty\0".as_ptr(), 1, ini).min(2) as usize, SeqCst);
             SUS_METER.store(f(b"Menu\0".as_ptr(), b"SuspicionMeter\0".as_ptr(), 1, ini) as usize, SeqCst);
+            SUS_ARROWS.store(f(b"Menu\0".as_ptr(), b"DetectionArrows\0".as_ptr(), 1, ini) as usize, SeqCst);
             if sus_install(dlc, valloc, vprot, fic as usize) { SUS_ON.store(1, SeqCst); }
         }
     }

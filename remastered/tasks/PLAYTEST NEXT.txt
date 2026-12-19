@@ -378,3 +378,6 @@ Text
 47. Hearing: guards hear you walk from ~3 m, run from ~4.5 m, never while crouched; your loud shots carry 25 m
     (Normal). Sneak up on a guard crouched, then walk the last steps: does he turn?
 48. Death jingle: if it still doesn't play, send the Feedback folder - the log now says "jingle started" or why not.
+
+FOR PLAYTEST 039 (after 038)
+154. Detection arrows: when a guard notices you, a small arrow on a ring round the screen centre points at him (one per guard), white -> red as his suspicion fills. The bar bottom left stays.

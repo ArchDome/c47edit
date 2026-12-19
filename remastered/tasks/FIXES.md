@@ -3165,3 +3165,34 @@ Questions answered to the owner: crash logs (none arrived: no crash_*.txt in pla
 - [x] One investigator per sound (owner, 029 F12 009 / 030): rr_lure.RRLureFree - the first guard claims a sound spot
       for 12 s, others within 3 m leave it; used by thrown items (rr_coin case 21) and bullet impacts (rr_lure).
       compile_check all OK; test_coin PASS, test_hear_bark PASS (exactly one guard walks over per landing).
+
+## Owner feedback on playtest 038 (2026-12-18 evening, C4_1 + C5_1, 31 min)
+Source: playtests/038 .../Feedback/voice_notes_2026-12-18.md, snapshots 001-009, session_2026-12-18.jsonl.
+Owner: "this game is starting to feel quite fun"; "the flank is crazy"; "these dudes will for real hunt you".
+Hunting / AI:
+- [ ] Console spam: 7448 x "ZGeom.cpp:3386 Warning: unable to locate object 0" in C4_1 from 17:59:40 (first flank). Suspect the hunt code (hunt.rs / rr_hunt_ai script) looking up object 0.
+- [x] Detection arrows back (owner, after 038): one arrow per guard noticing 47 on a ring round the screen centre, white -> red; bar kept; [Menu] DetectionArrows=0 hides them. test_suspicion needle PASS (arrows drawn, bearings right).
+- [ ] Guards step through trees: tree collision for characters (C4_1). Also detected while crouched behind a tree root (sight lines through roots/trunks?).
+- [ ] GENERAL (owner, after 038): anything 47 cannot walk through, guards must not either (exceptions: scripted entries through invisible level walls, e.g. the C1_3 target). Owner saw guards standing INSIDE pillars and shooting out while 47 cannot shoot in. What we know: NPCs follow the baked path grid (25 cm cells) and are not stopped by world collision (C1_4 pole: path straightening put Tzun 14 cm inside WoodPole_04; C4_1: hunt legs with the pathfinder off run through trunks). Needs RE: the hero's move-and-slide collision routine, and whether NPC moves can be run through it (or a per-frame push-out of solid geometry).
+- [ ] Run-stop-run jitter: hunters stop at every path node; chain nodes and keep running momentum. PARTLY (merge 5cd2a01): off-trail moves stay direct with no stop between legs; stops 71 -> 66 (test_hunt_move). Left: the pathfinder's 1.2-1.7 s answer wait on every path-mode move / cancel.
+- [ ] Guards run BACKWARDS (snapshots 006/007), and a squad runs without looking where it goes (005/006). Not reproduced headless (0-1% before and after 5cd2a01); suspect stock AttackTarget / Dist15 LockFacing on 47 while the path goes sideways. Ask the owner for an F12 snapshot while it happens.
+- [ ] Hunters seem to know 47's exact position (005/006): check the last-known-position logic; owner wants a top-down "simulation" view of LKP + chase (47, trees, guard paths, intercepts) - levelmap tool is a start.
+- [ ] After 47 shoots their friends, guards look at nothing for a while.
+- [ ] A guard running for backup does not fight when 47 stands right in front of him; he paths around awkwardly.
+- [x] 3-4 guards walk into each other and clump (snapshot 008). Merge 5cd2a01: +-2.5 m per-guard offsets; pairs under 1 m 12 -> 2 of ~830 samples.
+- [ ] C5_1: wearing his own suit, the suspicion bar rises and can fill but nothing happens: in a level where the suit is not suspicious the bar must not move.
+Controls / HUD / cheats:
+- [ ] Crouch toggle option.
+- [ ] Binoculars: keep the haze; distance in metres.
+- [ ] Cheat: one-shot restore health + armour (not god mode).
+- [ ] Move the Ctrl+F12 debug overlay key (pressed by accident too often).
+- [ ] Dual pistols: reloading must reload both, not only the right one.
+- [x] Colour grade toggle already exists: F7 (Ctrl+F7 chapter grade, F8 strength). Tell owner.
+Visual:
+- [ ] Blood on the dangling part of 47's jungle bandana (snapshot 001).
+- [ ] C5_1 operating theatre texture low-res and repeating (snapshot 009).
+Other:
+- [ ] Session ended "game crashed" at 18:20:24 (uptime 30:56) right after Options -> Pop scene -> Intro.zip: maybe a quit from the menu that the companion read as a crash. Check the exit path.
+- Ideas (tasks/IDEAS.md candidates): hollow logs to hide in; climb the big boulder by the plane / tree branches via ladder animation on vines; companion records gameplay at ~1 fps in the background and deletes it afterwards.
+- Owner footage: OBS videos on the M: drive (videos folder). Local only.
+- [ ] Tests that teleport 47 with a hand-made matrix (c,0,s / 0,1,0 / -s,0,c) stand him ON HIS HEAD: the game's own matrices are mirrored (det -1; C1_4 start: rows (.5,0,-.866) (0,1,0) (-.866,0,-.5)), so row 2 must be (s,0,-c). Fixed in test_suspicion (needle PASS, screenshot upright). Still wrong in test_alpha_coverage, test_c2_2_water_walk, test_h1w_draw_distance, test_syringe, test_water_walls: fix + re-run each.

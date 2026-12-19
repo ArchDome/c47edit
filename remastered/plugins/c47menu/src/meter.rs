@@ -9,7 +9,7 @@ use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 /// For tests: [0] frames drawn, [1] needle degrees (signed, + = right of ahead), [2] fill x1000, [3] reason,
-/// [4] frames hidden by the settings, [5] full-flash frames
+/// [4] frames hidden by the settings, [5] full-flash frames, [6] direction arrows drawn last frame
 #[no_mangle]
 pub static mut c47menu_meter: [i32; 8] = [0; 8];
 unsafe fn mdbg(i: usize) -> *mut i32 { (core::ptr::addr_of_mut!(c47menu_meter) as *mut i32).add(i) }
@@ -161,6 +161,31 @@ pub(crate) unsafe fn sus_draw(g: &Gl, hdc: usize) {
     hud_bar_note(0, [bx - m, sy0 - m, bx + bw + m, sy1 + m]);
     hud_bar_note(1, [tx - t * 0.55, ch - (ty + t * 0.55), tx + t * 0.55, ch - (ty - t * 0.45)]);
     let _ = reason;
+    // playtest 038 owner: "add back in detection arrows ... know who's detecting me from what direction". One arrow per
+    // watcher noticing 47, on a ring around the screen centre, pointing his way (up = ahead of 47, clockwise = to his
+    // right), white -> red with that watcher's own fill; a full one is solid red. [Menu] DetectionArrows=0 hides them.
+    let mut shown = 0;
+    if SUS_ARROWS.load(SeqCst) != 0 && !preview {
+        let ring = ch * 0.22 * tune.meter_size.max(0.5);
+        let a = ch * 0.03;
+        let (ccx, ccy) = (cw / 2.0, ch / 2.0);
+        for x in (*core::ptr::addr_of!(WATCH)).iter() {
+            if x.tlo == 0 || x.s <= 0.001 { continue; }
+            let ang = sus_bearing(hero, x.pos);
+            let (sn, cs) = sincos(-ang / 57.29578);
+            let pt = |px: f32, py: f32| (ccx + px * cs - py * sn, ccy + px * sn + py * cs);
+            let k = if x.full { 1.0 } else { x.s.clamp(0.0, 1.0) };
+            (g.color)(1.0, 1.0 - 0.85 * k, 1.0 - 0.95 * k, 0.35 + 0.6 * k);
+            begin(4);                                                    // a chevron-like wedge: tip out, base in
+            let (x0, y0) = pt(0.0, ring + a * 1.2); v(x0, y0);
+            let (x1, y1) = pt(-a, ring); v(x1, y1);
+            let (x2, y2) = pt(a, ring); v(x2, y2);
+            end();
+            shown += 1;
+            if shown >= 8 { break; }
+        }
+    }
+    *mdbg(6) = shown;
     (g.matrix_mode)(0x1700); (g.pop_matrix)();
     (g.matrix_mode)(0x1701); (g.pop_matrix)();
     (g.pop_attrib)();

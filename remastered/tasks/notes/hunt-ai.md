@@ -114,6 +114,62 @@ then leaves for the U'wa village. Stock = the same built level with the hunt pat
    time passes.
 7. Not possible: grenades (the engine has no AI throw).
 
+## Hunter movement (playtest 038 feedback, 2026-12-18)
+Owner, 038: guards "run and then stop, run and then stop", two "running backwards", a squad "not looking the same way they
+move", "step right through trees", 3-4 guards "walking into each other". Measured with `tools/tests/test_hunt_move.py`
+(C4_1, the test_jungle_chase set-up: paired guards triggered, 47 runs 30 m off the trail and stands 25 s, 8 directions;
+every 0.25 s each guard's position and facing - the character's vfunc 0x190 matrix - is read; trunks = the 8836 level objects
+named tree / rock / log ..., not `nocoli*`). `--oldai=<dir with an older rr_hunt_ai.py>` gives the "before" numbers,
+`--trace --times` prints speed / state per sample. Numbers vary a lot between runs (guards re-see 47 and flip between
+attack and hunt), so read them as rough.
+
+What the traces showed:
+- **The stop is the pathfinder.** Every path-mode move (`RunToAbsolute` with the pathfinder on) stands still 1.2-1.7 s until
+  the engine answers (a path, or OBS_PathError for a spot in the bushes), and every OBS_PathCanceled re-issue pays it again.
+  The old RRHuntGo / RRHuntLeg did RemovePath + pathfinder on after every 6 m leg, so each leg = run 1.2 s, stand 1.5 s.
+- **Trees do block characters, also with the pathfinder off** (speed drops to 1-3 m/s and then 0 in direct runs; closest
+  approaches of 13-25 cm to a trunk centre in the old and new runs, i.e. they slide past or squeeze by the thin ones). Forcing
+  every move direct (no pathfinder at all) was worse: 67 stops in HuntTarget (46 before), 13 samples < 60 cm.
+- **Backwards was not reproduced**: 0-1 % of moving samples have the facing > 120 degrees off the move direction, in old and
+  new code (the one-off values are guards turning at the start of a run). The likely sources are stock states (AttackTarget /
+  Dist15 with LockFacing(47) while a path leads sideways), which this change does not touch. RRHuntGo now also calls
+  UnLockFacing / UnLockAim at the start of every move.
+
+What changed (rr_hunt_ai.py + hunt.rs):
+- `RRHuntGo` is now one loop with a **direct mode**. A path error switches to it for the rest of the move: pathfinder off,
+  ONE run straight at the goal (no 6 m legs, no RemovePath between), so he keeps running. `iRRHuntWasDir` / `fRRDirT`: the
+  next move within 20 s starts direct at once instead of asking the pathfinder (and standing 1.5 s) again.
+  `iRRHuntKeep = 1` before a call leaves him running on arrival (flank -> spot chain).
+- Stuck in direct mode (a run that moved < 2 m in 0.6 s; walking 40 cm) = a tree: a side point 3 m off and a little ahead,
+  alternating sides, up to 8 per move, then on to the goal. Not real avoidance (no trunk knowledge in GSC): it reacts after
+  the bump.
+- Goals are shifted by a per-guard random offset of +-2.5 m (`fRRSpX/Z`, direct mode only) so the squad does not converge on
+  one point. Pairs closer than 1 m: 12 of 822 samples before (80 of 845 in an earlier run, one direction with the pair stuck
+  on each other for 76 of 120 samples), 2 of 839 after.
+- hunt.rs writes `RR_HuntSnapX/Z` = the walkable point (c47hunt.ini cells) nearest the spot within 35 m. HuntTarget walks the
+  pathfinder to it first, then runs the last stretch direct (`RRHUNT snap path N`). A guard coming off a flank goes straight
+  to the spot, direct.
+- `AttackTargetNoPath` (47 in sight, no path, > 6 m): after the burst, legs of up to 12 m at 47 one after the other
+  (until 8 m, 14 s) instead of one 8 m leg and back through AttackTarget (= the pathfinder asked again, a stop).
+
+Numbers (8 directions, 2 guards, test_hunt_move.py; before = the commit before this one):
+
+| | before | after |
+|---|---|---|
+| stops (< 0.4 m/s for > 0.3 s, hunting, 47 > 8 m away) | 71 (86 in another run) | 66 |
+| ... of them in HuntTarget (includes the deliberate search pauses) | 46 | 36 |
+| moving share of hunting samples | 40 % | 41 % |
+| facing > 120 deg off the move direction | 0 % | 0.6 % |
+| closest approach to a trunk centre / samples < 60 cm | 19 cm / 8 | 15 cm / 10 |
+| guard pairs < 1 m apart (samples) | 12 of 822 (80 of 845) | 2 of 839 |
+
+Honest summary: clumping is fixed, the chain / direct mode removes the pathfinder stand-still on the hunt legs, but the stops in
+the test only fell a little because the test scenario keeps flipping guards between attack, shoot-pause and hunt (each state
+change re-asks the pathfinder), and trees still stop direct runs. **Next:** the real fix for trees is a trunk list from the
+plugin (positions come from the level objects, like the walkable cells in c47hunt.ini) with a steering push in hunt.rs, or
+snapping every goal to cells and following the pathfinder (its 1.5 s answer time is the remaining stop). Backwards running
+needs a trace from the owner's playtest state (which state he is in).
+
 ## Jungle chase (playtest 035 follow-up, branch `jungle-chase`)
 Owner, 035: "Lets work on pathfinding in the jungle. Its unsatisfying that guards dont chase you." The 035 session log
 (C4_1) showed ColumbianSoldier_01/02 going `Guard > AttackTargetNoPath`, `Dist15Meters > AttackTargetNoPath` and
