@@ -42,6 +42,7 @@ KEY_ROWS = {
     "FastForwardKey": ("Fast forward (hold)", 0xa4), "DualKey": ("Dual weapons (with a slot)", 0x09),
     **{"Quick%dKey" % i: ("Weapon slots", None) for i in range(1, 8)},
     "Quick8Key": ("Binoculars", 0x39),                   # playtest 018: 9 = binoculars (quick slot 8)
+    "OverlayKey": ("Debug overlay (Ctrl+Shift)", None),  # only with [Menu] PlaytestDebug=1
     "SnapshotKey": ("Playtest snapshot", None),          # only with [Menu] PlaytestDebug=1
     "GradeToggleKey": ("Colour grade on / off", 0x76),   # colour grade debug keys (Ctrl+F8 = CRT preset)
     "GradeStrengthKey": ("Grade strength / CRT", 0x77),
@@ -111,7 +112,7 @@ def main():
         res["page opens"] = p2 == 2 and p4 == 4
         bad = []
         for name, (label, dflt) in KEY_ROWS.items():
-            if name == "SnapshotKey": continue
+            if name in ("SnapshotKey", "OverlayKey"): continue
             if name.startswith("Quick"):
                 if not rows.get("Weapon slots"): bad.append("Weapon slots")
                 continue

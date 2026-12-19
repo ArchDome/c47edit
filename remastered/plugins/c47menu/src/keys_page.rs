@@ -64,7 +64,7 @@ pub(crate) unsafe fn kp_rows(out: &mut [KeyRow; KP_MAX]) -> usize {
     add(vk_row(b"Save / load screen\0", sv_bound_key()));
     add(entry(vk_row(b"Restart (press twice)\0", RS_KEY.load(SeqCst)), E_RESTART));
     // moves
-    add(vk_row(b"Crouch (hold)\0", CROUCH_KEY.load(SeqCst)));
+    add(vk_row(if CROUCH_TOGGLE.load(SeqCst) != 0 { &b"Crouch (toggle)\0"[..] } else { &b"Crouch (hold)\0"[..] }, CROUCH_KEY.load(SeqCst)));
     add(Some(text_row(b"Run on / off\0", b"Caps Lock")));
     add(entry(vk_row(b"Drag body\0", DRAG_KEY.load(SeqCst)), E_DRAG));
     add(entry(vk_row(b"Take clothes\0", TAKE_KEY.load(SeqCst)), E_TAKE));
@@ -100,7 +100,7 @@ pub(crate) unsafe fn kp_rows(out: &mut [KeyRow; KP_MAX]) -> usize {
     // colour grade debug keys (modern.rs grade_key; Shift / Ctrl + the strength key: weaker / CRT preset)
     add(vk_row(b"Colour grade on / off\0", crate::modern::GRADE_KEY.load(SeqCst)));
     add(vk_row(b"Grade strength / CRT\0", crate::modern::GRADE_STR_KEY.load(SeqCst)));
-    if PT_ON.load(SeqCst) != 0 { add(vk_row(b"Playtest snapshot\0", pt_bound_key())); }
+    if PT_ON.load(SeqCst) != 0 { add(vk_row(b"Playtest snapshot\0", pt_bound_key())); add(vk_row(b"Debug overlay (Ctrl+Shift)\0", pt_overlay_key())); }
     n
 }
 

@@ -10,7 +10,7 @@
 //!   session_<date>.jsonl    a light log next to them: 47's position every second, level loads, 47's deaths and hits,
 //!                           characters dying, dialogue lines (the SubTitles window text), mod key presses, crashes (an
 //!                           unhandled-exception filter, chained). Rotates at ~20 MB (session_<date>.jsonl.1).
-//!   Ctrl+F12                debug overlay: every character's name and state above its head, 47's coordinates in a corner.
+//!   Ctrl+Shift+F12 (OverlayKey) debug overlay: every character's name and state above its head, 47's coordinates in a corner.
 //!                           World to screen uses the first glFrustum and the first modelview glMultMatrixf the game makes
 //!                           each frame (IAT hooks in RenderOpenGL.dll): its camera.
 //! Everything runs on the game thread inside the overlay's SwapBuffers hook (overlay.rs calls pt_swap / pt_draw), so reading the
@@ -49,6 +49,9 @@ static PT_KEY: AtomicUsize = AtomicUsize::new(0x7b);
 pub(crate) fn pt_bound_key() -> usize { PT_KEY.load(SeqCst) }               // F12
 static PT_OVERLAY: AtomicUsize = AtomicUsize::new(0);
 static PT_CTRL: AtomicUsize = AtomicUsize::new(0);
+static PT_SHIFT: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static PT_OVL_KEY: AtomicUsize = AtomicUsize::new(0x7b);   // [Menu] OverlayKey (default F12), used with Ctrl+Shift
+pub(crate) fn pt_overlay_key() -> usize { PT_OVL_KEY.load(SeqCst) }
 static PT_REQ: AtomicUsize = AtomicUsize::new(0);
 static PT_N: AtomicUsize = AtomicUsize::new(0);                    // last snapshot number
 static PT_TOAST_AT: AtomicUsize = AtomicUsize::new(0);             // GetTickCount | 1 of the "saved" message
@@ -165,7 +168,7 @@ unsafe fn game_time() -> f32 {
 // Time since the game process started (owner, playtest 018: "a timer that starts silently as soon as the game opens",
 // to say when something was noticed). kernel32 GetProcessTimes(GetCurrentProcess()) creation time vs
 // GetSystemTimeAsFileTime (both 100 ns FILETIMEs), so it counts from the launch, not from when the plugin loaded;
-// fallback: GetTickCount since pt_init. Shown on the Ctrl+F12 overlay, "up" in every session log line, "since_launch"
+// fallback: GetTickCount since pt_init. Shown on the Ctrl+Shift+F12 overlay, "up" in every session log line, "since_launch"
 // in the F12 snapshot JSON.
 static mut UP_T0: u64 = 0;                                          // process creation (FILETIME), 0 = not read
 static mut UP_TICK0: u32 = 0;
@@ -955,7 +958,7 @@ unsafe fn text_at(g: &Gl, hdc: usize, cw: i32, ch: i32, x: f32, y: f32, text: &[
     (g.color)(rgb.0, rgb.1, rgb.2, 1.0); (g.raster)(x, by); (g.call_lists)(n as i32, 0x1401, text.as_ptr());
 }
 
-/// SwapBuffers hook, after the other overlays: "Snapshot N saved" and the Ctrl+F12 overlay.
+/// SwapBuffers hook, after the other overlays: "Snapshot N saved" and the Ctrl+Shift+F12 overlay.
 pub(crate) unsafe fn pt_draw(g: &Gl, hdc: usize) {
     if PT_ON.load(SeqCst) == 0 || API.is_none() { return; }
     let toast_at = PT_TOAST_AT.load(SeqCst) as u32;
@@ -1025,17 +1028,23 @@ pub(crate) unsafe fn pt_draw(g: &Gl, hdc: usize) {
 }
 
 // ---------------------------------------------------------------- keys (window hook, game thread)
-/// F12 = snapshot, Ctrl+F12 = overlay; mod key presses go to the log. True = the key is ours (not passed on).
+/// F12 = snapshot, Ctrl+Shift+OverlayKey (F12; owner 038: Ctrl+F12 was hit by accident) = overlay; Ctrl+F12 alone does nothing; mod key presses go to the log. True = the key is ours (not passed on).
 pub(crate) unsafe fn pt_msg(h: usize, msg: u32, wp: usize, lp: isize) -> bool {
     if PT_ON.load(SeqCst) == 0 { return false; }
     if dbg_menu_msg(h, msg, wp, lp) { return true; }
     if (msg == 0x0100 || msg == 0x0101) && wp == 0x11 { PT_CTRL.store((msg == 0x0100) as usize, SeqCst); }
-    if msg == 0x0008 || (msg == 0x001C && wp == 0) { PT_CTRL.store(0, SeqCst); }
+    if (msg == 0x0100 || msg == 0x0101) && wp == 0x10 { PT_SHIFT.store((msg == 0x0100) as usize, SeqCst); }
+    if msg == 0x0008 || (msg == 0x001C && wp == 0) { PT_CTRL.store(0, SeqCst); PT_SHIFT.store(0, SeqCst); }
+    let ovl = PT_OVL_KEY.load(SeqCst);
+    if ovl != 0 && wp == ovl && PT_CTRL.load(SeqCst) != 0 && PT_SHIFT.load(SeqCst) != 0
+        && (msg == 0x0100 || msg == 0x0101 || msg == 0x0104 || msg == 0x0105) {
+        if msg == 0x0100 && lp & (1 << 30) == 0 { PT_OVERLAY.fetch_xor(1, SeqCst); pt_event(b"key", b"debug overlay toggled"); }
+        return true;
+    }
     let key = PT_KEY.load(SeqCst);
     if key != 0 && wp == key && (msg == 0x0100 || msg == 0x0101 || msg == 0x0104 || msg == 0x0105) {
         if msg == 0x0100 && lp & (1 << 30) == 0 {
-            if PT_CTRL.load(SeqCst) != 0 { PT_OVERLAY.fetch_xor(1, SeqCst); pt_event(b"key", b"debug overlay toggled"); }
-            else { PT_REQ.store(1, SeqCst); }
+            if PT_CTRL.load(SeqCst) == 0 { PT_REQ.store(1, SeqCst); }       // Ctrl + the snapshot key: nothing (a stray Ctrl+F12)
         }
         return true;
     }
@@ -1074,7 +1083,7 @@ unsafe fn gdir(out: &mut [u8; 300]) -> usize {
 }
 type FnGetModuleFileNameA2 = unsafe extern "system" fn(usize, *mut u8, u32) -> u32;
 
-/// ini [Menu] PlaytestDebug (default 0), SnapshotKey (default 0x7b = F12; 0 = no key).
+/// ini [Menu] PlaytestDebug (default 0), SnapshotKey (default 0x7b = F12; 0 = no key), OverlayKey (default F12, with Ctrl+Shift; 0 = no overlay key).
 pub(crate) unsafe fn pt_init(want: bool, key: usize) -> bool {
     if !want { return false; }
     up_init();

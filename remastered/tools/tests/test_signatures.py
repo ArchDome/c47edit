@@ -29,6 +29,8 @@ HERO_VT = 0x0fec9eb4
 # (what, module, address, declared stack args)
 checks = [
     ("c47menu restart hero 0x920(i32)", dlc, dlc.u32(HERO_VT + 0x920), 1),
+    ("c47menu dual_reload hero 0x61c() reload done (wrapped)", dlc, dlc.u32(HERO_VT + 0x61c), 0),
+    ("c47menu dual_reload hero 0x624(item) refill an item's clip", dlc, dlc.u32(HERO_VT + 0x624), 1),
     ("c47menu ck hero 0x508()", dlc, dlc.u32(HERO_VT + 0x508), 0),
     ("c47menu ck hero 0x504(name, path)", dlc, dlc.u32(HERO_VT + 0x504), 2),
     ("c47menu ck hero 0x5a0(mtx, pos)", dlc, dlc.u32(HERO_VT + 0x5a0), 2),

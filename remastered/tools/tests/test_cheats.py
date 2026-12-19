@@ -8,6 +8,7 @@ Own c47menu.ini [Cheats] Enabled=1. Real menu route into C1_2 (test_checkpoint.t
      (screenshot test-results/cheats_toast.png), Esc back to the game: game time runs ~2x per frame
      (the time scale ZSysInterface+0x398d = 2; `ip_timemultiplier 2` did nothing measurable).
   3. the same phrase again in the pause menu: "Cheat off", game time back to ~1x.
+  3b. "need a medic": health 60 / armour 30 -> 150 / 100 once (last cheat 9), and nothing refills afterwards.
   4. letters typed IN PLAY (no menu) are ignored: "say hello" in play -> no new match (the letters are game keys).
 `--stock`: the main checkout's c47menu.asi without the module - expected to FAIL.
 """
@@ -63,10 +64,24 @@ def main():
         s2 = st(); d2 = s2[0] | s2[1] << 16 | s2[2] << 24
         print("again: matches %d; game time per frame %.4f (x%.2f)" % (d2 >> 16 & 0xff, r2, r2 / r0 if r0 else 0))
         checks["second time = off, x1"] = d2 >> 16 & 0xff == 2 and r0 > 0 and 0.9 < r2 / r0 < 1.1
+        # need a medic: one-shot refill (hero +0x3024 health, +0x3028 armour, +0x302c its full value)
+        h = g.hero()
+        g.p.write(h + 0x3024, struct.pack("<i", 60)); g.p.write(h + 0x3028, struct.pack("<i", 30)); g.p.write(h + 0x302c, struct.pack("<i", 100))
+        g.press("esc"); tc.run(g, 1.0)
+        type_phrase(g, "need a medic"); tc.run(g, 0.3)
+        hp, ar = struct.unpack("<ii", g.p.read(h + 0x3024, 8)); s4 = st()
+        print("need a medic: health %d, armour %d; last cheat %d, used %#x" % (hp, ar, s4[3] & 0xff, s4[3] >> 8))
+        checks["medic: health + armour full"] = hp == 150 and ar == 100 and s4[3] & 0xff == 9 and s4[3] >> 8 & 0x100
+        g.press("esc"); tc.run(g, 1.0)
+        g.p.write(h + 0x3024, struct.pack("<i", 70)); g.p.write(h + 0x3028, struct.pack("<i", 10)); tc.run(g, 2.0)
+        hp2, ar2 = struct.unpack("<ii", g.p.read(h + 0x3024, 8))
+        print("2 s later with damage written: health %d, armour %d (one-shot: nothing refills)" % (hp2, ar2))
+        checks["medic is one-shot"] = hp2 == 70 and ar2 == 10
+        d2 = st(); d2 = d2[0] | d2[1] << 16 | d2[2] << 24
         type_phrase(g, "say hello"); tc.run(g, 0.5)          # in play: game keys, not a cheat
         s3 = st(); d3 = s3[0] | s3[1] << 16 | s3[2] << 24
         print("typed in play: matches %d, letters seen %d (were %d)" % (d3 >> 16 & 0xff, d3 & 0xffff, d2 & 0xffff))
-        checks["ignored in play"] = d3 >> 16 & 0xff == 2 and d3 & 0xffff == d2 & 0xffff
+        checks["ignored in play"] = d3 >> 16 & 0xff == 3 and d3 & 0xffff == d2 & 0xffff
         checks["alive"] = g.alive()
     finally:
         g.close()

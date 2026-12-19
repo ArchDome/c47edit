@@ -82,6 +82,8 @@ mod sedative;
 pub(crate) use sedative::*;
 mod second_wind;
 pub(crate) use second_wind::*;
+mod dual_reload;
+pub(crate) use dual_reload::*;
 mod trophy_air;
 mod native_ui;
 pub(crate) use native_ui::*;
@@ -209,6 +211,7 @@ mod ammo_fill;
 mod mouse_start;                                       // the menu pointer starts on Start game / Ok (mouse_start.rs; [Menu] PointerStart)
 mod armory;
 mod cheats;
+mod bino_dist;                                         // binoculars: distance in metres ([Menu] BinoDistance)
 pub(crate) use shop_rows::*;
 
 #[panic_handler]
@@ -471,6 +474,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         { let m4 = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40); if !m4.is_null() { ca_install(m4, dlc, vprot, fic); } }   // cursor_aim.rs: bullet direction
         cam_init(gpi, export(k, b"GetPrivateProfileStringA"));   // camera modes / distance (camera.rs)
         if ini_int(b"ScopeWheel\0", 1) != 0.0 && scope_install(dlc, valloc, vprot, fic) & 3 == 3 { state |= 0x1_0000; }
+        crate::bino_dist::BD_ON.store((ini_int(b"BinoDistance\0", 1) != 0.0) as usize, SeqCst);
         if ini_int(b"ScopeMove\0", 1) != 0.0 && scope_move_install(dlc, vprot, fic) { state |= 0x2_0000; }
         FP_READY.store(1, SeqCst); state |= 16;
     }
@@ -617,6 +621,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         }
         if TICKS.is_none() && gtc != 0 { TICKS = Some(core::mem::transmute(gtc)); }
         let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        PT_OVL_KEY.store(f(b"Menu\0".as_ptr(), b"OverlayKey\0".as_ptr(), 0x7b, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff, SeqCst);
         if NAV.is_some() && pt_init(true, f(b"Menu\0".as_ptr(), b"SnapshotKey\0".as_ptr(), 0x7b, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff) { state |= 0x40_0000; }
     }
     let msgs = on(b"Messages\0");
@@ -637,6 +642,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         // hold-to-crouch (crouch.rs): 17 = Ctrl, 0 = off
         let kc = f(b"Menu\0".as_ptr(), b"CrouchKey\0".as_ptr(), 0x11, core::ptr::addr_of!(INI) as *const u8) as usize & 0xff;
         if kc != 0 { CROUCH_KEY.store(kc, SeqCst); state |= 0x8000; }
+        CROUCH_TOGGLE.store(f(b"Menu\0".as_ptr(), b"CrouchToggle\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) as usize, SeqCst);
         CROUCH_SLOT_DATA.store(f(b"Menu\0".as_ptr(), b"CrouchSlotData\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) as usize, SeqCst);
         // Mouse 4 / 5 = TurnLeft / TurnRight (mouse_turn.rs)
         mt_init(f(b"Menu\0".as_ptr(), b"MouseTurn\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0, module(b"user32.dll"));
@@ -665,6 +671,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         sd_init(dlc, vprot, fic);                              // sedative syringe: uses + sedated marker (sedative.rs; [Syringe])
         if RT_ON.load(SeqCst) != 0 { sd_hit_hook(dlc, vprot, fic); }   // badass.rs: 47's hits and headshots ride the same hit hook
         crate::saves::sv_lc_init(dlc, vprot, fic);                // saves.rs: C1_4 LevelControl flags (poison action)
+        dr_init(dlc, vprot, fic);                              // dual pistols: one reload refills both guns (dual_reload.rs; [Menu] DualReloadBoth)
         sw_init(dlc, vprot, fic);                              // second wind: a fatal gunshot -> 10 s slow time, 3 headshots (second_wind.rs; [SecondWind])
         nv_init(dlc, vprot, fic);                              // native UI prototype: version text on the main menu (native_ui.rs; [Menu] NativeVersionText=0)
         pd_init(dlc, vprot, fic);

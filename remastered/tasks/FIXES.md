@@ -3182,11 +3182,11 @@ Hunting / AI:
 - [x] 3-4 guards walk into each other and clump (snapshot 008). Merge 5cd2a01: +-2.5 m per-guard offsets; pairs under 1 m 12 -> 2 of ~830 samples.
 - [ ] C5_1: wearing his own suit, the suspicion bar rises and can fill but nothing happens: in a level where the suit is not suspicious the bar must not move.
 Controls / HUD / cheats:
-- [ ] Crouch toggle option.
-- [ ] Binoculars: keep the haze; distance in metres.
-- [ ] Cheat: one-shot restore health + armour (not god mode).
-- [ ] Move the Ctrl+F12 debug overlay key (pressed by accident too often).
-- [ ] Dual pistols: reloading must reload both, not only the right one.
+- [x] Crouch toggle option. DONE (branch worktree-agent-acf63a561365c7661): [Menu] CrouchToggle=1 (Options > Mod & controller > "Crouch key": Hold / Toggle); keyboard + controller; test_crouch_toggle.
+- [x] Binoculars: keep the haze; distance in metres. Merged 170115f: bino_dist.rs draws "NN m" by the centre ([Menu] BinoDistance=1); haze untouched. Note the stock overlay already shows "DIST. 013.0" (m) at the top; ours matches it. Untested: hiding while paused, after lowering.
+- [x] Cheat: one-shot restore health + armour (not god mode). Merged 170115f: phrase "needamedic" (Esc menu); health >= 150, armour full, CH_USED bit 8. test_cheats PASS.
+- [x] Move the Ctrl+F12 debug overlay key. DONE: now Ctrl+Shift+F12, key = [Menu] OverlayKey (default 123 = F12); Ctrl+F12 alone does nothing; F12 snapshot unchanged; test_playtest_debug.
+- [x] Dual pistols: reloading must reload both. DONE: clip = dword at item +0xed; hero slot 0x61c (reload done) wrapped, refills the left item with vfunc 0x624(item) (dual_reload.rs, [Menu] DualReloadBoth=1); test_dual_reload.
 - [x] Colour grade toggle already exists: F7 (Ctrl+F7 chapter grade, F8 strength). Tell owner.
 Visual:
 - [ ] Blood on the dangling part of 47's jungle bandana (snapshot 001).

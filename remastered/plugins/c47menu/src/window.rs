@@ -50,7 +50,7 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     if pt_msg(h, msg, wp, lp) { return 0; }
     if msg == 0x0100 && lp & (1 << 30) == 0 && CONSOLE.load(SeqCst) == 0 && crate::modern::grade_key(wp) { return 0; }   // F7 / F8: colour grade (modern.rs)
     if (msg == 0x0100 || msg == 0x0101) && wp != 0 && CONSOLE.load(SeqCst) == 0 && !module(b"c47gfx.asi").is_null()
-        && (wp == crate::modern::GRADE_KEY.load(SeqCst) || wp == crate::modern::GRADE_STR_KEY.load(SeqCst)) { return 0; }   // their repeats and key-ups                          // playtest debug keys: F12 snapshot, Ctrl+F12 overlay (playtest.rs)
+        && (wp == crate::modern::GRADE_KEY.load(SeqCst) || wp == crate::modern::GRADE_STR_KEY.load(SeqCst)) { return 0; }   // their repeats and key-ups                          // playtest debug keys: F12 snapshot, Ctrl+Shift+F12 overlay (playtest.rs)
     if sv_key(h, msg, wp, lp) { return 0; }                     // the save / load screen (saves.rs)
     if let Some(r) = dh_msg(h, msg, wp, lp) { return r; }       // mission failed: waiting for Accept (death.rs)
     if let Some(r) = op_msg(h, msg, wp, lp) { return r; }       // Options screens: the mod's rows (options.rs)
@@ -73,12 +73,14 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     // hold-to-crouch (crouch.rs): key down in a mission engages, key up / focus loss releases
     let ckey = CROUCH_KEY.load(SeqCst);
     if ckey != 0 {
-        if msg == 0x0008 || (msg == 0x001C && wp == 0) { crouch_set(false); }      // WM_KILLFOCUS / deactivated
+        if msg == 0x0008 || (msg == 0x001C && wp == 0) { if CROUCH_TOGGLE.load(SeqCst) == 0 { crouch_set(false); } }      // WM_KILLFOCUS / deactivated (toggle: stays)
         if (msg == 0x0100 || msg == 0x0101) && wp == ckey && CONSOLE.load(SeqCst) == 0 {
-            if msg == 0x0101 { crouch_set(false); }
+            let tog = CROUCH_TOGGLE.load(SeqCst) != 0;            // CrouchToggle: a press flips crouch, the key-up is ignored
+            if msg == 0x0101 { if !tog { crouch_set(false); } }
             else if lp & (1 << 30) == 0 {
                 let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
-                if !menu && !laptop_up() { crouch_set(true); }
+                if tog && CROUCH_ON.load(SeqCst) != 0 { if crouch_stale() { crouch_set(false); crouch_set(true); } else { crouch_set(false); } }
+                else if !menu && !laptop_up() { crouch_set(true); }
             }
         }
     }

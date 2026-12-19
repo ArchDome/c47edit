@@ -11,6 +11,7 @@ use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 pub(crate) static CROUCH_KEY: AtomicUsize = AtomicUsize::new(0);     // virtual key (17 = Ctrl), 0 = off
+pub(crate) static CROUCH_TOGGLE: AtomicUsize = AtomicUsize::new(0);  // [Menu] CrouchToggle: 1 = one press toggles crouch (default 0 = hold)
 pub(crate) static CROUCH_ON: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static CROUCH_DBG: AtomicUsize = AtomicUsize::new(0);     // for tests: presses | engaged << 8 | no clips << 16
 const SNEAK_BIT: u32 = 0x40000;
@@ -82,6 +83,11 @@ pub(crate) unsafe fn find_clip(anchor: usize, name: &[u8]) -> u32 {
 
 #[no_mangle]
 pub extern "system" fn c47menu_crouch() -> usize { CROUCH_DBG.load(SeqCst) | (CROUCH_ON.load(SeqCst) << 24) }
+
+/// Toggle mode: CROUCH_ON is left over from another 47 (new level / restart): the press should crouch, not release.
+pub(crate) unsafe fn crouch_stale() -> bool {
+    match &NAV { Some(nv) => { let h = hero(nv); h != 0 && h != HERO } None => false }
+}
 
 /// Game thread (window hook). true = engaged / released; false = nothing done (no 47, no clips).
 pub(crate) unsafe fn crouch_set(on: bool) -> bool {

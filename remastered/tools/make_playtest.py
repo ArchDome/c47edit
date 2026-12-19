@@ -201,7 +201,7 @@ def new(title, check, preset=None, note=""):
         sp = os.path.join(C47, "build", "release", "Sounds", snd)
         if os.path.exists(sp):
             os.makedirs(os.path.join(dest, "Sounds"), exist_ok=True); shutil.copy2(sp, os.path.join(dest, "Sounds", snd))
-    ini_p = os.path.join(dest, "scripts", "c47menu.ini")        # playtest builds: the debug mode is ON (F12 snapshot, Ctrl+F12 overlay)
+    ini_p = os.path.join(dest, "scripts", "c47menu.ini")        # playtest builds: the debug mode is ON (F12 snapshot, Ctrl+Shift+F12 overlay)
     if os.path.exists(ini_p):
         t = open(ini_p, "rb").read()
         open(ini_p, "wb").write(t.replace(b"PlaytestDebug=0", b"PlaytestDebug=1"))

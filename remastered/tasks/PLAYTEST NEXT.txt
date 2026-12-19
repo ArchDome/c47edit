@@ -381,3 +381,9 @@ Text
 
 FOR PLAYTEST 039 (after 038)
 154. Detection arrows: when a guard notices you, a small arrow on a ring round the screen centre points at him (one per guard), white -> red as his suspicion fills. The bar bottom left stays.
+155. Guard collision (new, on): guards should no longer stand inside pillars, tree trunks or walls, so none can shoot you from inside one. Watch for: guards stuck or jittering at doors, stairs, lifts or seats; anyone frozen in a cutscene; the C1_3 target still coming in through his entry. If anything looks wrong, press F12 there. Turn it off with npc_collision = no in features.ini.
+156. Crouch toggle: Options -> Mod & controller -> "Crouch key": Hold (default) or Toggle. Try Toggle: one press crouches, the next stands. Check the new row looks right on screen (not checked by the tests), and try it on the controller too.
+157. Debug overlay moved to Ctrl+Shift+F12 (Ctrl+F12 alone now does nothing). Plain F12 snapshots as before.
+158. Dual pistols: one reload now refills BOTH guns.
+159. Binoculars: a "42 m" distance readout under the centre (haze unchanged). The stock overlay already had a small "DIST." number at the top; tell me if two readouts look odd and I will drop one.
+160. New cheat: Esc, type needamedic -> health and armour back to full once (not god mode).

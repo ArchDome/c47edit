@@ -96,6 +96,7 @@ const L_START: u8 = 0; const L_POST: u8 = 1; const L_SWAY: u8 = 2; const L_SUSME
 const L_RTSCR: u8 = 10; const L_RTCIR: u8 = 11; const L_PRESET: u8 = 12; const L_CHARLIGHT: u8 = 14; const L_SHADOW: u8 = 15;
 const L_WHEEL: u8 = 5; const L_SQUARES: u8 = 6; const L_LOOK: u8 = 7; const L_DEAD: u8 = 8; const L_RUMBLE: u8 = 9;
 const L_LIVETIME: u8 = 16; const L_LIVESTATS: u8 = 17; const L_SLOWMO: u8 = 18;   // badass.rs live HUD, slowmo.rs
+const L_CROUCHTG: u8 = 20;                              // crouch.rs CrouchToggle
 const L_CRTHUD: u8 = 19;                                 // c47gfx CrtOnHud (playtest 022)
 const L_GLYPH: u8 = 13;                                  // (was 10 = L_RTSCR after the controller + rating merges: the row set the rating screen)
 #[derive(Clone, Copy)]
@@ -140,7 +141,7 @@ const PAGE_POST: [Opt; 17] = [
     Opt { label: b"First-person view width\0", file: F_MENU, sec: b"Menu\0", key: b"FirstPersonFov\0", key2: b"", def: (100, 0),
           ch: &[(b"Stock\0", 100, 0), (b"Wide\0", 110, 0), (b"Wider\0", 120, 0)], live: L_START, bit: 0, param: -1, col: 1 },
 ];
-const PAGE_MOD: [Opt; 23] = [
+const PAGE_MOD: [Opt; 24] = [
     Opt { label: b"First-shot accuracy\0", file: F_MENU, sec: b"Menu\0", key: b"FirstShotAccurate\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
     Opt { label: b"Suspicion system\0", file: F_MENU, sec: b"Menu\0", key: b"Suspicion\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
     Opt { label: b"Suspicion meter\0", file: F_MENU, sec: b"Menu\0", key: b"SuspicionMeter\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_SUSMETER, bit: 0, param: -1, col: 0 },
@@ -165,11 +166,13 @@ const PAGE_MOD: [Opt; 23] = [
     Opt { label: b"Slow-mo meter\0", file: F_MENU, sec: b"SlowMo\0", key: b"Meter\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_SLOWMO, bit: 0, param: -1, col: 1 },
     Opt { label: b"Button pictures\0", file: F_MENU, sec: b"Controller\0", key: b"GlyphStyle\0", key2: b"", def: (0, 0),
           ch: &[(b"Xbox\0", 0, 0), (b"PlayStation\0", 1, 0), (b"Names\0", 2, 0)], live: L_GLYPH, bit: 0, param: -1, col: 1 },
+    Opt { label: b"Crouch key\0", file: F_MENU, sec: b"Menu\0", key: b"CrouchToggle\0", key2: b"", def: (0, 0),
+          ch: &[(b"Hold\0", 0, 0), (b"Toggle\0", 1, 0)], live: L_CROUCHTG, bit: 0, param: -1, col: 1 },
     Opt { label: b"Cinematic cursor aim\0", file: F_MENU, sec: b"Menu\0", key: b"CinematicCursor\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
     Opt { label: b"Steady turn (body holds)\0", file: F_TURN, sec: b"Camera\0", key: b"HeadFollow\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
     Opt { label: b"Head follows camera (pickup)\0", file: F_TURN, sec: b"Camera\0", key: b"PickupHeadFollow\0", key2: b"", def: (0, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },
 ];
-static mut PG_IDX: [usize; 32] = [0; 32];                          // >= the longest page (PAGE_MOD has 23 items; 16 here panicked = hung the game on opening it)
+static mut PG_IDX: [usize; 32] = [0; 32];                          // >= the longest page (PAGE_MOD has 24 items; 16 here panicked = hung the game on opening it)
 static mut PG_FILE: [[u8; 300]; 3] = [[0; 300]; 3];                 // c47menu.ini, c47gfx.ini, c47turn.ini
 static mut PG_GPI: usize = 0;
 static mut PG_GMFN: usize = 0;
@@ -369,6 +372,7 @@ unsafe fn page_change(i: usize, dir: isize) {
         L_LOOK => PADG_LOOK = v1 as f32,
         L_DEAD => PAD_DEAD = v1,
         L_RUMBLE => PADG_RUMBLE = v1 != 0,
+        L_CROUCHTG => { CROUCH_TOGGLE.store(v1 as usize, SeqCst); crouch_set(false); }
         L_GLYPH => GLYPH_STYLE.store(v1 as usize, SeqCst),
         _ => {}
     }

@@ -17,12 +17,12 @@ pub(crate) static CH_USED: AtomicUsize = AtomicUsize::new(0);
 static CH_DBG: AtomicUsize = AtomicUsize::new(0);              // tests: letters seen | matches << 16 | queued ok << 24
 static CH_LAST: AtomicUsize = AtomicUsize::new(0);             // tests: last cheat matched + 1
 static mut BUF: [u8; 24] = [0; 24];                            // last letters typed (lowercase), newest at the end
-static mut ST: [bool; 8] = [false; 8];                         // toggles: on now
+static mut ST: [bool; 16] = [false; 16];                         // toggles: on now
 pub(crate) static mut CH_TEXT: [u8; 64] = [0; 64];
 pub(crate) const TOAST_CHEAT: usize = 70;
 
 struct Cheat { phrase: &'static [u8], name: &'static [u8], on: &'static [u8], off: &'static [u8] }   // off "" = one-shot
-const CHEATS: [Cheat; 8] = [
+const CHEATS: [Cheat; 9] = [
     Cheat { phrase: b"prodigalson", name: b"Give all", on: b"giveall\0", off: b"" },
     Cheat { phrase: b"isitbulletproof", name: b"God mode", on: b"god 1\0", off: b"god 0\0" },
     Cheat { phrase: b"tobiasrieper", name: b"Invisible", on: b"invisible 1\0", off: b"invisible 0\0" },
@@ -31,6 +31,7 @@ const CHEATS: [Cheat; 8] = [
     Cheat { phrase: b"kimbokastekniv", name: b"Debug mode", on: b"ip_debug 1\0", off: b"ip_debug 0\0" },
     Cheat { phrase: b"gobananas", name: b"Banana pistol", on: b"#banana\0", off: b"#nobanana\0" },   // below
     Cheat { phrase: b"bullettime", name: b"Endless slow-mo", on: b"#slowinf\0", off: b"#slowfin\0" },   // slowmo.rs SM_INF (playtest 035)
+    Cheat { phrase: b"needamedic", name: b"Health and armour restored", on: b"#heal\0", off: b"" },   // one-shot refill (below)
 ];
 
 unsafe fn enabled() -> bool {
@@ -49,7 +50,8 @@ unsafe fn enabled() -> bool {
 /// game time per frame (headless check 2026-12-12). Bullet time sets it back to 1 when it ends.
 unsafe fn console(text: &[u8]) -> bool {
     if text[0] == b'#' {                                                   // applied by ch_frame
-        match text[1] { b's' => { crate::slowmo::SM_INF.store((text[5] == b'i') as usize, SeqCst); return true; }
+        match text[1] { b'h' => { heal(); return true; }
+                        b's' => { crate::slowmo::SM_INF.store((text[5] == b'i') as usize, SeqCst); return true; }
                         b't' => TURBO.store(1, SeqCst), b'b' => BANANA.store(1, SeqCst), b'n' if text[3] == b'b' => BANANA.store(0, SeqCst),
                         _ => TURBO.store(0, SeqCst) }
         BN_NEXT.store(0, SeqCst);
@@ -64,6 +66,19 @@ unsafe fn console(text: &[u8]) -> bool {
     let f: unsafe extern "C" fn(usize, *const u8) = core::mem::transmute(u32at(vt + 14 * 4));
     f(sc, text.as_ptr());
     true
+}
+
+/// "need a medic": health back to full and armour to its full (once; no god mode). Hero +0x3024 health (150 at the start,
+/// HitmanDlc 0xc09 = 0x96), +0x3028 armour with its full value at +0x302c (set together when armour is picked up).
+unsafe fn heal() {
+    let nv = match &NAV { Some(n) => n, None => return };
+    let h = hero(nv);
+    if h == 0 || !ok(h, 0x3030) { return; }
+    let hp = (h + 0x3024) as *mut i32;
+    if hp.read_unaligned() <= 0 { return; }                                // dead: nothing to restore
+    if hp.read_unaligned() < 150 { hp.write_unaligned(150); }
+    let (ar, full) = ((h + 0x3028) as *mut i32, ((h + 0x302c) as *const i32).read_unaligned());
+    if full > 1 && full > ar.read_unaligned() { ar.write_unaligned(full); }
 }
 
 static TURBO: AtomicUsize = AtomicUsize::new(0);

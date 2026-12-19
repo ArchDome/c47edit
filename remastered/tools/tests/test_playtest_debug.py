@@ -7,7 +7,7 @@ C1_2 (real game, OpenGL, c47menu with PlaytestDebug=1), then:
   2. a guard is killed (Die native) and 47's health lowered: the session log gets "kill" and "hit" events, and a second
      F12 (the next second, snapshot 002) has them in its last-30-s events
   3. Esc (the pause menu is up): F12 still saves, flagged menu_or_laptop_up and with the last clean frame
-  4. Ctrl+F12 = the overlay: frames drawn, and 47's screen position (the game's camera through the glFrustum /
+  4. Ctrl+Shift+F12 = the overlay (Ctrl+F12 alone does nothing): frames drawn, and 47's screen position (the game's camera through the glFrustum /
      glMultMatrixf hooks) lands inside the window; a screenshot with the overlay is kept for the owner
   5. session_<date>.jsonl exists with position lines about once a second, no crash logged
   6. the launch timer (playtest 018): c47menu_pt_uptime = seconds since the game process started (within 5 s of the
@@ -145,7 +145,11 @@ def main():
         checks["menu up > 8 s: a fresh frame, not a stale one"] = bool(pj3b) and json.load(open(pj3b))["frame_age_ms"] < 1500
         g.p.write(pt + 4 * 15, struct.pack("<i", 0)); g.press("esc"); settle(g, 2.0)   # Esc closes it
         # 4. overlay
-        g.key_down("ctrl"); g.step(3); g.press("f12"); g.step(3); g.key_up("ctrl"); settle(g, 1.5)
+        g.key_down("ctrl"); g.step(3); g.press("f12"); g.step(3); g.key_up("ctrl"); settle(g, 1.0)
+        frames_ctrl_only = rd(4)
+        print("  Ctrl+F12 alone: %d overlay frames" % frames_ctrl_only)
+        checks["Ctrl+F12 alone does not show the overlay"] = frames_ctrl_only == 0
+        g.key_down("ctrl"); g.key_down("run"); g.step(3); g.press("f12"); g.step(3); g.key_up("run"); g.key_up("ctrl"); settle(g, 1.5)
         frames = rd(4); sx, sy = rd(7) / 10.0, rd(8) / 10.0
         print("  overlay: %d frames, hero on screen at (%.1f, %.1f), hooks %d, camera seen %d, frustum calls %d" % (frames, sx, sy, rd(6), rd(11), rd(14)))
         g.shot(os.path.join(OUT, "overlay.png"))

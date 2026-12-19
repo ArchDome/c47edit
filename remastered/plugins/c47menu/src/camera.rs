@@ -357,6 +357,11 @@ unsafe fn game_ms() -> Option<u32> {
     Some((((si + 0x37c5) as *const f64).read_unaligned() * 1000.0) as u32)
 }
 
+/// The binoculars are up now (a binocular frame in the last 300 ms of game time).
+pub(crate) unsafe fn bino_up() -> bool {
+    match game_ms() { Some(n) => recent(n, SC_BINO_SEEN.load(SeqCst) as u32), None => false }
+}
+
 /// A scope frame `last` (game ms) counts as recent: 0..SC_ACTIVE_MS ago (game time restarts with every level).
 fn recent(now: u32, last: u32) -> bool { let d = now.wrapping_sub(last) as i32; last != 0 && d >= 0 && d < SC_ACTIVE_MS as i32 }
 
