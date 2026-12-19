@@ -30,6 +30,7 @@ HERO_VT = 0x0fec9eb4
 checks = [
     ("c47menu restart hero 0x920(i32)", dlc, dlc.u32(HERO_VT + 0x920), 1),
     ("c47menu dual_reload hero 0x61c() reload done (wrapped)", dlc, dlc.u32(HERO_VT + 0x61c), 0),
+    ("c47menu dual_reload hero 0x6dc(item) reload this item (wrapped)", dlc, dlc.u32(HERO_VT + 0x6dc), 1),
     ("c47menu dual_reload hero 0x624(item) refill an item's clip", dlc, dlc.u32(HERO_VT + 0x624), 1),
     ("c47menu dual_reload hero 0x65c(item) reload start (wrapped)", dlc, dlc.u32(HERO_VT + 0x65c), 1),
     ("c47menu dual_reload hero 0x7d8(item) reserve ammo", dlc, dlc.u32(HERO_VT + 0x7d8), 1),

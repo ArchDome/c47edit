@@ -104,6 +104,9 @@ GENERATED = [("RR_SideStep_Right", "Right", "Walk_Right"), ("RR_SideStep_Left", 
 # already looking pretty good. So when it comes to strafe right, use that as a baseline" (tools/anm_mirror.py)
 MIRRORED = [("RR_Walk_Strafe_Right_Mir", "RR_Walk_Strafe_Left", "Walk_Right", True),
             ("RR_Sneak_Fwd45_Right_Mir", "RR_Sneak_Fwd45_Left", "Sneak_Forward", False)]   # owner 023: the sneak W+D the same way
+# C47's own clips mirrored (no Contracts data): (new name, source). The reload clips are chosen per weapon type (hero
+# +0x2dc.. slots, FUN_0fda0060); c47menu dual_reload.rs swaps a queued LEFT-gun reload to "RR_Mir_" + its clip's name.
+OWN_MIRRORED = [("RR_Mir_UB_Reload_Gun", "UB_Reload_Gun"), ("RR_Mir_Ub_Reload_Gun02", "Ub_Reload_Gun02")]
 REF = "Walk_Forward"  # exists in both games with identical root motion: used to measure the retarget
 # Contracts clips that leave bones out are layers over a base pose (Crouch_Ambient animates only the pelvis, spine 1,
 # head and arms: in Contracts the legs come from the crouch base). A bone with no track in such a clip takes the base
@@ -257,20 +260,21 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
         raise SystemExit("input Pack.ANM is not in C47 format")
     if "Skeleton_01" not in c.set_name(0):
         raise SystemExit("set 0 is %s, not Skeleton_01" % c.set_name(0))
-    h = A.Anm(zipfile.ZipFile(contracts_zip).read(member))
-    print("C47 set 0:", c.set_name(0), "| Contracts set 0:", h.set_name(0))
+    h = A.Anm(zipfile.ZipFile(contracts_zip).read(member)) if contracts_zip else None   # None: only C47's own mirrored clips
+    print("C47 set 0:", c.set_name(0), "| Contracts set 0:", h.set_name(0) if h else "(none: own clips only)")
 
     # reference clips: rest values and corrections
     cw, cw_rec, cw_bones, _ = clip(c, REF)
-    hw, _, _, _ = clip(h, REF)
+    hw = clip(h, REF)[0] if h else None
     pelvis_rest = cw["Pelvis"][0][0]
     rest_rot = {b: v[0][0] for b, v in cw.items()}
     rest_pos = {b: v[1][0] for b, v in cw.items()}
     corr = {}
-    for cb, hb in CORRECT.items():
+    for cb, hb in (CORRECT.items() if h else ()):
         corr[cb] = measure_correction(cw[cb][0], hw[hb][0])
         print("correction %-5s side %s spread %.2f deg" % (cb, corr[cb][0], corr[cb][2]))
     order = [c.name_at(b[0]) for b in cw_bones]   # C47 bone order (29 links)
+    order_all = order
     name_off = {c.name_at(b[0]): b[0] for b in cw_bones}
 
     T = c.T
@@ -282,9 +286,11 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
     existing = set(templates)
     set0 = c.sets[0]
     kid_proto = set0.subchunks[0]
-    def append(new, tmpl, tracks, nfr):
+    def append(new, tmpl, tracks, nfr, bones=None):
+        """bones: the clip's own bone list (a layer clip such as a reload animates only some); default all of `order`"""
         nonlocal s5, s6, s7, s8
         last = nfr - 1
+        order = bones or order_all
         # append keys + bit arrays + bone headers
         headers = []
         for b in order:
@@ -306,16 +312,16 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
         # record: template copy, patched
         rec = bytearray(templates[tmpl][:132])
         rec[0:0x50] = new.encode("latin-1").ljust(0x50, b"\0")
-        root = tracks["Ground"][1][-1]
+        root = tracks["Ground"][1][-1] if "Ground" in tracks else (0.0, 0.0, 0.0)
         struct.pack_into("<4I", rec, 0x60, 0, last, len(order), 25)
         struct.pack_into("<3f", rec, 0x70, *root)
         struct.pack_into("<I", rec, 0x80, table)
         kid = S.Chunk(); kid.tag = kid_proto.tag; kid.has_sub = kid_proto.has_sub; kid.has_multi = kid_proto.has_multi
         kid.subchunks = []; kid.multidata = []; kid.maindata = bytes(rec)
         set0.subchunks.append(kid)
-        return tracks["Ground"][1][-1]
+        return root
     report = []; built = {}
-    for new, hname, tmpl in CLIPS:
+    for new, hname, tmpl in (CLIPS if h else ()):
         if new in existing:
             raise SystemExit("%s already in set 0 (input already ported?)" % new)
         try:
@@ -367,6 +373,22 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
         if k: mt = MR.shift(mt, k)   # same foot down first as the source (see shift)
         root = append(new, tmpl, mt, nfr)
         mir.append((new, srcname, nfr, root, tracks["Ground"][1][-1], k))
+    # C47's own reload clips mirrored (owner 040: the LEFT gun of dual pistols needs its own reload, "just flip the
+    # animation from the right hand"): same bones as the source clip (a layer over the walk), left <-> right swapped
+    own = []
+    for new, srcname in OWN_MIRRORED:
+        if new in existing: raise SystemExit("%s already in set 0 (input already ported?)" % new)
+        try: sc, srec, sbones, _ = clip(c, srcname)
+        except SystemExit: print("skip %s: not in this level" % srcname); continue
+        nfr = srec["last_frame"] - srec["first_frame"] + 1
+        have = [b for b in order if b in sc]
+        full = {}
+        for b in order:                                       # bones the clip leaves out: C47's standing pose (feeds the mirror's FK only)
+            if b in sc: full[b] = (list(sc[b][0]), list(sc[b][1]))
+            else: full[b] = ([rest_rot[b]] * nfr, [rest_pos[b]] * nfr)
+        mt = MR.mirror(full, order, rest)
+        root = append(new, srcname, mt, nfr, [b for b in have if b != "Ground"] + (["Ground"] if "Ground" in have else []))
+        own.append((new, srcname, nfr, have, mt))
     # generated: a real side-step (tools/anm_sidestep.py; C47's own standing pose, no Contracts data)
     gen = []
     for new, side, tmpl in GENERATED:
@@ -396,6 +418,15 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
                 zo.writestr(info, zin.read(info.filename), compress_type=info.compress_type)
     print("wrote", out_zip)
     verify(src, out, h, report, gen, mir)
+    ok = True
+    b = A.Anm(out)
+    for new, srcname, nfr, have, mt in own:                  # own mirrored clips: the same bones as the source, unit quats, mirror of the source's pose
+        bc, brec, _, _ = clip(b, new); sc, srec, _, _ = clip(b, srcname)
+        qerr = max(abs(math.sqrt(sum(x * x for x in q)) - 1) for r, _, _ in bc.values() for q in r)
+        okc = set(bc) == set(have) and qerr < 1e-3 and brec["last_frame"] == srec["last_frame"]
+        ok &= okc
+        print("%-26s %4d frames, bones %d (source %d), mirror of %s, |q|err %.4f %s" % (new, nfr, len(bc), len(sc), srcname, qerr, "" if okc else "FAIL"))
+    if not ok: raise SystemExit("own mirrored clips FAILED")
 
 
 def verify(src, out, h, report, gen=(), mir=()):
@@ -479,6 +510,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("c47_zip"); ap.add_argument("out_zip")
     ap.add_argument("--contracts", default=CONTRACTS)
+    ap.add_argument("--own-only", action="store_true", help="no Contracts: only C47's own mirrored clips (reloads)")
     ap.add_argument("--member", default="SCENES/C02-1/C02-1_MAIN.ANM")
     ap.add_argument("--game", default=E.TEST_GAME, help="folder with Repeat.ANM (for PackRepeat-only levels)")
     a = ap.parse_args()
@@ -488,7 +520,7 @@ def main():
     allowed = [OUT_DIR, os.path.join(HERE, "re", "headless_runs"), os.path.join(C47, "build")]
     if not any(out.lower().startswith(os.path.abspath(d).lower() + os.sep) for d in allowed):
         raise SystemExit("output must go under one of %s (local only; it contains game data)" % allowed)
-    port(a.c47_zip, out, a.contracts, a.member, a.game)
+    port(a.c47_zip, out, None if a.own_only else a.contracts, a.member, a.game)
 
 
 if __name__ == "__main__":

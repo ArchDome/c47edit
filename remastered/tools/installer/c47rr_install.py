@@ -280,12 +280,12 @@ def find_contracts(game):
 def crouch_step(game, work):
     """Hold-Ctrl crouch (c47menu): port 47's crouch animations from the player's OWN Contracts into every mission
     level (never shipped with the mod). The levels' originals are in the backup, so uninstall restores them."""
-    if not crouch_enabled(): print("Crouch walk: switched off in features.ini."); return
-    src = find_contracts(game)
-    if not src:
+    src = find_contracts(game) if crouch_enabled() else None
+    if not crouch_enabled(): print("Crouch walk: switched off in features.ini.")
+    elif not src:
         print("Crouch walk: Hitman: Contracts not found - hold-Ctrl crouch needs its animations from your own copy.\n"
               "  Install it (Steam / GOG), or run the installer with --contracts \"<its folder>\". Ctrl does nothing until then.")
-        return
+    # without Contracts the levels still get C47's OWN mirrored reload clips (dual pistols: the left gun's reload)
     import zipfile, anm_crouch_port as P
     out_dir = os.path.join(work, "crouch"); os.makedirs(out_dir, exist_ok=True); n = 0; failed = []
     for d in sorted(os.listdir(game)):
@@ -302,7 +302,7 @@ def crouch_step(game, work):
                 shutil.copy2(out, p); n += 1
             except BaseException as e:                       # (the port signals failed checks with SystemExit)
                 failed.append("%s (%s)" % (f, (str(e) or log.getvalue().strip()[-120:])[:120]))
-    print("Crouch walk: animations from your Hitman: Contracts added to %d mission levels%s." % (n, ("; failed: " + ", ".join(failed)) if failed else ""))
+    print("Crouch walk: animations %s added to %d mission levels%s." % ("from your Hitman: Contracts" if src else "(only the mirrored reload clips, no Contracts)", n, ("; failed: " + ", ".join(failed)) if failed else ""))
 
 def walk_enabled():
     """features.ini contracts_walk (missing = no): prototype, default off."""

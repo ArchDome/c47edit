@@ -33,7 +33,8 @@ if not os.path.isfile(ASI):                                           # a worktr
 NOCELLS = "--nocells" in sys.argv    # the old free flank points (no [Hunt_C4_1] walkable points in c47hunt.ini): the "before" numbers
 PLUG = os.path.join(TOOLS, "test-results", "hunt_plugins")
 INI = ("[Hunt]\nEnabled=1\nAllies=3\nAsk=10\nJoinCm=4000\nFlankCm=1200\nSearchS=30\nMaxS=90\nSenseCm=800\n"
-       "RunSenseCm=2000\nLoseCm=8000\nRadiusCm=600\nLevel=C4_1\n")      # LoseCm 80 m: 47 waits 67 m away in phase 2
+       "RunSenseCm=2000\nLoseCm=8000\nRadiusCm=600\nLevel=C4_1\n"
+       + ("[Npc]\nCollide=1\n" if os.environ.get("NPC_COLLIDE") else ""))     # NPC_COLLIDE=1: run with guard collision on (playtests 039/040)      # LoseCm 80 m: 47 waits 67 m away in phase 2
 ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print("%-4s %s %s" % ("ok" if cond else "FAIL", name, extra))

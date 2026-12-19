@@ -95,10 +95,9 @@ def needle(g, sus, met, rd):
     tg = [t for t in g.characters() if g.p.cstr(g.p.u32(g.p.u32(t + 0x44) + 0x34), 60) == GUARD]
     ok = bool(tg)
     if not ok: print("  needle: guard not found   <- FAIL"); return False, None, 0
-    # 47's right = facing + 90 in atan2(z, x) terms. Checked on screenshots (2026-12-18, suspicion_arrows.png): a watcher
-    # the plugin puts at -109 (left) stands on the screen's left. The old "step with the right key" check only agreed while
-    # place() wrote a mirrored matrix that stood 47 on his head; with him upright it flipped, so the sign is fixed here.
-    side = 1
+    # 47's right = facing - 90 in atan2(z, x) terms: the world is mirrored (det -1). The owner saw every arrow on the wrong
+    # side in playtests 039/040 with the opposite sign (2026-12-19), so the sign is fixed here to match the plugin's SUS_SIDE.
+    side = -1
     place(g, SPOT, 0.0); g.advance(1.0)                                 # let the watcher start noticing (the old step check did this)
     for deg in (0.0, 90.0, 180.0, 270.0):
         place(g, SPOT, deg); g.advance(0.6)

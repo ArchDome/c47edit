@@ -475,6 +475,9 @@ def patch_level(src, dst, tag, from_handmade):
     if tag == "C1_4" and on("door_guard_teeth") and on("guard_escort"):   # door guards act on their warning (HUD lines: guard_escort)
         import rr_door_guard
         swap.update(rr_door_guard.patch(read)); notes.append("door guard teeth")
+    if tag == "C5_1" and (on("portier_line") or os.environ.get("RR_PORTIER_PROBE")):           # the orderly's "go across the operating theatre" line plays out
+        import rr_portier_line
+        swap.update(rr_portier_line.patch(read)); notes.append("portier line")
     if tag == "C1_4" and on("brothel_patdown"):        # the pimp searches 47 at the brothel door (C1_3's patdown)
         import rr_patdown
         swap.update(rr_patdown.patch(read)); notes.append("brothel patdown")

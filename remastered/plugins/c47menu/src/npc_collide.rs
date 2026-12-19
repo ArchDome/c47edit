@@ -24,8 +24,8 @@ static NC_FRAMES: AtomicUsize = AtomicUsize::new(0);
 struct Cfg { hx: f32, hy: f32, hz: f32, y0: f32, tele: f32, far: f32 }
 static mut CFG: Cfg = Cfg { hx: 25.0, hy: 50.0, hz: 25.0, y0: 60.0, tele: 150.0, far: 6000.0 };
 #[derive(Clone, Copy)]
-struct Npc { tlo: usize, free: [f32; 3], seen: bool, side: f32 }
-static mut NPCS: [Npc; MAXN] = [Npc { tlo: 0, free: [0.0; 3], seen: false, side: 1.0 }; MAXN];
+struct Npc { tlo: usize, free: [f32; 3], seen: bool, side: f32, held: usize }
+static mut NPCS: [Npc; MAXN] = [Npc { tlo: 0, free: [0.0; 3], seen: false, side: 1.0, held: 0 }; MAXN];
 static mut NN: usize = 0;
 static mut CYC: u64 = 0;
 
@@ -96,7 +96,7 @@ unsafe fn refresh(nv: &Nav) {
     let mut n = 0usize;
     for_objects(nv, &mut |t| {
         if n >= MAXN || u32at(t) != vt || !live(nv, t) { return; }
-        let mut e = Npc { tlo: t, free: [0.0; 3], seen: false, side: if (t >> 4) & 1 == 0 { 1.0 } else { -1.0 } };
+        let mut e = Npc { tlo: t, free: [0.0; 3], seen: false, side: if (t >> 4) & 1 == 0 { 1.0 } else { -1.0 }, held: 0 };
         for k in 0..MAXN { if old[k].tlo == t { e = old[k]; break; } }
         NPCS[n] = e; n += 1;
     });
@@ -126,7 +126,14 @@ pub(crate) unsafe fn nc_frame() {
             let (mx, my, mz) = (p[0] - e.free[0], p[1] - e.free[1], p[2] - e.free[2]);
             let d2 = mx * mx + my * my + mz * mz;
             if d2 < 0.01 { continue; }                                   // not moving
-            if d2 > c.tele * c.tele { e.free = p; bump(4); if blocked(sc, c, p) { e.seen = false; } continue; }
+            // a TELEPORT is a sideways jump (xz only): a drop off a ledge (dy 80 + dx 135 in one frame) is a move and must still be
+            // checked. A jump that lands INSIDE geometry shortly after we held him back (< 2 s) is the engine's own anti-stuck snap
+            // forward (C1_4: held at a pole, then 146-166 cm in one frame, through it; 3 of 3 runs with 47 teleported nearby, which
+            // only shifted the timing): treat it as a move, not a teleport, so it is undone like any other.
+            if mx * mx + mz * mz > c.tele * c.tele {
+                let snap = e.held != 0 && fr.wrapping_sub(e.held) < 60 && mx * mx + mz * mz < 400.0 * 400.0 && blocked(sc, c, p);
+                if !snap { e.free = p; bump(4); if blocked(sc, c, p) { e.seen = false; } continue; }
+            }
         }
         bump(0);
         if !e.seen {
@@ -156,7 +163,7 @@ pub(crate) unsafe fn nc_frame() {
             }
         }
         shift(e.tlo, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
-        e.free = to;
+        e.free = to; e.held = fr.max(1);
         if slid { bump(3); } else { bump(2); }
     }
     CYC += core::arch::x86::_rdtsc().wrapping_sub(t0);

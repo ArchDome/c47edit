@@ -19,9 +19,9 @@ type FnGlBlend = unsafe extern "system" fn(u32, u32);
 type FnGlWidth = unsafe extern "system" fn(f32);
 static mut MG: [usize; 6] = [0; 6];                    // glBegin glEnd glVertex2f glEnable glBlendFunc glLineWidth
 static mut FULL_SINCE: f32 = -1.0;
-/// Which way is right: +1 if a watcher on 47's right gives a positive needle (checked by test_suspicion's needle
-/// case, which steps 47 sideways with the "right" key to find his right).
-pub(crate) const SUS_SIDE: f32 = 1.0;
+/// Which way is right: +1 if a watcher on 47's right gives a positive needle. The game's world is mirrored (det -1), so
+/// counter-clockwise in atan2(z, x) is 47's LEFT: owner playtest 039/040 saw every arrow on the wrong side with +1.
+pub(crate) const SUS_SIDE: f32 = -1.0;
 
 pub(crate) fn atan2(y: f32, x: f32) -> f32 {
     // no libm: octant reduction + a rational fit (~0.005 rad)

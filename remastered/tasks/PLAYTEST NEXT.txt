@@ -390,5 +390,7 @@ FOR PLAYTEST 039 (after 038)
 162. C5_1 in your own suit: run around near guards. The suspicion bar should stay empty (it filled with nobody reacting in 038). Not proven by a test, so please check, and press F12 if it moves.
 160. New cheat: Esc, type needamedic -> health and armour back to full once (not god mode).
 
-FOR PLAYTEST 040 (after 039)
-163. Dual pistols reload twice: first the right gun, then 47 reloads again for the left gun (same animation; the game has no left-hand or mirrored reload). If the left gun is full only one reload. Try interrupting each reload (fire, run, switch weapon) and check no ammo is lost.
+FOR PLAYTEST 041 (after 040)
+163. Dual pistols: the left gun now gets its OWN reload (a mirrored copy of the right-hand one), right first then left; it also reloads when only the left is low, and on the automatic empty-clip reload; nothing when both are full. Try interrupting each reload (fire, run, switch) and check no ammo is lost, and try other pistol pairs.
+164. Detection arrows flipped back the right way round (they pointed to the wrong side in 039/040).
+165. Guard collision: a guard walked through a C1_4 restaurant pole in a showcase capture; being checked - watch for guards inside poles or pillars.

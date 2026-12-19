@@ -14,7 +14,7 @@ SURFACE (cm; a point inside the pole = 0 or negative, the clearance counts on a 
 Result rule (fixed build, `--fixed`: c47menu.ini [Npc] Collide=1): every walking guard run keeps its centre >= 20 cm off the pole
 surface (the run, B: centre never inside) and the guard still reaches the far end of the row (he slides round, he is not stuck for good) - the same
 clearance 47 keeps. Stock (default): the guard centre ends up INSIDE a pole with the pathfinder off.
-Usage: test_npc_collision.py [--stock | --fixed] [--track]    (default = what the built plugin does; prints numbers, exit 0
+Usage: test_npc_collision.py [--stock | --fixed] [--track] [--tele: 47 teleported to the row first]    (default = what the built plugin does; prints numbers, exit 0
 when the rule holds)
 """
 import os, sys, zipfile, shutil, math
@@ -105,7 +105,13 @@ def clearance(pos):
         if d < best[0]: best = (d, n)
     return best
 
-def run_zun(track, fixed=False):
+def place_hero_live(g, pos, deg=90.0):
+    """Teleport the running hero (mirrored matrix rows (c,0,s) (0,1,0) (s,0,-c): the game's own are det -1)."""
+    h = g.hero(); yaw = math.radians(deg - 180.0); c, s = math.cos(yaw), math.sin(yaw)
+    m = struct.pack("<9f", c, 0, s, 0, 1, 0, s, 0, -c)
+    g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (g.remote.alloc(m + bytes(16)), g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))), this=h)
+
+def run_zun(track, fixed=False, tele=False):
     path, rel = headless.cached_level("C1_HongKong", build_zun, key=("npc_col_zun", state_text()),
                                       depends=[os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), os.path.abspath(__file__)])
     out = {}; floor_y = None
@@ -117,11 +123,18 @@ def run_zun(track, fixed=False):
             zun = min(g.characters(), key=lambda c: np.linalg.norm(np.array(g.char_pos(c)) - ZUN_HQ))
             phase = None; t = 0.0; done = False
             while t < 160.0 and not done:
-                g.advance(0.1); t += 0.1
+                if os.environ.get("NPCFINE") and phase and phase.startswith("B"):
+                    for _ in range(3):
+                        g.step(1); q = g.char_pos(zun); print("  F %.2f %s dbg %s" % (t, np.round(q), npc_dbg(g, asi)[:5]))
+                else: g.advance(0.1)
+                t += 0.1
                 for l in g.take_log():
                     if "RRPH" in l:
                         phase = l.split("RRPH", 1)[1].strip()
                         if phase == "done": done = True
+                        if asi and track: print("  [phase %s] npc dbg %s" % (phase, npc_dbg(g, asi)[:8]))
+                        if tele and phase.startswith("A"):       # 47 teleported next to the row (owner/showcase case)
+                            place_hero_live(g, (-900.0, FLOOR_Y + 20.0, ROW_Z - 330.0)); g.advance(0.5)
                         out.setdefault(phase, {"min": (1e9, None, None), "x": [], "start": t})
                 if phase is None or phase == "done": continue
                 p = np.array(g.char_pos(zun)); cl = clearance(p)
@@ -129,6 +142,7 @@ def run_zun(track, fixed=False):
                 if p[2] > 5000 and p[2] < 6300 and abs(p[2] - ROW_Z) < 150:      # on the restaurant row
                     if cl[0] < o["min"][0]: o["min"] = (cl[0], cl[1], t)
                     if floor_y is None: floor_y = float(p[1])
+                if asi and os.environ.get("NPCTRACE") and phase.startswith("B") and abs(p[2] - ROW_Z) < 150: print("  T %.1f %s dbg %s" % (t, np.round(p), npc_dbg(g, asi)[:5]))
                 o["x"].append(float(p[0])); o["end"] = t; o["last"] = tuple(np.round(p))
                 if track and int(t * 10) % 10 == 0: print("  %6.1f s %-22s %s clearance %.1f (%s)" % (t, phase, np.round(p), cl[0], cl[1]))
             if asi: out["_dbg"] = npc_dbg(g, asi)
@@ -142,7 +156,7 @@ def main():
     track = "--track" in sys.argv
     fixed = "--fixed" in sys.argv
     ok = True
-    out, fy = run_zun(track, fixed)
+    out, fy = run_zun(track, fixed, "--tele" in sys.argv)
     if "_dbg" in out: print("c47menu_npc [checks, blocked, pushed back, slid, teleports, cycles/frame, frames, tracked]:", out.pop("_dbg"))
     print("floor y %s" % fy)
     for ph, o in out.items():
