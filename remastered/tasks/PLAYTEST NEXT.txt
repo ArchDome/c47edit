@@ -389,3 +389,6 @@ FOR PLAYTEST 039 (after 038)
 161. Console spam fixed: the C4_1 "unable to locate object 0" flood came from guards forgetting 47 after 2 minutes while still fighting him. A guard who is fighting you now keeps you as his target.
 162. C5_1 in your own suit: run around near guards. The suspicion bar should stay empty (it filled with nobody reacting in 038). Not proven by a test, so please check, and press F12 if it moves.
 160. New cheat: Esc, type needamedic -> health and armour back to full once (not god mode).
+
+FOR PLAYTEST 040 (after 039)
+163. Dual pistols reload twice: first the right gun, then 47 reloads again for the left gun (same animation; the game has no left-hand or mirrored reload). If the left gun is full only one reload. Try interrupting each reload (fire, run, switch weapon) and check no ammo is lost.
