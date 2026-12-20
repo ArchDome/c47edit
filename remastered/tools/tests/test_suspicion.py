@@ -18,6 +18,10 @@ RedDragonMember_sf_vip_Corr01Elevator (a trespass zone). Lockstep; c47menu with 
           (c47menu_sus[5]: two guards see him there) real bearing
           within 20 degrees (47's right = facing + 90 in atan2(z, x) terms, checked on screenshots).
           Also at least one direction arrow is drawn (c47menu_meter[6]); facing 90: tools/test-results/suspicion_arrows.png.
+          Screen side (2026-12-19, playtest 039/040 had every arrow mirrored): the same run is made first with
+          DetectionArrows=0 (lockstep, same steps); at each facing where the watcher is clearly to one side (30-150
+          degrees off ahead) the pixels that differ between the two screenshots near the arrow ring must lie on that
+          side's half of the screen (count near the expected spot >= 3x the count at the mirrored spot, and >= 15).
 `--stock`: no plugin - the warning comes at once (< 1.5 s); expected FAIL.
 usage: python test_suspicion.py [--stock] [normal easy pro needle]
 """
@@ -33,12 +37,13 @@ STOCK = "--stock" in sys.argv
 SPOT = (-2165.0, 214.0, 2782.0)                  # test_escort's spot (scratch/spot_probe.py), guard at (-2020, 200, 2733)
 GUARD = "RedDragonMember_sf_vip_Corr01Elevator"
 CASES = [a for a in sys.argv[1:] if a in ("normal", "easy", "pro", "needle")] or ["normal", "easy", "pro", "needle"]
-DIFF = {"normal": 1, "easy": 0, "pro": 2, "needle": 1}
+DIFF = {"normal": 1, "easy": 0, "pro": 2, "needle": 1, "needle_off": 1}
+OFF_SHOTS = {}                                   # facing -> screenshot of the DetectionArrows=0 control run
 
 def plugin_dir(case):
     d = os.path.join(TOOLS, "test-results", "suspicion_%s" % case); os.makedirs(d, exist_ok=True)
     shutil.copy2(ASI, d)
-    with open(os.path.join(d, "c47menu.ini"), "w") as f: f.write("[Menu]\nSuspicion=1\nDifficulty=%d\nDifficultyFromProfile=0\n" % DIFF[case])   # forced, not the profile's
+    with open(os.path.join(d, "c47menu.ini"), "w") as f: f.write("[Menu]\nSuspicion=1\nDifficulty=%d\nDifficultyFromProfile=0\nDetectionArrows=%d\n" % (DIFF[case], case != "needle_off"))   # forced, not the profile's
     return os.path.join(d, "c47menu.asi")
 
 def place(g, pos, deg=None):
@@ -64,7 +69,7 @@ def run(case):
             sus = None if STOCK else sym(g, asi, "c47menu_sus"); met = None if STOCK else sym(g, asi, "c47menu_meter")
             rd = lambda a, n, f: struct.unpack("<%d%s" % (n, f), g.p.read(a, 4 * n)) if a else (0,) * n
             g.advance(3.0); g.take_text()
-            if case == "needle": return needle(g, sus, met, rd)
+            if case.startswith("needle"): return needle(g, sus, met, rd, control=case == "needle_off")
             place(g, SPOT); t0 = g.time(); hud = []; first_fill = None; full_at = None; warned = None
             while g.time() - t0 < 10.0 and warned is None:
                 g.advance(0.1); t = g.time() - t0
@@ -90,7 +95,19 @@ def run(case):
     finally:
         if os.path.exists(path): os.remove(path)
 
-def needle(g, sus, met, rd):
+def arrow_side(on, off, want):
+    """Where the arrow is drawn: pixels that differ (sum of |RGB diff| > 60) between the arrows-on and arrows-off
+    screenshots in a box around the spot the ring puts an arrow for bearing `want` (meter.rs: ring = 0.22 x height,
+    wedge 0.03 x height, up = ahead, clockwise = right), and around its mirror image. Returns (expected, mirrored)."""
+    h, w = on.shape[:2]; cx, cy = w / 2.0, h / 2.0
+    d = np.abs(on.astype(int) - off.astype(int)).sum(axis=2) > 60
+    r = h * 0.22 + h * 0.03 * 0.5; box = int(h * 0.06)
+    def count(b):
+        x, y = int(cx + r * math.sin(math.radians(b))), int(cy - r * math.cos(math.radians(b)))
+        return int(d[max(0, y - box):y + box, max(0, x - box):x + box].sum())
+    return count(want), count(-want)
+
+def needle(g, sus, met, rd, control=False):
     if STOCK: print("  needle: no plugin   <- FAIL"); return False, None, 0
     tg = [t for t in g.characters() if g.p.cstr(g.p.u32(g.p.u32(t + 0x44) + 0x34), 60) == GUARD]
     ok = bool(tg)
@@ -111,15 +128,26 @@ def needle(g, sus, met, rd):
         got = rd(met, 8, "i")[1]; fill = rd(met, 8, "i")[2]
         err = abs(((got - want + 180) % 360) - 180)
         arrows = rd(met, 8, "i")[6]                                      # playtest 038: per-watcher direction arrows
+        shot = np.array(g.shot().convert("RGB"))
+        if control: OFF_SHOTS[deg] = shot; continue
         good = fill > 0 and err < 20 and arrows >= 1
-        print("  needle facing %3.0f: top watcher %s at %+.0f deg (his right +), needle %+d, fill %d, arrows %d%s" % (
-            deg, who, want, got, fill, arrows, "" if good else "   <- FAIL"))
-        if deg == 90.0:
+        side_txt = ""
+        if 30 <= abs(want) <= 150:
+            if deg not in OFF_SHOTS: side_txt = ", screen side: no control shot"; good = False
+            else:
+                e, mi = arrow_side(shot, OFF_SHOTS[deg], want)
+                sgood = e >= 15 and e >= 3 * mi; good &= sgood
+                side_txt = ", arrow drawn on the %s half: %d changed px at the expected spot, %d at the mirrored one%s" % (
+                    "right" if want > 0 else "left", e, mi, "" if sgood else " (WRONG SIDE or not seen)")
+        print("  needle facing %3.0f: top watcher %s at %+.0f deg (his right +), needle %+d, fill %d, arrows %d%s%s" % (
+            deg, who, want, got, fill, arrows, side_txt, "" if good else "   <- FAIL"))
+        if deg == 90.0 and not control:
             out = os.path.join(TOOLS, "test-results", "suspicion_arrows.png"); g.shot(out); print("  screenshot: " + out)
         ok &= good
     return ok, None, 0
 
 if __name__ == "__main__":
+    if "needle" in CASES and not STOCK: run("needle_off")               # the control screenshots for the screen-side check
     res = {c: run(c) for c in CASES}
     ok = all(r[0] for r in res.values())
     if not STOCK and "normal" in res:

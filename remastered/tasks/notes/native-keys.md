@@ -68,3 +68,27 @@ Addresses at the preferred bases (HitmanDlc 0x0fcc0000, EngineData 0x0ff60000).
 - The separate "All mod keys" page (keys_page.rs) still works and stays consistent; it may now be redundant.
 - Build note: tools/build_plugins.py fails in a fresh worktree at c47load (plugins/c47load/.cargo/config.toml links
   J:/GameDev/C47-wt/levels/plugins/c47load/c47load.def, a path in another worktree); the four .asi build fine first.
+
+## Arrows / D-pad on the key list (2026-12-19, owner: "Yes, list gets arrows")
+- native_keys.rs nk_action (called first in input.rs do_action) takes Up / Down on Options > Mouse & Keyboard
+  (OP_SCREEN 3 + the page's vtable + its window shown): one loop of Mouse speed knob, Invert mouse, every row of the
+  list (stock + mod), Load default "numpad", Load default "WSAD", Ok, Cancel, then back to the top. The game's pointer
+  is put on the target (stock hover look); rows scroll into view by ZScrollArea 0x498(pos, 1) (page +0x4c; pos f32
+  +0xe5, visible height f64 +0xd1). Accept (Enter / pad A) is menu.rs' normal click = the stock capture, or the
+  Hold / Toggle flip on the Crouch key row. Left / Right move the Mouse speed knob when it is the target, else nothing.
+- Pointer spots: text buttons anchor at +8; right-aligned (row labels, Load default numpad, Ok, Cancel) centre =
+  pos - half, left-aligned (WSAD) pos + half (row_point). The step starts from the last target while the pointer is
+  still where it was put, else from the nearest target (30 units; rows only when in the list's window); none = the
+  first / last row.
+- While the page waits for a key (+0x47) only Back / Menu go on (Esc = stock: the capture ends, the page stays);
+  every other action is left to the game's capture.
+- The Item keys panel no longer gets arrows here (still drawn, mouse works). Tab / RB still jumps the pointer onto
+  the panel's first row (options.rs op_jump), Enter / A there clicks it; the next Up / Down comes back to the list
+  (no target near the pointer = the first / last row).
+- Test: test_native_keys step 6 (c47menu_nk_nav export = target | moves << 16, writes the scroll position): Up to
+  row 0, Down x13 -> row 13 "Equip binoculars", scroll 68, pointer on the row (tools/test-results/native_keys_arrows.png);
+  Enter + L -> row L; Down past row 50 -> 0x3ea, 0x3eb, Ok 999, Cancel 1000; Enter on Cancel closes; the pad:
+  D-pad down x3 from row 0 + A arms the capture, Esc ends it (page stays). PASS; test_keys_page, test_menu_keys,
+  test_controller_menus PASS; test_signatures +1 row (ZScrollArea 0x498, 2 args) 0 mismatches; lint clean.
+- Seen: a test pad tap (held ~0.3 s wall clock on a loaded machine) sometimes passes the 400 ms repeat delay = one
+  extra row; the check allows 3..7 rows for 3 taps. A real D-pad held = repeats, as on every other menu.

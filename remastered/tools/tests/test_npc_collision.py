@@ -111,6 +111,14 @@ def place_hero_live(g, pos, deg=90.0):
     m = struct.pack("<9f", c, 0, s, 0, 1, 0, s, 0, -c)
     g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (g.remote.alloc(m + bytes(16)), g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))), this=h)
 
+def find_zun(g):
+    """ZunTheBodyguard by name. (Nearest to his HQ spot was wrong with the plugin loaded, 2026-12-19: game time is
+    already ~5 s at the first 0.3 s advance, so the patched script has moved him to the garden and the pick took
+    RedDragonMemberTriadHQLobby3, who never moves - every phase then measured a standing guard.)"""
+    name = lambda t: g.p.cstr(g.p.u32(g.p.u32(t + 0x44) + 0x34), 60)
+    by = [c for c in g.characters() if name(c) == "ZunTheBodyguard"]
+    return by[0] if by else min(g.characters(), key=lambda c: np.linalg.norm(np.array(g.char_pos(c)) - ZUN_HQ))
+
 def run_zun(track, fixed=False, tele=False):
     path, rel = headless.cached_level("C1_HongKong", build_zun, key=("npc_col_zun", state_text()),
                                       depends=[os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), os.path.abspath(__file__)])
@@ -120,7 +128,7 @@ def run_zun(track, fixed=False, tele=False):
         g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=["god 1", "invisible 1"], plugins=[asi] if asi else [])
         try:
             g.capture_log(); g.advance(0.3)
-            zun = min(g.characters(), key=lambda c: np.linalg.norm(np.array(g.char_pos(c)) - ZUN_HQ))
+            zun = find_zun(g)
             phase = None; t = 0.0; done = False
             while t < 160.0 and not done:
                 if os.environ.get("NPCFINE") and phase and phase.startswith("B"):

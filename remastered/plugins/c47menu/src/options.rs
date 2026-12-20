@@ -19,7 +19,7 @@ use crate::*;
 use core::sync::atomic::{AtomicUsize, AtomicIsize, Ordering::SeqCst};
 
 static OP_ON: AtomicUsize = AtomicUsize::new(0);
-static OP_SCREEN: AtomicUsize = AtomicUsize::new(0);                // 0 none, 1 sound, 2 graphics, 3 mouse & keyboard
+pub(crate) static OP_SCREEN: AtomicUsize = AtomicUsize::new(0);                // 0 none, 1 sound, 2 graphics, 3 mouse & keyboard
 static OP_SLIDER: AtomicUsize = AtomicUsize::new(0);
 static OP_NEXT: AtomicUsize = AtomicUsize::new(0);
 static OP_HOVER: AtomicUsize = AtomicUsize::new(0);                 // row id + 1

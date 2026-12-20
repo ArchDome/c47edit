@@ -15,7 +15,7 @@ back afterwards):
 5. a new start with an ini without GradeStrengthKey: the plugin takes K from Hitman.cfg.
 `--stock` = the main checkout's c47menu.asi (expected FAIL before the merge).   exit 0 = pass
 """
-import os, sys, re, struct, shutil, ctypes
+import os, sys, re, struct, shutil, ctypes, time
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
@@ -60,7 +60,7 @@ def main():
     t2 = re.sub(r'<Mapping Action="RR\w+">\s*(<Key SCode="\d+"/>\s*)*</Mapping>\s*', "", t)
     if t2 != t: open(cfg, "w", encoding="latin-1", newline="").write(t2)
     labels = nk_labels()
-    headless.Game.KEYS.setdefault("k", (0x4b, 0x25))
+    headless.Game.KEYS.setdefault("k", (0x4b, 0x25)); headless.Game.KEYS.setdefault("l", (0x4c, 0x26))
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, plugins=[asi])
     res = {}
     try:
@@ -194,6 +194,83 @@ def main():
             print("Load default WSAD: Grade strength row %r; after Cancel the plugin keeps %r" % (t5, rows5.get("RRGradeStrength")))
             res["load default -> mod defaults, Cancel keeps"] = t5 == "F8" and rows5.get("RRGradeStrength") == 0x4b
         res["crouch hold / toggle row"] = ok4
+        # 6. arrows / D-pad walk the key list (native_keys.rs nk_step; c47menu_nk_nav = target | moves << 16,
+        #    target = row index or 0x1000 | button id; writes the list's scroll position)
+        def opt(): return g.plugin_call(asi, "c47menu_options")
+        def nav():
+            v = g.plugin_call(asi, "c47menu_nk_nav", (buf,))
+            return v & 0xffff, v >> 16, f32(buf)
+        def down(n, key="arrowdown"):
+            for _ in range(n): g.press(key); g.advance(0.15)
+            g.advance(0.3)
+        page = open_keys()
+        if page and G.wait_opt(opt, 3):
+            rows = page_rows(page, len(rows))
+            down(1); t1 = nav()[0]                             # the first press starts at the pointed row (the
+            for _ in range(len(rows) + 8):                     # page keeps its scroll): walk Up to the first row
+                if nav()[0] == 0: break
+                down(1, "arrowup")
+            t0 = nav()[0]
+            print("arrows: first Down -> 0x%x, Up to the top -> 0x%x" % (t1, t0))
+            down(13)
+            t, moves, pos = nav()
+            cur = g.menu_cursor()
+            ty = screen_pos(rows[t][3])[1] if t < len(rows) else -1
+            g.shot(os.path.join(OUT, "native_keys_arrows.png"))
+            print("arrows: 13 Downs -> row %d %r, scroll %.0f, pointer %s, row y %.0f" % (
+                t, rows[t][1] if t < len(rows) else "?", pos, cur, ty))
+            res["Down walks the rows + list scrolls"] = t == (t0 + 13) and t < len(rows) and pos > 0 and \
+                cur is not None and abs(cur[1] - ty) < 14 and 150 <= ty <= 350
+            # Enter = the stock click: capture, then L rebinds the highlighted row
+            if t >= len(rows): raise RuntimeError("arrows lost the list")
+            g.press("enter"); g.advance(0.5)
+            armed = p.read(page + 0x47, 1)[0]
+            g.press("l"); g.advance(0.5)
+            tl = page_rows(page, len(rows))[t][2]
+            print("Enter on row %d: capture armed %d, L -> row %r" % (t, armed, tl))
+            res["Enter + key rebinds the row"] = armed == 1 and tl == "L"
+            # past the last row: Load default x2, then Ok / Cancel (then it loops to the top)
+            seen = []
+            for _ in range(len(rows) + 8):
+                down(1); tt = nav()[0]; seen.append(tt)
+                if tt == 0x1000 | 1000: break
+            print("Down past the end: ... %s" % ", ".join("0x%x" % s for s in seen[-6:]))
+            res["Down past the last row -> buttons, Ok, Cancel"] = len(rows) - 1 in seen and \
+                {0x1000 | 0x3ea, 0x1000 | 0x3eb, 0x1000 | 999, 0x1000 | 1000} <= set(seen)
+            g.press("enter"); g.advance(1.5)                   # Enter on Cancel closes the page (L not kept)
+            _, rows6 = nk()
+            print("Enter on Cancel: screen %d" % (opt() & 0xf))
+            res["Enter on Cancel closes"] = opt() & 0xf != 3
+            # the pad: D-pad down x3 + A = capture, Esc during the capture = stock (capture ends, page stays)
+            page = open_keys()
+            if page and G.wait_opt(opt, 3):
+                def tap(b):
+                    g.plugin_call(asi, "c47menu_fake_pad", (b, 0, 0))
+                    n0 = g.plugin_call(asi, "c47menu_paddbg") >> 8; t1 = time.time()
+                    for _ in range(3): g.step(1); time.sleep(0.03)
+                    while g.plugin_call(asi, "c47menu_paddbg") >> 8 == n0 and time.time() - t1 < 2.0:
+                        g.step(1); time.sleep(0.03)
+                    g.plugin_call(asi, "c47menu_fake_pad", (0, 0, 0))
+                    for _ in range(3): g.step(1); time.sleep(0.03)
+                    g.advance(0.4)
+                down(1)                                        # from the top of the list (the page keeps its scroll)
+                for _ in range(len(rows) + 8):
+                    if nav()[0] == 0: break
+                    down(1, "arrowup")
+                a0, m0, _ = nav()
+                tap(0x2); tap(0x2); tap(0x2); a1, m1, _ = nav()
+                tap(0x1000); armed = p.read(page + 0x47, 1)[0]
+                g.press("esc"); g.advance(0.5)
+                after = p.read(page + 0x47, 1)[0]; still = opt() & 0xf
+                print("pad: from row 0x%x D-pad down x3 -> 0x%x (%d moves), A armed %d; Esc -> armed %d, screen %d" % (
+                    a0, a1, m1 - m0, armed, after, still))
+                # a tap held past the 400 ms repeat delay (wall clock, a loaded machine) adds a repeat = one more row
+                res["pad D-pad walks + A captures"] = a0 == 0 and 3 <= a1 <= 7 and armed == 1
+                res["Esc during capture = stock"] = after == 0
+                g.plugin_call(asi, "c47menu_fake_pad", (0xffffffff, 0, 0))
+                g.menu_click(*G.CANCEL); g.advance(1.0)
+            else: res["pad page opens"] = False
+        else: res["arrows page opens"] = False
         res["alive"] = g.alive()
     except Exception as e:
         print("error:", e); res["ran"] = False

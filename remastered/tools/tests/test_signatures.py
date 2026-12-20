@@ -131,6 +131,7 @@ checks = [
     ("c47menu native_keys page 0xd4() key texts (wrapped)", dlc, dlc.u32(0x0feb5aac + 0xd4), 0),
     ("c47menu native_keys page 0xd8() duplicates (wrapped)", dlc, dlc.u32(0x0feb5aac + 0xd8), 0),
     ("c47menu native_keys ZBUTTON 0x4c4() id", dlc, dlc.u32(0x0feb8be8 + 0x4c4), 0),
+    ("c47menu native_keys ZScrollArea 0x498(pos, update) scroll the key list", dlc, dlc.u32(0x0febb4a4 + 0x498), 2),
 ]
 VT_CFG = 0x0feb5b88                       # c47gfx: the Graphics screen (StateConfigDisplay)
 checks.append(("c47gfx screen (vt+0xc0)() changed", dlc, dlc.u32(VT_CFG + 0xc0), 0))

@@ -55,6 +55,7 @@ static mut NK_POS: [usize; NK_N] = [usize::MAX; NK_N]; // row i -> index in NK_A
 static mut NK_SEEN: [usize; NK_N] = [0; NK_N];         // the key (VK) last put into / taken from the config
 pub(crate) static NK_ON: AtomicUsize = AtomicUsize::new(0);
 static NK_IN_DEDUP: AtomicUsize = AtomicUsize::new(0);
+static NK_PAGE: AtomicUsize = AtomicUsize::new(0);       // the last Mouse & Keyboard page seen (0xd4 hook)
 static NK_PAGE_DEFAULT: AtomicUsize = AtomicUsize::new(0); // inside the page's Load default buttons
 static NK_APPLIED: AtomicUsize = AtomicUsize::new(0);  // test export: applies seen (Ok on the page)
 static NK_DLC: AtomicUsize = AtomicUsize::new(0);
@@ -248,6 +249,7 @@ unsafe extern "thiscall" fn nk_dedup(this: usize) -> usize {
 unsafe extern "thiscall" fn nk_text(this: usize) -> usize {
     let orig: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(ORIG[5].load(SeqCst));
     let r = orig(this);
+    NK_PAGE.store(this, SeqCst);
     let p = NK_POS[CROUCH_MODE];
     let rows = u32at(this + 0x48);
     if p != usize::MAX && rows != 0 {
@@ -278,6 +280,164 @@ pub(crate) unsafe fn nk_crouch_flip() {
     let v = (CROUCH_TOGGLE.load(SeqCst) == 0) as usize;
     CROUCH_TOGGLE.store(v, SeqCst);
     crate::options::write_ini(b"Menu\0", b"CrouchToggle\0", v);
+}
+
+// ---------------------------------------------------------------- arrows / D-pad on the key list (owner: "list gets arrows")
+// The stock page has no keyboard navigation (mouse + scroll bar only), and menu.rs' nearest-button walk sent the arrows
+// into options.rs' Item keys panel. Here Up / Down step through one loop: the page's buttons above the list (Mouse speed
+// knob, Invert mouse), every row of the list (stock + ours), then the buttons below it (Load default x2, Ok, Cancel).
+// The game's pointer is put on the target (the stock hover look), the ZScrollArea (page +0x4c; scroll position f32
+// +0xe5, visible height f64 +0xd1, 0x498(pos, 1) scrolls; probe: its one child "FuskeGroup" moves to -pos) scrolls the
+// row into view, and Accept is menu.rs' normal click at the pointer (= the stock capture, or our Hold / Toggle flip).
+// While the page waits for a key (+0x47) nothing is taken: the arrow / Enter / Esc goes to the game's capture.
+const SA_SET: usize = 0x498;
+static NK_NAV_MOVES: AtomicUsize = AtomicUsize::new(0);  // test export: steps made
+static NK_NAV_TARGET: AtomicUsize = AtomicUsize::new(0); // test export: the target (row i = i, else 0x1000 | button id)
+// the last step's target object and the screen point the pointer was put on: while the pointer is still there, that is
+// where the next step starts (the nearest-target guess can pick the neighbour after a scroll moved the rows under it)
+static NK_LAST: AtomicUsize = AtomicUsize::new(0);
+static NK_LAST_XY: AtomicUsize = AtomicUsize::new(0);    // (x as i16) << 16 | (y as i16), screen units
+
+unsafe fn nk_page_up() -> usize {
+    if NK_ON.load(SeqCst) == 0 || OP_SCREEN.load(SeqCst) != 3 { return 0; }
+    let page = NK_PAGE.load(SeqCst);
+    if page == 0 || !ok(page, 0x50) || u32at(page) != rb(VT_CTRL_PAGE, PREF_BASE, NK_DLC.load(SeqCst)) { return 0; }
+    let win = u32at(page + 8);
+    if win == 0 || !ok(win, 0x48) || u32at(win + 0x3c) & SHOWN == 0 { return 0; }
+    let rows = u32at(page + 0x48); let sa = u32at(page + 0x4c);
+    if rows == 0 || sa == 0 || !ok(sa, 0x110) { return 0; }
+    page
+}
+unsafe fn under(nv: &Nav, mut b: usize, anc: usize) -> bool {
+    for _ in 0..24 { let par = u32at(b + 0x44); if par == 0 || !ok(par, 0x48) { return false; } if par == anc { return true; } b = par; }
+    let _ = nv; false
+}
+/// A button's centre in layout units (menu.rs ancestry: the parents' offsets, the same sums nav_step uses).
+unsafe fn centre(nv: &Nav, b: usize) -> (f32, f32, usize) {
+    let (ox, oy, root) = ancestry(nv, b);
+    (ox + f32at(b + 8) + f32at(b + 0x20), oy + f32at(b + 0xc) + f32at(b + 0x24), root)
+}
+/// Where the pointer goes for a button of this page: the middle of its text, which is the hit area. The page's text
+/// buttons (factory 0xd0, 0x0fd27ac0) sit at their text's anchor: right-aligned (label flag 2 / 0x12: the list's
+/// labels, Load default "numpad", Ok, Cancel) at +8 = the right edge, Load default "WSAD" (0x11) at the left edge
+/// (live dump: Walk forward pos 220 half 43.5 under a group at +30 -> text 163..250; WSAD pos 280 -> text 281..420).
+/// Buttons without text (Invert mouse's box, the Mouse speed knob) the menu.rs way: +8 = the left edge.
+unsafe fn row_point(nv: &Nav, b: usize) -> (f32, f32) {
+    let (ox, oy, _) = ancestry(nv, b);
+    let (x, y, hx, hy) = (f32at(b + 8), f32at(b + 0xc), f32at(b + 0x20), f32at(b + 0x24));
+    let mut c = u32at(b + 0x70); let mut text = false; let mut k = 0;
+    while c != 0 && k < 8 && ok(c, 0x110) {
+        let t = u32at(c + 0x10b);
+        if t != 0 && ok(t, 1) && *(t as *const u8) != 0 { text = true; break; }
+        c = u32at(c + 0x48); k += 1;
+    }
+    let right = text && u32at(b + 0xb4) != 0x3eb;
+    (ox + if right { x - hx } else { x + hx }, oy + y + hy)
+}
+
+/// input.rs do_action, before the other screens' handlers. None = not ours; Some(used).
+pub(crate) unsafe fn nk_action(h: usize, a: Action, repeat: bool) -> Option<bool> {
+    let page = nk_page_up();
+    if page == 0 { return None; }
+    if *((page + 0x47) as *const u8) != 0 {                         // the stock capture waits for a key: it gets it
+        return if a == Action::Back || a == Action::Menu { None } else { Some(false) };
+    }
+    match a {
+        Action::Up | Action::Down => { nk_step(if a == Action::Down { 1 } else { -1 }); Some(true) }
+        Action::Left | Action::Right => {                           // only the Mouse speed knob takes sideways moves
+            let Some(nv) = &NAV else { return Some(true) };
+            if SLIDER_SEL.load(SeqCst) != 0 {
+                if let Some((_, px, py, root)) = pointer_fresh(nv) { slide(h, if a == Action::Right { 1.0 } else { -1.0 }, repeat, px, py, root); }
+            }
+            Some(true)
+        }
+        _ => None,
+    }
+}
+
+unsafe fn nk_step(dir: isize) {
+    let page = nk_page_up(); if page == 0 { return; }
+    let Some(nv) = &mut NAV else { return };
+    let Some((_, px, py, root)) = pointer_fresh(nv) else { return };
+    let (win, rows, sa) = (u32at(page + 8), u32at(page + 0x48), u32at(page + 0x4c));
+    let n = NK_COUNT.load(SeqCst).min(64);
+    if n == 0 { return; }
+    let pos = f32at(sa + 0xe5);
+    let vis = ((sa + 0xd1) as *const f64).read_unaligned() as f32;
+    let lab0 = u32at(rows + 8);
+    let (_, gy, _) = ancestry(nv, lab0);                            // the scrolled group's top on screen
+    let (top, bottom) = (gy + pos, gy + pos + vis);
+    // the page's other buttons: above / below the list
+    let vt_btn = rl(nv, VT_BUTTON);
+    let mut other = [(0usize, 0.0f32, 0.0f32); 16]; let mut no = 0;
+    let mut collect = |b: usize| {
+        if no >= 16 || u32at(b) != vt_btn || u32at(b + 0x3c) & SHOWN == 0 { return; }
+        // the page window's own buttons (Invert mouse, Load default x2, Ok, Cancel) and the Mouse speed knob
+        // (slider page +0x54); not the list's scroll bar knob
+        let par = u32at(b + 0x44);
+        if par != win && par != u32at(page + 0x54) { return; }
+        let (_, _, r) = centre(nv, b);
+        if r != root || f32at(b + 0x20) <= 0.0 { return; }
+        let (cx, cy) = row_point(nv, b);
+        other[no] = (b, cx, cy); no += 1;
+    };
+    for_objects(nv, &mut collect);
+    let other = &mut other[..no];
+    let key = |o: &(usize, f32, f32)| ((o.2 / 10.0) as i32, o.1 as i32);   // reading order: 10-unit lines, then x
+    for i in 1..other.len() { let mut j = i; while j > 0 && key(&other[j]) < key(&other[j - 1]) { other.swap(j, j - 1); j -= 1; } }
+    let above = other.iter().filter(|o| o.2 < top).count();
+    let total = no + n;
+    // the sequence: other[..above], rows 0..n, other[above..]
+    let at = |k: usize| -> (usize, bool) { if k < above { (other[k].0, false) } else if k < above + n { (u32at(rows + (k - above) * 16 + 8), true) } else { (other[k - n].0, false) } };
+    // where the pointer is now: the nearest target (a row only while it is in the list's window)
+    let mut cur = usize::MAX; let mut best = 30.0f32 * 30.0;
+    let last = NK_LAST.load(SeqCst);
+    let lxy = NK_LAST_XY.load(SeqCst);
+    let (lx, ly) = ((lxy >> 16) as u16 as i16 as f32, lxy as u16 as i16 as f32);
+    if last != 0 && (px - lx).abs() < 2.0 && (py - ly).abs() < 2.0 {
+        if let Some(k) = (0..total).find(|&k| at(k).0 == last) { cur = k; best = -1.0; }
+    }
+    for k in 0..total {
+        if best < 0.0 { break; }
+        let (b, is_row) = at(k);
+        if b == 0 { continue; }
+        let (cx, cy) = if is_row { let (_, cy, _) = centre(nv, b); if cy < top || cy > bottom { continue; } row_point(nv, b) } else { (other[if k < above { k } else { k - n }].1, other[if k < above { k } else { k - n }].2) };
+        let d = (cx - px) * (cx - px) + (cy - py) * (cy - py);
+        if d < best { best = d; cur = k; }
+    }
+    let next = if cur == usize::MAX { if dir > 0 { above } else { above + n - 1 } }
+               else { ((cur as isize + dir + total as isize) % total as isize) as usize };
+    let (b, is_row) = at(next);
+    if b == 0 { return; }
+    if is_row {                                                     // scroll it into the list's window
+        let (ry, rh) = (f32at(b + 0xc), 2.0 * f32at(b + 0x24));
+        let mut np = pos;
+        if ry < pos { np = ry - 2.0; } else if ry + rh > pos + vis { np = ry + rh - vis + 2.0; }
+        if np < 0.0 { np = 0.0; }
+        if np != pos {
+            let f: unsafe extern "thiscall" fn(usize, f32, u32) -> usize = core::mem::transmute(vf(sa, SA_SET));
+            f(sa, np, 1);
+        }
+    }
+    let (tx, ty) = row_point(nv, b);
+    let Some(nv) = &mut NAV else { return };
+    put_cursor(nv, root, px, py, tx, ty);
+    NK_LAST.store(b, SeqCst);
+    NK_LAST_XY.store(((tx as i32 as u16 as usize) << 16) | ty as i32 as u16 as usize, SeqCst);
+    let par = u32at(b + 0x44);
+    SLIDER_SEL.store(if !is_row && par != 0 && ok(par, 0x48) && u32at(par) == rl(nv, VT_SLIDER) { par } else { 0 }, SeqCst);
+    NK_NAV_MOVES.fetch_add(1, SeqCst);
+    NK_NAV_TARGET.store(if is_row { next - above } else { 0x1000 | (u32at(b + 0xb4) & 0xfff) }, SeqCst);
+}
+
+/// Test export: the arrows' last target (row index, or 0x1000 | button id) | steps << 16; scroll position in *pos.
+#[no_mangle]
+pub extern "system" fn c47menu_nk_nav(pos: *mut f32) -> usize {
+    unsafe {
+        let page = nk_page_up();
+        if !pos.is_null() { *pos = if page != 0 { f32at(u32at(page + 0x4c) + 0xe5) } else { -1.0 }; }
+        NK_NAV_TARGET.load(SeqCst) | (NK_NAV_MOVES.load(SeqCst) & 0xffff) << 16
+    }
 }
 
 // ---------------------------------------------------------------- the "All mod keys" / Item keys panels (options.rs)

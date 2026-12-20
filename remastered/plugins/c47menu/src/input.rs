@@ -48,6 +48,7 @@ pub(crate) unsafe fn do_action(h: usize, a: Action, repeat: bool) -> bool {
     if sv_action(h, a, repeat) { return true; }                 // saves.rs: the save / load screen is up
     // mission failed: go on (death.rs) - unless a menu is up over it (Accept then clicks the menu's button)
     if a == Action::Accept && !repeat && !matches!(&NAV, Some(nv) if pointer(nv).is_some()) && dh_release() { return true; }
+    if let Some(r) = crate::native_keys::nk_action(h, a, repeat) { return r; }   // Mouse & Keyboard: arrows walk the key list (native_keys.rs)
     if op_action(a, repeat) { return true; }                            // Options screens: the mod's rows (options.rs)
     if ng_action(a, repeat) { return true; }                            // new-game screen: Permadeath (newgame.rs)
     if laptop_action(h, a, repeat) { return true; }             // laptop.rs: back / power buttons
