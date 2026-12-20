@@ -8,7 +8,7 @@ so the owner can drag that one folder onto the external drive. Keeps the newest 
 
 Left out (rebuildable / reinstallable / scratch): build/, playtest game copies (each playtest's Feedback/ IS copied),
 other ioi games/ (except _dumps), backups/ (except the newest zip), tools/re/headless_runs, tools/test-results,
-tools/game-driver screenshots, _tmp_* and __pycache__, the two downloaded sound libraries in HitmanAudioTool.
+tools/game-driver screenshots, .claude/ (helper worktrees), every junction, _tmp_* and __pycache__, the two downloaded sound libraries in HitmanAudioTool.
 Log: tools/test-results/weekly_backup.log
 """
 import ctypes, datetime, glob, os, shutil, subprocess, sys, time
@@ -20,7 +20,7 @@ LOG = os.path.join(HERE, "test-results", "weekly_backup.log")
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 SKIP_DIRS = [os.path.join(C47, p) for p in (
-    "build", "playtests", "other ioi games", "backups", "crashdumps",
+    "build", "playtests", "other ioi games", "backups", "crashdumps", ".claude",
     os.path.join("tools", "re", "headless_runs"), os.path.join("tools", "test-results"),
     os.path.join("tools", "game-driver"),
     os.path.join("editors", "HitmanAudioTool_v1.0.1", "Hitman Absolution Sound Effects"),
@@ -32,7 +32,8 @@ def log(s):
     with open(LOG, "a", encoding="utf-8") as f: f.write(time.strftime("%Y-%m-%d %H:%M ") + s + "\n")
 
 def robocopy(src, dst, *extra):
-    r = subprocess.run(["robocopy", src, dst, *extra, "/R:1", "/W:1", "/NFL", "/NDL", "/NJH", "/NP"],
+    # /XJ: never follow a junction - helper worktrees link the game installs, and following them once made a 216 GB copy
+    r = subprocess.run(["robocopy", src, dst, *extra, "/XJ", "/R:1", "/W:1", "/NFL", "/NDL", "/NJH", "/NP"],
                        capture_output=True, text=True, creationflags=NOWIN)
     if r.returncode >= 8: raise RuntimeError("robocopy %s failed (%d): %s" % (src, r.returncode, r.stdout[-400:]))
 
