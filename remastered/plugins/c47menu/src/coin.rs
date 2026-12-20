@@ -95,8 +95,12 @@ pub(crate) unsafe fn sound_event(nv: &Nav, sp: [f32; 3], radius: f32, typ: u32) 
     let mut n = 0usize;
     let mut extra = 0u32;
     let one = LU_ONE.load(SeqCst) != 0;
+    // the character a thrown item just hit is not a listener of its landing: he is nearest (distance ~0) but not dead
+    // yet that frame, and must not claim the spot (coordinator review 2026-12-20: the test only covered floor landings)
+    let (vic, vic_at) = crate::throw_any::ta_victim();
+    let vic = if vic != 0 && (sus_now(nv) - vic_at).abs() < 1.0 { vic } else { 0 };
     for_objects(nv, &mut |t| {
-        if u32at(t) != vt || !ok(t, 0xa48) || *((t + 0x76e) as *const u8) == 1 { return; }
+        if u32at(t) != vt || !ok(t, 0xa48) || *((t + 0x76e) as *const u8) == 1 || t == vic { return; }
         let brain = u32at(t + 0xa43);
         if brain == 0 { return; }
         let g = u32at(t + 0x44);

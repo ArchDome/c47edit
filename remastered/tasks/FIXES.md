@@ -3194,8 +3194,8 @@ Controls / HUD / cheats:
 - [ ] C5_1 (owner, playtest 040): after "Dr. Kolback's office is upstairs" (owner's words), 47's last line (go through the operating room, then right) is cut off almost at once although the subtitle shows it. Let the line play out.
 - [x] Colour grade toggle already exists: F7 (Ctrl+F7 chapter grade, F8 strength). Tell owner.
 Visual:
-- [ ] Blood on the dangling part of 47's jungle bandana (snapshot 001).
-- [ ] C5_1 operating theatre texture low-res and repeating (snapshot 009).
+- [ ] (2026-12-20: snapshot is 038; not the texture - the engine's wound decals (bloodburst) land on the bandana tail at low health. Fix = plugin skips/shrinks decals on the head mesh (RE needed). OWNER: no blood on the bandana only, or fewer wound decals on 47 overall?) Blood on the dangling part of 47's jungle bandana (snapshot 001).
+- [ ] (2026-12-20: Wall_56 + Wall_57a/Ceiling_15/Floor_53 are 32 px; tools/c47_tex_lowres_boost.py makes 512 px versions (tools/test-results/bw/new), NOT in the pack yet: wire into c47_tex_policy.py + in-game before/after first; tiling unchanged) C5_1 operating theatre texture low-res and repeating (snapshot 009).
 Other:
 - [x] (8ef9aae: it was playtest 038 and a normal Quit (ExitProcess, no WM_CLOSE) misread; c47menu now logs {"e":"exit"}, companion exitkind.py; test_exit_vs_crash PASS) Session ended "game crashed" at 18:20:24 (uptime 30:56) right after Options -> Pop scene -> Intro.zip: maybe a quit from the menu that the companion read as a crash. Check the exit path.
 - Ideas (tasks/IDEAS.md candidates): hollow logs to hide in; climb the big boulder by the plane / tree branches via ladder animation on vines; companion records gameplay at ~1 fps in the background and deletes it afterwards.
