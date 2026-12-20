@@ -44,6 +44,7 @@ pub(crate) static mut HEAD_DEG: f32 = 40.0;            // [Camera] HeadFollowAng
 pub(crate) static mut BODY_DPS: f32 = 120.0;           // [Camera] BodyTurnSpeed: deg/s (game time) the body turns at
 pub(crate) static mut NECK_DEG: f32 = 60.0;            // [Camera] HeadNeckLimit: the head never turns further than this off the chest
 static mut CATCH: bool = false;                        // the body is turning after the camera (HeadFollow)
+static mut WAS_STRANGLE: bool = false;                 // the last input frame was strangling (follow_input)
 static mut IN_T: f64 = -1.0;                           // game time of the last input frame (follow_input), -1 = none yet
 static mut HEAD_T: f64 = -1.0;                         // game time of the last head pose (head_pose)
 static mut FOLLOW: bool = false;                       // this camera frame: free look (classic mode / first person)
@@ -221,7 +222,13 @@ unsafe fn follow_input(hero: usize) {
         if t.read_unaligned() != 1.0 { st &= !0x60; t.write_unaligned(0.0); *dbg.add(10) = (*dbg.add(10)).wrapping_add(1); }
         else { KEY_TURN = 3; }
     }
-    if st & 0x60 == 0 && st & 0x0800_0000 == 0 {
+    // test_garrote_camera (2026-12-20): during the strangle the engine turned his body heading with the mouse further
+    // than the camera (-99 deg vs -76.8 for 2400 px); at the end he kept it, and the 22 deg left was inside HeadFollow's
+    // HEAD_DEG, so only his head turned. The strangle's end starts the body catch-up turn ("he turns afterwards").
+    let strangling = st & 0x0800_0000 != 0;
+    if WAS_STRANGLE && !strangling { CATCH = true; }
+    WAS_STRANGLE = strangling;
+    if st & 0x60 == 0 && !strangling {
         // the gap from his LIVE heading (the camera frame's ORB can be stale: frames where the camera doesn't update
         // while his input runs made him spin round - seen after input was switched back on)
         let gap = wrap_pi(live_heading(hero) + HH_OFFS - CH);

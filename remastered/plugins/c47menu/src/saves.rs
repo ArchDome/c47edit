@@ -1732,36 +1732,38 @@ static SV_WI_DBG: AtomicUsize = AtomicUsize::new(0);              // tests: kept
 #[no_mangle]
 pub extern "system" fn c47menu_sv_items() -> usize { SV_WI_DBG.load(SeqCst) }
 
-/// Is `par` a level group (not ROOT, not 47, not a character)?
-unsafe fn level_parent(nv: &Nav, par: usize, hero_grp: usize) -> bool {
-    if !ok(par, 0x38) || par == hero_grp { return false; }
-    let nm = match cstr_at(u32at(par + 0x34), 48) { Some(n) => n, None => return false };
-    if nm == b"ROOT" || nm == b"Hero" { return false; }
-    let vt = rl(nv, VT_TLO); let mut ch = false;
-    for_objects(nv, &mut |t| { if !ch && u32at(t) == vt && ok(t, 0x48) && u32at(t + 0x44) == par { ch = true; } });
-    !ch
-}
 /// The level's world items: (wrapper, template name, parent) into `out`. Returns how many.
+/// Messy soak (C1_4 seed 47, 2026-12-20): the first MAX_WITEMS Item wrappers of the object table were taken as
+/// candidates BEFORE the level-group test - C1_4 has far more wrappers than that (every guard's gun, 47's ~26 items),
+/// so which lying items a save / load saw depended on the table order: a load left a lying AK47 the save had not seen
+/// (26 -> 27), or missed saved ones. Now every wrapper is tested (characters' groups collected once, a level_parent
+/// test per wrapper would scan the table again) and only the level's own items count against MAX_WITEMS.
+static mut WI_GROUPS: [usize; 1024] = [0; 1024];
+static SV_WI_OVER: AtomicUsize = AtomicUsize::new(0);              // tests: world items past MAX_WITEMS (last scan)
+#[no_mangle]
+pub extern "system" fn c47menu_sv_items_over() -> usize { SV_WI_OVER.load(SeqCst) }
 unsafe fn witems_now(nv: &Nav, out: &mut [(usize, usize, usize); MAX_WITEMS]) -> usize {
     let grp = items_group(nv);
     if grp == 0 { return 0; }
-    let vt = rl(nv, VT_ITEM);
+    let vt = rl(nv, VT_ITEM); let vtl = rl(nv, VT_TLO);
     let h = hero(nv); let hg = if ok(h, 0x48) { u32at(h + 0x44) } else { 0 };
-    let mut cand = [(0usize, 0usize); MAX_WITEMS]; let mut nc = 0;
+    let gs = &mut *core::ptr::addr_of_mut!(WI_GROUPS); let mut ng = 0usize;
+    for_objects(nv, &mut |t| { if ng < gs.len() && u32at(t) == vtl && ok(t, 0x48) { gs[ng] = u32at(t + 0x44); ng += 1; } });
+    let gs = &gs[..ng];
+    let (mut n, mut over) = (0usize, 0usize);
     for_objects(nv, &mut |w| {
-        if nc >= MAX_WITEMS || u32at(w) != vt || !ok(w, 0x74) { return; }
-        let par = u32at(w + 0x44);
+        if u32at(w) != vt || !ok(w, 0x74) { return; }
         if u32at(w + 0x3c) & 0x400 != 0 { return; }                // hidden: no world item (see wi_hide)
-        if ok(par, 0x38) { cand[nc] = (w, par); nc += 1; }
-    });
-    let mut n = 0;
-    for &(w, par) in cand[..nc].iter() {
-        if !level_parent(nv, par, hg) { continue; }
-        let t = template_of(grp, w);
-        let tn = obj_name(t);
-        if !ok(tn, 1) { continue; }
+        let par = u32at(w + 0x44);
+        // a level group: not ROOT, not 47's, not a character's (level_parent's rule)
+        if !ok(par, 0x38) || par == hg || gs.contains(&par) { return; }
+        match cstr_at(u32at(par + 0x34), 48) { Some(nm) if nm != b"ROOT" && nm != b"Hero" => {}, _ => return }
+        let tn = obj_name(template_of(grp, w));
+        if !ok(tn, 1) { return; }
+        if n >= MAX_WITEMS { over += 1; return; }
         out[n] = (w, tn, par); n += 1;
-    }
+    });
+    SV_WI_OVER.store(over, SeqCst);
     n
 }
 unsafe fn copy_name(dst: &mut [u8; 48], src: usize) {

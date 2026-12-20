@@ -98,6 +98,14 @@ static RS_SEEN: AtomicUsize = AtomicUsize::new(0);                           // 
 #[no_mangle]
 pub extern "system" fn c47menu_rs() -> usize { RS_DBG.load(SeqCst) | RS_STATE.load(SeqCst) }
 static RS_SKIPS: AtomicUsize = AtomicUsize::new(0);
+/// OK clicks repeated because the "restart?" box was still up RS_OK_CHECK_MS after the click (tests: all restarts).
+static RS_RECLICKS: AtomicUsize = AtomicUsize::new(0);
+static RS_RECLICK_N: AtomicUsize = AtomicUsize::new(0);     // this restart's
+const RS_OK_CHECK_MS: u32 = 1500;
+const RS_RECLICK_MAX: usize = 30;
+static RS_DOWN_AT: AtomicUsize = AtomicUsize::new(0);
+#[no_mangle]
+pub extern "system" fn c47menu_rs_reclicks() -> usize { RS_RECLICKS.load(SeqCst) }
 /// For tests: death-screen Enter presses.
 #[no_mangle]
 pub extern "system" fn c47menu_rs_skips() -> usize { RS_SKIPS.load(SeqCst) }
@@ -114,6 +122,7 @@ pub(crate) unsafe fn rs_tick(now: u32) {
     RS_DBG.fetch_add(1 << 16, SeqCst);
     match st {
         1 => {                                       // death screen: skip it until the briefing laptop is up
+            RS_RECLICK_N.store(0, SeqCst);
             crate::skip_hint::cs_skip_release(h);
             if button_shown(nv, b"ButtonOk") {       // a skip press already landed on the laptop: its "restart?" box is up
                 RS_SEEN.store(0, SeqCst); RS_STATE.store(2, SeqCst); RS_AT.store(now as usize, SeqCst);
@@ -146,13 +155,30 @@ pub(crate) unsafe fn rs_tick(now: u32) {
         }
         3 => {                                       // button down (window centre = no cursor movement), then up
             let c = click_lparam(nv, h, 0.0, 0.0);
-            crate::load_lock::lk_post(h, 0x0201, 1, c);
+            crate::load_lock::lk_click_down(h, c);
+            RS_DOWN_AT.store(now as usize, SeqCst);
             RS_STATE.store(4, SeqCst); RS_AT.store(now.wrapping_add(250) as usize, SeqCst);
         }
         4 => {
+            // the up only once the game thread has pumped the down (test_saves_respawn: right after the death laptop
+            // came up the game's frames were long - its "restart?" box took ~6 s to follow the power press - and a
+            // down + up 250 ms apart by the clock came through in ONE pump: the laptop's poll never saw the button
+            // down and the OK click was lost, up to ~15 s of clicks in a row). At most 3 s.
+            if !crate::load_lock::lk_click_pumped() && now.wrapping_sub(RS_DOWN_AT.load(SeqCst) as u32) < 3000 {
+                RS_AT.store(now.wrapping_add(50) as usize, SeqCst); return;
+            }
             let c = click_lparam(nv, h, 0.0, 0.0);
             crate::load_lock::lk_post(h, 0x0202, 0, c);
-            RS_STATE.store(0, SeqCst);
+            RS_STATE.store(5, SeqCst); RS_AT.store(now.wrapping_add(RS_OK_CHECK_MS) as usize, SeqCst);
+        }
+        5 => {
+            // the click is checked: test_saves_respawn (2 of 6 runs) - the OK click on the death laptop's "restart?" box
+            // was lost (state 4), the box stayed up, and this went idle as if the restart had started: the load's phase 2
+            // then pressed power at the box for 120 s, no restart. OK still shown = click it again.
+            if button_shown(nv, b"ButtonOk") && RS_RECLICK_N.load(SeqCst) < RS_RECLICK_MAX {
+                RS_RECLICKS.fetch_add(1, SeqCst); RS_RECLICK_N.fetch_add(1, SeqCst);
+                RS_STATE.store(2, SeqCst); RS_AT.store(now as usize, SeqCst);
+            } else { RS_STATE.store(0, SeqCst); }
         }
         _ => RS_STATE.store(0, SeqCst),
     }

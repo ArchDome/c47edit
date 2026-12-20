@@ -404,3 +404,8 @@ FOR PLAYTEST 041 (after 040)
 173. Throw a knife or bottle near 3+ idle guards while unseen: only the NEAREST walks over; the others turn their heads to him for ~4 s and stay. Watch for stuck heads or guards mid-chat.
 174. Knife-kill a guard with 2-3 others nearby: only one should come (before, the victim's scream sent all of them). Too forgiving? Tell me.
 175. Binoculars: the m after the distance is a bit larger and thicker, with a soft outline.
+176. Die, then press OK on the laptop's "restart?" box: the restart should always start (before, the click was sometimes lost and the laptop sat there).
+177. Busy levels (C1_2, C1_4): F9 after picking up and dropping several guns. Lying items should come back exactly; no extra AK or missing gun.
+178. C5_1: F5, play a bit, F9. 47 should be back where he saved, with his inventory, and the dead still dead (before, a load could restart the mission bare).
+179. Garrote: look around with the mouse during a strangle. Afterwards 47 should turn to face where the camera looks (before, he ended ~20 deg off and stayed so).
+180. C1_4: walk into the sea below the HQ. 47 should sink and drown (before, he stood on the water line forever).

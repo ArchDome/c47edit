@@ -128,6 +128,18 @@ def held(g):
     h = g.hero(); w = g.p.u32(h + 0x4c) if h else 0
     if not w: return "", 0
     m = g.p.u32(w + 0x70)
+    if not m:
+        # checkpoint.rs held_wrapper's rule: in C5_1 hero +0x4c holds the level start's "OutLine" object (no model) and
+        # the item in hand is a child of its parent (the "Hero" group) - read as '?' before, 2026-12-20 runs 1-3
+        try:
+            c = g.p.u32(g.p.u32(w + 0x44) + 0x70)
+            vt = g.p.modules()["hitmandlc.dlc"] - 0x0fcc0000 + 0x0fec78fc      # an 'Item' wrapper only (not e.g. PullWeapon)
+            for _ in range(16):
+                if not c: break
+                if c != w and g.p.u32(c) == vt and g.p.u32(c + 0x70):
+                    return g.p.cstr(g.p.u32(g.p.u32(c + 0x70) + 0x34), 48), c
+                c = g.p.u32(c + 0x48)
+        except OSError: pass
     return (g.p.cstr(g.p.u32(m + 0x34), 48) if m else "?"), w
 
 def use_item(g, w):
@@ -288,12 +300,20 @@ def heavy_snap(g):
     for nm, t in tc.chars(g).items():
         if nm in s["chars"]: s["chars"][nm]["state"] = state(g, t)
     try:
-        for o, holder, model, pname, *_ in wrappers(g):
+        for o, holder, model, pname, pos, *_ in wrappers(g):
             if not model or pname in ("ROOT", ""): continue
+            # a gun in a character's hand (or 47's) is that character's state, not a world item: C1_4 step 22 - a
+            # guard alerted at the save held his Beretta, the same guard after the load had his holstered (no wrapper)
+            # = the alert state (living / states checks), which the saves restore by state name. Kept as a note.
+            if pname == "Hero" or pname in s["chars"]:
+                s.setdefault("held_items", collections.Counter())[model] += 1
+                continue
             s["items"][model] += 1
+            hid = False
             try:
-                if g.p.u32(o + 0x3c) & 0x400: s["hidden"][model] += 1
+                if g.p.u32(o + 0x3c) & 0x400: s["hidden"][model] += 1; hid = True
             except OSError: pass
+            s.setdefault("wraps", {}).setdefault(model, []).append((hex(o), pname, hex(holder), pos, "hidden" if hid else ""))
     except Exception as e: R.log("note", "world items not read: %r" % e)
     return s
 
@@ -378,9 +398,21 @@ def compare(c, a_list, after, under_fire):
         out.append(("living where saved", "%d of %d living characters over 2 m from their saved spot: %s" % (len(off), len(walkers), off[:8])))
     if a["sedated"] is not None and after["sedated"] is not None and a["sedated"] != after["sedated"]:
         out.append(("sleepers asleep", "sedated %d at the save, %d after the load" % (a["sedated"], after["sedated"])))
+    # visible items only: the load's world-item restore (saves.rs witems_restore) takes a re-killed guard's gun that fell
+    # elsewhere (or one 47 had picked up) out of play by HIDING it (flag 0x400: not drawn, no pickup) and makes the saved
+    # one at its saved spot - the hidden wrapper stays in the object table. Counting hidden ones too failed every load
+    # after a kill (C5_1: HKMP5 13 -> 15 = the 2 visible guns at their saved spots + the 2 re-killed guards' guns hidden)
+    # and the other way round when the save was made in a copy that already had hidden ones (C1_2 Uzi 4 -> 1).
+    ha, hb = a.get("held_items") or {}, after.get("held_items") or {}
+    dh = {m: (ha.get(m, 0), hb.get(m, 0)) for m in set(ha) | set(hb) if ha.get(m, 0) != hb.get(m, 0)}
+    if dh: R.log("note", "guns in characters' hands (save, load) differ: %s" % dh)
+    vis = lambda x, m: x["items"][m] - x["hidden"][m]
     for m in set(a["items"]) | set(after["items"]):
-        if not any_ok(lambda x: x["items"][m] == after["items"][m]):
-            out.append(("world items", "%s: %d at the save, %d after the load" % (m, a["items"][m], after["items"][m])))
+        if not any_ok(lambda x: vis(x, m) == vis(after, m)):
+            out.append(("world items", "%s: %d at the save, %d after the load (visible; hidden %d / %d)" % (m, vis(a, m), vis(after, m), a["hidden"][m], after["hidden"][m])))
+            R.log("note", "world items %s at the save (wrapper, parent, holder, pos; %d Item wrappers in all, plugin: %s past its cap): %s" % (
+                  m, sum(a["items"].values()), c.call("c47menu_sv_items_over"), a.get("wraps", {}).get(m)))
+            R.log("note", "world items %s after the load: %s" % (m, after.get("wraps", {}).get(m)))
     return out
 
 def fail(c, check, detail, kind="game?"):
@@ -846,7 +878,11 @@ def write_plugin(level):
     os.makedirs(PLUG, exist_ok=True); shutil.copy2(SRC_ASI, ASI)
     try: base = open(os.path.join(headless.GAME, "scripts", "c47menu.ini"), encoding="latin-1").read()
     except OSError: base = ""
-    sets = [("Menu", "ThirdPersonMode", "1"), ("Menu", "PlaytestDebug", "1" if F12 else "0"), ("Saves", "Enabled", "1"), ("Throw", "Enabled", "1")]
+    # AutosaveMinutes=0: a respawn loads the NEWEST save, and the test compares with its own last F5. On Easy (this test)
+    # the 5-minute autosave came ~2 s before 47 was shot dead (C1_2 seed 47 step 16, 2026-12-20): the respawn rightly
+    # loaded that autosave (47 under fire at 111 hp, 2 more guards dead) and the test reported 7 "failures" against the
+    # older F5. (Autosaves are not what this soak checks.)
+    sets = [("Menu", "ThirdPersonMode", "1"), ("Menu", "PlaytestDebug", "1" if F12 else "0"), ("Saves", "Enabled", "1"), ("Saves", "AutosaveMinutes", "0"), ("Throw", "Enabled", "1")]
     if level == "C5_1": sets += [("Syringe", "Enabled", "1"), ("Syringe", "Uses", "9"), ("Syringe", "TargetPolicy", "2")]
     with open(os.path.join(PLUG, "c47menu.ini"), "w", encoding="latin-1") as f: f.write(ini_set(base, sets))
 
@@ -878,6 +914,8 @@ def play_level(lv, rng):
             if LEVEL_SECS and time.time() - tl0 > LEVEL_SECS:
                 R.log("note", "time budget: %.0f s of steps used, %d of %d steps done (--long = all)" % (time.time() - tl0, R.step - 1, STEPS)); break
             i = rng.choices(range(len(ACTIONS)), weights)[0]
+            try: resp0 = (c.call("c47menu_sv_respawns") or 0) & 0xff; loads_b = ((c.call("c47menu_sv_dbg") or 0) >> 8) & 0xff
+            except Exception: resp0 = loads_b = None
             try:
                 if hp(g) is not None and hp(g) <= 0 and c.floor[0]:      # died on its own anyway: the respawn prompt
                     R.log("note", "47 died on his own"); R.current = "die"; act_die(c, rng); continue
@@ -891,7 +929,24 @@ def play_level(lv, rng):
                 if "47 not found" in repr(e) or "read failed at 8 " in repr(e):
                     try: g._hero = 0; g.hero(); gone = False
                     except Exception: gone = True
+                    # 2026-12-20 (C1_2 step 19): 47 was shot dead during the kill step and the step's own held left
+                    # click landed on the death screen, where a click = Accept = respawn (death.rs dh_msg) - the level
+                    # went because the respawn was restarting it. That is a respawn: wait for it and check it.
+                    try: resp1 = (c.call("c47menu_sv_respawns") or 0) & 0xff
+                    except Exception: resp1 = None
+                    if gone and resp0 is not None and resp1 is not None and resp1 != resp0:
+                        R.log("note", "47 was killed during %s and the step's own click / key accepted the respawn (respawns %d -> %d)" % (R.current, resp0, resp1))
+                        c.floor[0] = 0
+                        try: r = wait_after_trigger(c, loads_b, "respawn (during %s)" % R.current, time.time())
+                        finally: c.floor[0] = HP_FLOOR
+                        if r is not None: after_load_checks(c, "respawn")
+                        continue
                     if gone:
+                        try:
+                            sc = [l.rstrip()[-50:] for l in g.take_log() if "cene" in l]
+                            R.log("note", "47 gone: exception %r; new scene lines %s; plugin %s" % (e, sc[-6:], {k[8:]: hex(c.call(k) or 0) for k in (
+                                  "c47menu_drown", "c47menu_sv_respawns", "c47menu_rs", "c47menu_checkpoint", "c47menu_ql_stats", "c47menu_death", "c47menu_sv_dbg")}))
+                        except Exception as e2: R.log("note", "47 gone: plugin state not read: %r" % e2)
                         fail(c, "level still loaded", "47 is gone from the object table during %s (last scenes %s)" % (R.current, LAST_SCENES[-3:]), "game?")
                         raise LevelGone()
                 R.log("test error", "%s: %r" % (NAMES[i], e)); traceback.print_exc()

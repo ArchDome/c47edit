@@ -51,6 +51,12 @@ def deep_bed(tag, o):
     for him), as C2_1's harbour water and the sea: he sinks through and drowns, bodies sink out of sight."""
     return tag == "C1_4" and (o.path[-1:] == ["C1-4_GardenBalcony"]) and o.name.startswith("River floor_")
 
+def sea_plane(tag, o):
+    """C1_4's sea: OceanWater is one flat sheet at y -687 (Background 0 already) with NoWalk 1, and that alone held 47
+    up: he waded in, stood on the sheet and never drowned (the level has no sea bed - nothing else covers the water
+    below it). NoWalk 0 lets him through (own DBL, it is the only user of its block anyway)."""
+    return tag == "C1_4" and o.classname == "ZSTDOBJ" and o.name == "OceanWater" and o.path[-1:] == ["C1-4_TriadLeaderHQOutside"]
+
 def own_dbl(lv, o):
     """Give o its own property block: DBLs are shared (the stream bed's with 4296 other objects) and c47spk's save
     writes a shared block from the first object that has it, so an edit on a later sharer would be lost - and on the
@@ -71,6 +77,8 @@ def apply(lv, tag):
             pos = struct.unpack_from("<3f", sopp.maindata, lv.header(o.hoff)[4])
             if pos[1] < -DOWN / 2: continue                       # already down
             H._set_place(lv, o, pos=(pos[0], pos[1] - DOWN, pos[2])); n += 1
+        elif sea_plane(tag, o) and o.get("NoWalk") == 1:
+            own_dbl(lv, o); o.set("NoWalk", 0)
         elif deep_bed(tag, o) and o.get("Background") == 1:
             own_dbl(lv, o); o.set("Background", 0)
     return n

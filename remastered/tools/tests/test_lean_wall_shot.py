@@ -62,6 +62,11 @@ def main():
                     Q = P + f * 150
                     v = c - Q; L = float(np.linalg.norm(v))
                     if ray(Q, -u * 25) or not ray(Q, v * (1 - 60 / L)): continue   # not inside the wall; G only through it
+                    # the gate's own ray (75 cm along his side, facing G) must meet the wall on one side: 2026-12-20 the
+                    # found spots had the wall end before it (the lean went into open space past the wall's end, the gate
+                    # rightly let it, and even stock step-out shots never reached G - 'never refuses' was the set-up)
+                    sv = np.array([-v[2], 0.0, v[0]]) / L
+                    if not (ray(Q, sv * 70) or ray(Q, -sv * 70)): continue
                     floor = lambda p: ray(p, np.array([0, -160.0, 0])) and not ray(p, np.array([0, -100.0, 0]))
                     if not floor(Q) or not floor(P) or not floor(c): continue   # a floor 1-1.6 m under the chest (not the void)
                     setup = (t, c, u, dw, Q); break
@@ -102,6 +107,9 @@ def main():
                 lean(d); g.advance(0.1); lean(0); g.advance(0.1); lean(d); g.advance(0.8)   # double tap: step out
                 hs = g.p.u32(g.hero() + 0x3034); lr = lean(99); gw = call("c47menu_lean_wall", 0)
                 print("   lean export %#x (held %d, hero bits %d, posts %d), gate reads %d, refusals %d" % (lr, lr & 3, (lr >> 2) & 3, (lr >> 8) & 0xfff, gw >> 16, gw & 0xffff))
+                wy = call("c47menu_lean_why"); print("   gate exits: off %d, leaning %d, no clock %d, camera stale %d, ray clear %d, refused %d" % tuple((wy >> (5 * k)) & 31 for k in range(6)))
+                ll = struct.unpack("<9f", g.p.read(base + b.exports["c47menu_lean_last"], 36)); hp = g.hero_pos()
+                print("   last gate ray from %s reach %s cam right %s; 47 at %s, u %s, Q %s" % tuple(str(tuple(round(x, 2) for x in v)) for v in (ll[0:3], ll[3:6], ll[6:9], hp, u, Q)))
                 for _ in range(3):
                     u32.PostMessageW(g.hwnd, 0x0201, 1, centre); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, centre); g.advance(0.7)
                 print("   %s, step-out %s: hero state %#x" % (label, "left" if d < 0 else "right", hs))

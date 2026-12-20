@@ -41,8 +41,8 @@ did not run them again after that. They are class C "sound check pending" where 
 
 ## Proposed known-fail list (12, was 22)
 
-test_foot_stance, test_garrote_camera, test_lean_wall_shot, test_playthrough_messy, test_saves_respawn,
-test_street_civilians, test_strafe_pose, test_crouch_pose, test_water_walls, test_hitman_oneliners
+test_foot_stance, test_playthrough_messy,
+test_street_civilians, test_strafe_pose, test_crouch_pose, test_hitman_oneliners
 (residual 1-in-5), and the two sound-pending graphics tests test_stencil, test_alpha_coverage.
 That is 12 names; test_hitman_oneliners could come off if the test is made to force an attack on 47.
 
@@ -58,3 +58,13 @@ saves_respawn stall, the garrote end turn) say what was tried.
 - Tests that only pass alone (RUN_ALONE) did pass alone here; the ship-batch failures noted in FIXES (cinematic_cursor
   "passes alone") were not load at all: it is the recycled-projectile bug, ~50 % per run.
 - Memory: the C4 patch_level jobs reach 2.5 GB each; RUN_ALL_SPLIT lets run_all start up to 4 at once.
+
+## 2026-12-20 follow-up (coordinator)
+- test_garrote_camera: FIXED in the mod (d7049f7): the engine turns 47's body with the mouse during the strangle further than
+  the camera; the 22 deg left sat in HeadFollow's dead zone. Strangle end starts the body catch-up. PASS (2.6 deg off).
+- test_lean_wall_shot: the GATE was right, the TEST set-up was wrong: its spots had the wall end before the gate's side ray
+  (lean into open space past the wall's end; even stock step-out shots never reached G). The set-up now needs the side ray
+  to meet the wall. PASS (refusals +101 on the wall side). New exports c47menu_lean_why (gate exits) and c47menu_lean_last.
+- test_saves_respawn: FIXED by the saves merge 67eb76f (lost OK click re-clicked): 7/7 on the branch + 1/1 on main.
+- test_water_walls: FIXED (f49ed8c): C1_4's OceanWater sheet (NoWalk 1) held 47 at the water line; NoWalk 0 -> he sinks and drowns. PASS garden/sea/river on main.
+- List is now 8.

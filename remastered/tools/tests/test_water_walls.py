@@ -59,6 +59,8 @@ def data():
         bed_want = 5 if tag == "C1_4" else 0
         good = n > 0 and len(want) > 0 and moved == want and down and len(bed) == bed_want and all(
             rr_water_walls.deep_bed(tag, objs[i]) and objs[i].get("Background") == 0 for i in bed)
+        sea = [o for o in objs if rr_water_walls.sea_plane(tag, o)]
+        good &= len(sea) == (1 if tag == "C1_4" else 0) and all(o.get("NoWalk") == 0 for o in sea)   # the sea sheet lost NoWalk
         print("  data %s: %d walls 10 km down (%d position entries moved), other objects moved: %d, floors opened %d%s" % (
             tag, len(moved & want), n, len(moved - want), len(bed), "" if good else "   <- FAIL"))
         ok &= good

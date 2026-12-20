@@ -84,6 +84,15 @@ pub(crate) unsafe fn lk_post(h: usize, msg: u32, wp: usize, lp: isize) {
         if btn != 0 && !down { p(h, WM_LK_MARK, 0x100 | btn, 0); }    // lk_msg clears the button when this comes through
     } }
 }
+/// restart.rs's OK click: the left button down (lk_post), then a marker behind it - lk_click_pumped() = the game thread
+/// has pumped the down, so an up posted now comes in a later pump (a down + up in one pump never shows in a poll).
+static CLICK_PUMPED: AtomicUsize = AtomicUsize::new(0);
+pub(crate) unsafe fn lk_click_down(h: usize, lp: isize) {
+    CLICK_PUMPED.store(0, SeqCst);
+    lk_post(h, 0x0201, 1, lp);
+    if let Some(nv) = &NAV { if let Some(p) = nv.post { p(h, WM_LK_MARK, 0x200, 0); } }
+}
+pub(crate) fn lk_click_pumped() -> bool { CLICK_PUMPED.load(SeqCst) != 0 }
 fn ours(msg: u32, wp: usize, lp: isize) -> bool {
     if let Some(k) = key_slot(msg, wp) {
         let _ = lp;
@@ -201,6 +210,7 @@ fn btn_bit(msg: u32) -> usize {
 /// Game thread, first thing in menu_proc. Some(r) = swallowed.
 pub(crate) unsafe fn lk_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     if msg == WM_LK_MARK {
+        if wp & 0x200 != 0 { CLICK_PUMPED.store(1, SeqCst); return Some(0); }
         if wp & 0x100 != 0 { (*core::ptr::addr_of_mut!(OURS_DOWN))[wp & 0xff] = 0; } else { P_PUMPED.store(1, SeqCst); }
         return Some(0);
     }

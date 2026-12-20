@@ -74,10 +74,22 @@ static CK_WHY: AtomicUsize = AtomicUsize::new(0);
 #[no_mangle]
 pub extern "system" fn c47menu_ck_why() -> usize { CK_WHY.load(SeqCst) }
 /// `hr` is the restarted mission's 47 (not the one the load started with).
+/// Messy soak C5_1 (seed 47 step 21, 2026-12-20): a QuitLevel load read "no 47" for a moment while the OLD level was
+/// still up (ck_why 0x..0103: reasons 1 and 2), took the old 47 that came back at the same address for the fresh one,
+/// and replayed onto the old level 6 s after F9 - the fresh mission then ran with nothing restored (47 at the start,
+/// the bodies in Being.Respawn, the living at their start spots). A 47 at the old address counts as the fresh one only
+/// once a scene has been pushed since the load started (airport.rs am_seq; every restart route pushes the mission).
+static CK_SEQ0: AtomicUsize = AtomicUsize::new(0);
+static CK_SAME_WAIT: AtomicUsize = AtomicUsize::new(0);
+/// Tests: times phase 1 / 2 saw the old 47's address back with no scene pushed yet (not taken as the fresh 47).
+#[no_mangle]
+pub extern "system" fn c47menu_ck_same_wait() -> usize { CK_SAME_WAIT.load(SeqCst) }
 unsafe fn new_hero(hr: usize) -> bool {
     if hr == 0 { return false; }
     if hr != CK_OLD_HERO.load(SeqCst) { return true; }
-    CK_HERO_GONE.load(SeqCst) != 0
+    if CK_HERO_GONE.load(SeqCst) == 0 { return false; }
+    if crate::airport::am_hooked() && crate::airport::am_seq() == CK_SEQ0.load(SeqCst) { CK_SAME_WAIT.fetch_add(1, SeqCst); return false; }
+    true
 }
 static CK_STEP1: AtomicUsize = AtomicUsize::new(0);             // this load's step 1 (WM_CK 1) is done
 pub(crate) static CK_DEFER: AtomicUsize = AtomicUsize::new(0);  // for tests: replay steps put off (hero_ids_ok)
@@ -577,7 +589,8 @@ pub(crate) unsafe fn ck_start(h: usize, kill: bool) -> bool {
     let ql = kill && crate::restart::ql_start(h, true);
     if kill && !ql && !rs_kill() { return false; }
     let now = match TICKS { Some(t) => t(), None => return false };
-    CK_OLD_HERO.store(old, SeqCst); CK_HERO_GONE.store(0, SeqCst); CK_WHY.store(0, SeqCst);
+    CK_OLD_HERO.store(old, SeqCst); CK_HERO_GONE.store(0, SeqCst); CK_WHY.store(0, SeqCst); CK_OPT_ESC.store(0, SeqCst); CK_OPT_AT.store(0, SeqCst);
+    CK_SEQ0.store(crate::airport::am_seq(), SeqCst);
     CK_ROW.store(level_row(nv), SeqCst); CK_MR_N.store(0, SeqCst);
     RS_HWND.store(h, SeqCst); RS_AT.store(now.wrapping_add(2500) as usize, SeqCst);
     // the restart route may take long: C1_4 on a busy PC needed 40 s of death screen, then the laptop (playtest 007)
@@ -604,7 +617,7 @@ pub(crate) unsafe fn ck_soft_start(h: usize) -> bool {
     if !(*core::ptr::addr_of!(CK)).valid || RS_STATE.load(SeqCst) != 0 { return false; }
     let now = match TICKS { Some(t) => t(), None => return false };
     crate::loadscreen::ls_load_start();
-    CK_OLD_HERO.store(0, SeqCst); CK_HERO_GONE.store(0, SeqCst); CK_ROW.store(1, SeqCst); CK_MR_N.store(0, SeqCst); RS_HWND.store(h, SeqCst);
+    CK_OLD_HERO.store(0, SeqCst); CK_HERO_GONE.store(0, SeqCst); CK_ROW.store(1, SeqCst); CK_OPT_ESC.store(0, SeqCst); CK_OPT_AT.store(0, SeqCst); CK_MR_N.store(0, SeqCst); RS_HWND.store(h, SeqCst);
     CK_AT.store(now.wrapping_add(120_000) as usize, SeqCst); CK_RS2_SINCE.store(0, SeqCst);
     CK_PHASE.store(2, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store(now as usize | 1, SeqCst); CK_STEP1.store(0, SeqCst);
     true
@@ -627,6 +640,12 @@ static CK_BRIEFS: AtomicUsize = AtomicUsize::new(0);
 #[no_mangle]
 pub extern "system" fn c47menu_ck_briefs() -> usize { CK_BRIEFS.load(SeqCst) }
 static CK_CUT_AT: AtomicUsize = AtomicUsize::new(0);           // next skip press allowed (ticks)
+static CK_OPT_AT: AtomicUsize = AtomicUsize::new(0);           // phase 2: a stray Options screen first seen (| 1) / last Esc
+static CK_OPT_ESC: AtomicUsize = AtomicUsize::new(0);          // this load's Escs at it
+static CK_OPT_ESCS: AtomicUsize = AtomicUsize::new(0);
+/// Tests: Escs phase 2 pressed at a stray Options screen (all loads).
+#[no_mangle]
+pub extern "system" fn c47menu_ck_opt_esc() -> usize { CK_OPT_ESCS.load(SeqCst) }
 static CK_CUTSKIP: AtomicUsize = AtomicUsize::new(0);
 /// Test export: skip presses a load made for a skippable cutscene in the fresh mission (C5_1's intro).
 #[no_mangle]
@@ -781,7 +800,24 @@ pub(crate) unsafe fn ck_tick(now: u32) {
             let hr = hero(nv);
             let why_ = if hr == 0 { 1 } else if !new_hero(hr) { 2 } else if !ok(hr, 0x3030) { 4 }
                 else if ((hr + 0x3024) as *const i32).read_unaligned() <= 0 { 8 } else if laptop_up() { 16 } else if menu_up_worker(now) { 32 } else { 0 };
-            if why_ != 0 { CK_RUN_SINCE.store(0, SeqCst); why(why_); return; }
+            if why_ != 0 {
+                CK_RUN_SINCE.store(0, SeqCst); why(why_);
+                // soak C5_1 (test_playthrough_messy seed 47, step 21): one of the briefing presses above landed just
+                // after the laptop had gone, in the fresh mission, where Esc opens the Options screen. This phase then
+                // waited behind it (menu up), WM_CK 1 was put off (not 47's scene: CK_AT = 60 s), the phase gave up and
+                // the load restored the living with NO replay: 47 at the mission start without his inventory, the dead
+                // alive again. A menu with the new 47 alive behind it and no laptop = that screen: Esc closes it (every
+                // 1.6 s, 3 times per load at most).
+                if why_ == 32 && !laptop_buttons(nv) && CK_OPT_ESC.load(SeqCst) < 3 {
+                    let at = CK_OPT_AT.load(SeqCst);
+                    if at == 0 { CK_OPT_AT.store(now as usize | 1, SeqCst); }
+                    else if now.wrapping_sub(at as u32) > 1600 {
+                        rs_press(h, 0x1b, 0x01); CK_OPT_AT.store(now as usize | 1, SeqCst);
+                        CK_OPT_ESC.fetch_add(1, SeqCst); CK_OPT_ESCS.fetch_add(1, SeqCst);
+                    }
+                } else { CK_OPT_AT.store(0, SeqCst); }
+                return;
+            }
             let since = CK_RUN_SINCE.load(SeqCst);
             if since == 0 { CK_RUN_SINCE.store(now as usize | 1, SeqCst); return; }
             if now.wrapping_sub(since as u32) < 1000 { return; }

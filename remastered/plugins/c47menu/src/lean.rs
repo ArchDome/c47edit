@@ -227,14 +227,25 @@ pub(crate) unsafe fn lean_wall_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualPr
 }
 
 /// Game thread, from the stub: the lean key `side` (0 left, 1 right) is down; 1 = let the game lean, 0 = refuse.
+static LW_WHY: [AtomicUsize; 6] = [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)];
+/// Tests: the gate's last ray: start (3 f32), reach vector (3 f32), the camera's right row (3 f32).
+#[no_mangle]
+pub static mut c47menu_lean_last: [f32; 9] = [0.0; 9];
+fn lw_why(k: usize) { LW_WHY[k].fetch_add(1, SeqCst); }
+/// Tests: lean_gate exits, 5 bits each (saturating view): [0] off / no hero, [1] already leaning, [2] no clock,
+/// [3] camera row stale, [4] ray clear, [5] refused (a wall).
+#[no_mangle]
+pub extern "system" fn c47menu_lean_why() -> u32 {
+    let mut r = 0u32; for k in 0..6 { r |= (LW_WHY[k].load(SeqCst).min(31) as u32) << (5 * k); } r
+}
 pub(crate) unsafe extern "C" fn lean_gate(h: usize, side: u32) -> u32 {
     LEAN_GATED.fetch_add(1, SeqCst);
-    if !LEAN_WALL || h == 0 || !ok(h, 0x3038) { return 1; }
+    if !LEAN_WALL || h == 0 || !ok(h, 0x3038) { lw_why(0); return 1; }
     let bit = if side == 0 { ST_LEAN_L } else { ST_LEAN_R };
-    if u32at(h + 0x3030) as u32 & bit != 0 { return 1; }             // already leaning that way: Hitman 2 checks on entry
-    let now = match lean_ms() { Some(t) => t, None => return 1 };
+    if u32at(h + 0x3030) as u32 & bit != 0 { lw_why(1); return 1; }             // already leaning that way: Hitman 2 checks on entry
+    let now = match lean_ms() { Some(t) => t, None => { lw_why(2); return 1 } };
     let age = now.wrapping_sub(LEAN_CAM_AT) as i32;
-    if LEAN_CAM_AT == 0 || !(0..=500).contains(&age) { return 1; }
+    if LEAN_CAM_AT == 0 || !(0..=500).contains(&age) { lw_why(3); return 1; }
     let cr = LEAN_CAM_R;
     // 47's own side row: the one of his matrix's rows that lies along the camera's right (signed by it)
     let mut dir = cr; let mut best = 0.5f32;
@@ -247,8 +258,10 @@ pub(crate) unsafe extern "C" fn lean_gate(h: usize, side: u32) -> u32 {
     }
     let k = if side == 0 { -LEAN_WALL_DIST } else { LEAN_WALL_DIST };
     let p0 = [f32at(h + 0x8e8), f32at(h + 0x8ec) + LEAN_WALL_H, f32at(h + 0x8f0)];
-    if lean_ray(p0, [dir[0] * k, 0.0, dir[2] * k]) { LEAN_REFUSED.fetch_add(1, SeqCst); return 0; }
-    1
+    { let g = core::ptr::addr_of_mut!(c47menu_lean_last) as *mut f32;
+      for i in 0..3 { *g.add(i) = p0[i]; *g.add(3 + i) = dir[i] * k; *g.add(6 + i) = cr[i]; } }
+    if lean_ray(p0, [dir[0] * k, 0.0, dir[2] * k]) { LEAN_REFUSED.fetch_add(1, SeqCst); lw_why(5); return 0; }
+    lw_why(4); 1
 }
 
 /// Scene ray (as first_person.rs fp_clamp_ray: scene vfunc 0x3c0, mask FirstPersonWallMask) from p0 along d: hit?

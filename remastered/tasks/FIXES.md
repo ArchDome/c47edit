@@ -419,7 +419,7 @@ Playtest notes:
   with NO plugins, so a level-script change since ~12/10 - bisect the C1_2 build); test_banana_cheat (FIXED 2eb5cdc: menu::ok
   remembers faulting pages and asks VirtualQuery - ~1900 objects per level, stock too, have an unreadable +0x34 name;
   PASS under C47_CRASHLOG);
-  test_garrote_camera (backburner: end turn); test_lean_wall_shot (known since 12/05); test_foot_stance and
+  test_foot_stance and
   test_street_civilians (WIP features, off); test_guard_patch_stack / test_playthrough_messy (30-min timeouts).
   Note for the owner: in C1_4 with every weapon, quick key 1 now gives the sword / Persuader before the wire.
 - [ ] test_hud_toggle + test_door_guard: pass alone, fail under ship load (centre dot flag lags after F4; talk-loop measure 0.34 vs 0.37). ui-native has the dot race.
@@ -2684,6 +2684,10 @@ count" lines; written by HitmanDlc 0xfd06470, read by 0xfd33370 = count of item 
   snapping ~99 deg, ~22 deg past the camera (test_garrote_camera fails since before 023; not the auto-drag). GIFs in
   tools/test-results/gifs/garrote_camera*.gif; the strangle's own close camera hid his body. A fixed side camera for
   captures would show it (~30-45 min).
+  - 2026-12-20 FIXED (c47turn camera.rs follow_input): the engine turns his body heading with the mouse during the
+    strangle further than the camera (-99 vs -76.8); the 22 deg left sat inside HeadFollow's 40 deg dead zone, so only
+    his head turned. The strangle's end now starts the body catch-up turn: -79.4 vs -76.8 (2.6 off), test PASS; the
+    garrote/head-follow/free-look tests PASS.
 - **Silverballer grip medallion** (owner 2026-12-10): the small round Hitman-insignia piece on the grip of the owner's
   Silverballer model is too low-poly (reads as an octagon). Raise its polygon count so it's a smooth circle.
 - **Dual Uzis + making new animations** (owner 2026-12-10, "we can figure this out together"; wants to learn
