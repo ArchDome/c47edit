@@ -617,6 +617,10 @@ def patch_level(src, dst, tag, from_handmade):
         import rr_small_lines
         out = rr_small_lines.patch(tag, read, zr.namelist())
         if out: swap.update(out); notes.append("small lines x%d" % len(out))
+    if on("cut_chats"):                                # C3_1 barman's greeting, C5_1 SWAT radio dispatch (cut voiced lines)
+        import rr_cut_chats
+        out = rr_cut_chats.patch(tag, read, zr.namelist())
+        if out: swap.update(out); notes.append("cut chats")
     if on("dog_lines"):                                # 47's cut lines to a guard dog going for him
         import rr_dog_lines
         out = rr_dog_lines.patch(tag, read, zr.namelist())
@@ -1441,6 +1445,8 @@ def main():
                         "DamageMulAllRanges=1\n"
                         "; KnifeWeaponDamage=1: a knife stab = the knife's damage x body part, like a shot (the game: body part only = 6-7 stabs)\n"
                         "KnifeWeaponDamage=1\n"
+                        "; CasingLifeMul=4: spent shell casings stay 4x as long (and 4x as many at once); 1 = as the game (max 12)\n"
+                        "CasingLifeMul=4\n"
                         "DebrisGravity=%d\n"
                         "DoorsStayOpen=%d\n"
                         "Subtitles=1\n"
@@ -1628,8 +1634,10 @@ def main():
                               "HeadRadiusCm=20\n"
                               "HeadCm=150\n"
                               "LegCm=90\n"
-                              "; a chest kill the engine did not carry out within DieMs: the Die native (death clip; no ragdoll or kill\n"
-                              "; credit). 0 = never.\n"
+                              "; a chest kill the guard's script state swallowed (e.g. a latent wait): WakeIdle=1 puts the script in\n"
+                              "; Being.Idle and sends the hit again (the engine's death: ragdoll, kill credit). Still alive after that,\n"
+                              "; within DieMs: the Die native (death clip; no ragdoll or kill credit). 0 = never.\n"
+                              "WakeIdle=1\n"
                               "DieMs=300\n"
                               "; noise: when it lands, everyone within NoiseCm hears it (the coin's sound type 21: an idle guard who can't\n"
                               "; see 47 walks over to look). 0 = silent.\n"

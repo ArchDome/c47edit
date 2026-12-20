@@ -6,7 +6,8 @@ Start=50, Suspicion=1 SuspicionMeter=1 (Normal). The suspicion meter is forced t
 bars are up at once. Checks (window pixels from c47menu_hud_bar_rects):
   1. both bars drawn (meter frames, slow-mo frames rise),
   2. both vertical (height >= 4 x width), side by side (same bottom), in the bottom-left quarter,
-  3. no overlap between: the suspicion bar, its warning triangle, the slow-mo bar, its label, the SA circle.
+  3. no overlap between: the suspicion bar, its warning triangle, the slow-mo bar, its label, the SA circle and the
+     debug stats column (engine debug forced on; owner saw it run onto the SLOW-MO label at 640x480).
 Screenshot: test-results/hud_bars.png.  `--stock`: no plugin -> FAIL.  exit 0 = pass
 """
 import os, shutil, struct, sys
@@ -18,7 +19,7 @@ import test_checkpoint as tc
 RUN_ALONE = True
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "hud_bars_plugin")
-NAMES = ["suspicion bar", "warning triangle", "slow-mo bar", "SLOW-MO label", "SA circle"]
+NAMES = ["suspicion bar", "warning triangle", "slow-mo bar", "SLOW-MO label", "SA circle", "debug stats column"]
 
 def make_plugin():
     os.makedirs(PLUG, exist_ok=True)
@@ -47,6 +48,7 @@ def main():
         tc.wait_limo(g)
         tc.run(g, 3.0)
         call("c47menu_sus_preview", 1)
+        res["debug var forced on"] = call("c47menu_rt_debug", 1) == 1      # the debug stats column (rt_mini) draws too
         met = lambda: struct.unpack("<i", struct.pack("<I", call("c47menu_slowmo_test", 0, 6) & 0xffffffff))[0]
         k = g.p.modules()["kernel32.dll"] + headless.Game._k32["GetProcAddress"]
         meter = g.remote.call(k, (g.plugin_handles[asi], g.remote.alloc(b"c47menu_meter\0")))
@@ -54,11 +56,11 @@ def main():
         tc.run(g, 1.0)
         m1, s1 = struct.unpack("<i", g.p.read(meter, 4))[0], met()
         img = g.shot(os.path.join(OUT, "hud_bars.png"))
-        buf = g.remote.alloc(bytes(64)); call("c47menu_hud_bar_rects", buf)
-        r = [list(struct.unpack("<4f", g.p.read(buf + 16 * i, 16))) for i in range(4)]
+        buf = g.remote.alloc(bytes(80)); call("c47menu_hud_bar_rects", buf)
+        r = [list(struct.unpack("<4f", g.p.read(buf + 16 * i, 16))) for i in range(5)]
         cw, ch = img.size                                                   # the client area as captured
         c = (ch / 14.0, ch - ch / 14.0, ch / 48.0)                         # rating.rs rt_circle (y down here)
-        r.append([c[0] - c[2], c[1] - c[2], c[0] + c[2], c[1] + c[2]])
+        r.insert(4, [c[0] - c[2], c[1] - c[2], c[0] + c[2], c[1] + c[2]])   # NAMES order: ..., SA circle, stats column
         print("window %dx%d; meter frames %d -> %d, slow-mo frames %d -> %d" % (cw, ch, m0, m1, s0, s1))
         for n, b in zip(NAMES, r): print("  %-18s (%.0f, %.0f)-(%.0f, %.0f)" % ((n,) + tuple(b)))
         res["both bars drawn"] = m1 > m0 and s1 > s0
@@ -66,8 +68,8 @@ def main():
         vert = lambda b: (b[3] - b[1]) >= 4 * (b[2] - b[0]) > 0
         res["both vertical"] = vert(sus) and vert(smo)
         res["side by side, same bottom"] = abs(sus[3] - smo[3]) < 2 and sus[2] <= smo[0]
-        res["bottom-left quarter"] = all(b[0] >= 0 and b[2] < cw / 2 and b[1] > ch / 2 and b[3] <= ch for b in r)
-        bad = [(NAMES[i], NAMES[j]) for i in range(5) for j in range(i + 1, 5) if overlap(r[i], r[j])]
+        res["bottom-left quarter"] = all(b[0] >= 0 and b[2] < cw / 2 and b[1] > ch / 2 and b[3] <= ch for b in r[:5])
+        bad = [(NAMES[i], NAMES[j]) for i in range(6) for j in range(i + 1, 6) if overlap(r[i], r[j])]
         print("overlaps: %r" % bad)
         res["nothing overlaps"] = not bad
     except SystemExit as e:

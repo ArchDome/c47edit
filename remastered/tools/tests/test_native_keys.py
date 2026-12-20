@@ -245,11 +245,15 @@ def main():
             page = open_keys()
             if page and G.wait_opt(opt, 3):
                 def tap(b):
+                    # release as soon as the press is seen (D-pad: the list moved; A: the row armed), not after a
+                    # wall-clock wait: on a busy PC (C47_LOW_PRIO) the old paddbg wait outlived the 400 ms repeat
+                    # delay and one tap walked 9 rows (2026-12-19), so A then hit Cancel and closed the page
+                    seen = (lambda: nav()[1] != m_0) if b != 0x1000 else (lambda: p.read(page + 0x47, 1)[0] != 0)
+                    m_0 = nav()[1]
                     g.plugin_call(asi, "c47menu_fake_pad", (b, 0, 0))
-                    n0 = g.plugin_call(asi, "c47menu_paddbg") >> 8; t1 = time.time()
-                    for _ in range(3): g.step(1); time.sleep(0.03)
-                    while g.plugin_call(asi, "c47menu_paddbg") >> 8 == n0 and time.time() - t1 < 2.0:
-                        g.step(1); time.sleep(0.03)
+                    t1 = time.time()
+                    while not seen() and time.time() - t1 < 3.0:
+                        g.step(1)
                     g.plugin_call(asi, "c47menu_fake_pad", (0, 0, 0))
                     for _ in range(3): g.step(1); time.sleep(0.03)
                     g.advance(0.4)

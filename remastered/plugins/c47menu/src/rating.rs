@@ -342,9 +342,11 @@ unsafe fn rt_mini(g: &Gl, hdc: usize, s: &Stats, lap: bool) {
     let rating = rt_title(s);
     let col = title_col(rating);
     let white = (0.92, 0.92, 0.88);
-    let sc = if lap { 1.0 } else { 0.8 };
+    // debug column (the laptop shows no HUD bars): its last row must stay above the vertical bars' labels (slowmo.rs /
+    // meter.rs hud_bar_slot: the warning triangle above them starts at ~0.627 of the height): 18.8 steps from 0.05 end ~0.58
+    let sc = if lap { 1.0 } else { 0.62 };
     let mut y = 0.05f32;
-    let step = if lap { 0.045 } else { 0.036 };
+    let step = if lap { 0.045 } else { 0.028 };
     let mut r = [0i32; 4];
     let w = (g.win_from_dc)(hdc);
     if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 64 || r[3] < 48 { return; }
@@ -368,6 +370,10 @@ unsafe fn rt_mini(g: &Gl, hdc: usize, s: &Stats, lap: bool) {
     for (label, v) in ba_rows(s).iter() {
         let mut b = [0u8; 40]; let mut n = 0usize; row_text(&mut b, &mut n, label, *v);
         ov_draw_pos(g, hdc, &b, Some(cw * 0.02), Some(y * ch), white, sc); y += step;
+    }
+    if !lap {   // tests (test_hud_bars): the column's box, longest row ~18 characters
+        let fh = (ch / 24.0).max(14.0) * sc;
+        hud_bar_note(4, [cw * 0.02, 0.05 * ch - fh, cw * 0.02 + 18.0 * fh * 0.56, (y - step) * ch + fh * 0.25]);
     }
 }
 /// The Badass rows (pause menu, laptop list): value -1 = mm:ss of the play time, -2 = "N%" accuracy, -3 = "N of M" slips.

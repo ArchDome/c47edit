@@ -397,3 +397,7 @@ FOR PLAYTEST 041 (after 040)
 166. Options > Mouse & Keyboard: every mod key is now a row of the game's own key list (scroll down). Rebind one (e.g. Grade strength), press Ok, check the key works in a mission and after a restart; try the Crouch key Hold / Toggle row and Load default.
 167. Binoculars: a thin dim "m" after the stock DIST. number.
 168. C5_1: the orderly's last line (operating theatre, then right) now plays out in full.
+169. Spent shell casings stay on the floor 4x longer (12 s, up to 40 at once). Shoot a full clip and watch them.
+170. C3_1 casino bar (2nd floor): walk up to the barman. He says "What's your poison?" and 47 answers "Arsenic, but Scotch will do." (restored unused lines, once per mission). Check 47's line isn't cut off.
+171. With the engine debug view on, the Silent Assassin stats column on the left is a bit smaller so it no longer runs onto the slow-mo / suspicion bars.
+172. Thrown knife at an idle guard (e.g. C1_2 right after the limo arrives): he now dies properly (ragdoll) and counts as a kill, like an alert guard.

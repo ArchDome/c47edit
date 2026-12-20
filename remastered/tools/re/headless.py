@@ -44,6 +44,17 @@ k32 = ctypes.windll.kernel32; u32 = ctypes.windll.user32
 k32.VirtualProtectEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
 try: u32.SetProcessDPIAware()
 except Exception: pass
+# No crash / error dialogs on the owner's desktop (owner 2026-12-19: nothing may pop up while they play): a test game
+# that crashes would otherwise get Windows' "stopped working" box on the interactive desktop. The error mode is
+# inherited by CreateProcess children (no CREATE_DEFAULT_ERROR_MODE here): SEM_FAILCRITICALERRORS 0x1 |
+# SEM_NOGPFAULTERRORBOX 0x2 | SEM_NOOPENFILEERRORBOX 0x8000. Crashes still reach c47's crash catcher and its log.
+try: k32.SetErrorMode(k32.GetErrorMode() | 0x8003) if hasattr(k32, "GetErrorMode") else k32.SetErrorMode(0x8003)
+except Exception: pass
+# C47_LOW_PRIO=1: this process and the test games it starts (the priority class is inherited) run below normal, so a
+# game the owner is playing keeps the CPU. Off by default: timing-sensitive tests (suspicion rise times) may slow.
+if os.environ.get("C47_LOW_PRIO") == "1":
+    try: k32.SetPriorityClass(k32.GetCurrentProcess(), 0x4000)     # BELOW_NORMAL_PRIORITY_CLASS
+    except Exception: pass
 
 def _dpi_thread():
     """Make THIS thread system-DPI-aware, whatever the process's mode, and return Python's awareness (0 unaware,

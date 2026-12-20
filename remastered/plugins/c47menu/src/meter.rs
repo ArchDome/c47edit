@@ -54,14 +54,14 @@ pub(crate) fn hud_bar_slot(ch: f32, slot: usize, size: f32) -> (f32, f32, f32, f
     (x0, y1 - ch * 0.26 * size, x0 + w, y1)
 }
 /// For tests: the last drawn boxes (window px, y down): 0 suspicion bar, 1 its warning triangle, 2 the slow-mo bar,
-/// 3 its "SLOW-MO" label (estimated as ov_draw_pos sizes it).
-static mut BAR_RECTS: [[f32; 4]; 4] = [[0.0; 4]; 4];
-pub(crate) fn hud_bar_note(i: usize, r: [f32; 4]) { unsafe { if i < 4 { (*core::ptr::addr_of_mut!(BAR_RECTS))[i] = r; } } }
+/// 3 its "SLOW-MO" label (estimated as ov_draw_pos sizes it), 4 the debug stats column (rating.rs rt_mini).
+static mut BAR_RECTS: [[f32; 4]; 5] = [[0.0; 4]; 5];
+pub(crate) fn hud_bar_note(i: usize, r: [f32; 4]) { unsafe { if i < 5 { (*core::ptr::addr_of_mut!(BAR_RECTS))[i] = r; } } }
 /// Test export: copies the 4 boxes (16 floats) to `out`.
 #[no_mangle]
 pub extern "system" fn c47menu_hud_bar_rects(out: *mut f32) -> usize {
-    unsafe { if !out.is_null() { core::ptr::copy_nonoverlapping(core::ptr::addr_of!(BAR_RECTS) as *const f32, out, 16); } }
-    4
+    unsafe { if !out.is_null() { core::ptr::copy_nonoverlapping(core::ptr::addr_of!(BAR_RECTS) as *const f32, out, 20); } }
+    5
 }
 /// Test switch: draw the suspicion meter at 60 % even with nobody noticing 47 (screenshots of both bars at once).
 pub(crate) static SUS_PREVIEW: AtomicUsize = AtomicUsize::new(0);
@@ -190,4 +190,10 @@ pub(crate) unsafe fn sus_draw(g: &Gl, hdc: usize) {
     (g.matrix_mode)(0x1701); (g.pop_matrix)();
     (g.pop_attrib)();
     *mdbg(0) += 1;
+}
+
+/// Test export: forces the engine debug var (the debug stats column, rating.rs rt_mini) on (1) / off (0).
+#[no_mangle]
+pub extern "system" fn c47menu_rt_debug(on: usize) -> usize {
+    unsafe { let v = ip_debug_var(); if v == 0 { return 0; } (v as *mut f32).write_unaligned(on as f32); 1 }
 }

@@ -586,6 +586,11 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         if !mem.is_null() { kd_hook(mem.add(0x100), dlc, vprot, fic, gpi); }   // damage.rs: knife stabs
     }
     if on(b"DoorsStayOpen\0") { do_hook(dlc, vprot, fic); }          // doors.rs: open doors stay open
+    if gpi != 0 {                                                 // debris.rs CasingLife: spent casings live N times longer
+        let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        let n = f(b"Menu\0".as_ptr(), b"CasingLifeMul\0".as_ptr(), 4, core::ptr::addr_of!(INI) as *const u8);
+        cl_hook(dlc, vprot, fic, n as i32);
+    }
     if on(b"DebrisGravity\0") {                                   // debris.rs (bit 0x100000)
         let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
         if !mem.is_null() && dg_hook(mem, dlc, vprot, fic) { state |= 0x100000; }

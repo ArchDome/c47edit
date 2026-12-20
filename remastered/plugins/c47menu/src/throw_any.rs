@@ -79,9 +79,10 @@ const VT_ITEM_WRAP: usize = 0x0fec_78fc;                    // 'Item' wrapper cl
 /// [48] why the last release was refused / what held_wrapper saw (1 no hero, 2 hero ids, 3 empty hands, 4 no group
 /// ref, 5 not in the inventory list but thrown anyway, 0 ok), [49] releases of type 5, [50] drop retries, [51]
 /// raises started, [52] held-pose replays, [53] last elevation deg x 10 (i32), [54] last flight ms, [55] last launch
-/// speed cm/s, [56] taps after a raise (must stay 0), [57] last camera pitch deg x 10 (i32)
+/// speed cm/s, [56] taps after a raise (must stay 0), [57] last camera pitch deg x 10 (i32); [64] swallowed hits
+/// sent again after the wake (WakeIdle), [65] of them the engine's kill
 #[no_mangle]
-pub static mut c47menu_throw: [u32; 64] = [0; 64];
+pub static mut c47menu_throw: [u32; 68] = [0; 68];
 unsafe fn dbg(i: usize) -> *mut u32 { (core::ptr::addr_of_mut!(c47menu_throw) as *mut u32).add(i) }
 
 /// Test export: as if G had been held `ms` milliseconds and released (the game thread acts next frame).
@@ -442,6 +443,7 @@ static mut TA_LAT_ARM: f32 = 60.0;
 static mut TA_LAT_CHEST: f32 = 25.0;
 static mut TA_LEG_FRAC: f32 = 0.8;
 static mut TA_DIE_S: f32 = 0.3;                            // [Throw] DieMs: the Die fallback's wait (0 = none)
+static mut TA_WAKE: bool = true;                           // [Throw] WakeIdle: a swallowed kill wakes the script (send_hit)
 #[derive(Clone, Copy)]
 struct Hit { t: usize, at: f32, zone: u32, knife: bool, gref: usize, pos: [f32; 3], dir: [f32; 3], w: usize, spot: [f32; 3] }
 static mut TA_HIT: Hit = Hit { t: 0, at: 0.0, zone: 0, knife: false, gref: 0, pos: [0.0; 3], dir: [0.0; 3], w: 0, spot: [0.0; 3] };
@@ -507,6 +509,14 @@ unsafe fn send_hit(nv: &Nav, hit: &Hit) {
         if *((hit.t + 0x76e) as *const u8) == 1 { *dbg(38) += 1; }
         else {
             *dbg(39) += 1;
+            // WakeIdle (knife-idle-kill.md): put his script in Being.Idle (no handleEvent of its own: the class handler,
+            // being.sdl's SE_ProjectileHit, answers) and send the hit again -> the engine's own instant death (ragdoll,
+            // Dead state: ActorDeadRef / KillPerson = kill credit). Still alive -> the Die fallback as before.
+            if TA_WAKE && crate::saves::set_state(hit.t, b"Being.Idle", true, b"") {
+                f(hit.t, u32at(hit.t + 0x899) as u32, blk.as_ptr());
+                *dbg(64) += 1;
+                if *((hit.t + 0x76e) as *const u8) == 1 { *dbg(65) += 1; return; }
+            }
             if TA_DIE_S > 0.0 { TA_DIE_CHECK = (hit.t, hit.at); }
         }
     }
@@ -913,6 +923,7 @@ pub(crate) unsafe fn ta_init() {
     TA_LEG_FRAC = g(b"LegPct\0", 80).clamp(0, 100) as f32 / 100.0;
     TA_NOISE_CM = g(b"NoiseCm\0", 1500).clamp(0, 5000) as f32;
     TA_DIE_S = g(b"DieMs\0", 300).clamp(0, 30_000) as f32 / 1000.0;
+    TA_WAKE = g(b"WakeIdle\0", 1) != 0;
     TA_NOISE_TYPE = g(b"NoiseType\0", crate::coin::COIN_TYPE as i32).clamp(0, 255) as u32;
     TA_KFLIGHT = g(b"KnifeFlight\0", 1) != 0;
     TA_SOUND = g(b"Sound\0", 1) != 0;

@@ -96,3 +96,31 @@ pub(crate) unsafe fn dg_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, 
     let rel = (mem as i32 - (site as usize + 5) as i32).to_le_bytes();
     write(site, &[0xe9, rel[0], rel[1], rel[2], rel[3]], vprot, fic)
 }
+
+// ---------------------------------------------------------------- CasingLife (spent shell casings stay longer)
+// ShellDrop's runtime object (vtable 0xfecbef8, frame handler vfunc 0x1c = 0xfe20160; tasks/notes/flyer-casings-1219.md)
+// removes a casing (vfunc 0x368 of its parent, arg 1) when (a) it is older than 3.0 s (`fcomp qword [0xfeb8590]`, a
+// constant that eight other places share, so only THIS operand is re-pointed at our own double) or (b) it is not one of
+// the 10 newest casings (`add eax, -10` twice: the object's serial [+0x98] against the global counter 0xff05ef0).
+// [Menu] CasingLifeMul=N (default 4, 1 = stock, max 12): the time becomes 3.0 * N s and the count 10 * N.
+pub(crate) const CL_TIME: usize = 0x0fe2_0181;          // fcomp qword ptr [0xfeb8590]  (dc 1d <abs32>)
+pub(crate) const CL_TIME_ORIG: [u8; 6] = [0xdc, 0x1d, 0x90, 0x85, 0xeb, 0x0f];
+pub(crate) const CL_CNT: [usize; 2] = [0x0fe2_01c3, 0x0fe2_01d6];   // add eax, -0xa  (83 c0 f6)
+pub(crate) const CL_CNT_ORIG: [u8; 3] = [0x83, 0xc0, 0xf6];
+static mut CL_LIFE: f64 = 3.0;
+/// For tests: [0] installed, [1] multiplier, [2] address of the lifetime double (the casing code reads it there)
+#[no_mangle]
+pub static mut c47menu_casing: [u32; 4] = [0; 4];
+
+pub(crate) unsafe fn cl_hook(dlc: usize, vprot: FnVirtualProtect, fic: usize, mul: i32) -> bool {
+    let at = |va: usize| (rb(va, PREF_BASE, dlc)) as *mut u8;
+    let mul = mul.clamp(1, 12);
+    if mul == 1 { return false; }
+    if !same(at(CL_TIME), &CL_TIME_ORIG) || !CL_CNT.iter().all(|&s| same(at(s), &CL_CNT_ORIG)) { return false; }
+    CL_LIFE = 3.0 * mul as f64;
+    let p = core::ptr::addr_of!(CL_LIFE) as usize as u32;
+    let mut ok_ = write(at(CL_TIME).add(2), &p.to_le_bytes(), vprot, fic);
+    for &s in CL_CNT.iter() { ok_ &= write(at(s).add(2), &[(-(10 * mul)) as i8 as u8], vprot, fic); }
+    if ok_ { c47menu_casing[0] = 1; c47menu_casing[1] = mul as u32; c47menu_casing[2] = p; }
+    ok_
+}
