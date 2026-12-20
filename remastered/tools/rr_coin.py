@@ -6,6 +6,9 @@ next to the stock cases):
   - the guard can see 47 (bHitmanVisible) as it lands: not fooled - he looks at 47 (RRCOINSEEN);
   - else, idle (iStatus 0) and 47 not his target: he walks to the spot with the game's own Alert.SlowApproachAiming
     (what the noise lure uses), stays tense there ~10 s, then goes back to his post (RRCOIN).
+  - one investigator per sound: c47menu tells the nearest guard first; the first idle one claims the spot
+    (rr_lure.RRLureFree), the others only turn their heads to him (RRGlance, RRGLANCE) until c47menu sends type 28
+    ("stop looking": LookAt(0)) [Throw] GlanceMs later (tasks/notes/one-investigator.md).
 Other scripts (civilians, being.sdl) ignore an unknown type. Conditions are plain nested ifs (GSC's && evaluates every
 operand). Needs `script_size_limit` like the noise lure.
 """
@@ -30,12 +33,19 @@ COIN = """						case 21: { // R&R coin (c47menu coin.rs)
 											switchAbsDerivedState(Alert.SlowApproachAiming);
 											musthandle = true;
 										} else {
+											RRGlance();          // taken by another guard: only turn the head to him
 											musthandle = true;   // sound taken by another guard (or already ours): no stock reaction
 										}
 										}
 									}
 								}
 							}
+						}
+						case 28: { // R&R: stop looking after a glance (c47menu coin.rs lure_release)
+							if (iStatus == 0) {
+								LookAt(0);
+							}
+							musthandle = true;
 						}
 """
 

@@ -34,10 +34,11 @@ class Pad:
         # the plugin's worker polls the fake pad every ~10 ms but can stall for 100+ ms under load (crash catcher, scans),
         # which swallowed a ~90 ms press whole (flaky B in Options): hold until the worker has sent its action
         t0 = time.time()
-        for _ in range(3): self.g.step(1); time.sleep(0.03)        # < the 400 ms repeat delay
+        self.g.step(1); time.sleep(0.03)
         while self.ok and (buttons or lx or ly) and (self.dbg() >> 8) == n0 and time.time() - t0 < 2.0:
             self.g.step(1); time.sleep(0.03)
-        self.set(0)
+        if buttons or lx or ly: self.g.step(2)                    # the game takes the posted action; (a fixed 3 steps + sleeps outlived the
+        self.set(0)                                               # 400 ms repeat delay on a slow PC: a 4th D-pad Right, pointer at 589 not 497)
         for _ in range(3): self.g.step(1); time.sleep(0.03)
         self.g.advance(after)
     def dbg(self):

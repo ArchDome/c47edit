@@ -70,11 +70,12 @@ def place(g, pos, deg):
     m = struct.pack("<9f", c, 0, s, 0, 1, 0, s, 0, -c)
     g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (g.remote.alloc(m + bytes(16)), g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))), this=h)
 
-def walk(g, secs):
+def walk(g, secs, stop=None):
     g.key_down("forward"); tr = []
     for i in range(int(secs / 0.25)):
         g.advance(0.25); tr.append(np.array(g.hero_pos()))
         if i % 3 == 2: g.key_down("forward")
+        if stop and stop(): break
     g.key_up("forward"); return tr
 
 def run(walk_name):
@@ -93,7 +94,7 @@ def run(walk_name):
             hp = lambda: struct.unpack("<i", g.p.read(g.hero() + 0x3024, 4))[0]
             drowned = lambda: 0 if STOCK else g.plugin_call(ASI, "c47menu_drown") & 0xff
             place(g, start, deg); g.advance(1.0); bank = np.array(g.hero_pos()); d0 = drowned()
-            tr = walk(g, 6.0); g.advance(2.0); end = np.array(g.hero_pos())
+            tr = walk(g, 30.0, stop=lambda: hp() <= 0); g.advance(2.0); end = np.array(g.hero_pos())
             low = min(float(p[1]) for p in tr + [end]); dead = hp() <= 0; d1 = drowned()
             good = dead and d1 > d0 and low < bank[1] - 1000
             print("  %s %s: bank %s, lowest %.0f, end %s, alive %s, drowned x%d%s" % (

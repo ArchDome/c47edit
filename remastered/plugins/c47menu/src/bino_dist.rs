@@ -76,8 +76,8 @@ pub(crate) unsafe fn bd_draw(g: &Gl, hdc: usize) {
 }
 
 static mut BD_GL: [usize; 6] = [0; 6];                     // glBegin glEnd glVertex2f glLineWidth glEnable glBlendFunc
-/// The "m": drawn with thin lines (owner: dim and thin, to match the overlay's own thin green digits - a bold Arial
-/// glyph stood out). About the stock digits' height, ~1 px strokes, the overlay's dim green.
+/// The "m": drawn with lines (owner after 039: dim and thin, not a bold Arial glyph; QC 041: slightly larger and thicker
+/// with a faded outline, closer to the rest of the on-screen text). ~1.7 px strokes over two dark see-through passes.
 unsafe fn bd_unit(g: &Gl, cw: i32, ch: i32) {
     if BD_GL[0] == 0 {
         let gl = module(b"opengl32.dll");
@@ -93,21 +93,28 @@ unsafe fn bd_unit(g: &Gl, cw: i32, ch: i32) {
     let blend: unsafe extern "system" fn(u32, u32) = core::mem::transmute(BD_GL[5]);
     let (fw, fh) = (cw as f32, ch as f32);
     let (x0, y0) = (fw * BD_X, fh - fh * BD_Y);              // GL y up: the baseline
-    let (w, h) = (fh * 0.011, fh * 0.009);
+    // owner (QC 041): slightly larger and thicker, closer to the rest of the on-screen text, with a faded outline
+    let (w, h) = (fh * 0.0145, fh * 0.0118);
     (g.push_attrib)(0x000f_ffff);
     (g.matrix_mode)(0x1701); (g.push_matrix)(); (g.load_identity)();
     (g.ortho)(0.0, fw as f64, 0.0, fh as f64, -1.0, 1.0);
     (g.matrix_mode)(0x1700); (g.push_matrix)(); (g.load_identity)();
     for cap in [0x0de1u32, 0x0b71, 0x0b50, 0x0b60, 0x0b44, 0x0b90, 0x0c11, 0x0de0] { (g.disable)(cap); }
     enable(0x0be2); blend(0x0302, 0x0303);                  // GL_BLEND, src alpha / 1 - src alpha
-    lw(if fh / 600.0 > 1.0 { fh / 600.0 } else { 1.0 });
-    (g.color)(0.40, 0.62, 0.40, 0.75);
+    enable(0x0b20);                                         // GL_LINE_SMOOTH: soft stroke edges like the stock glyphs
+    let s = if fh / 600.0 > 1.0 { fh / 600.0 } else { 1.0 };
     let p = |px: f32, py: f32| v(x0 + px * w, y0 + py * h);
-    begin(1); p(0.0, 0.0); p(0.0, 1.0); end();              // GL_LINES: the stem
-    for k in 0..2 {                                         // GL_LINE_STRIP: two arches
-        let a = k as f32 * 0.5;
-        begin(3); p(a, 0.75); p(a + 0.25, 1.0); p(a + 0.5, 0.75); p(a + 0.5, 0.0); end();
-    }
+    let glyph = || {
+        begin(1); p(0.0, 0.0); p(0.0, 1.0); end();          // GL_LINES: the stem
+        for k in 0..2 {                                     // GL_LINE_STRIP: two arches
+            let a = k as f32 * 0.5;
+            begin(3); p(a, 0.75); p(a + 0.25, 1.0); p(a + 0.5, 0.75); p(a + 0.5, 0.0); end();
+        }
+    };
+    // faded outline: two wider, darker, see-through passes under the stroke
+    lw(s * 4.2); (g.color)(0.0, 0.06, 0.0, 0.18); glyph();
+    lw(s * 3.0); (g.color)(0.0, 0.08, 0.0, 0.35); glyph();
+    lw(s * 1.7); (g.color)(0.42, 0.66, 0.42, 0.85); glyph();
     (g.matrix_mode)(0x1700); (g.pop_matrix)();
     (g.matrix_mode)(0x1701); (g.pop_matrix)();
     (g.pop_attrib)();

@@ -44,7 +44,7 @@ def live():
         g = headless.Game(rel, cmds=["god 1"], text=True, lock=True)
         try:
             g.capture_log()
-            for _ in range(180):                                  # up to 90 s of game time
+            for _ in range(300):                                  # up to 150 s of game time: the dinner fight picks its targets at random (a guard turns on 47 at 54-62 s in 5 of 8 runs, 2026-12-19; not within 90 s in the others)
                 g.advance(0.5)
                 for l in g.take_log():
                     if os.environ.get("QUIP_DEBUG"): print(l)

@@ -9,7 +9,7 @@ C1_4 (private copy), giveall, god 1, c47menu with the test install's c47menu.ini
   guards   the Uzi again, 47 put on test_suspicion's spot (1.5 m from a guard in a trespass zone): the suspicion rate
            (c47menu_sus[7]), its reason [6] and action factor [13] and the time to the guard's warning / alarm (HUD
            RRTrespass / NearByGuardsAlarmed) must match the off run (rate within 10 %, same reason and factor, time within
-           1 s; since the range gates a gun out this close fills the meter at once, so rate / factor are compared only
+           2 s (the guard's idle turn spreads it ~1.5 s run to run); since the range gates a gun out this close fills the meter at once, so rate / factor are compared only
            when neither run hit that) - the raised gun must not make guards react differently. (Measured 2026-12-06: with the Uzi out both runs
            alarm the guard - reason 2, factor x2.5 - at the same moment: the gun in hand alarms, the pose adds nothing.)
 `--stock` is not offered (the feature is the plugin's).   exit 0 = pass
@@ -88,7 +88,7 @@ def main():
     # sampled rate / factor say nothing - the same reason and reaction time are the check)
     instant = max(a["rate"], b["rate"]) >= 999.0 or max(a["action"], b["action"]) >= 998
     ok &= a["reason"] == b["reason"] and (instant or (abs(a["rate"] - b["rate"]) <= 0.1 * max(b["rate"], 0.01) and a["action"] == b["action"]))
-    ok &= (a["warned"] is None) == (b["warned"] is None) and (a["warned"] is None or abs(a["warned"] - b["warned"]) <= 1.0)
+    ok &= (a["warned"] is None) == (b["warned"] is None) and (a["warned"] is None or abs(a["warned"] - b["warned"]) <= 2.0)   # (2.0 s: the guard's idle turn alone spreads the warning 4.9 - 6.4 s run to run, 2026-12-19; see test_suspicion's 1.8 s)
     print("aim held %.0f %% (off run %.0f %%), off %s s after Q, wire aims %s; suspicion rate %.3f vs %.3f, reason %d vs %d, action x%.2f vs x%.2f, guard warning / alarm %s vs %s s" % (
         100 * a["aim"], 100 * b["aim"], a["holster_off"], a["wire_aim"], a["rate"], b["rate"], a["reason"], b["reason"], a["action"] / 100, b["action"] / 100, a["warned"], b["warned"]))
     print("PASS" if ok else "FAIL")

@@ -184,7 +184,12 @@ pub(crate) unsafe extern "C" fn ca_proj(esi: usize, ebp: usize) {
     if CA_ON.load(SeqCst) == 0 { return; }
     let dir = (ebp - 0x44) as *mut f32;
     for i in 0..CA_TBL_N.min(16) {
-        if CA_TBL[i].0 == esi { for k in 0..3 { *dir.add(k) = CA_TBL[i].1[k]; } return; }
+        if CA_TBL[i].0 == esi {
+            // a projectile that is not launched yet is a NEW shot in a recycled object: forget the old entry (it handed the
+            // previous shot's direction to the next click, 2 of 4 runs of test_cinematic_cursor)
+            if u32at(esi + 0xcc) == 0 { CA_TBL[i].0 = 0; break; }
+            for k in 0..3 { *dir.add(k) = CA_TBL[i].1[k]; } return;
+        }
     }
     if !ca_active() { return; }
     let now = match crate::lean::lean_ms() { Some(t) => t, None => return };

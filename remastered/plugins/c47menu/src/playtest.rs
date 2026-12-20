@@ -242,6 +242,12 @@ unsafe fn stamp(b: &mut Buf<512>) {
     b.s(b"\",\"gt\":"); b.f1(game_time()); b.s(b",\"lvl\":\""); b.esc(level_str()); b.s(b"\"");
 }
 
+/// Clean-exit marker (playtest 038: the menu's Quit ends the process with ExitProcess, no WM_CLOSE, so the companion read
+/// it as a crash). Called from DllMain DLL_PROCESS_DETACH with lpReserved != 0 (process exit): the loader runs it for
+/// ExitProcess only; a crash (TerminateProcess after the unhandled exception) and a killed process never get here.
+/// One session-log line {"e":"exit"}; kernel32 file calls only (no allocation, no locks beyond ours).
+pub(crate) unsafe fn pt_exit() { pt_event(b"exit", b"clean exit (ExitProcess)"); }
+
 /// A named event: into the ring (snapshots show the last 30 s) and the session log.
 pub(crate) unsafe fn pt_event(kind: &[u8], text: &[u8]) {
     if PT_ON.load(SeqCst) == 0 { return; }

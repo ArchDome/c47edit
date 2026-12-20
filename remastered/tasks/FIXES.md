@@ -86,7 +86,7 @@ Menus / HUD:
 - [ ] (audit 2026-12-19: likely done, a2c7fb9 sound channels 8 -> 16; owner to confirm) "Only 8 channels" (Options > Sound?): explain / raise.
 Gameplay:
 - [ ] (audit 2026-12-19: likely done, 26530a7 ExamRate 0.66 -> 1.0; owner to confirm) Same-outfit detection faster (owner tested Normal).
-- [ ] Many guards still investigate the same thrown-object sound (one investigator per sound).
+- [ ] (2026-12-20 merged: nearest idle guard investigates, others glance; knife victim screams muted 3 s; test_one_investigator PASS; owner to confirm) Many guards still investigate the same thrown-object sound (one investigator per sound).
 - [ ] (2026-12-19: not reproduced, flyer drops with G from the item menu; test_drop_flyer PASS; owner: exact steps if it still happens) Can't drop the flyer.
 - [ ] Waiters frozen mid-walk during their conversation (snapshot 007): blend to a standing idle.
 - [ ] (audit 2026-12-19: likely done, 6664f4e, c1ed66e elevator_body_ride (266c545); owner to confirm) Elevator body drag: from outside in, the body shakes at an invisible barrier (the car's InsideBound / sill);
@@ -165,7 +165,7 @@ Saves polish (lane: saves):
       scenes automatically (timed skips or don't load them). Fastest possible load.
 - [x] (DONE: 61b9092; audit 2026-12-12) Lock game input during a load (no pause etc.); Windows key / Alt+Tab must still work.
 AI / sound:
-- [ ] F12 009: one thrown knife drew ~4 guards. A sound in range: nearby guards turn their heads to look, only ONE
+- [ ] (2026-12-20 merged: nearest idle guard investigates, others glance; knife victim screams muted 3 s; test_one_investigator PASS; owner to confirm) F12 009: one thrown knife drew ~4 guards. A sound in range: nearby guards turn their heads to look, only ONE
       investigates.
 Menus / HUD (lane: hud):
 - [x] Options -> Exit to main menu: the "are you sure" popup is covered by the SA stats popup. (f911d76; test_pause_exit_popup PASS on main-tip 2026-12-12)
@@ -381,7 +381,7 @@ Audio:
 - [ ] (audit 2026-12-19: likely done, e59e081 hero_voice (47's pain sounds); owner to confirm) Bring back 47's damage noises.
 Characters / models:
 - [ ] 47's damage decal sometimes looks like a wood bullet-hole decal instead of a wound (015, Zun fight).
-- [ ] The female guard (013, the one who shot at 47) has a pistol with no slide.
+- [ ] (2026-12-19: fixed by pistol_slide_at_rest 37a4e91/6cc916d, test_female_guard_slide PASS by mesh data; owner to look) The female guard (013, the one who shot at 47) has a pistol with no slide.
 Saves:
 - [ ] After loading a save (many guards killed), several Uzis were in the inventory (only one picked up); after the load 47 dropped them all, and they aren't attached at his waist (016).
 Playtest notes:
@@ -3197,7 +3197,7 @@ Visual:
 - [ ] Blood on the dangling part of 47's jungle bandana (snapshot 001).
 - [ ] C5_1 operating theatre texture low-res and repeating (snapshot 009).
 Other:
-- [ ] Session ended "game crashed" at 18:20:24 (uptime 30:56) right after Options -> Pop scene -> Intro.zip: maybe a quit from the menu that the companion read as a crash. Check the exit path.
+- [x] (8ef9aae: it was playtest 038 and a normal Quit (ExitProcess, no WM_CLOSE) misread; c47menu now logs {"e":"exit"}, companion exitkind.py; test_exit_vs_crash PASS) Session ended "game crashed" at 18:20:24 (uptime 30:56) right after Options -> Pop scene -> Intro.zip: maybe a quit from the menu that the companion read as a crash. Check the exit path.
 - Ideas (tasks/IDEAS.md candidates): hollow logs to hide in; climb the big boulder by the plane / tree branches via ladder animation on vines; companion records gameplay at ~1 fps in the background and deletes it afterwards.
 - Owner footage: OBS videos on the M: drive (videos folder). Local only.
 - [~] Tests that teleport 47 with a hand-made matrix (c,0,s / 0,1,0 / -s,0,c) stand him ON HIS HEAD: the game's own matrices are mirrored (det -1; C1_4 start: rows (.5,0,-.866) (0,1,0) (-.866,0,-.5)), so row 2 must be (s,0,-c). Fixed in test_suspicion (needle PASS, screenshot upright). Still wrong in test_alpha_coverage, test_c2_2_water_walk, test_h1w_draw_distance, test_syringe, test_water_walls: fix + re-run each.

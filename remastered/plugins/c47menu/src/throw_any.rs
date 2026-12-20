@@ -202,6 +202,7 @@ pub(crate) unsafe fn ta_frame() {
     let now = sus_now(nv);
     hit_frame(nv, now);
     noise_frame(nv, now);
+    crate::coin::lure_frame(nv, now);
     die_check(nv, now);
     fly_frame(nv, now);
     kf_frame(nv, now);
@@ -481,7 +482,7 @@ unsafe fn hit_frame(nv: &Nav, now: f32) {
     if alive_char(nv, hit.t) && ok(hit.t, 0x900) {
         if hit.knife { send_hit(nv, &hit); } else { *dbg(22) += 1; }   // other items: no damage
     }
-    TA_NOISE = (now, hit.spot); TA_SND = SND_FLESH;
+    TA_NOISE = (now, hit.spot); TA_SND = SND_FLESH; TA_VICTIM = (hit.t, now);
     // then the item leaves 47's hand and lands at the victim's feet
     let h = hero(nv);
     if h != 0 && ok(h, 0x50) { *dbg(28) = u32at(h + 0x4c) as u32; *dbg(29) = hit.w as u32; }
@@ -527,6 +528,9 @@ unsafe fn send_hit(nv: &Nav, hit: &Hit) {
 // fooled). build_mod patches Guard.sdl when `coin` or `throw_any` is on.
 static mut TA_NOISE: (f32, [f32; 3]) = (-1.0, [0.0; 3]);
 static mut TA_NOISE_CM: f32 = 1500.0;
+static mut TA_VICTIM: (usize, f32) = (0, -1.0);               // the last character a thrown item hit, game time (noise.rs)
+/// noise.rs victim_drop: (the last character a thrown item hit, when).
+pub(crate) unsafe fn ta_victim() -> (usize, f32) { TA_VICTIM }
 static mut TA_NOISE_TYPE: u32 = crate::coin::COIN_TYPE;
 unsafe fn noise_frame(nv: &Nav, now: f32) {
     let (at, sp) = TA_NOISE;
@@ -534,6 +538,7 @@ unsafe fn noise_frame(nv: &Nav, now: f32) {
     if now + 5.0 < at { TA_NOISE.0 = -1.0; return; }           // the clock went back (a load)
     if now < at { return; }
     TA_NOISE.0 = -1.0;
+    if TA_TEST_VICTIM != 0 { TA_VICTIM = (TA_TEST_VICTIM, now); TA_TEST_VICTIM = 0; }
     if TA_SOUND { impact_sound(nv, sp, TA_SND); }
     if TA_NOISE_CM <= 0.0 { return; }
     let told = crate::coin::sound_event(nv, sp, TA_NOISE_CM, TA_NOISE_TYPE);
@@ -794,7 +799,7 @@ unsafe fn kf_frame(nv: &Nav, now: f32) {
     *dbg(21) = side as u32; *dbg(59) += 1; *dbg(61) = up.max(0.0) as u32; *dbg(62) = side as u32;
     send_hit(nv, &hit);
     kf_stop(nv, f.w);
-    TA_NOISE = (now, at); TA_SND = SND_FLESH;
+    TA_NOISE = (now, at); TA_SND = SND_FLESH; TA_VICTIM = (vic, now);
 }
 
 /// Test export (test_knife_flight wall case): on the next game frame, cast the scene ray from 47's chest in 72
@@ -875,6 +880,15 @@ unsafe fn die_check(nv: &Nav, now: f32) {
     *dbg(31) += 1;
 }
 
+/// Test export (test_one_investigator): a thrown knife's landing at (x, y, z) (f32 bits) on the next frame - exactly
+/// what noise_frame does when a real throw lands (the impact sound, then Msg_Sound 21 to everyone within NoiseCm).
+/// `victim` != 0: as if the item hit that character (TA_VICTIM, noise.rs victim_drop) at the landing.
+static mut TA_TEST_VICTIM: usize = 0;
+#[no_mangle]
+pub extern "system" fn c47menu_throw_test_noise(x: u32, y: u32, z: u32, victim: u32) -> usize {
+    unsafe { TA_SND = SND_METAL; TA_NOISE = (0.0, [f32::from_bits(x), f32::from_bits(y), f32::from_bits(z)]); TA_TEST_VICTIM = victim as usize; }
+    TA_ON.load(SeqCst)
+}
 /// Test export: shift the next throw's line `cm` sideways (+ = 47's left), as if he aimed past the target's middle.
 #[no_mangle]
 pub extern "system" fn c47menu_throw_test_lat(cm: i32) -> usize { TA_TEST_LAT.store(cm as u32 as usize, SeqCst); TA_ON.load(SeqCst) }
@@ -927,6 +941,7 @@ pub(crate) unsafe fn ta_init() {
     TA_NOISE_TYPE = g(b"NoiseType\0", crate::coin::COIN_TYPE as i32).clamp(0, 255) as u32;
     TA_KFLIGHT = g(b"KnifeFlight\0", 1) != 0;
     TA_SOUND = g(b"Sound\0", 1) != 0;
+    crate::coin::lure_ini(f, ini);
     TA_HIT_R = g(b"HitRadiusCm\0", 40).clamp(5, 150) as f32;
     TA_HEAD_R = g(b"HeadRadiusCm\0", 20).clamp(5, 100) as f32;
     TA_HEAD_CM = g(b"HeadCm\0", 150).clamp(0, 250) as f32;

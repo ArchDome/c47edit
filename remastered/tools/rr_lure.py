@@ -38,6 +38,8 @@ LURE = """								// R&R lure: an impact 4-12 m away, shooter unseen, guard idle
 
 # One investigator per sound (owner, playtests 029 F12 009 / 030: "many guards still investigate the same thrown
 # object sound"): the first guard claims the spot for 12 s; another guard's sound within 3 m of it is left alone.
+# Thrown items / the coin (rr_coin): c47menu tells the nearest guard first (so the nearest idle one claims it) and the
+# others glance at the claimer (RRGlance) until c47menu's "stop looking" (type 28); tasks/notes/one-investigator.md.
 CLAIM = """
 	// R&R lure: 1 = this sound is free to investigate (and is now claimed), 0 = another guard took it
 	function int RRLureFree(float fRRx, float fRRz) {
@@ -55,7 +57,24 @@ CLAIM = """
 		Com.SetSceneFloat("RR_LureAt", fRRNow);
 		Com.SetSceneFloat("RR_LureX", fRRx);
 		Com.SetSceneFloat("RR_LureZ", fRRz);
+		Com.SetSceneInt("RR_LureBy", iRefThis);
 		return 1;
+	}
+
+	// R&R lure: a thrown item's sound another guard took - only turn the head to him (c47menu coin.rs reads
+	// RR_Glanced right after telling this guard and sends Msg_Sound 28 = stop looking, GlanceMs later)
+	function RRGlance() {
+		int iRRBy = Com.GetSceneInt("RR_LureBy");
+		if (Com.GetSceneInt("RR_NoGlance") != 0) {
+			iRRBy = 0;
+		}
+		if (iRRBy != 0) {
+			if (iRRBy != iRefThis) {
+				LookAt(iRRBy);
+				Com.SetSceneInt("RR_Glanced", 1);
+				System.print("RRGLANCE");
+			}
+		}
 	}
 """
 

@@ -32,6 +32,8 @@ It always follows the **newest playtest folder** (`playtests/NNN .../`), and swi
 One row per event, with the time: game launched, level loaded, screenshot taken, player died, save loaded,
 game closed, game crashed (with the game's uptime). It reads the playtest's `Feedback` folder, and notices a crash
 either from a new `crash_*.txt` or from `hitman.exe` (from that playtest folder) disappearing without a normal quit.
+A normal quit is recognised by the game's own `exit` line in the session log (written on every real exit, including the menu's
+Quit, which sends no WM_CLOSE) or by WM_CLOSE in focus_log.txt.
 Double-click a row to open its file. The latest screenshots show underneath; click one to open it.
 **Open Feedback folder** opens the folder.
 

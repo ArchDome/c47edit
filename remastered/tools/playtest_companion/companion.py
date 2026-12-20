@@ -23,6 +23,9 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from exitkind import exit_kind  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 ENV_DIR = Path(os.environ.get("PLAYTEST_COMPANION_ENV", r"J:\Tools\playtest_companion_env"))
 # Keep every cache and temp file of the speech libraries on J: (nothing on C:).
@@ -301,6 +304,8 @@ class FeedbackWatcher(threading.Thread):
             png = self.feedback / (d + ".png")
             self.emit(Event(when, "snapshot", "Screenshot %s taken (%s)" % (d[:3], j.get("lvl", "")),
                             png if png.exists() else None, key="snap:" + d))
+        elif e == "exit":
+            self.emit(Event(when, "quit", "Game closed (normal quit, game uptime %s)" % j.get("up", "?"), key="quit:" + j["t"]))
         elif e == "crash":
             self.emit(Event(when, "crash", "Game crashed (game uptime was %s) - %s" % (j.get("up", "?"), d)))
 
@@ -320,18 +325,11 @@ class FeedbackWatcher(threading.Thread):
         up = " (game uptime was %s)" % fmt_dur((gone_at - started).total_seconds()) if started else ""
         if self.last_close and abs((gone_at - self.last_close).total_seconds()) < 30:
             return  # normal quit, already in the log from focus_log.txt
-        fb = self.feedback
-        recent_crash = False
-        try:
-            for name in os.listdir(fb):
-                m = re.match(r"crash_(\d{6})\.txt$", name)
-                t = hhmmss_on(gone_at.date(), m.group(1)) if m else None
-                if t and abs((gone_at - t).total_seconds()) < 60:
-                    recent_crash = True
-        except OSError:
-            pass
-        if recent_crash:
-            return  # the crash file event covers it
+        kind = exit_kind(self.feedback, gone_at)
+        if kind == "clean":
+            return  # the plugin's exit marker (session_line shows it as a quit row)
+        if kind == "crash":
+            return  # the crash file / crash event covers it
         self.emit(Event(gone_at, "crash", "Game crashed - hitman.exe vanished without a normal quit" + up))
 
 

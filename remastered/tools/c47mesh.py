@@ -28,12 +28,20 @@ def uv2_overruns(lv):
         fs = [struct.unpack_from("<6H", x, f0 - 1 + 12 + 12 * i) for i in range(nf)]
         n1 = sum(1 for f in fs if f[0] & 0x30)
         seen[f0] = (o, uv1 * 4, uv1 * 4 + n1 * 32, uv2 * 4, uv2 * 4 + uv2_slots(fs) * 32)
-    for f0, (o, a1, b1, a2, b2) in seen.items():
+    # (the pair test as numpy masks: the nested pure-python loop was O(n^2) per level - over 25 min on C4_1 with thousands of
+    # meshes, which made test_guard_patch_stack time out; same messages in the same order)
+    import numpy as np
+    ent = list(seen.items())
+    A2 = np.array([e[1][3] for e in ent], dtype=np.int64); B2 = np.array([e[1][4] for e in ent], dtype=np.int64)
+    C1 = np.array([e[1][1] for e in ent], dtype=np.int64); D1 = np.array([e[1][2] for e in ent], dtype=np.int64)
+    has_uv1 = D1 > C1
+    for i, (f0, (o, a1, b1, a2, b2)) in enumerate(ent):
         name = "/".join(o.path[-1:] + [o.name])
         if b2 > u: bad.append("%s: lightmap UVs %d..%d past the UV buffer's end %d" % (name, a2, b2, u))
-        for g0, (q, c1, d1, c2, d2) in seen.items():
-            if g0 != f0 and b2 > a2 and d1 > c1 and a2 < d1 and c1 < b2:
-                bad.append("%s: lightmap UVs over %s's UVs" % (name, q.name))
+        if b2 > a2:
+            hit = has_uv1 & (A2[i] < D1) & (C1 < B2[i]); hit[i] = False
+            for j in np.nonzero(hit)[0]:
+                bad.append("%s: lightmap UVs over %s's UVs" % (name, ent[int(j)][1][0].name))
     return bad
 
 def mesh_raw(lv, o):

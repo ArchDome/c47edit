@@ -766,6 +766,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
 
 #[no_mangle]
 pub extern "system" fn DllMainCRTStartup(h: *mut u8, reason: u32, _r: *mut u8) -> i32 {
+    if reason == 0 && !_r.is_null() { unsafe { playtest::pt_exit(); } }   // process exit (ExitProcess): the clean-exit marker
     if reason == 1 {
         unsafe {
             let k = module(b"kernel32.dll");

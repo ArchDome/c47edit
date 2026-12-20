@@ -401,3 +401,6 @@ FOR PLAYTEST 041 (after 040)
 170. C3_1 casino bar (2nd floor): walk up to the barman. He says "What's your poison?" and 47 answers "Arsenic, but Scotch will do." (restored unused lines, once per mission). Check 47's line isn't cut off.
 171. With the engine debug view on, the Silent Assassin stats column on the left is a bit smaller so it no longer runs onto the slow-mo / suspicion bars.
 172. Thrown knife at an idle guard (e.g. C1_2 right after the limo arrives): he now dies properly (ragdoll) and counts as a kill, like an alert guard.
+173. Throw a knife or bottle near 3+ idle guards while unseen: only the NEAREST walks over; the others turn their heads to him for ~4 s and stay. Watch for stuck heads or guards mid-chat.
+174. Knife-kill a guard with 2-3 others nearby: only one should come (before, the victim's scream sent all of them). Too forgiving? Tell me.
+175. Binoculars: the m after the distance is a bit larger and thicker, with a soft outline.

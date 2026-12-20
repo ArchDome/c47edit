@@ -4,7 +4,7 @@ script_size_limit's big scripts, exactly as a build or the installer does; no pa
 Guard.sdl / Armed.sdl / man.sdl / being.sdl must hold the marks of the patches that edit them (disarm, rating stats,
 ...). Why: playtest 017's install failed with disarm = yes - rr_disarm's edit at the top of AttackTarget broke
 rr_stats' anchor ("guard AttackTarget" asserted). Now disarm runs last in patch_level.
-python tests/test_guard_patch_stack.py [level ...]   (default: every mission level; e.g. C1_2). Output in a temp folder
+python tests/test_guard_patch_stack.py [level ...]   (default: every mission level, ~25 min; e.g. C1_2). Output in a temp folder
 on J: (tools/test-results/guard_patch_stack), removed afterwards. Prints the notes per level. exit 0 = pass."""
 import os, shutil, sys, time, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
@@ -12,7 +12,11 @@ sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re"))
 import build_mod
 
 RUN_ALONE = False
-OUT = os.path.join(TOOLS, "test-results", "guard_patch_stack")
+# One patch_level takes 40-120 s on the early levels and ~7 min on the C4 ones (all 13 = 25+ min in one process: over run_all's
+# 900 s test timeout, which is how this became a "known fail" in 2026-12). run_all runs one job per level instead.
+RUN_ALL_SPLIT = [["C0_1"], ["C1_1"], ["C1_2"], ["C1_3"], ["C1_4"], ["C2_1"], ["C2_2"], ["C3_1"], ["C4_1"], ["C4_2"], ["C4_3"], ["C5_1"], ["C5_2"]]
+_WANT = [a for a in sys.argv[1:] if not a.startswith("--")]
+OUT = os.path.join(TOOLS, "test-results", "guard_patch_stack" + ("_" + "_".join(_WANT) if _WANT else ""))   # own folder per job (each removes it)
 # script -> marks that must be in it when every feature is on (rr_disarm + rr_stats at least)
 MARKS = {"guard.sdl": ["R&R disarm", "RRStatEvery"], "armed.sdl": ["RRDisarmHit", "state RRFetchGun"],
          "man.sdl": ["RRDisarmHit()"], "being.sdl": ["iRRDisarmed"]}

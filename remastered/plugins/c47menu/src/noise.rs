@@ -38,6 +38,12 @@ const T_STRANGLE: u32 = 8; const T_SILENT: u32 = 9;
 const ST_STAND: u32 = 0x100; const ST_RUN: u32 = 0x10000; const ST_SNEAK: u32 = 0x40000;
 
 pub(crate) static NS_ON: AtomicUsize = AtomicUsize::new(0);
+/// The stub is in (NS_ON = the [Noise] rules too). With [Noise] Enabled=0 it is still installed when [Throw] Enabled=1
+/// and OneInvestigator=1, for the thrown-item victim rule alone (`victim_drop`).
+static NS_HOOK: AtomicUsize = AtomicUsize::new(0);
+static NS_VICTIM: AtomicUsize = AtomicUsize::new(0);           // [Throw] Enabled && OneInvestigator
+const T_PAIN: u32 = 3; const T_DIE: u32 = 7;
+const VICTIM_S: f32 = 3.0;                                      // a thrown item's victim's screams this long after the hit
 // [Noise] numbers (cm / suspicion amounts x1000), defaults = the stock-like feel described in noise.md
 // 47's footsteps per difficulty (easy, normal, pro) x stance (standing, crouch, sneak, walk, run): Blood Money's
 // walk 2 / 3 / 4 m, run x1.5, crouch silent (suspicion-port-plan.md step 4)
@@ -50,7 +56,7 @@ static mut FOOT_GAP: f32 = 0.5;                                      // s betwee
 
 /// For tests: [0] calls, [1] 47's footsteps delivered, [2] 47's footsteps dropped, [3] suspicion rises,
 /// [4] last limit cm, [5] last distance cm, [6] hook installed, [7] last stance (0..4), [8] strangle/silent delivered,
-/// [9] strangle/silent dropped, [10] last type
+/// [9] strangle/silent dropped, [10] last type, [11] thrown-item victim screams dropped
 #[no_mangle]
 pub static mut c47menu_noise: [u32; 12] = [0; 12];
 unsafe fn dbg(i: usize) -> *mut u32 { (core::ptr::addr_of_mut!(c47menu_noise) as *mut u32).add(i) }
@@ -72,9 +78,11 @@ unsafe fn stance(hero: usize) -> usize {
 /// The stub's question (game thread). 0 = drop this record, 1 = deliver it, 2 = the stock switch decides.
 pub(crate) unsafe extern "stdcall" fn ns_decide(watcher: usize, rec: usize, emitter: usize) -> u32 {
     *dbg(0) += 1;
-    if NS_ON.load(SeqCst) == 0 || !ok(rec, 0x24) { return 2; }
+    if NS_HOOK.load(SeqCst) == 0 || !ok(rec, 0x24) { return 2; }
     let Some(nv) = &NAV else { return 2 };
     let t = u32at(rec + 0xc) as u32;
+    if NS_VICTIM.load(SeqCst) != 0 && victim_drop(t, emitter, sus_now(nv)) { *dbg(11) += 1; return 0; }
+    if NS_ON.load(SeqCst) == 0 { return 2; }
     let d = ((rec + 0x10) as *const f64).read_unaligned() as f32;
     *dbg(10) = t; *dbg(5) = d.max(0.0) as u32;
     let hero = sus_hero_ptr(nv);
@@ -98,6 +106,27 @@ pub(crate) unsafe extern "stdcall" fn ns_decide(watcher: usize, rec: usize, emit
         if delivered { heard(nv, watcher, t, d); }
     }
     verdict
+}
+
+/// One investigator per thrown-item sound (tasks/notes/one-investigator.md): a character hit by a thrown item
+/// (throw_any.rs TA_VICTIM) screams (pain 3 / die 7 records from Sound.dll). Stock, every guard within 20 m answers a
+/// die scream with Ctrl.ApproachCrimeScene - the "one thrown knife drew ~4 guards" of F12 009. The item's own landing
+/// noise (Msg_Sound 21 at the hit spot, the same frame) already sends ONE guard - the nearest idle one - to look and
+/// the others glance (coin.rs sound_event), so the victim's screams are dropped for VICTIM_S after the hit.
+unsafe fn victim_drop(t: u32, emitter: usize, now: f32) -> bool {
+    if t != T_PAIN && t != T_DIE { return false; }
+    let (v, at) = crate::throw_any::ta_victim();
+    v != 0 && emitter == v && now >= at && now - at < VICTIM_S
+}
+
+/// Test export: the victim rule for a made-up record - type, emitter, game time in ms (0 = now).
+/// Returns dropped | stub installed << 1 | victim rule on << 2.
+#[no_mangle]
+pub extern "system" fn c47menu_noise_victim_rule(t: u32, emitter: u32, now_ms: u32) -> u32 {
+    unsafe {
+        let now = if now_ms == 0 { match &NAV { Some(nv) => sus_now(nv), None => 0.0 } } else { now_ms as f32 / 1000.0 };
+        victim_drop(t, emitter as usize, now) as u32 | (NS_HOOK.load(SeqCst) as u32) << 1 | (NS_VICTIM.load(SeqCst) as u32) << 2
+    }
 }
 
 /// The rule alone: (verdict 0 drop / 1 deliver / 2 stock, the limit used in cm). `stance` 0..4, `diff` 0..2.
@@ -142,7 +171,9 @@ pub(crate) unsafe fn ns_init(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtua
     if gpi == 0 || gps == 0 { return; }
     let ini = core::ptr::addr_of!(INI) as *const u8;
     let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
-    if f(b"Noise\0".as_ptr(), b"Enabled\0".as_ptr(), 0, ini) == 0 { return; }
+    let victim = f(b"Throw\0".as_ptr(), b"Enabled\0".as_ptr(), 0, ini) != 0 && f(b"Throw\0".as_ptr(), b"OneInvestigator\0".as_ptr(), 1, ini) != 0;
+    let rules = f(b"Noise\0".as_ptr(), b"Enabled\0".as_ptr(), 0, ini) != 0;
+    if !rules && !victim { return; }
     let int = |key: &[u8], def: i32| f(b"Noise\0".as_ptr(), key.as_ptr(), def, ini) as i32 as f32;
     let s: FnGetPrivateProfileStringA = core::mem::transmute(gps);
     let triple = |key: &[u8], def: [f32; 3]| -> [f32; 3] {
@@ -208,5 +239,7 @@ pub(crate) unsafe fn ns_init(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtua
     j[1..5].copy_from_slice(&rel5.to_le_bytes());
     if !write(at(SITE) as *mut u8, &j, vprot, fic) { return; }
     *dbg(6) = 1;
-    NS_ON.store(1, SeqCst);
+    NS_VICTIM.store(victim as usize, SeqCst);
+    NS_HOOK.store(1, SeqCst);
+    if rules { NS_ON.store(1, SeqCst); }
 }
