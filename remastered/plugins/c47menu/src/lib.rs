@@ -95,6 +95,7 @@ mod keys_page;
 pub(crate) use keys_page::*;
 mod native_rows;
 pub(crate) use native_rows::*;
+mod native_keys;
 pub(crate) use trophy_air::*;
 mod coin;
 pub(crate) use coin::*;
@@ -694,6 +695,7 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         // the mod's settings on the stock Options screens (options.rs)
         op_init(f(b"Menu\0".as_ptr(), b"OptionsRows\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0);
         sv_init(f);                                                 // discrete saves (saves.rs; load = the checkpoint route)
+        crate::native_keys::nk_init(f(b"Menu\0".as_ptr(), b"NativeKeys\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0, dlc, vprot, fic);   // mod keys in the game's key list (native_keys.rs; after every key static)
         if SV_ON.load(SeqCst) != 0 || KN_VISIBLE_ON.load(SeqCst) != 0 || TA_ON.load(SeqCst) != 0 { let m = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40); if !m.is_null() { ds_install(m, dlc, vprot, fic); } }   // drop_spot.rs: re-dropped items at their saved spot
         if TA_ON.load(SeqCst) != 0 { let m = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40); if !m.is_null() { crate::throw_any::ta_install(m, dlc, vprot, fic); } }   // throw_any.rs: the flight arc
         crate::elevator::el_install(dlc, vprot, fic);          // elevator.rs: the box test's drag drop (patched only while BodyRide is on)

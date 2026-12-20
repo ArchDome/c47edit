@@ -44,7 +44,7 @@ struct Api {
 static mut API: Option<Api> = None;
 
 pub(crate) static PT_ON: AtomicUsize = AtomicUsize::new(0);
-static PT_KEY: AtomicUsize = AtomicUsize::new(0x7b);
+pub(crate) static PT_KEY: AtomicUsize = AtomicUsize::new(0x7b);
 /// The snapshot key (keys_page.rs).
 pub(crate) fn pt_bound_key() -> usize { PT_KEY.load(SeqCst) }               // F12
 static PT_OVERLAY: AtomicUsize = AtomicUsize::new(0);

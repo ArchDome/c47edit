@@ -552,7 +552,7 @@ pub(crate) unsafe fn op_gfx_click(r: usize) { act(r, 1); }
 /// Subtitles on <-> off, saved (the overlay row's click; native_rows.rs' native row).
 pub(crate) unsafe fn op_toggle_subs() { let v = SUBS_ON.load(SeqCst) ^ 1; SUBS_ON.store(v, SeqCst); write_ini(b"Menu\0", b"Subtitles\0", v); }
 
-unsafe fn write_ini(sec: &[u8], key: &[u8], v: usize) {
+pub(crate) unsafe fn write_ini(sec: &[u8], key: &[u8], v: usize) {
     if OP_WPPS == 0 { return; }
     let mut s = [0u8; 12]; let mut n = 0; let mut t = [0u8; 12]; let mut k = 0; let mut x = v;
     loop { t[k] = b'0' + (x % 10) as u8; k += 1; x /= 10; if x == 0 { break; } }
@@ -618,7 +618,7 @@ unsafe fn entry_key(e: usize) -> usize {
     match e { E_DRAG => DRAG_KEY.load(SeqCst), E_TAKE => TAKE_KEY.load(SeqCst), E_FF => FF_KEY.load(SeqCst),
               E_RESTART => RS_KEY.load(SeqCst), E_BINO => QI_KEY[7], _ if e >= E_CAM0 => cam_key_var(e - E_CAM0).load(SeqCst), _ => QI_KEY[e] }
 }
-unsafe fn put_entry_key(e: usize, vk: usize) {
+pub(crate) unsafe fn put_entry_key(e: usize, vk: usize) {
     match e {
         E_DRAG => { DRAG_KEY.store(vk, SeqCst); write_ini(b"Menu\0", b"DragKey\0", vk); KH_GEN.fetch_add(1, SeqCst); }
         E_TAKE => { TAKE_KEY.store(vk, SeqCst); write_ini(b"Menu\0", b"TakeClothesKey\0", vk); KH_GEN.fetch_add(1, SeqCst); }
@@ -632,6 +632,7 @@ unsafe fn put_entry_key(e: usize, vk: usize) {
         _ if e >= E_CAM0 => { cam_key_var(e - E_CAM0).store(vk, SeqCst); write_ini(b"Menu\0", CAM_INI[e - E_CAM0], vk); }
         _ => { QI_KEY[e] = vk; write_ini(b"Menu\0", QKEYS[e], vk); }
     }
+    crate::native_keys::nk_panel_key(e, vk);                         // Hitman.cfg's RR mapping follows (native_keys.rs)
 }
 
 // ---------------------------------------------------------------- Controller buttons page (re-controller.md stage 2)

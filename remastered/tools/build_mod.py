@@ -120,6 +120,20 @@ def log(msg): LOG.append(msg); print(msg)
 GFX_LOCALE = [("RRScreen", "Screen"), ("RRTexturesFull", "Uncompressed textures"),
               ("RRPaletteFull", "Full-colour textures"), ("RRLightMaps", "Detailed light maps"),
               ("RRTrilinear", "Trilinear filtering")]
+# Labels for the mod's keys as rows of Options > Mouse & Keyboard (c47menu native_keys.rs: actions "RR..." added to the
+# game's key list; the page reads the label from Laptop/Options/ActionNames/<action>). Unused without the plugin.
+NK_LOCALE = [("RRFirstPerson", "First person"), ("RRCameraMode", "Camera mode"), ("RRCameraUnlock", "Camera unlock"),
+             ("RRCameraDistance", "Camera distance"), ("RRSwitchShoulder", "Switch shoulder"),
+             ("RRHideHUD", "Show / hide HUD"), ("RRLaptopInventory", "Laptop inventory"), ("RRQuicksave", "Quicksave"),
+             ("RRQuickload", "Quickload"), ("RRSaveScreen", "Save / load screen"), ("RRRestart", "Restart (press twice)"),
+             ("RRCrouch", "Crouch"), ("RRCrouchMode", "Crouch key"), ("RRDragBody", "Drag body"),
+             ("RRTakeClothes", "Take clothes"), ("RRBulletTime", "Bullet time"), ("RRFastForward", "Fast forward (hold)"),
+             ("RRCoin", "Throw a coin"), ("RRDualWield", "Dual weapons (with a slot)"),
+             ("RRSlot1", "Slot 1: melee"), ("RRSlot2", "Slot 2: pistols"), ("RRSlot3", "Slot 3: SMGs"),
+             ("RRSlot4", "Slot 4: shotguns"), ("RRSlot5", "Slot 5: rifles"), ("RRSlot6", "Slot 6: sniper rifles"),
+             ("RRSlot7", "Slot 7: other items"), ("RRBinoculars", "Binoculars (quick key)"),
+             ("RRGradeToggle", "Colour grade on / off"), ("RRGradeStrength", "Grade strength / CRT"),
+             ("RRSnapshot", "Playtest snapshot"), ("RRDebugOverlay", "Debug overlay (Ctrl+Shift)")]
 # Maximum quality in Hitman.ini (system.dll keys; checked in tools/tests/test_graphics_menu.py): OpenGL (the mod's
 # 16x anisotropy, trilinear filtering and on-screen messages are OpenGL features), 32-bit colour, full texture
 # resolution (TextureResolution 0 = no mip levels dropped), shadows for every character (ShadowDetail 2), anisotropic
@@ -804,6 +818,9 @@ def patch_locale(src, dst):
         anchor = rr_alert_levels.LOCALE_ANCHOR
         extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in rr_alert_levels.LOCALE)
         if x.count(anchor) == 1: edits.append((anchor, extra + anchor))
+    anchor = b'<folder id="ActionNames">'                # the mod's key rows (native_keys.rs), always: harmless without the plugin
+    extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in NK_LOCALE)
+    if x.count(anchor) == 1: edits.append((anchor, anchor + extra))
     if on("graphics_menu"):
         anchor = b'<folder id="Display">'
         extra = b"".join(b'<resource id="%s">\n<string>%s</string>\n</resource>\n' % (k.encode(), v.encode()) for k, v in GFX_LOCALE)
@@ -1407,6 +1424,10 @@ def main():
                         "DeathJingle=1\n"
                         "NewGameRules=1\n"
                         "NativeVersionText=1\n"
+                        "; NativeKeys=1: the mod's keys are rows of the game's own key list (Options > Mouse & Keyboard), rebound\n"
+                        ";   there the stock way and saved in Hitman.cfg (actions RR...); the key there wins over the ...Key\n"
+                        ";   lines here (these stay the defaults). Its row 'Crouch key' = Hold / Toggle (CrouchToggle). 0 = off.\n"
+                        "NativeKeys=1\n"
                         "; PointerStart=1: the menu pointer starts over Start game on the main menu and over Ok in the profile\n"
                         ";   box (only the game's own pointer moves). 0 = off (off since 031: it moved the keyboard selection in menus).\n"
                         "PointerStart=0\n"

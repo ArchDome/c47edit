@@ -24,7 +24,7 @@ class PE:
         o = self.off(va)
         for ins in md.disasm(self.d[o:o + 0x2000], va):
             if ins.mnemonic == "ret": return int(ins.op_str, 16) if ins.op_str else 0
-dlc, rgl = PE("HitmanDlc.dlc"), PE("RenderOpenGL.dll")
+dlc, rgl, eng = PE("HitmanDlc.dlc"), PE("RenderOpenGL.dll"), PE("EngineData.dll")
 HERO_VT = 0x0fec9eb4
 # (what, module, address, declared stack args)
 checks = [
@@ -119,6 +119,18 @@ checks = [
     ("c47menu native_ui ZCHAROBJ 0x488(colour)", dlc, dlc.u32(0x0feb4b48 + 0x488), 1),
     ("c47menu ammo_fill / dual_buy Equipment page Activate (vt+0x84)(show)", dlc, dlc.u32(0x0feb69b0 + 0x84), 1),
     ("c47menu ammo_fill Equipment page button handler (vt+0x94)(button, arg)", dlc, dlc.u32(0x0feb69b0 + 0x94), 2),
+    # native_keys.rs: the key config (EngineData vtable 0x0ff90150) and the Mouse & Keyboard page (StateConfigControls)
+    ("c47menu native_keys config 0x2c() count (replaced)", eng, eng.u32(0x0ff90150 + 0x2c), 0),
+    ("c47menu native_keys config 0x30() names (replaced)", eng, eng.u32(0x0ff90150 + 0x30), 0),
+    ("c47menu native_keys config 0x34(name, dbl, k1, k2, k3, k4) add", eng, eng.u32(0x0ff90150 + 0x34), 6),
+    ("c47menu native_keys config 0x38(entry) remove", eng, eng.u32(0x0ff90150 + 0x38), 1),
+    ("c47menu native_keys config 0x3c(name, prev) find", eng, eng.u32(0x0ff90150 + 0x3c), 2),
+    ("c47menu native_keys config 0x88() apply (wrapped)", eng, eng.u32(0x0ff90150 + 0x88), 0),
+    ("c47menu native_keys config 0x98(which) load default (wrapped)", eng, eng.u32(0x0ff90150 + 0x98), 1),
+    ("c47menu native_keys page 0x94(button, arg) (wrapped)", dlc, dlc.u32(0x0feb5aac + 0x94), 2),
+    ("c47menu native_keys page 0xd4() key texts (wrapped)", dlc, dlc.u32(0x0feb5aac + 0xd4), 0),
+    ("c47menu native_keys page 0xd8() duplicates (wrapped)", dlc, dlc.u32(0x0feb5aac + 0xd8), 0),
+    ("c47menu native_keys ZBUTTON 0x4c4() id", dlc, dlc.u32(0x0feb8be8 + 0x4c4), 0),
 ]
 VT_CFG = 0x0feb5b88                       # c47gfx: the Graphics screen (StateConfigDisplay)
 checks.append(("c47gfx screen (vt+0xc0)() changed", dlc, dlc.u32(VT_CFG + 0xc0), 0))

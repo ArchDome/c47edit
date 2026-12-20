@@ -1,0 +1,410 @@
+//! c47menu: the mod's keys as rows of the game's OWN key list (Options > Mouse & Keyboard), rebound the stock way and
+//! saved in Hitman.cfg with the stock bindings (owner, 2026-12-19: "ALL MOD KEYS NATIVE"). Notes: tasks/notes/native-keys.md.
+//!
+//! How the stock list works (EngineData / HitmanDlc at their preferred bases, read in the decompiles, probed live):
+//! - The key config (EngineData class, vtable 0x0ff90150) keeps a list of mappings {name +0, keys +0x80..+0x8c (scan
+//!   codes, 0x1ff = none), double tap +0x90}: 0x34(name, dbl, k1..k4) appends (ret 0x18), 0x38(entry) removes,
+//!   0x3c(name, prev) = next entry of that name ("*" = any; ret 8), 0x40(name) = how many. Hitman.cfg's <Mapping>
+//!   tags go through 0x34 whatever the name; the writer (0x80, 0x0ff615a0) writes every mapping back.
+//! - The list of ACTIONS the page shows is a fixed table, EngineData 0x0ff93068 (23 names, null-ended), returned by
+//!   0x30 (0x0ff63450) and counted by 0x2c (0x0ff612a0). The page (StateConfigControls, HitmanDlc vtable
+//!   0x0feb5aac, build 0x0fd281d0) makes one label button (id 100 + i) + one key text per name, labels from the locale
+//!   (Laptop/Options/ActionNames/<name>), key texts from the mappings (0xd4 = 0x0fd28690); click + key = 0x34, then
+//!   0xd8 (0x0fd29230) drops older duplicates of an action AND unbinds any other action with exactly the same keys.
+//!   Ok = config 0x7c (save the file) + 0x9c -> 0x88 (0x0ff62eb0: hand the mappings to the input manager).
+//! So: our replacements of 0x2c / 0x30 return the stock table + our "RR..." actions (the page then makes their rows
+//! itself, same look, same pointer / keys), make sure each has a mapping (the key the plugin uses), and a hook after
+//! 0x88 copies the mapping's key into the plugin's key statics (+ c47menu.ini). Our rows are kept out of the page's
+//! "same keys" unbinding (the mod's defaults share keys with stock actions on purpose, e.g. B = laptop / drag), and
+//! "Load default" puts our defaults back. One non-key row, "Crouch: hold / toggle" ([Menu] CrouchToggle), is a
+//! pseudo action without a mapping: its key text is ours and a click flips it.
+#![allow(unused_imports)]
+use crate::*;
+use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+const ED_PREF: usize = 0x0ff6_0000;
+const ED_VT: usize = 0x0ff9_0150;                      // the key config's vtable
+const ED_TABLE: usize = 0x0ff9_3068;                   // stock action names (null-ended)
+const ED_COUNT_FN: usize = 0x0ff6_12a0;                // +0x2c
+const ED_NAMES_FN: usize = 0x0ff6_3450;                // +0x30
+const ED_APPLY_FN: usize = 0x0ff6_2eb0;                // +0x88 controls -> input manager (fastcall, ret 0)
+const ED_DEFAULT_FN: usize = 0x0ff6_2e30;              // +0x98 load default (0 numpad / 1 WSAD; ret 4)
+const VT_CTRL_PAGE: usize = 0x0feb_5aac;               // HitmanDlc StateConfigControls
+const PAGE_BTN_FN: usize = 0x0fd2_9040;                // +0x94 (button, arg; ret 8)
+const PAGE_TEXT_FN: usize = 0x0fd2_8690;               // +0xd4 key texts (ret 0)
+const PAGE_DEDUP_FN: usize = 0x0fd2_9230;              // +0xd8 duplicates (ret 0)
+const DLC_CFG_VAR: usize = 0x0ff0_3cc0;                // HitmanDlc: the page's key config copy
+
+pub(crate) const NK_N: usize = 31;
+const CROUCH_MODE: usize = 12;
+/// Our actions (Hitman.cfg names = locale keys) and the mod's default keys (VK; "Load default" puts them back).
+pub(crate) const NK_ROWS: [(&[u8], usize); NK_N] = [
+    (b"RRFirstPerson\0", 0x70), (b"RRCameraMode\0", 0x71), (b"RRCameraUnlock\0", 0x72), (b"RRCameraDistance\0", 0x56),
+    (b"RRSwitchShoulder\0", 0x48), (b"RRHideHUD\0", 0x73), (b"RRLaptopInventory\0", 0x49), (b"RRQuicksave\0", 0x74),
+    (b"RRQuickload\0", 0x78), (b"RRSaveScreen\0", 0x75), (b"RRRestart\0", 0x7a), (b"RRCrouch\0", 0x11),
+    (b"RRCrouchMode\0", 0), (b"RRDragBody\0", 0x42), (b"RRTakeClothes\0", 0x54), (b"RRBulletTime\0", 0x46),
+    (b"RRFastForward\0", 0xa4), (b"RRCoin\0", 89), (b"RRDualWield\0", 0x09),
+    (b"RRSlot1\0", 0x31), (b"RRSlot2\0", 0x32), (b"RRSlot3\0", 0x33), (b"RRSlot4\0", 0x34), (b"RRSlot5\0", 0x35),
+    (b"RRSlot6\0", 0x36), (b"RRSlot7\0", 0x30), (b"RRBinoculars\0", 0x39), (b"RRGradeToggle\0", 0x76),
+    (b"RRGradeStrength\0", 0x77), (b"RRSnapshot\0", 0x7b), (b"RRDebugOverlay\0", 0x7b)];
+
+static mut NK_ARR: [usize; 64] = [0; 64];             // the page's names: stock table, then ours, null-ended
+static NK_STOCK: AtomicUsize = AtomicUsize::new(0);    // stock names in NK_ARR
+static NK_COUNT: AtomicUsize = AtomicUsize::new(0);    // all names in NK_ARR
+static mut NK_POS: [usize; NK_N] = [usize::MAX; NK_N]; // row i -> index in NK_ARR (MAX = not shown)
+static mut NK_SEEN: [usize; NK_N] = [0; NK_N];         // the key (VK) last put into / taken from the config
+pub(crate) static NK_ON: AtomicUsize = AtomicUsize::new(0);
+static NK_IN_DEDUP: AtomicUsize = AtomicUsize::new(0);
+static NK_PAGE_DEFAULT: AtomicUsize = AtomicUsize::new(0); // inside the page's Load default buttons
+static NK_APPLIED: AtomicUsize = AtomicUsize::new(0);  // test export: applies seen (Ok on the page)
+static NK_DLC: AtomicUsize = AtomicUsize::new(0);
+static NK_MVK: AtomicUsize = AtomicUsize::new(0);      // user32 MapVirtualKeyA
+static ORIG: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];   // count names apply default btn text dedup
+
+// ---------------------------------------------------------------- the plugin's statics behind each row
+unsafe fn nk_get(i: usize) -> usize {
+    match i {
+        0 => FP_KEY.load(SeqCst), 1 => CAM_MODE_KEY.load(SeqCst), 2 => CAM_FREE_KEY.load(SeqCst),
+        3 => CAM_DIST_KEY.load(SeqCst), 4 => SHOULDER_KEY.load(SeqCst), 5 => HUD_KEY.load(SeqCst), 6 => INV_KEY.load(SeqCst),
+        7 => CK_SAVE_KEY.load(SeqCst), 8 => CK_LOAD_KEY.load(SeqCst), 9 => crate::saves::SV_KEY.load(SeqCst),
+        10 => RS_KEY.load(SeqCst), 11 => CROUCH_KEY.load(SeqCst), 13 => DRAG_KEY.load(SeqCst), 14 => TAKE_KEY.load(SeqCst),
+        15 => BT_KEY.load(SeqCst), 16 => FF_KEY.load(SeqCst), 17 => coin_bound_key(), 18 => DUAL_KEY.load(SeqCst),
+        19..=25 => QI_KEY[i - 19], 26 => QI_KEY[7], 27 => crate::modern::GRADE_KEY.load(SeqCst),
+        28 => crate::modern::GRADE_STR_KEY.load(SeqCst), 29 => pt_bound_key(), 30 => pt_overlay_key(),
+        _ => 0,
+    }
+}
+unsafe fn nk_set(i: usize, vk: usize) {
+    use crate::options::{put_entry_key as pe, write_ini as wi};
+    let m = b"Menu\0";
+    NK_PANEL.store(1, SeqCst);
+    nk_set_inner(i, vk, m);
+    NK_PANEL.store(0, SeqCst);
+}
+unsafe fn nk_set_inner(i: usize, vk: usize, m: &[u8]) {
+    use crate::options::{put_entry_key as pe, write_ini as wi};
+    match i {
+        0 => pe(E_CAM0, vk), 1 => pe(E_CAM0 + 1, vk), 3 => pe(E_CAM0 + 2, vk), 4 => pe(E_CAM0 + 3, vk), 6 => pe(E_CAM0 + 4, vk),
+        2 => { CAM_FREE_KEY.store(vk, SeqCst); wi(m, b"CameraUnlockKey\0", vk); }
+        5 => { HUD_KEY.store(vk, SeqCst); wi(b"HUD\0", b"HUDToggleKey\0", vk); }
+        7 => { CK_SAVE_KEY.store(vk, SeqCst); wi(m, b"CheckpointSaveKey\0", vk); }
+        8 => { CK_LOAD_KEY.store(vk, SeqCst); wi(m, b"CheckpointLoadKey\0", vk); }
+        9 => { crate::saves::SV_KEY.store(vk, SeqCst); wi(m, b"SaveMenuKey\0", vk); }
+        10 => pe(E_RESTART, vk),
+        11 => { CROUCH_KEY.store(vk, SeqCst); wi(m, b"CrouchKey\0", vk); }
+        13 => pe(E_DRAG, vk), 14 => pe(E_TAKE, vk), 16 => pe(E_FF, vk),
+        15 => { BT_KEY.store(vk, SeqCst); wi(m, b"BulletTimeKey\0", vk); }
+        17 => { crate::coin::CO_KEY.store(vk, SeqCst); wi(b"Coin\0", b"Key\0", vk); }
+        18 => { DUAL_KEY.store(vk, SeqCst); wi(m, b"DualKey\0", vk); }
+        19..=25 => pe(i - 19, vk), 26 => pe(E_BINO, vk),
+        27 => { crate::modern::GRADE_KEY.store(vk, SeqCst); wi(m, b"GradeToggleKey\0", vk); }
+        28 => { crate::modern::GRADE_STR_KEY.store(vk, SeqCst); wi(m, b"GradeStrengthKey\0", vk); }
+        29 => { crate::playtest::PT_KEY.store(vk, SeqCst); wi(m, b"SnapshotKey\0", vk); }
+        30 => { crate::playtest::PT_OVL_KEY.store(vk, SeqCst); wi(m, b"OverlayKey\0", vk); }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------- VK <-> Hitman.cfg scan code (bit 8 = extended)
+unsafe fn mvk(code: u32, ty: u32) -> u32 {
+    let f = NK_MVK.load(SeqCst);
+    if f == 0 { return 0; }
+    let f: unsafe extern "system" fn(u32, u32) -> u32 = core::mem::transmute(f);
+    f(code, ty)
+}
+pub(crate) unsafe fn vk_to_sc(vk: usize) -> usize {
+    if vk == 0 { return 0; }
+    let r = mvk(vk as u32, 4) as usize;                           // MAPVK_VK_TO_VSC_EX: 0xe0xx = extended
+    if r & 0xff == 0 { return 0; }
+    (r & 0xff) | if r >> 8 == 0xe0 || r >> 8 == 0xe1 { 0x100 } else { 0 }
+}
+/// 0 = no key / a mouse button (>= 0x160: the plugin's keys are keyboard keys).
+pub(crate) unsafe fn sc_to_vk(sc: usize) -> usize {
+    if sc == 0 || sc >= 0x160 { return 0; }
+    let code = (sc & 0xff) as u32 | if sc & 0x100 != 0 { 0xe000 } else { 0 };
+    mvk(code, 3) as usize                                        // MAPVK_VSC_TO_VK_EX: L / R forms, like the options page
+}
+/// Row i follows scan code `sc` (unchanged when its key already gives that scan code: keeps Ctrl vs L Ctrl as set).
+unsafe fn take_sc(i: usize, sc: usize) {
+    let cur = nk_get(i);
+    if sc == 0 || vk_to_sc(cur) == sc { return; }
+    let vk = sc_to_vk(sc);
+    if vk != 0 && vk != cur { nk_set(i, vk); }
+}
+
+// ---------------------------------------------------------------- calls into the key config
+unsafe fn vf(obj: usize, slot: usize) -> usize { u32at(u32at(obj) + slot) }
+unsafe fn cfg_find(cfg: usize, name: *const u8, prev: usize) -> usize {
+    let f: unsafe extern "thiscall" fn(usize, *const u8, usize) -> usize = core::mem::transmute(vf(cfg, 0x3c));
+    f(cfg, name, prev)
+}
+unsafe fn cfg_add(cfg: usize, name: *const u8, k: [usize; 4]) {
+    let f: unsafe extern "thiscall" fn(usize, *const u8, u32, usize, usize, usize, usize) -> usize = core::mem::transmute(vf(cfg, 0x34));
+    f(cfg, name, 0, k[0], k[1], k[2], k[3]);
+}
+unsafe fn cfg_remove(cfg: usize, e: usize) {
+    let f: unsafe extern "thiscall" fn(usize, usize) -> usize = core::mem::transmute(vf(cfg, 0x38));
+    f(cfg, e);
+}
+/// The newest mapping of `name` (the one the page and the game use), 0 = none.
+unsafe fn cfg_last(cfg: usize, name: *const u8) -> usize {
+    let (mut e, mut last) = (cfg_find(cfg, name, 0), 0);
+    let mut n = 0;
+    while e != 0 && n < 64 { last = e; e = cfg_find(cfg, name, e); n += 1; }
+    last
+}
+unsafe fn keys_of(e: usize) -> [usize; 4] {
+    let mut k = [0; 4];
+    for j in 0..4 { k[j] = u32at(e + 0x80 + 4 * j); }
+    k
+}
+fn is_key_row(i: usize) -> bool { i != CROUCH_MODE }
+unsafe fn shown(i: usize) -> bool { NK_POS[i] != usize::MAX }
+
+/// Every shown row has a mapping in `cfg` with the plugin's key; a key changed elsewhere (the "All mod keys" page)
+/// since the last sync replaces the mapping's.
+unsafe fn ensure(cfg: usize) {
+    if cfg == 0 || NK_IN_DEDUP.load(SeqCst) != 0 { return; }
+    for i in 0..NK_N {
+        if !shown(i) || !is_key_row(i) { continue; }
+        let name = NK_ROWS[i].0.as_ptr();
+        let vk = nk_get(i);
+        let e = cfg_last(cfg, name);
+        if e == 0 {
+            let sc = vk_to_sc(vk);
+            if sc != 0 { cfg_add(cfg, name, [sc, 0, 0, 0]); NK_SEEN[i] = vk; }
+        } else if vk != NK_SEEN[i] {
+            let sc = vk_to_sc(vk);
+            if sc != 0 { *((e + 0x80) as *mut u32) = sc as u32; for j in 1..4 { *((e + 0x80 + 4 * j) as *mut u32) = 0; } }
+            NK_SEEN[i] = vk;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- hooks: the key config (EngineData)
+unsafe extern "thiscall" fn nk_count(_this: usize) -> usize { NK_COUNT.load(SeqCst) }
+unsafe extern "thiscall" fn nk_names(this: usize) -> usize {
+    ensure(this);
+    core::ptr::addr_of!(NK_ARR) as usize
+}
+/// After the controls went to the input manager (game start, Ok on the page): the plugin uses those keys.
+unsafe extern "thiscall" fn nk_apply(this: usize) -> usize {
+    let orig: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(ORIG[2].load(SeqCst));
+    let r = orig(this);
+    for i in 0..NK_N {
+        if !shown(i) || !is_key_row(i) { continue; }
+        let e = cfg_last(this, NK_ROWS[i].0.as_ptr());
+        if e == 0 { continue; }
+        take_sc(i, u32at(e + 0x80));
+        NK_SEEN[i] = nk_get(i);
+    }
+    NK_APPLIED.fetch_add(1, SeqCst);
+    r
+}
+/// "Load default" (the page's two buttons): the stock defaults, then the mod's. The config's own set-up also calls
+/// 0x98 before it reads Hitman.cfg (a probe: entering Options put the mod's defaults over a custom c47menu.ini):
+/// there our rows are left out, so ensure() gives them the plugin's keys.
+unsafe extern "thiscall" fn nk_default(this: usize, which: usize) -> usize {
+    let orig: unsafe extern "thiscall" fn(usize, usize) -> usize = core::mem::transmute(ORIG[3].load(SeqCst));
+    let r = orig(this, which);
+    if NK_PAGE_DEFAULT.load(SeqCst) == 0 { return r; }
+    for i in 0..NK_N {
+        if !shown(i) || !is_key_row(i) { continue; }
+        let name = NK_ROWS[i].0.as_ptr();
+        let mut e = cfg_find(this, name, 0);
+        while e != 0 { cfg_remove(this, e); e = cfg_find(this, name, 0); }
+        let sc = vk_to_sc(NK_ROWS[i].1);
+        if sc != 0 { cfg_add(this, name, [sc, 0, 0, 0]); }
+        NK_SEEN[i] = nk_get(i);                                  // the page shows the default; Ok makes it the key
+    }
+    r
+}
+
+// ---------------------------------------------------------------- hooks: the page (HitmanDlc StateConfigControls)
+unsafe fn page_cfg() -> usize { u32at(rb(DLC_CFG_VAR, PREF_BASE, NK_DLC.load(SeqCst))) }
+/// Duplicates: our rows keep their newest mapping and stay out of the stock "same keys -> unbind the other" rule.
+unsafe extern "thiscall" fn nk_dedup(this: usize) -> usize {
+    let orig: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(ORIG[6].load(SeqCst));
+    let cfg = page_cfg();
+    if cfg == 0 { return orig(this); }
+    let mut keep = [[0usize; 4]; NK_N];
+    for i in 0..NK_N {
+        if !shown(i) || !is_key_row(i) { continue; }
+        let name = NK_ROWS[i].0.as_ptr();
+        let e = cfg_last(cfg, name);
+        if e != 0 { keep[i] = keys_of(e); }
+        let mut e = cfg_find(cfg, name, 0);
+        while e != 0 { cfg_remove(cfg, e); e = cfg_find(cfg, name, 0); }
+    }
+    NK_IN_DEDUP.store(1, SeqCst);
+    let r = orig(this);
+    NK_IN_DEDUP.store(0, SeqCst);
+    for i in 0..NK_N {
+        if keep[i][0] != 0 && keep[i][0] != 0x1ff { cfg_add(cfg, NK_ROWS[i].0.as_ptr(), keep[i]); }
+    }
+    r
+}
+/// Key texts: then the crouch mode row's own text.
+unsafe extern "thiscall" fn nk_text(this: usize) -> usize {
+    let orig: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(ORIG[5].load(SeqCst));
+    let r = orig(this);
+    let p = NK_POS[CROUCH_MODE];
+    let rows = u32at(this + 0x48);
+    if p != usize::MAX && rows != 0 {
+        let t = u32at(rows + p * 16 + 4);
+        if t != 0 {
+            let s: &[u8] = if CROUCH_TOGGLE.load(SeqCst) != 0 { b"Toggle\0" } else { b"Hold\0" };
+            let f: unsafe extern "thiscall" fn(usize, *const u8, u32) -> usize = core::mem::transmute(vf(t, 0x4e0));
+            f(t, s.as_ptr(), 0);
+        }
+    }
+    r
+}
+/// A click on the crouch mode row flips Hold / Toggle (no key capture).
+unsafe extern "thiscall" fn nk_button(this: usize, btn: usize, arg: usize) -> usize {
+    let orig: unsafe extern "thiscall" fn(usize, usize, usize) -> usize = core::mem::transmute(ORIG[4].load(SeqCst));
+    let p = NK_POS[CROUCH_MODE];
+    if p != usize::MAX && btn != 0 && *((this + 0x47) as *const u8) == 0 {
+        let id: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(vf(btn, 0x4c4));
+        if id(btn) == 100 + p { nk_crouch_flip(); nk_text(this); return 0; }
+    }
+    let id = if btn != 0 { let f: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(vf(btn, 0x4c4)); f(btn) } else { 0 };
+    NK_PAGE_DEFAULT.store((id == 0x3ea || id == 0x3eb) as usize, SeqCst);   // Load default "numpad" / "WSAD"
+    let r = orig(this, btn, arg);
+    NK_PAGE_DEFAULT.store(0, SeqCst);
+    r
+}
+pub(crate) unsafe fn nk_crouch_flip() {
+    let v = (CROUCH_TOGGLE.load(SeqCst) == 0) as usize;
+    CROUCH_TOGGLE.store(v, SeqCst);
+    crate::options::write_ini(b"Menu\0", b"CrouchToggle\0", v);
+}
+
+// ---------------------------------------------------------------- the "All mod keys" / Item keys panels (options.rs)
+type FnCreateFileA = unsafe extern "system" fn(*const u8, u32, u32, usize, u32, u32, usize) -> isize;
+type FnRw = unsafe extern "system" fn(isize, *mut u8, u32, *mut u32, usize) -> i32;
+type FnCloseHandle = unsafe extern "system" fn(isize) -> i32;
+static mut NK_FILE: [u8; 16384] = [0; 16384];
+static NK_PANEL: AtomicUsize = AtomicUsize::new(0);    // inside nk_set (our own sync): no file edit
+/// A key rebound on the mod's own panels (options.rs put_entry_key, entry `e`): Hitman.cfg's mapping of that row, if
+/// there is one, gets the new scan code, so the next start (Hitman.cfg wins) keeps the panel's choice.
+pub(crate) unsafe fn nk_panel_key(e: usize, vk: usize) {
+    if NK_ON.load(SeqCst) == 0 || NK_PANEL.load(SeqCst) != 0 { return; }
+    let i = match e { E_DRAG => 13, E_TAKE => 14, E_FF => 16, E_RESTART => 10, E_BINO => 26,
+                      _ if e >= E_CAM0 => [0, 1, 3, 4, 6][(e - E_CAM0).min(4)], _ if e < 7 => 19 + e, _ => return };
+    let sc = vk_to_sc(vk);
+    if sc == 0 { return; }
+    NK_SEEN[i] = usize::MAX;                                     // a page copy made before this takes it too (ensure)
+    let k = module(b"kernel32.dll");
+    let (cf, rf, wf, ch) = (export(k, b"CreateFileA"), export(k, b"ReadFile"), export(k, b"WriteFile"), export(k, b"CloseHandle"));
+    if cf == 0 || rf == 0 || wf == 0 || ch == 0 { return; }
+    let (cf, rf, wf, ch): (FnCreateFileA, FnRw, FnRw, FnCloseHandle) = (core::mem::transmute(cf), core::mem::transmute(rf), core::mem::transmute(wf), core::mem::transmute(ch));
+    let buf = &mut *core::ptr::addr_of_mut!(NK_FILE);
+    let h = cf(b"Hitman.cfg\0".as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
+    if h == -1 { return; }
+    let mut n = 0u32;
+    rf(h, buf.as_mut_ptr(), (buf.len() - 16) as u32, &mut n, 0); ch(h);
+    let n = n as usize;
+    if n == 0 || n >= buf.len() - 16 { return; }
+    // <Mapping Action="RRxxx"> ... the first SCode="digits"
+    let mut pat = [0u8; 48]; let head = b"Action=\""; let nm = NK_ROWS[i].0; let l = nm.len() - 1;
+    pat[..head.len()].copy_from_slice(head); pat[head.len()..head.len() + l].copy_from_slice(&nm[..l]); pat[head.len() + l] = b'"';
+    let pat = &pat[..head.len() + l + 1];
+    let Some(a) = (0..n.saturating_sub(pat.len())).find(|&j| &buf[j..j + pat.len()] == pat) else { return };
+    let key = b"SCode=\"";
+    let Some(b) = (a..n.saturating_sub(key.len()).min(a + 120)).find(|&j| &buf[j..j + key.len()] == key) else { return };
+    let d0 = b + key.len(); let mut d1 = d0;
+    while d1 < n && buf[d1].is_ascii_digit() { d1 += 1; }
+    let mut t = [0u8; 6]; let mut tl = 0; let mut x = sc;
+    loop { t[tl] = b'0' + (x % 10) as u8; tl += 1; x /= 10; if x == 0 { break; } }
+    t[..tl].reverse();
+    let n2 = n - (d1 - d0) + tl;
+    if n2 >= buf.len() { return; }
+    buf.copy_within(d1..n, d0 + tl); buf[d0..d0 + tl].copy_from_slice(&t[..tl]);
+    let h = cf(b"Hitman.cfg\0".as_ptr(), 0x4000_0000, 0, 0, 2, 0x80, 0);   // CREATE_ALWAYS
+    if h == -1 { return; }
+    let mut w = 0u32;
+    wf(h, buf.as_mut_ptr(), n2 as u32, &mut w, 0); ch(h);
+}
+
+// ---------------------------------------------------------------- install
+unsafe fn hook(slot: usize, orig_va: usize, pref: usize, base: usize, new: usize, k: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
+    let cur = u32at(slot);
+    if cur != rb(orig_va, pref, base) { return false; }
+    ORIG[k].store(cur, SeqCst);
+    write(slot as *mut u8, &(new as u32).to_le_bytes(), vprot, fic)
+}
+
+/// Worker, after every key static is set from c47menu.ini. [Menu] NativeKeys=0: nothing is hooked.
+pub(crate) unsafe fn nk_init(on: bool, dlc: usize, vprot: FnVirtualProtect, fic: usize) {
+    if !on { return; }
+    let ed = module(b"enginedata.dll") as usize;
+    if ed == 0 { return; }
+    NK_DLC.store(dlc, SeqCst);
+    NK_MVK.store(export(module(b"user32.dll"), b"MapVirtualKeyA"), SeqCst);
+    if NK_MVK.load(SeqCst) == 0 { return; }
+    let (evt, pvt) = (rb(ED_VT, ED_PREF, ed), rb(VT_CTRL_PAGE, PREF_BASE, dlc));
+    let checks = [(evt + 0x2c, ED_COUNT_FN, ED_PREF, ed), (evt + 0x30, ED_NAMES_FN, ED_PREF, ed),
+                  (evt + 0x88, ED_APPLY_FN, ED_PREF, ed), (evt + 0x98, ED_DEFAULT_FN, ED_PREF, ed),
+                  (pvt + 0x94, PAGE_BTN_FN, PREF_BASE, dlc), (pvt + 0xd4, PAGE_TEXT_FN, PREF_BASE, dlc),
+                  (pvt + 0xd8, PAGE_DEDUP_FN, PREF_BASE, dlc)];
+    if !checks.iter().all(|&(s, o, p, b)| u32at(s) == rb(o, p, b)) { return; }   // another game version: leave it
+    // the names: the stock table, then our shown rows (a switched-off feature's key is not listed)
+    let arr = &mut *core::ptr::addr_of_mut!(NK_ARR);
+    let tab = rb(ED_TABLE, ED_PREF, ed);
+    let mut n = 0;
+    while n < 40 && u32at(tab + 4 * n) != 0 { arr[n] = u32at(tab + 4 * n); n += 1; }
+    NK_STOCK.store(n, SeqCst);
+    for i in 0..NK_N {
+        let on = match i {
+            CROUCH_MODE => CROUCH_KEY.load(SeqCst) != 0,
+            29 | 30 => PT_ON.load(SeqCst) != 0,
+            _ => nk_get(i) != 0,
+        };
+        if on && n < 63 { NK_POS[i] = n; arr[n] = NK_ROWS[i].0.as_ptr() as usize; n += 1; }
+    }
+    arr[n] = 0;
+    NK_COUNT.store(n, SeqCst);
+    // the game read Hitman.cfg before we got here: take our actions' keys from the file
+    for i in 0..NK_N {
+        if !shown(i) || !is_key_row(i) { continue; }
+        let mut q = [0u8; 40];
+        let nm = NK_ROWS[i].0; let l = nm.len() - 1;
+        q[0] = b'"'; q[1..1 + l].copy_from_slice(&nm[..l]); q[1 + l] = b'"';
+        take_sc(i, cfg_scan(&q[..l + 2]));
+        NK_SEEN[i] = nk_get(i);
+    }
+    let ok = hook(evt + 0x2c, ED_COUNT_FN, ED_PREF, ed, nk_count as usize, 0, vprot, fic)
+        && hook(evt + 0x30, ED_NAMES_FN, ED_PREF, ed, nk_names as usize, 1, vprot, fic)
+        && hook(evt + 0x88, ED_APPLY_FN, ED_PREF, ed, nk_apply as usize, 2, vprot, fic)
+        && hook(evt + 0x98, ED_DEFAULT_FN, ED_PREF, ed, nk_default as usize, 3, vprot, fic)
+        && hook(pvt + 0x94, PAGE_BTN_FN, PREF_BASE, dlc, nk_button as usize, 4, vprot, fic)
+        && hook(pvt + 0xd4, PAGE_TEXT_FN, PREF_BASE, dlc, nk_text as usize, 5, vprot, fic)
+        && hook(pvt + 0xd8, PAGE_DEDUP_FN, PREF_BASE, dlc, nk_dedup as usize, 6, vprot, fic);
+    if ok { NK_ON.store(1, SeqCst); }
+}
+
+/// Test export: "action=key VK\n" per shown row of ours (VK in decimal; the crouch mode row: 0 hold / 1 toggle) into
+/// `out`; returns the number of rows the page gets (stock + ours), 0 = not installed.
+#[no_mangle]
+pub extern "system" fn c47menu_native_keys(out: *mut u8, cap: usize) -> usize {
+    unsafe {
+        if NK_ON.load(SeqCst) == 0 { return 0; }
+        if !out.is_null() && cap > 0 {
+            let mut w = 0;
+            let mut put = |b: u8| { if w + 1 < cap { *out.add(w) = b; w += 1; } };
+            for i in 0..NK_N {
+                if !shown(i) { continue; }
+                for &c in NK_ROWS[i].0.iter().take_while(|&&c| c != 0) { put(c); }
+                put(b'=');
+                let v = if i == CROUCH_MODE { CROUCH_TOGGLE.load(SeqCst) } else { nk_get(i) };
+                let mut t = [0u8; 10]; let mut k = 0; let mut x = v;
+                loop { t[k] = b'0' + (x % 10) as u8; k += 1; x /= 10; if x == 0 { break; } }
+                while k > 0 { k -= 1; put(t[k]); }
+                put(b'\n');
+            }
+            *out.add(w) = 0;
+        }
+        NK_COUNT.load(SeqCst) | NK_APPLIED.load(SeqCst) << 16
+    }
+}

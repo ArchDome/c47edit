@@ -70,7 +70,7 @@ static mut LIST_N: usize = 0;
 
 // settings (worker, once)
 pub(crate) static SV_ON: AtomicUsize = AtomicUsize::new(0);
-static SV_KEY: AtomicUsize = AtomicUsize::new(0x75);
+pub(crate) static SV_KEY: AtomicUsize = AtomicUsize::new(0x75);
 /// The save / load screen key (keys_page.rs).
 pub(crate) fn sv_bound_key() -> usize { SV_KEY.load(SeqCst) }
 static SV_DIFF: AtomicUsize = AtomicUsize::new(1);

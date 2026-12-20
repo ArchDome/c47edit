@@ -16,7 +16,7 @@ use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 const SND_NAME: usize = 0x0fef_2d90;                        // "Msg_Sound" (the engine's own string)
 pub(crate) const COIN_TYPE: u32 = 21;
 pub(crate) static CO_ON: AtomicUsize = AtomicUsize::new(0);
-static CO_KEY: AtomicUsize = AtomicUsize::new(89);
+pub(crate) static CO_KEY: AtomicUsize = AtomicUsize::new(89);
 static CO_ENABLED: AtomicUsize = AtomicUsize::new(0);
 /// The coin key while the coin is on (keys_page.rs), else 0.
 pub(crate) fn coin_bound_key() -> usize { if CO_ENABLED.load(SeqCst) != 0 { CO_KEY.load(SeqCst) } else { 0 } }

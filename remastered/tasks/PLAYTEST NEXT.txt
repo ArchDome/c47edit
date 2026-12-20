@@ -394,3 +394,6 @@ FOR PLAYTEST 041 (after 040)
 163. Dual pistols: the left gun now gets its OWN reload (a mirrored copy of the right-hand one), right first then left; it also reloads when only the left is low, and on the automatic empty-clip reload; nothing when both are full. Try interrupting each reload (fire, run, switch) and check no ammo is lost, and try other pistol pairs.
 164. Detection arrows flipped back the right way round (they pointed to the wrong side in 039/040).
 165. Guard collision: a guard walked through a C1_4 restaurant pole in a showcase capture; being checked - watch for guards inside poles or pillars.
+166. Options > Mouse & Keyboard: every mod key is now a row of the game's own key list (scroll down). Rebind one (e.g. Grade strength), press Ok, check the key works in a mission and after a restart; try the Crouch key Hold / Toggle row and Load default.
+167. Binoculars: a thin dim "m" after the stock DIST. number.
+168. C5_1: the orderly's last line (operating theatre, then right) now plays out in full.
