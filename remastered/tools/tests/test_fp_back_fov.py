@@ -1,8 +1,8 @@
-"""Test: first-person eye pull-back and wider view (c47menu FirstPersonBack / FirstPersonFov, owner 2026-12-03:
-"reload animation visible up close").  C1_2, F1 = first person, c47menu with FirstPersonBack=10 and FirstPersonFov=120
-(a private copy of the TEST install's c47menu.ini).  Standing, the eye must sit FirstPersonForward - 2.7 - 10 cm ahead of 47
-(within 2 cm; 27.3 cm stock with Forward 30) and the first 3D glFrustum of the frame must be 1.20 x the stock width / height
-(export c47menu_fov: applied right, top, near, stock right).   `--stock`: Back 0 / Fov 100 (expected FAIL).   exit 0 = pass
+"""Test: first-person eye pull-back (c47menu FirstPersonBack, owner 2026-12-03: "reload animation visible up close").
+C1_2, F1 = first person, c47menu with FirstPersonBack=10 (a private copy of the TEST install's c47menu.ini). Standing,
+the eye must sit FirstPersonForward - 2.7 - 10 cm ahead of 47 (within 2 cm; 27.3 cm stock with Forward 30).
+(The first-person view width, FirstPersonFov, is test_fov.py's part 2 since 2026-12-20: fov.rs scales the camera.)
+`--stock`: Back 0 (expected FAIL).   exit 0 = pass
 """
 import math, os, shutil, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -31,8 +31,8 @@ def plugin_dir(kv):
 
 def main():
     stock = "--stock" in sys.argv
-    back, fov = (0, 100) if stock else (10, 120)
-    asi, fwd = plugin_dir({"FirstPersonBack": back, "FirstPersonFov": fov})
+    back = 0 if stock else 10
+    asi, fwd = plugin_dir({"FirstPersonBack": back})
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "giveall", "invisible 1"], plugins=[asi])
     ok = False
     try:
@@ -45,12 +45,9 @@ def main():
         v = struct.unpack("<16f", g.p.read(base + b.exports["c47menu_fpview"], 64)); f = g.hero_pos()
         L = math.hypot(v[0], v[2]) or 1.0
         ahead = (v[9] - f[0]) * v[0] / L + (v[11] - f[2]) * v[2] / L
-        fr = struct.unpack("<4f", g.p.read(base + b.exports["c47menu_fov"], 16))
         want = fwd - 2.7 - back
-        ratio = fr[0] / fr[3] if fr[3] > 0 else 0.0
-        print("eye %.1f cm ahead of 47 (want %.1f); frustum right %.4f top %.4f near %.2f, stock right %.4f -> x%.3f (want %.2f)"
-              % (ahead, want, fr[0], fr[1], fr[2], fr[3], ratio, fov / 100.0))
-        ok = abs(ahead - want) < 2.0 and abs(ratio - fov / 100.0) < 0.01 and fr[2] > 0 and not stock
+        print("eye %.1f cm ahead of 47 (want %.1f)" % (ahead, want))
+        ok = abs(ahead - want) < 2.0 and not stock
     finally:
         g.close()
         print("PASS" if ok else "FAIL")

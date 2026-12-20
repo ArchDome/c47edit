@@ -42,10 +42,6 @@ const CA_ORIG: [u8; 9] = [0xdd, 0x45, 0xd4, 0xdc, 0x8e, 0xb4, 0x00, 0x00, 0x00];
 #[no_mangle]
 pub static mut c47menu_ca: [f32; 16] = [0.0; 16];
 
-/// Tests: the last first-person frustum as applied: [0] right, [1] top, [2] near, [3] the stock right (FirstPersonFov).
-#[no_mangle]
-pub static mut c47menu_fov: [f32; 4] = [0.0; 4];
-
 /// Tests: set the cursor position (client pixels) and the client size without a window message.
 #[no_mangle]
 pub extern "system" fn c47menu_ca_cursor(x: i32, y: i32) -> i32 { unsafe { CA_X = x; CA_Y = y; } 1 }
@@ -109,19 +105,13 @@ pub(crate) unsafe fn ca_frame() { CA_FR_NEW = false; }
 
 unsafe extern "system" fn ca_frustum(l: f64, r: f64, b: f64, t: f64, n: f64, f: f64) {
     let real: unsafe extern "system" fn(f64, f64, f64, f64, f64, f64) = core::mem::transmute(CA_REAL_FRUSTUM);
-    let first = !CA_FR_NEW && n > 0.0 && r > 0.0 && t > 0.0;
-    if first && FP_ON.load(SeqCst) == 2 && crate::first_person::FP_FOV != 100.0
-        && crate::fov::FOV_PCT.load(SeqCst) == 100 {                   // FirstPersonFov (off while fov.rs FieldOfView scales the camera)
-        let k = (crate::first_person::FP_FOV / 100.0) as f64;
-        c47menu_fov = [(r * k) as f32, (t * k) as f32, n as f32, r as f32];
-        real(l * k, r * k, b * k, t * k, n, f);
-    } else { real(l, r, b, t, n, f); }
+    real(l, r, b, t, n, f);                                            // (first-person FOV: fov.rs, both renderers)
     if !CA_FR_NEW && n > 0.0 && r > 0.0 && t > 0.0 { CA_FR_NEW = true; CA_FRU = [r as f32, t as f32, n as f32]; }
 }
 
 /// Worker, until it returns true: redirect RenderOpenGL's glFrustum import.
 pub(crate) unsafe fn ca_hooks_install(vprot: FnVirtualProtect) -> bool {
-    if CA_ON.load(SeqCst) == 0 && crate::first_person::FP_FOV == 100.0 { return true; }
+    if CA_ON.load(SeqCst) == 0 { return true; }
     let rgl = module(b"renderopengl.dll");
     if rgl.is_null() { return false; }
     let slot = crate::overlay::iat_slot(rgl, b"opengl32.dll", b"glFrustum");

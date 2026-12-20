@@ -105,7 +105,7 @@ struct Opt {
     ch: &'static [(&'static [u8], i32, i32)], live: u8, bit: usize, param: isize, col: u8,
 }
 const OFF_ON: &[(&[u8], i32, i32)] = &[(b"Off\0", 0, 0), (b"On\0", 1, 0)];
-const PAGE_POST: [Opt; 17] = [
+const PAGE_POST: [Opt; 16] = [
     Opt { label: b"Graphics preset\0", file: F_GFX, sec: b"Post\0", key: b"Preset\0", key2: b"", def: (0, 0),
           ch: &[(b"Original\0", 0, 0), (b"Modern\0", 1, 0), (b"Custom\0", 2, 0)], live: L_PRESET, bit: 0, param: -1, col: 0 },
     Opt { label: b"Antialiasing (FXAA)\0", file: F_GFX, sec: b"Post\0", key: b"Antialias\0", key2: b"", def: (0, 0),
@@ -138,8 +138,6 @@ const PAGE_POST: [Opt; 17] = [
           ch: &[(b"Off\0", 0, 50), (b"25%\0", 1, 25), (b"50%\0", 1, 50), (b"75%\0", 1, 75), (b"Full\0", 1, 100)], live: L_SWAY, bit: 0, param: -1, col: 0 },
     Opt { label: b"First-person eye back\0", file: F_MENU, sec: b"Menu\0", key: b"FirstPersonBack\0", key2: b"", def: (0, 0),
           ch: &[(b"Stock\0", 0, 0), (b"5 cm\0", 5, 0), (b"10 cm\0", 10, 0), (b"15 cm\0", 15, 0)], live: L_START, bit: 0, param: -1, col: 1 },
-    Opt { label: b"First-person view width\0", file: F_MENU, sec: b"Menu\0", key: b"FirstPersonFov\0", key2: b"", def: (100, 0),
-          ch: &[(b"Stock\0", 100, 0), (b"Wide\0", 110, 0), (b"Wider\0", 120, 0)], live: L_START, bit: 0, param: -1, col: 1 },
 ];
 const PAGE_MOD: [Opt; 24] = [
     Opt { label: b"First-shot accuracy\0", file: F_MENU, sec: b"Menu\0", key: b"FirstShotAccurate\0", key2: b"", def: (1, 0), ch: OFF_ON, live: L_START, bit: 0, param: -1, col: 0 },

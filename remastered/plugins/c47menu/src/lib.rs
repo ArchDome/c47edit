@@ -454,7 +454,6 @@ pub(crate) unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         FP_SMOOTH = ini_int(b"FirstPersonSmooth\0", 2).max(0.0).min(2.0) as u32;   // 2 = camera follow, 1 = low-pass, 0 = raw
         FP_SMOOTH_MS = ini_int(b"FirstPersonSmoothMs\0", 150).max(10.0).min(1000.0);
         FP_BACK = ini_int(b"FirstPersonBack\0", 0).max(0.0).min(40.0);          // cm further back (reload animation)
-        FP_FOV = ini_int(b"FirstPersonFov\0", 100).max(80.0).min(140.0);        // wider first-person view, %
         ca_init(ini_int(b"CinematicCursor\0", 0) != 0.0);                  // cinematic mode with a free cursor + aim (cursor_aim.rs)
         FP_DOWN_AHEAD = ini_int(b"FirstPersonDownForward\0", 15);         // cm ahead of 47 looking fully down
         let dd = ini_int(b"DrawDistance\0", 250) as f64;                   // percent of the level camera's Far plane

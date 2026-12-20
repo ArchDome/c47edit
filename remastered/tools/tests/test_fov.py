@@ -1,11 +1,13 @@
-"""Automated headless test: field of view (owner, playtest 015; c47menu fov.rs, [Menu] FieldOfView 80..140 %).
+"""Automated headless test: field of view, separate for third and first person (owner, playtest 015 and 2026-12-20;
+c47menu fov.rs, [Menu] FieldOfView and FirstPersonFov, 80..140 %).
 
-Part 1 - the row (main menu -> Options -> Graphics, a private c47menu.ini): a native ZBUTTON "RRFov" in the page's
-  StateDisplay ("Field of view" + the value "100%"), shown, inside the page, over no stock button / slider, drawn;
+Part 1 - the rows (main menu -> Options -> Graphics, a private c47menu.ini): a native ZBUTTON "RRFov" in the page's
+  StateDisplay ("FOV, third person" + the value "100%"), shown, inside the page, over no stock button / slider, drawn;
   clicks with the game's own pointer step +5 % (100 -> 105 ... 140 -> 80 -> 85), the value text follows and
-  c47menu.ini gets FieldOfView.
-Part 2 - the camera (C1_4 direct, FieldOfView=120): Camera01's angle (+0x16e) = 1.2 x the level's own (67.4 deg),
-  in third person and in first person; with 100 it stays 67.4. The frame differs from a stock-angle frame.
+  c47menu.ini gets FieldOfView. A second row "RRFpFov" ("FOV, first person") one row lower: a click steps it
+  alone (100 -> 105, FirstPersonFov=105 in the ini) and leaves the third-person value alone.
+Part 2 - the camera (C1_4 direct): Camera01's angle (+0x16e) in third and first person = the level's own (67.4 deg) x
+  FieldOfView in third person and x FirstPersonFov in first person: 100/100 stock, 120/100 and 100/125 (the owner's).
 Screenshots: tools/test-results/fov_{graphics,graphics_120,cam100,cam120}.png.   exit 0 = pass
 """
 import os, sys, struct, math, shutil
@@ -28,9 +30,9 @@ def plugin(tag, ini):
     return os.path.join(d, "c47menu.asi"), os.path.join(d, "c47menu.ini")
 
 def state(g, asi, set_=0):
-    buf = g.remote.alloc(b"\0" * 20)
-    g.plugin_call(asi, "c47menu_fov_state", (set_, buf))
-    return struct.unpack("<5I", g.p.read(buf, 20))
+    buf = g.remote.alloc(b"\0" * 32)
+    g.plugin_call(asi, "c47menu_fov_state", (set_ | 0x10000000, buf))
+    return struct.unpack("<8I", g.p.read(buf, 32))
 
 def objs(g):
     return [v for v in struct.unpack("<%dI" % 0x40000, g.p.read(g.p.u32(g._sysmem() + 0xd), 0x40000 * 4))
@@ -88,29 +90,43 @@ def part1(res):
         res["click: +5 %, text"] = seen[0] == (105, b"105%") and seen[3] == (120, b"120%")
         res["wraps 140 -> 80"] = seen[7] == (140, b"140%") and seen[8] == (80, b"80%") and seen[9] == (85, b"85%")
         res["saved in the ini"] = "FieldOfView=85" in inis
+        # the first-person row: one row lower, its own value and key
+        b2, val2 = st[6], st[7]
+        if not b2: res["first-person row made"] = False; return
+        x2, y2 = struct.unpack("<2f", p.read(b2 + 8, 8)); hy2 = struct.unpack("<f", p.read(b2 + 0x24, 4))[0]
+        vtext2 = lambda: p.read(p.u32(val2 + 0x10b), 16).split(b"\0")[0]
+        res["first-person row made"] = (name(g, b2) == b"RRFpFov" and p.u32(b2 + 0x44) == par and abs(y2 - y - 25) < 1
+                                        and vtext2() == b"100%")
+        g.menu_click(x2 + 40, y2 + hy2); g.advance(0.6)
+        s2 = state(g, asi); g.shot(os.path.join(OUT, "fov_graphics_rows.png"))
+        inis = open(ini).read()
+        print("first-person row: y %.0f value %r; after a click fp %d third %d; ini %s" % (
+            y2, vtext2(), s2[5], s2[0] & 0xff, [l for l in inis.split("\n") if "Fov" in l or "FieldOf" in l]))
+        res["first-person click: own value"] = s2[5] == 105 and vtext2() == b"105%" and (s2[0] & 0xff) == 85
+        res["first-person saved"] = "FirstPersonFov=105" in inis and "FieldOfView=85" in inis
     finally:
         g.close()
 
 def part2(res):
     angles = {}
-    for pct in (100, 120):
-        asi, _ = plugin("cam%d" % pct, "[Menu]\nFieldOfView=%d\n" % pct)
+    for pct in ((100, 100), (120, 100), (100, 125)):
+        asi, _ = plugin("cam%d_%d" % pct, "[Menu]\nFieldOfView=%d\nFirstPersonFov=%d\n" % pct)
         g = headless.Game("C1_HongKong/C1_4.zip", lock=True, cmds=["god 1", "invisible 1"], plugins=[asi])
         try:
             wall(g, 2.0)
             cam = [o for o in objs(g) if name(g, o) == b"Camera01"]
             rd = lambda: math.degrees(struct.unpack("<d", g.p.read(cam[0] + 0x16e, 8))[0]) if cam else -1
-            third = rd(); g.shot(os.path.join(OUT, "fov_cam%d.png" % pct))
-            g.press("f"); wall(g, 1.5); first = rd()
+            third = rd(); g.shot(os.path.join(OUT, "fov_cam%d_%d_third.png" % pct))
+            g.press("f"); wall(g, 1.5); first = rd(); g.shot(os.path.join(OUT, "fov_cam%d_%d_first.png" % pct))
             st = state(g, asi)
             angles[pct] = (third, first)
-            print("FieldOfView=%d: Camera01 %.2f deg third person, %.2f first person; last SetFov in %.2f out %.2f" % (
-                pct, third, first, (st[2] & 0xffff) / 100, (st[2] >> 16) / 100))
+            print("FieldOfView=%d FirstPersonFov=%d: Camera01 %.2f deg third person, %.2f first person; last SetFov in %.2f out %.2f" % (
+                pct + (third, first), (st[2] & 0xffff) / 100, (st[2] >> 16) / 100))
         finally:
             g.close()
-    a, b = angles[100], angles[120]
-    res["100: stock angle"] = abs(a[0] - 67.4) < 0.1 and abs(a[1] - 67.4) < 0.1
-    res["120: 1.2 x, both views"] = abs(b[0] - 67.4 * 1.2) < 0.2 and abs(b[1] - 67.4 * 1.2) < 0.2
+    for (tp, fp), (third, first) in angles.items():
+        res["%d / %d: third x%.2f, first x%.2f" % (tp, fp, tp / 100, fp / 100)] = \
+            abs(third - 67.4 * tp / 100) < 0.2 and abs(first - 67.4 * fp / 100) < 0.2
 
 def main():
     res = {}

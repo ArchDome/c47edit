@@ -106,7 +106,6 @@ static mut FP_H_F1: [f32; 2] = [0.0; 2];
 static mut FP_H_F2: [f32; 2] = [0.0; 2];
 static mut FP_T_LAST: u32 = 0;
 pub(crate) static mut FP_BACK: f32 = 0.0;                                  // ini FirstPersonBack: cm the eye sits further back (reload animation visible)
-pub(crate) static mut FP_FOV: f32 = 100.0;                                // ini FirstPersonFov: % of the stock view width / height in first person (glFrustum, cursor_aim.rs)
 // ini FirstPersonSmooth: 0 = raw position (007), 1 = the two low-pass stages on 47's position (008/009),
 // 2 = camera follow (default since fp-walk, 2026-12-03).
 // Why 2 (tasks/notes/fp-walk.md; tools/tests/test_fp_jitter.py at the owner's 165 fps): 47's logic position does not move
