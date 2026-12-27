@@ -414,3 +414,9 @@ Did: week 90 % (above 80 this account only steers and joins): no helpers, no gam
 Evidence: test_memory_guard PASS, red on the old runner; 8 runner tests + lint PASS; guards: 13 levels patch cleanly, red run red, cargo check ok. Tested on base 3ac8a308; the two newer base commits touch notes and one test only. The guards join was NOT built or played.
 Found: AppXSvc still holds 40 GB, 2.7 GB left for new programs: without a restart tonight's full run should skip itself.
 Next: owner restarts the PC; nightly merges night-time 7083dbf0 first; account 3 plays guards-join-7b. No feedback on 045 newer than 00:49.
+
+## 2026-12-27 17:50  c47-autopilot-shift (16:26 run)
+Did: week 91 % (above 80 this account only steers and joins): no helpers, one job. Second reading of the F9 crash fix: right about the crash, but two holes, closed in f9-second-read 88d9fdce (take it instead of 3299dab5): on a slow PC F9 in a mission's opening scene hung the load for 120 s; F10 twice there now ends at the briefing at once.
+Evidence: test_restart_arrival and test_saves_f9_slow_arrival PASS, red on the old build; quick_restart, f9_dying, ql_fall_guard (laptop), load_fail, after_restart, units, signatures PASS. Merges with joins 9b and 9c without conflict, 9c + this compiles; no game played on that join, other levels' opening scenes not tried.
+Found: night-time 7083dbf0 (the memory guard) is in no join yet; written at the top of AUTOPILOT.md. run_all's second try of a RUN_ALONE test asks for all four game places even with C47_ALONE=0 and held account 3 up twice; I stopped my own runs.
+Next: nightly or account 3 merges f9-second-read and night-time. Backups ran at 16:17, all good. No feedback on 045 newer than 00:49.

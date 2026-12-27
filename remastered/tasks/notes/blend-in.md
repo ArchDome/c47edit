@@ -5,6 +5,17 @@ bl_pure.rs and tasks/notes/a2-blend-in/PLAN.md) on the stages of the locked memo
 and A3's stages part (stages.rs, stg_pure.rs, branch a3/sus-stages 99ab536c).
 Facts are marked "code:" (read in this worktree or on 8bc42edc). Proposals are marked "proposal:". Nothing was run.
 
+## THE OWNER'S ANSWER (2026-12-27 afternoon): this part wins over everything below
+His words: "if you hold the action button down - e key - then you can drain the instinct meter to blend in like absolution. This doesnt slow your game down."
+1. **Key = the action key, held** (DoAction from Hitman.cfg, E by default; the pad's A held). No RRBlendIn action, no new key row.
+2. **No slow motion.** Blending never touches the time scale; 47 walks on at normal speed, camera and hands free. It never starts Instinct's slow motion, and does not run while slow motion does.
+3. **Hold E already opens the action menu** (ctx_hold.rs, 200 ms, only with something under the crosshair). One rule: while a guard is noticing 47 for his DISGUISE and Instinct is left (bl_pure can() = None), the hold blends and no menu opens. In every other case the hold is the menu, exactly as now. A tap is always the plain action. Decided at the 200 ms mark; an open menu stays the menu until E is released; a hold that opened nothing starts blending the moment a guard notices. The right mouse button's menu is unchanged. When blending ends with E still down (bar empty, nobody notices any more) no menu pops up and the release does nothing.
+4. **The bar drains only while it really works**: E held + a guard noticing for the disguise. Holding E near nobody costs nothing.
+5. **Length of a full bar spent on blending** (its own column in instinct_pure TABLE, not the slow-motion seconds): Mom 120 s, Easy 20 s, Normal 10 s, Professional 6 s (does not refill). Up to 1.5x faster with the nearest noticing guard at 2 m, 1x from 8 m. (Before: 1.5 to 3 s on Normal, too short to walk past anybody.) First guesses, ini values.
+6. **No "half effect for colleagues"**: a colleague in the same outfit is the main case of the disguise reason, so halving it would halve nearly everything. Fall 0.08 a second for all.
+7. Not in his own suit, not with a gun out, not while trespassing, not running, not from stage 3 on. SUSPICION.md is unchanged; blending only lowers the one bar in stages 1 and 2.
+8. The look (head turned away, chin down) and "BLENDING IN" under the bar as below. Hint "Hold E to blend in" (the real key's name / the pad's button) under the bar when it could work, only until the player has done it once. The whistle stays out: the owner has not decided.
+
 ## In one paragraph
 Blend in works only on stages 1 (Notices) and 2 (Wonders), and only for the disguise reason (memo kind A, "looked at
 closely in a disguise"). While 47 holds the key, that guard's one bar stops rising and falls slowly. So he goes back

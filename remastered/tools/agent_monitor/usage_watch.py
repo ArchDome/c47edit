@@ -1,11 +1,13 @@
 """Usage of our Claude accounts per 5-hour period.  python usage_watch.py show | watch [hours]
 watch reads every 5 min and ENDS (so that the coordinator wakes) with a line when: a period closed (REPORT), an account is much too slow (SLOW, 1.5 h
 and 3 h into a period), is close to its line (NEAR), or gives no numbers for 40 min (SILENT). Start it again after each. Every message once per period.
-Log: tasks/usage/periods.csv (account, period end, percent used, target). Targets: A2 80 (the owner wants 20 % left), A3 95, A1 95 (A1 also has a week)."""
+Log: tasks/usage/periods.csv (account, period end, percent used, target). Targets: A2 80 by day (the owner wants 20 % left), 95 at night (23:00-07:00, owner 2026-12-27), A3 95, A1 95 (A1 also has a week)."""
 import csv, datetime, json, os, subprocess, sys, time
 HOME = os.path.join(os.path.expanduser("~"), ".claude", "state"); ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STATE = os.path.join(HOME, "usage-watch.json"); LOG = os.path.join(ROOT, "tasks", "usage", "periods.csv"); FIVE = 18000
 TARGET = {"A1": 95, "A2": 80, "A3": 95}
+def tgt(a, t):                                                     # the line at time t (a period: the time it ends)
+    h = datetime.datetime.fromtimestamp(t).hour; return 95 if a == "A2" and (h >= 23 or h < 7) else TARGET[a]
 hm = lambda t: datetime.datetime.fromtimestamp(t).strftime("%a %H:%M")
 def local(f):
     d = json.load(open(os.path.join(HOME, f), encoding="utf-8")); w = d["limits"]["five_hour"]; s = d["limits"].get("seven_day") or {}
@@ -26,7 +28,7 @@ def line(a, r, now):
     if not r: return "%s: no numbers" % a
     if r["end"] <= now: return "%s: no period running (last one ended %s with %.0f %%)" % (a, hm(r["end"]), r["pct"])
     f = forecast(r, now); return "%s: %.0f %% used, reset %s, heading for %s of %d %%%s; read %d min ago" % (a, r["pct"], hm(r["end"]), "?" if f is None else "%.0f %%" % f,
-        TARGET[a], "" if r["week"] is None else ", week %.0f %%" % r["week"], (now - r["at"]) / 60)
+        tgt(a, r["end"]), "" if r["week"] is None else ", week %.0f %%" % r["week"], (now - r["at"]) / 60)
 def step(st, now, R):
     ev = []
     for a, r in R.items():
@@ -34,17 +36,17 @@ def step(st, now, R):
         old = s.get("end")
         if old and now >= old and (not r or r["end"] <= now or r["end"] != old) and "closed" not in s["said"]:
             s["said"].append("closed"); used = r["pct"] if r and r["end"] == old else s["pct"]
-            ev.append("REPORT %s: period to %s used %.0f %% of %d %%, %.0f left unused" % (a, hm(old), used, TARGET[a], max(0, TARGET[a] - used)))
+            ev.append("REPORT %s: period to %s used %.0f %% of %d %%, %.0f left unused" % (a, hm(old), used, tgt(a, old), max(0, tgt(a, old) - used)))
             new = not os.path.exists(LOG)
             with open(LOG, "a", newline="", encoding="utf-8") as f:
-                w = csv.writer(f); new and w.writerow(["account", "period_end", "used_percent", "target"]); w.writerow([a, datetime.datetime.fromtimestamp(old).strftime("%Y-%m-%d %H:%M"), "%.0f" % used, TARGET[a]])
+                w = csv.writer(f); new and w.writerow(["account", "period_end", "used_percent", "target"]); w.writerow([a, datetime.datetime.fromtimestamp(old).strftime("%Y-%m-%d %H:%M"), "%.0f" % used, tgt(a, old)])
         if r and r["end"] > now:
             if abs(r["end"] - (old or 0)) > 900: s.update(end=r["end"], said=[])       # a new period (the reset time may move by seconds)
             s["pct"] = r["pct"]; gone = FIVE - (r["end"] - now); f = forecast(r, now)
             if now - r["at"] > 5400 if a == "A1" else now - r["at"] > 2400: once("silent", "SILENT " + line(a, r, now)); continue
-            if r["pct"] >= TARGET[a] - 5: once("near", "NEAR " + line(a, r, now))
+            if r["pct"] >= tgt(a, now) - 5: once("near%d" % tgt(a, now), "NEAR " + line(a, r, now))
             for h in (1.5, 3):
-                if gone >= h * 3600 and f < TARGET[a] * 0.7 and not (a == "A1" and (r["week"] or 0) > 80): once("slow%s" % h, "SLOW " + line(a, r, now))
+                if gone >= h * 3600 and f < tgt(a, r["end"]) * 0.7 and not (a == "A1" and (r["week"] or 0) > 80): once("slow%s" % h, "SLOW " + line(a, r, now))
         elif "idle" not in s["said"] and (not r or now - r["end"] > 1200): s["said"].append("idle"); ev.append("SILENT " + line(a, r, now))
     return ev
 def main():

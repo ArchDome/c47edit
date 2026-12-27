@@ -23,3 +23,5 @@ Contracts set 0 (47's own) UB_PunchGun: frames 7-20 at 25 fps = 0.52 s, upper bo
 
 ## Pause menu
 Fixed on detect-clear e44a179a (compiles; game test owed: bar up, Esc, Options page, back: nothing drawn, bar the same after). Why missed: every meter test looked at the mission, none at the menu over it. Rule from now on: a HUD test always takes a picture with the pause menu open. Also check bars of Instinct, item wheel, arrows, HIDDEN.
+
+## 2026-12-27 afternoon: blend in = HOLD THE ACTION KEY (E), no slow motion. Rules: blend-in.md, top part (wins over "same key as slow motion" above).
