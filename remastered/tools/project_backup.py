@@ -3,7 +3,7 @@ python project_backup.py daily                             build on F:, copy to 
 python project_backup.py check <backup folder> <empty folder>   restore into the empty folder and compare every branch
 full-<date>.bundle   the whole history, every branch: new when the newest is 7 days old; 4 kept
 diff-<date>.bundle   what is new since that full one; 7 kept. Restore = newest full + newest diff.
-loose-<date>.zip     work not in git yet: loose notes and code (text only), unsaved edits of every work folder, Claude's project memory; 7 kept
+loose-<date>.zip     work not in git yet: loose notes and code (text only), unsaved edits of every work folder, Claude's project memory, scheduled tasks, the laptop's mail; 7 kept
 Restore by hand: git clone --mirror <full>, git fetch <diff> "+refs/*:refs/*", then branches.json (see check). Last good runs: test-results/backup_status.txt
 Not in it: installs, builds, game copies, textures (mod/ outside git), playtests, saves, pictures, videos, the two .xlsx lists. Deletes only its own old files, and only after the new one is checked."""
 import concurrent.futures as cf, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, time, zipfile
@@ -45,6 +45,10 @@ def loose(T, day, names):
                 if os.path.getsize(p) > BIG: left.append(p); continue
                 z.write(p, n + "/" + u)
         for m in glob.glob(MEM + "/*.md"): z.write(m, "claude-memory/" + os.path.basename(m))
+        for m in glob.glob(os.path.expanduser("~/.claude/scheduled-tasks/c47-*/SKILL.md")): z.write(m, "scheduled-tasks/" + os.path.basename(os.path.dirname(m)) + ".md")
+        for m in glob.glob(os.path.dirname(MAIN) + "/mind palace/tools/*.py"): z.write(m, "mind palace/tools/" + os.path.basename(m))   # build_mod imports c47_to_glb from there
+        for m in glob.glob(os.path.dirname(MAIN) + "/C47-wt/laptop-comms/*.*"):
+            if os.path.splitext(m)[1].lower() in TEXT and os.path.getsize(m) <= BIG: z.write(m, "laptop-mail/" + os.path.basename(m))
         z.writestr("branches.json", json.dumps(names, indent=0)); z.writestr("left-out-over-2MB.txt", "\n".join(left))
     if zipfile.ZipFile(tmp).testzip(): raise SystemExit("STOP: zip damaged")
     done(tmp, "%s/loose-%s.zip" % (T, day)); print("left out, over 2 MB each:", len(left))
