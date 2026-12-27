@@ -9,6 +9,9 @@ c47menu_fake_pad2 (right stick, triggers) through the plugin's own poll path. Ch
   4. RT held 0.3 s -> the gun fires (c47menu's first-shot counter grows); one short rumble per RT press (2: the take
      click of step 3 buzzes too - the plugin rumbles on RT, not on the shot)
 `--stock`: without the plugin (expected to FAIL).
+`--menus-off`: [Controller] Enabled=0 ("Controller in missions" without "Controller in menus", a3-camkeys);
+`--no-menukeys`: [Menu] MenuKeys=0 instead. Both: checks 1-4 must pass (the pad used to stay off), and then 5: in the
+pause menu (Esc) D-pad down posts no menu press (c47menu_paddbg >> 8 stays 0) while the source is on (bit 0).
 """
 import os, sys, time, struct, math
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -17,6 +20,7 @@ import headless
 import numpy as np
 
 RUN_ALONE = "timing"  # wall-clock polling by the plugin
+MUTATE = [("ini", "c47menu", "Controller", "Gameplay", "0")]
 SRC_ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "controller_game_plugins")
 ASI = os.path.join(PLUG, "c47menu.asi")
@@ -26,9 +30,12 @@ INI = "[Controller]\nEnabled=1\nGameplay=1\nRumble=1\n[ControllerMap]\nQuick2=Dp
 
 def main():
     stock = "--stock" in sys.argv
+    menus_off = "--menus-off" in sys.argv or "--no-menukeys" in sys.argv
+    ini = INI.replace("Enabled=1", "Enabled=0") if "--menus-off" in sys.argv else INI
+    if "--no-menukeys" in sys.argv: ini = "[Menu]\nMenuKeys=0\n" + ini
     import shutil
     os.makedirs(PLUG, exist_ok=True); shutil.copy2(SRC_ASI, ASI)
-    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write(INI)
+    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write(ini)
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1", "giveall"], plugins=[] if stock else [ASI])
     ok = False
     def pad(buttons=0, lx=0, ly=0, rx=0, ry=0, lt=0, rt=0):
@@ -56,9 +63,19 @@ def main():
         if not stock: g.plugin_call(ASI, "c47menu_fake_pad", (0xffffffff, 0, 0))   # back to the real pad (none)
         import test_quick_items as Q
         held = Q.held(g)[0]
+        menu_posts = None
+        if menus_off and not stock:       # 5. the pause menu: the pad posts no menu presses
+            g.press("esc"); run(1.0, 30)
+            pad(buttons=0x2); run(0.3, 9); pad(); run(0.5, 15)
+            dbg = g.plugin_call(ASI, "c47menu_paddbg"); menu_posts = (dbg & 1, dbg >> 8)
+            g.plugin_call(ASI, "c47menu_fake_pad", (0xffffffff, 0, 0))
+            g.press("esc"); run(0.5, 15)
         print("left stick: walked %.0f cm; right stick: turned %.1f deg; D-pad up -> holding %s; RT -> shots %d -> %d, rumbles %d"
               % (walked, turned, held, shots0, shots, rumbles))
         ok = walked > 100 and turned > 60 and held and held.startswith("Gun") and shots > shots0 and rumbles == 2
+        if menus_off:
+            print("menus off: source on %s, menu presses posted %s" % menu_posts if menu_posts else "menus off: not checked")
+            ok = ok and menu_posts == (1, 0)
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

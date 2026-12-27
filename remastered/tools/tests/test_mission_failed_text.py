@@ -6,12 +6,14 @@ C1_2 the real way, c47menu from the test install's ini with [Menu] KeyHints=1 Qu
 default, so the text must come from the setting). Pass: the locale text reads
 "Mission failed\\nPress F9 twice to restart".
 """
+import contextlib
 import os, sys, shutil
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "KeyHints", "0")]   # hints.rs kh_init (lib.rs kh_init call); NativeKeys=0 would keep F9 from the ini (batch 7 notes)
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "mission_failed_plugin")
 SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
@@ -25,6 +27,8 @@ def main():
     text = text.replace("[Menu]\n", "[Menu]\n" + keys, 1) if "[Menu]\n" in text else text + "\n[Menu]\n" + keys
     open(os.path.join(PLUG, "c47menu.ini"), "w", encoding="latin-1").write(text)
     asi = os.path.join(PLUG, "c47menu.asi")
+    keys = contextlib.ExitStack()    # the plugin takes its keys from Hitman.cfg (native keys): bind there, restored at the end
+    keys.enter_context(headless.cfg_keys({"RRRestart": 0x78}))    # F9 (not the F11 default)
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, plugins=[asi])
     res = {}
     try:
@@ -36,7 +40,7 @@ def main():
         res["text names the restart key"] = t == WANT
         res["alive"] = g.alive()
     finally:
-        g.close()
+        g.close(); keys.close()
     print(res)
     ok = all(res.values()) and len(res) == 2
     print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)

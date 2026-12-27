@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE); sys.pat
 import headless
 import test_checkpoint as tc
 import test_cheats as tch
+MUTATE = [("feature_off", "cheats")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True    # it swaps C1_2.zip in the SHARED test install: no other game may load C1_2 meanwhile
 
 RUN_ALONE = True

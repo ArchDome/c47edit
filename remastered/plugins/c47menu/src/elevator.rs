@@ -58,7 +58,7 @@ static mut HERO: usize = 0;
 static mut HERO_AT: u32 = 0;
 static mut WAS_DRAG: bool = false;
 static mut DRAG_BODY: usize = 0;                            // the body 47 drags (or dragged last)
-static mut DROP_AT: u32 = 0;                                // when that drag ended (game ms | 1; 0 = none)
+static mut DROP_AT: u32 = 0;                                // when that drag ended (game ms, min 1; 0 = none)
 static mut RIDE_CAR: usize = 0;                             // index + 1 of the car carrying RIDE_BODY
 static mut RIDE_BODY: usize = 0;
 static mut RIDE_AT: u32 = 0;                                // when the ride's car left its stop (game ms)
@@ -73,9 +73,10 @@ static mut RIDE_KEYS: u32 = 0;                              // drag key presses 
 /// [4] saves refused while a car moved (saves.rs), [5] drags ended, [6] rides started with a body,
 /// [7] re-grabs at the stop (the engine let go mid-ride); knife (el_knife_out): [8] knives sent out of a car's door,
 /// [9] throws from a car left stock (spot inside / car not at rest), [10] last planned spot's squared distance
-/// from the car's middle (cm2); sill: [11] bodies lifted over a car's sill, [12] box test drop off (1 = patched now)
+/// from the car's middle (cm2); sill: [11] bodies lifted over a car's sill, [12] box test drop off (1 = patched now);
+/// C5_1 door: [13] slide times written, [14] looks for the car doors by the current 47
 #[no_mangle]
-pub static mut c47menu_elev: [u32; 14] = [0; 14];
+pub static mut c47menu_elev: [u32; 15] = [0; 15];
 unsafe fn dbg(i: usize) -> *mut u32 { (core::ptr::addr_of_mut!(c47menu_elev) as *mut u32).add(i) }
 /// Tests: switch the feature (1 on, 0 off) without the ini; returns the old value.
 #[no_mangle]
@@ -113,7 +114,9 @@ unsafe fn scan_cars(nv: &Nav) {
 
 /// The character's CRagDoll (routine lookup by name, as ragdoll_pose.rs), or 0.
 unsafe fn ragdoll(t: usize) -> usize {
-    if !ok(t, 0x900) || !ok(u32at(t), 0x244) { return 0; }
+    let Some(nv) = &NAV else { return 0 };
+    // DRAG_BODY / RIDE_BODY are kept after the drag: a body removed since is no character any more
+    if !ok(t, 0x900) || u32at(t) != rl(nv, VT_TLO) { return 0; }
     let state: unsafe extern "thiscall" fn(usize, *const u8) -> usize = core::mem::transmute(u32at(u32at(t) + 0x240));
     let rd = state(t, RAGDOLL.as_ptr());
     if !ok(rd, 0x58) || u32at(rd + 8) != t { return 0; }
@@ -271,14 +274,51 @@ unsafe fn sill(h: usize, room: usize, t: usize) {
 
 /// C5_1's elevator door: faster (always on, not part of the body ride). Once per 47 (a mission start / load):
 /// every SlidingDoor whose geom sits in an elevator car room under "C5-1_Elevator" gets C5_1_DOOR_S.
+/// A look that finds no car door yet (47 there before the elevator's records: full run 12-24, a busy PC) is tried again
+/// every 2 s; done for this 47 once a car door was found, or after DOOR_TRIES looks (any other level: no such rooms).
+/// A new copy of the mission can hand the new 47 the old one's address (C5_1 restarted twice, 12-24: the same 47 three
+/// times, new doors at 0.78 that nobody looked for): the game clock going back starts the look over (rating.rs rt_draw).
+/// Test switches (env, read once): C47MENU_DOOR_EARLY=1 = each 47's first look sees no rooms (the early look on
+/// purpose); C47MENU_DOOR_ONCE=1 = the old way, one look per 47 whatever it found (MUTATE: red with DOOR_EARLY);
+/// C47MENU_DOOR_KEEP=1 = a clock going back is ignored, as before 12-24 (MUTATE of test_c5_1_elevator_restart).
+static mut DOOR_CLOCK: f32 = -1.0;                                 // the game clock last frame
 static mut DOOR_HERO: usize = 0;
 static mut DOOR_AT: u32 = 0;
+static mut DOOR_LOOK: (usize, u32) = (0, 0);                       // (47 being looked for, looks so far)
+static mut DOOR_ENV: u8 = 0xff;                                    // bit 1 DOOR_EARLY, bit 2 DOOR_ONCE, bit 4 DOOR_KEEP; 0xff = not read
+const DOOR_TRIES: u32 = 15;
+unsafe fn door_env() -> u8 {
+    if DOOR_ENV == 0xff {
+        DOOR_ENV = 0;
+        let ge = export(module(b"kernel32.dll"), b"GetEnvironmentVariableA");
+        if ge != 0 {
+            let ge: unsafe extern "system" fn(*const u8, *mut u8, u32) -> u32 = core::mem::transmute(ge);
+            let mut b = [0u8; 4];
+            if ge(b"C47MENU_DOOR_EARLY\0".as_ptr(), b.as_mut_ptr(), 4) > 0 && b[0] == b'1' { DOOR_ENV |= 1; }
+            b = [0u8; 4];
+            if ge(b"C47MENU_DOOR_ONCE\0".as_ptr(), b.as_mut_ptr(), 4) > 0 && b[0] == b'1' { DOOR_ENV |= 2; }
+            b = [0u8; 4];
+            if ge(b"C47MENU_DOOR_KEEP\0".as_ptr(), b.as_mut_ptr(), 4) > 0 && b[0] == b'1' { DOOR_ENV |= 4; }
+        }
+    }
+    DOOR_ENV
+}
 unsafe fn c5_doors(nv: &Nav, now: u32) {
+    let gt = sus_now(nv);                                              // every frame: a short load fits between two looks
+    if gt > 0.0 {                                                     // (0 = no clock to read: no signal)
+        if gt + 0.5 < DOOR_CLOCK && door_env() & 4 == 0 { DOOR_HERO = 0; DOOR_LOOK = (0, 0); }
+        DOOR_CLOCK = gt;
+    }
     if now.wrapping_sub(DOOR_AT) < 2000 { return; }
     DOOR_AT = now;
     let h = hero(nv);
     if h == 0 || h == DOOR_HERO { return; }
-    DOOR_HERO = h;
+    let env = door_env();
+    if DOOR_LOOK.0 != h { DOOR_LOOK = (h, 0); }
+    DOOR_LOOK.1 += 1;
+    if env & 2 != 0 || DOOR_LOOK.1 >= DOOR_TRIES { DOOR_HERO = h; }
+    *dbg(14) = DOOR_LOOK.1;
+    if env & 1 != 0 && DOOR_LOOK.1 == 1 { return; }               // test: the early look
     let (vc, vh, vd) = (rl(nv, VT_COMPONENT), rl(nv, VT_HOUSE), rl(nv, VT_SDOOR));
     let mut rooms = [0usize; MAX_CARS]; let mut n = 0usize;
     for_objects(nv, &mut |p| {
@@ -290,6 +330,7 @@ unsafe fn c5_doors(nv: &Nav, now: u32) {
         if pn != 0 && ok(pn, 4) && core::slice::from_raw_parts(pn as *const u8, 4) == b"C5-1" && !rooms[..n].contains(&room) { rooms[n] = room; n += 1; }
     });
     if n == 0 { return; }
+    let mut found = false;
     for_objects(nv, &mut |p| {
         if u32at(p) != vc || !ok(p, 0x18) { return; }
         let d = u32at(p + 8);
@@ -298,8 +339,10 @@ unsafe fn c5_doors(nv: &Nav, now: u32) {
         if !ok(geo, 0x48) || !rooms[..n].contains(&u32at(geo + 0x44)) { return; }
         let tp = (d + 0xc) as *mut f32;
         let s = tp.read_unaligned();
+        found = true;
         if s > C5_1_DOOR_S && s < 10.0 { tp.write_unaligned(C5_1_DOOR_S); *dbg(13) += 1; }
     });
+    if found { DOOR_HERO = h; }
 }
 
 pub(crate) unsafe fn el_frame() {
@@ -320,7 +363,7 @@ pub(crate) unsafe fn el_frame() {
     }
     let h = HERO;
     if h == 0 { EL_MOVING.store(0, SeqCst); return; }
-    if N_CARS == 0 && (SCAN_AT == 0 || now.wrapping_sub(SCAN_AT) >= 3000) { SCAN_AT = now | 1; scan_cars(nv); }
+    if N_CARS == 0 && (SCAN_AT == 0 || now.wrapping_sub(SCAN_AT) >= 3000) { SCAN_AT = now.max(1); scan_cars(nv); }
     let cars = &*core::ptr::addr_of!(CARS);
     // 47's room: hero -> his "Hero" group -> the room it is in (the car room while he stands in a car)
     let hg = u32at(h + 0x44);
@@ -328,13 +371,13 @@ pub(crate) unsafe fn el_frame() {
     // the drag: start (find the body once), end (remember when)
     let drag = u32at(h + 0x3034) & DRAG_BIT != 0;
     if drag && !WAS_DRAG { DRAG_BODY = dragged_body(nv); DROP_AT = 0; SILL_DONE = 0; }
-    if !drag && WAS_DRAG { DROP_AT = gms | 1; *dbg(5) += 1; }
+    if !drag && WAS_DRAG { DROP_AT = gms.max(1); *dbg(5) += 1; }
     WAS_DRAG = drag;
     if drag && DRAG_BODY != 0 && SILL_DONE != DRAG_BODY && room != 0 { sill(h, room, DRAG_BODY); }
     let mut moving = 0usize;
     for i in 0..N_CARS {
         let c = cars[i];
-        if !house_ok(nv, c) { N_CARS = 0; SCAN_AT = now | 1; break; }   // the level went away: scan again later
+        if !house_ok(nv, c) { N_CARS = 0; SCAN_AT = now.max(1); break; }   // the level went away: scan again later
         let geom = u32at(c + 8);
         let st = u32at(c + 0x4c);
         let y = f32at(geom + 0xc);

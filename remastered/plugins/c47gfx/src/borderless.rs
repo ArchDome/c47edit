@@ -26,20 +26,23 @@ type FnSetPos = unsafe extern "system" fn(usize, isize, i32, i32, i32, i32, u32)
 type FnGetLong = unsafe extern "system" fn(usize, i32) -> i32;
 type FnCreateWin = unsafe extern "system" fn(u32, *const u8, *const u8, u32, i32, i32, i32, i32, usize, usize, usize, usize) -> usize;
 
-/// Where a w x h window goes on the monitor (l, t, r, b): centred; a window bigger than the monitor keeps its top-left
-/// corner on the monitor's. Pure (test export c47gfx_bl_rect).
-pub(crate) fn rect_for(mon: [i32; 4], w: i32, h: i32) -> [i32; 4] {
-    let (mw, mh) = (mon[2] - mon[0], mon[3] - mon[1]);
-    let x = mon[0] + if mw > w { (mw - w) / 2 } else { 0 };
-    let y = mon[1] + if mh > h { (mh - h) / 2 } else { 0 };
-    [x, y, x + w, y + h]
-}
+#[path = "winrect.rs"] mod winrect;                     // rect_for, pure (unit-tested: tools/tests/test_plugin_units.py)
+pub(crate) use winrect::rect_for;
 
 /// Gate for ChangeDisplaySettingsA: true = skip the switch (answer success).
 pub(crate) fn skip_switch(devmode: usize) -> bool {
     if MODE.load(SeqCst) == 0 || devmode == 0 { return false; }
     SWITCHES_SKIPPED.fetch_add(1, SeqCst);
     true
+}
+
+/// The switch to fullscreen failed for good (focus.rs g_cds, [Window] FullscreenFallback=1): borderless for this run only -
+/// the ini keeps DisplayMode=0, so the next start tries fullscreen again. The engine is told the switch worked; tick()
+/// places the window from now on.
+pub(crate) unsafe fn start_for_this_run() {
+    MODE.store(1, SeqCst);
+    SWITCHES_SKIPPED.fetch_add(1, SeqCst);
+    crate::startlog::stage(b"fullscreen failed: borderless window for this run", None);
 }
 
 /// Watcher, every ~10 ms: keep the game window where borderless wants it.
@@ -55,6 +58,9 @@ pub(crate) unsafe fn tick() {
     let getlong = core::mem::transmute::<usize, FnGetLong>(gl);
     let style = getlong(w, -16) as u32;
     if style & 0x8000_0000 == 0 || style & 0x00c0_0000 != 0 { return; }
+    // minimised (WS_MINIMIZE): its rectangle is the ~160x28 icon at -32000, which would read as "smaller than the
+    // monitor" - the icon moved to the centre and the full-monitor black backdrop shown over the desktop (a3-hunt 12-24)
+    if style & 0x2000_0000 != 0 { backdrop(u, [0; 4], w, false); return; }
     let mut r = [0i32; 4];
     (core::mem::transmute::<usize, FnGetRect>(gwr))(w, r.as_mut_ptr());
     let (ww, wh) = (r[2] - r[0], r[3] - r[1]);

@@ -12,7 +12,7 @@ Every call also keeps the owner's status file current (C:\\GameDev\\C47-slots\\s
 window tools/laptop_viewer/laptop_viewer.ps1) and obeys its pause flag (_control\\pause.flag: no new syncs or tests).
 Only the Python standard library: it runs before anything is synced.
 """
-import json, os, shutil, subprocess, sys, tarfile, time
+import json, os, re, shutil, subprocess, sys, tarfile, time
 
 RECENT = 20                                   # finished tests kept in status.json
 BAD_FOR = float(os.environ.get("C47_REMOTE_BAD_FOR", 6 * 3600))   # a test that failed here stays on the PC this long
@@ -107,6 +107,12 @@ def share_with_owner(sdir, src_tools=None):
                                           or os.path.getsize(t) != os.path.getsize(s)):
                     shutil.copy2(s, t)
             except OSError: pass
+        s, t = os.path.join(src_tools, "laptop_jobs.py"), os.path.join(sdir, "_runner", "laptop_jobs.py")
+        try:
+            if os.path.isfile(s) and (not os.path.exists(t) or os.path.getsize(t) != os.path.getsize(s)
+                                      or os.path.getmtime(t) != os.path.getmtime(s)):
+                os.makedirs(os.path.dirname(t), exist_ok=True); shutil.copy2(s, t)
+        except OSError: pass
         for f in os.listdir(vd):                       # an older viewer's files (laptop_viewer.pyw until 2026-12-01)
             if f not in VIEWER:
                 try: os.remove(os.path.join(vd, f))
@@ -115,9 +121,13 @@ def share_with_owner(sdir, src_tools=None):
 # ---- sync -----------------------------------------------------------------------------------------------------------
 def seed(root, base, parts, skip):
     """A new checkout folder starts as a local copy of the base bundle (fast, nothing over the network); the sync
-    after it sends only what differs."""
+    after it sends only what differs. A part the bundle lacks (added to the sync after the bundle was made, e.g.
+    mod/handmade, 190 MB) is copied from the main checkout's folder here (C47-slots\\C47) when that has it."""
+    main = os.path.join(os.path.dirname(os.path.normpath(root)), "C47")
     for p in parts:
         s, t = os.path.join(base, p), os.path.join(root, p)
+        if not os.path.exists(s) and os.path.normcase(main) != os.path.normcase(os.path.normpath(root)):
+            s = os.path.join(main, p)
         if os.path.isfile(s):
             os.makedirs(os.path.dirname(t), exist_ok=True); shutil.copy2(s, t)
         elif os.path.isdir(s):
@@ -179,23 +189,162 @@ def headless_free(n=4):
     if not peek("Local\\C47HeadlessGate2"): return 0
     return sum(peek("Local\\C47HeadlessPlace%d" % i) for i in range(n))
 
-def run(root, argv, env, timeout, out, slot="?", checkout="?", session="?"):
+# ---- a test's OWN time: the per-test timeout leaves out time queued for a game slot / a ship's lock ----------------
+# Used here (laptop tests run directly), by tests/run_all.py (PC tests); tools/laptop_jobs.py keeps a copy (it runs on
+# the laptop from its own file, without this module). 2026-12-23 nightly: 4 of 10 "failures" were tests ended while
+# still queued for a slot, logged "0 s queued" (headless prints "waited N s" only once it GOT the slot).
+WAITED = re.compile(rb"waited (\d+) s for (?:a game slot|\d+ game slot|the owner's game)")    # headless.py, a wait that ended
+
+def slot_state(slot_dir, pid):
+    """headless.py's live state for test process `pid` (_slot_info, env C47_SLOT_INFO_DIR): "waiting" (a game slot),
+    "waiting-ship" (a ship's lock), "playing", or None (no game asked for / between games / no file)."""
+    try:
+        with open(os.path.join(slot_dir, "%d.json" % pid)) as f: return json.load(f).get("state")
+    except (OSError, ValueError): return None
+
+class OwnClock:
+    """Wall time since t0 minus the time queued: max(time the process's slot state read "waiting*" (sampled per
+    tick), its finished "waited N s" lines (also games in child processes)) - the same wait is often seen both ways.
+    over(): the reason to end it, or None - its own time past `timeout`, or all of it past `cap`. Time spent waiting
+    for the OWNER's game ("waiting-owner", "waited N s for the owner's game") is left out of the cap too: he may play
+    longer than the cap, and a test that only waited for him is not a hung test (12-26: it ended as rc 124, a FAIL)."""
+    def __init__(self, t0, state_of):
+        self.t0 = self.last = t0; self.state_of = state_of; self.polled = 0.0; self.reported = 0.0
+        self.owner_polled = 0.0; self.owner_reported = 0.0
+    def tick(self, now):
+        st = self.state_of()
+        if st and st.startswith("waiting"): self.polled += now - self.last
+        if st == "waiting-owner": self.owner_polled += now - self.last
+        self.last = now
+    def saw(self, line):
+        """A line of the test's output: a finished wait it reports ("waited N s for ..."), counted as queued."""
+        m = WAITED.search(line)
+        if not m: return
+        self.reported += float(m.group(1))
+        if b"owner" in m.group(0): self.owner_reported += float(m.group(1))
+    @property
+    def queued(self): return max(self.polled, self.reported)
+    @property
+    def owner(self): return max(self.owner_polled, self.owner_reported)
+    def own(self, now): return now - self.t0 - self.queued
+    def over(self, now, timeout, cap):
+        if self.own(now) > timeout: return "its own time passed %d s" % timeout
+        if now - self.t0 - self.owner > cap: return "queued + run time passed the %d s cap" % cap
+        return None
+
+def run_own(argv, cwd, env, timeout, cap, slot_dir, where="", every=None, info=None, **popen):
+    """Run argv (stdout + stderr captured as bytes) until it exits, its own time passes `timeout` or its whole time
+    `cap`; then kill it (its headless games sit in a job object that closes with it). Returns (rc, output); rc 124 =
+    ended, with a TIMEOUT line naming the reason. env gets C47_SLOT_INFO_DIR = slot_dir (where its headless writes its
+    state). every(clock, now): called once a second (status refresh). info: a dict that gets "queued" (seconds)."""
+    import threading
+    env = dict(env); env["C47_SLOT_INFO_DIR"] = slot_dir
+    os.makedirs(slot_dir, exist_ok=True)
+    t0 = time.time()
+    p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, **popen)
+    clock = OwnClock(t0, lambda: slot_state(slot_dir, p.pid)); chunks = []
+    def pump():
+        for l in p.stdout:
+            chunks.append(l)
+            clock.saw(l)
+    th = threading.Thread(target=pump, daemon=True); th.start()
+    rc = None
+    while True:
+        th.join(1)
+        if not th.is_alive(): p.wait(); rc = p.returncode; break
+        now = time.time(); clock.tick(now)
+        if every: every(clock, now)
+        why = clock.over(now, timeout, cap)
+        if why:
+            p.kill(); th.join(10); rc = 124
+            chunks.append(("\nTIMEOUT after %d s%s (%s; %d s of its own, %d s queued for game slots / the ship lock)"
+                           % (now - t0, where, why, clock.own(now), clock.queued)).encode())
+            break
+    if info is not None: info["queued"] = clock.queued
+    try: os.remove(os.path.join(slot_dir, "%d.json" % p.pid))     # a killed test leaves its state file behind
+    except OSError: pass
+    return rc, b"".join(chunks)
+
+# ---- the job runner in the test account's signed-in session (tools/laptop_jobs.py): screenshots work there -------
+STARTUP = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup", "C47 jobs.vbs")
+
+def runner_alive(sdir):
+    """The signed-in job runner's session id if its heartbeat is fresh (< 10 s), else None."""
+    try:
+        r = json.load(open(os.path.join(sdir, "jobs", "runner.json")))
+        return r.get("session") if time.time() - r.get("t", 0) < 10 else None
+    except (OSError, ValueError): return None
+
+def install_runner(sdir):
+    """The .vbs in this account's Startup folder that starts laptop_jobs.py (no window) at each sign-in."""
+    script = os.path.join(sdir, "_runner", "laptop_jobs.py")
+    os.makedirs(os.path.dirname(STARTUP), exist_ok=True)
+    with open(STARTUP, "w") as f:
+        f.write('CreateObject("WScript.Shell").Run """%s"" ""%s""", 0, False\r\n' % (
+            os.path.join(os.path.dirname(sys.executable), "pythonw.exe"), script))
+    return {"startup": STARTUP, "script_there": os.path.exists(script)}
+
+def run_in_session(sdir, argv, cwd, env, timeout, cap=None, every=None):
+    """Hand one test to the signed-in runner; (rc, output). The runner applies the timeout (its own time; "cap" = its
+    whole time; a runner started before 2026-12-23 reads only "timeout", as a hard limit); +60 s slack here."""
+    cap = cap or timeout
+    jobs = os.path.join(sdir, "jobs"); jid = "%d_%d" % (os.getpid(), int(time.time() * 1000))
+    base = os.path.join(jobs, jid)
+    with open(base + ".tmp", "w") as f:
+        json.dump({"argv": [os.path.join(os.path.dirname(sys.executable), "python.exe")] + argv, "cwd": cwd,
+                   "env": env, "timeout": timeout, "cap": cap, "slots": os.path.join(sdir, "slotinfo")}, f)
+    os.replace(base + ".tmp", base + ".job.json")
+    end = time.time() + cap + 60
+    while time.time() < end:
+        if every: every(None, time.time())
+        if os.path.exists(base + ".rc"):
+            rc = int(open(base + ".rc").read().strip() or 125)
+            so = open(base + ".out", "rb").read() if os.path.exists(base + ".out") else b""
+            for x in (".rc", ".out"):
+                try: os.remove(base + x)
+                except OSError: pass
+            return rc, so
+        if os.path.exists(base + ".job.json") and not runner_alive(sdir):   # runner gone before it took the job
+            try: os.remove(base + ".job.json"); return None, b""
+            except OSError: pass
+        time.sleep(0.5)
+    return 124, b"\nTIMEOUT: the laptop's signed-in job runner gave no result in %d s" % (cap + 60)
+
+def run(root, argv, env, timeout, out, slot="?", checkout="?", session="?", need=1, cap=None):
+    """need > 1: an exclusive (RUN_ALONE) test that the PC sent holding all its laptop slots (remote.Slots.take_all):
+    it starts only when that many of this machine's headless slots are free, and shows in slots 0..need-1."""
     sdir = os.path.dirname(os.path.normpath(root)); test = os.path.basename(argv[0]) if argv else "?"
+    # durations per test AND its arguments: test_guard_patch_stack runs once per level, and C1_4 (~110 s) got 3x
+    # C0_1's 59 s here -> "TIMEOUT after 177 s" (2026-12-21). The "bad" marks stay per test file (forget by name).
+    dkey = " ".join([test] + list(argv[1:]))
+    shown = [str(i) for i in range(need)] if need > 1 else [str(slot)]
     def claim(st):
         if is_paused(sdir): return "PAUSED"                  # checked under the lock: no test starts after a pause
         # laptop games busy with something remote.py didn't send (a stray run): say so at once - the PC runs it
         # instead of this test waiting 600 s for a slot here (2026-12-01: three 870 s timeouts in one ship)
-        if headless_free() < 1: return "BUSY"
+        if headless_free() < need: return "BUSY"
         now = time.time()
         # failed or hung HERE lately (passed on the PC after, as a rule): the PC runs it for the next BAD_FOR seconds
         # (2026-12-01 after waking from sleep: lockstep games never reached frame 1 on the laptop, 270-870 s each)
         if now - st.setdefault("bad", {}).get(test, 0) < BAD_FOR: return "SKIP"
-        st["slots"][str(slot)] = {"test": test, "checkout": checkout, "session": session, "start": now,
-                                  "deadline": now + timeout + 60, "expect": st["durations"].get(test)}
+        for k in shown:
+            st["slots"][k] = {"test": test, "checkout": checkout, "session": session, "start": now,
+                              "deadline": now + timeout + 60, "expect": st["durations"].get(dkey),
+                              **({"alone": True} if need > 1 else {})}
         return None
     # a test that passed here before gets 3x that time (at least 120 s), never more than the PC asked for
-    known = load_status(sdir)["durations"].get(test)
+    known = load_status(sdir)["durations"].get(dkey)
     if known: timeout = int(min(timeout, max(120, 3 * known)))
+    cap = max(cap or timeout, timeout)          # timeout = the test's own time; cap = queued included (older PC: = timeout)
+    said = [time.time()]
+    def every(clock, now):                      # keep its status rows alive while it runs (they expire at "deadline")
+        if now - said[0] < 30: return
+        said[0] = now
+        def push(st):
+            for k in shown:
+                if k in st["slots"]: st["slots"][k]["deadline"] = now + timeout + 60
+        update_status(sdir, push)
     why = update_status(sdir, claim, sent=True)
     if why:
         out.write(b"C47AGENT-" + why.encode() + b"\n"); out.flush(); return
@@ -203,21 +352,20 @@ def run(root, argv, env, timeout, out, slot="?", checkout="?", session="?"):
     e = dict(os.environ); e.update(env)
     t0 = time.time(); rc = 125; so = b""
     try:
-        p = subprocess.Popen([sys.executable] + argv, cwd=tools, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, env=e)
-        try:
-            so, _ = p.communicate(timeout=timeout); rc = p.returncode
-        except subprocess.TimeoutExpired:
-            p.kill()                   # its headless games sit in a job object that closes with it (headless.py)
-            so, _ = p.communicate(); rc = 124
-            so = (so or b"") + b"\nTIMEOUT after %d s on the laptop (hung test ended)" % timeout
+        sess = runner_alive(sdir) if env.get("C47_LAPTOP_DIRECT") != "1" else None
+        if sess is not None:
+            rc, so = run_in_session(sdir, argv, tools, env, timeout, cap, every)
+            if rc is None: sess = None                                      # runner vanished: run it here after all
+        if sess is None:
+            rc, so = run_own([sys.executable] + argv, tools, e, timeout, cap, os.path.join(sdir, "slotinfo"),
+                             " on the laptop", every)
     finally:
         secs = time.time() - t0
         def done(st):
-            st["slots"].pop(str(slot), None)
+            for k in shown: st["slots"].pop(k, None)
             st["recent"].append({"test": test, "checkout": checkout, "session": session, "end": time.time(),
                                  "secs": round(secs, 1), "result": "PASS" if rc == 0 else ("TIMEOUT" if rc == 124 else "FAIL")})
-            if rc == 0: st["durations"][test] = round(secs, 1); st.setdefault("bad", {}).pop(test, None)
+            if rc == 0: st["durations"][dkey] = round(secs, 1); st.setdefault("bad", {}).pop(test, None)
             else: st.setdefault("bad", {})[test] = time.time()
         update_status(sdir, done)
     so = so or b""
@@ -256,7 +404,15 @@ def main():
         share_with_owner(sdir, os.path.join(root, "tools")); update_status(sdir, sent=True)
         out.write(json.dumps(r).encode())
     elif a["mode"] == "run":
-        run(root, a["argv"], a["env"], a["timeout"], out, a.get("slot", "?"), a.get("checkout", "?"), a.get("session", "?"))
+        run(root, a["argv"], a["env"], a["timeout"], out, a.get("slot", "?"), a.get("checkout", "?"), a.get("session", "?"),
+            int(a.get("need", 1)), a.get("cap"))
+    elif a["mode"] == "caps":
+        out.write(json.dumps({"session_runner": runner_alive(sdir)}).encode())
+    elif a["mode"] == "runner-install":
+        t = os.path.join(sdir, "_runner", "laptop_jobs.py"); os.makedirs(os.path.dirname(t), exist_ok=True)
+        if a.get("source"):
+            with open(t, "w", encoding="utf-8") as f: f.write(a["source"])
+        out.write(json.dumps(install_runner(sdir)).encode())
     elif a["mode"] == "forget":
         def forget(st):
             bad = st.setdefault("bad", {}); names = [t if t.endswith(".py") else t + ".py" for t in a.get("tests") or []]

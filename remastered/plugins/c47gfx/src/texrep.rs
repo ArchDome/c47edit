@@ -17,6 +17,7 @@
 //! C47GFX_TEXLOG=1 writes c47gfx_textures.log (next to the plugin) with every uploaded name, size and what happened.
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+#[path = "texpath.rs"] mod texpath;                     // the folder join, bounded (unit-tested: tools/tests/test_plugin_units.py)
 
 const RGL_PREF: usize = 0x0fb7_0000;
 const SLOT: usize = 0x0fb9_f5dc;                     // vtable slot holding the upload function
@@ -32,6 +33,7 @@ const FILE_CAP: usize = 8 << 20;
 
 static TRIES: AtomicUsize = AtomicUsize::new(0);
 static ENVN: AtomicUsize = AtomicUsize::new(7777);
+static FOLDER_REFUSED: AtomicUsize = AtomicUsize::new(0);   // tests: the TextureFolder path was too long (its length; 0 = fine)
 static WANT: AtomicUsize = AtomicUsize::new(0);
 static PATCHED: AtomicUsize = AtomicUsize::new(0);
 static SEEN: AtomicUsize = AtomicUsize::new(0);      // uploads seen with a name
@@ -598,9 +600,17 @@ pub(crate) unsafe fn setup(ini: *const u8) {
                 let mut nm = [0u8; 200];
                 let n = (core::mem::transmute::<usize, FnGetPrivateProfileStringA>(gs))(b"Render\0".as_ptr(), b"TextureFolder\0".as_ptr(),
                     b"textures\0".as_ptr(), nm.as_mut_ptr(), 199, ini) as usize;
+                let n = n.min(199);
                 let abs = n > 2 && (nm[1] == b':' || nm[0] == b'\\');
-                if !abs { for i in 0..d { folder[fl] = dir[i]; fl += 1; } }
-                for i in 0..n { folder[fl] = nm[i]; fl += 1; }
+                // bounded (bughunt-gfx #9): an over-long path is refused with a log line - replacement off - instead of a panic
+                match texpath::join_folder(if abs { &[] } else { &dir[..d] }, &nm[..n], &mut folder) {
+                    Some(k) => fl = k,
+                    None => {
+                        let len = if abs { n } else { d + n };
+                        FOLDER_REFUSED.store(len.max(1), SeqCst); REPLACE_ON.store(0, SeqCst); fl = 0;
+                        startlog::stage(b"texrep: [Render] TextureFolder path too long (max 259), texture replacement off; length", Some(len));
+                    }
+                }
             }
         }
     }
@@ -609,7 +619,9 @@ pub(crate) unsafe fn setup(ini: *const u8) {
         let mut b = [0u8; 260];
         let n = (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_TEXREP\0".as_ptr(), b.as_mut_ptr(), 259) as usize;
         ENVN.store(n + 1000 * (ge != 0) as usize, SeqCst);
-        if n > 0 && n < 259 { want = true; REPLACE_ON.store(1, SeqCst); fl = 0; for i in 0..n { folder[fl] = b[i]; fl += 1; } }
+        if n > 0 && n < 259 {
+            if let Some(k) = texpath::join_folder(&[], &b[..n], &mut folder) { want = true; REPLACE_ON.store(1, SeqCst); fl = k; }
+        }
         let mut sb = [0u8; 120];
         let sn = (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_SOFT\0".as_ptr(), sb.as_mut_ptr(), 119) as usize;
         if sn > 0 && sn < 119 { set_soft(&sb[..sn]); }
@@ -620,13 +632,17 @@ pub(crate) unsafe fn setup(ini: *const u8) {
         let mut c = [0u8; 4];
         if (core::mem::transmute::<usize, FnGetEnvA>(ge))(b"C47GFX_TEXLOG\0".as_ptr(), c.as_mut_ptr(), 4) != 0 { LOGGING.store(1, SeqCst); }
     }
-    if fl > 0 && folder[fl - 1] != b'\\' && folder[fl - 1] != b'/' { folder[fl] = b'\\'; fl += 1; }
     let f = &mut *core::ptr::addr_of_mut!(FOLDER);
-    for i in 0..fl { f[i] = folder[i]; }
+    for i in 0..fl { f[i] = folder[i]; }               // (join_folder added the trailing '\\'; fl <= 259)
     FLEN = fl;
     let lp = &mut *core::ptr::addr_of_mut!(LOGPATH);
-    for i in 0..d { lp[i] = dir[i]; }
-    for (j, c) in b"c47gfx_textures.log\0".iter().enumerate() { lp[d + j] = *c; }
+    let tail = b"c47gfx_textures.log\0";
+    if d + tail.len() <= lp.len() {                     // (a longer plugin folder: no log file, LOGPATH stays empty)
+        for i in 0..d { lp[i] = dir[i]; }
+        for (j, c) in tail.iter().enumerate() { lp[d + j] = *c; }
+    }
+    let r = FOLDER_REFUSED.load(SeqCst);
+    if r != 0 { log(b"refused-folder-too-long", b"TextureFolder", r as i32, texpath::MAX_FOLDER as i32, 0); }
     if NSOFT > 0 { want = true; }
     WANT.store(want as usize, SeqCst);
 }
@@ -681,5 +697,6 @@ pub extern "system" fn c47gfx_texrep(i: usize) -> usize {
               // 20 engine world upload, 21 PNG bytes read, 23 lookups that missed; cache: 24 hits, 25 written, 26 its read + write time, 27 on
               16 => T_FILE.load(SeqCst), 17 => T_DEC.load(SeqCst), 18 => T_ORIG.load(SeqCst), 19 => T_GL.load(SeqCst),
               20 => T_WORIG.load(SeqCst), 21 => B_READ.load(SeqCst), 22 => unsafe { qpf() }, 23 => N_MISS.load(SeqCst),
-              24 => C_HIT.load(SeqCst), 25 => C_WRITE.load(SeqCst), 26 => T_CACHE.load(SeqCst), 27 => CACHE_ON.load(SeqCst), 28 => NO_GHOST.load(SeqCst), _ => 0 }
+              24 => C_HIT.load(SeqCst), 25 => C_WRITE.load(SeqCst), 26 => T_CACHE.load(SeqCst), 27 => CACHE_ON.load(SeqCst), 28 => NO_GHOST.load(SeqCst),
+              29 => FOLDER_REFUSED.load(SeqCst), _ => 0 }
 }

@@ -24,6 +24,7 @@ import headless
 from gfx_common import GFX
 
 RUN_ALONE = False
+MUTATE = [("env", "C47GFX_FOCUS_FIX", "0")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 u32 = ctypes.windll.user32
 NAMES = ("SetForegroundWindow", "SetFocus", "SetCapture", "ClipCursor", "SetCursorPos")
 

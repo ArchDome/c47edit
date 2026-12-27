@@ -21,6 +21,7 @@ OUT = os.path.join(TOOLS, "test-results")
 SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(OUT, "shop_fill_plugin")
 CHECKBOX_X, HARDBALLER_Y = 150, 160          # test_shop_buy.ROWS (Equipment page, 640x480)
+MUTATE = [("ini", "c47menu", "Menu", "AmmoFill", "0")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 MINUS_X = 433                                # the ammo "-" button of a row (shop_fill_before.png)
 
 def main():

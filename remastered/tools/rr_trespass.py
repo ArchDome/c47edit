@@ -8,7 +8,7 @@ Behaviour (restricted zones = C1_4 "NoGo" boxes, scene int HitmanNotAllowedHere)
   - 47 trespassing in a suit or the wrong disguise: one guard approaches, warns (voice + HUD) and escorts him,
     following until he leaves the zone (20 s limit). 2nd strike = final warning. Ignoring it, or coming back after it = hostile (scene int RR_TrespassWarnings = 3).
     Stepping back in within 10 s of leaving is the same strike; 2 minutes out of all zones forgives the warnings
-    (scene float RR_LeftAt).
+    (scene float RR_LeftAt). A save during a warning: the load goes on with that same warning (scene int RR_WarnStep).
   - GSC has no short-circuit &&: every operand runs, so RRTrespassHostile() (it starts escorts) sits in a nested if.
     Before that fix any guard who merely saw 47 anywhere started warning -> final warning -> attack.
   - Lee Hong's HQ guards (C1_4_TriadLeaderGuard), tower guards, door guards: unchanged (hostile/door logic).
@@ -40,6 +40,7 @@ NEW_VALIDATE = """		// R&R: a line of his that was cut short and has run its tim
 			if (System.GetTime() - Com.GetSceneFloat("RR_SpeechUntil") > 0.5)
 				RRStopSaying();
 		}
+		RREscortStale();
 		// R&R: real threats first (weapon, body, clothes change, known target), then trespassing
 		int tgt = ValidateAttackForGuard(rObject);
 		if (tgt) {
@@ -74,22 +75,55 @@ STOP_SAYING = """	// R&R: take this guard's in-world line off the screen if it i
 		}
 	}
 
+	// R&R: his escort is over, however it ended. A shot, a body, a call for help or a fight took him out of the escort
+	// states and left RR_Escorter = him: from then on no guard warned a trespasser any more, he himself neither.
+	function RREscortOver()
+	{
+		if (bRREscorting)
+		{
+			bRREscorting = false;
+			if (Com.GetSceneInt("RR_Escorter") == iRefThis)
+			{
+				Com.SetSceneInt("RR_Escorter", 0);
+				Com.SetSceneInt("RR_WarnStep", 0);     // his warning is over too (see RREscortApproach)
+			}
+		}
+	}
+
+	// R&R: an escort that ran out of time without a word (the guard was drugged, or one of his states skips the hooks
+	// below): any guard who sees 47 clears it. RR_EscortUntil is at most 90 s ahead; more = from before a load.
+	function RREscortStale()
+	{
+		if (Com.GetSceneInt("RR_Escorter") != 0)
+		{
+			float fRREscLeft = Com.GetSceneFloat("RR_EscortUntil") - System.GetTime();
+			if (fRREscLeft < 0.0)
+				Com.SetSceneInt("RR_WarnStep", 0);     // (not after a load: the same warning goes on)
+			if (fRREscLeft < 0.0 || fRREscLeft > 100.0)
+				Com.SetSceneInt("RR_Escorter", 0);
+		}
+	}
+
 	function OnStrangulate() {
 		RRStopSaying();
+		RREscortOver();
 		TrackLinkObj.AimWeaponAtThreat(0);
 		TrackLinkObj.SetFacing(0);
 	}
 
 	function OnAttackTarget() {
 		RRStopSaying();
+		RREscortOver();
 	}
 
 	function OnHuntTarget() {
 		RRStopSaying();
+		RREscortOver();
 	}
 
 	function OnBeginGuard() {
 		RRStopSaying();
+		RREscortOver();
 	}
 
 """
@@ -131,7 +165,8 @@ FUNCTIONS = """	// R&R: decide what to do about a trespassing 47. Returns true w
 			return true;
 		if (Com.GetSceneInt("RR_TrespassWarnings") >= 3)
 			return true;
-		if (bRREscorting)
+		// an escort is under way, his or another guard's (RREscortStale has cleared one that is over)
+		if (Com.GetSceneInt("RR_Escorter") != 0)
 			return false;
 		// a restaurant guard is already warning 47, or the restaurant is closed for dinner and its own guards
 		// throw him out: leave it to them (no double warnings)
@@ -139,9 +174,8 @@ FUNCTIONS = """	// R&R: decide what to do about a trespassing 47. Returns true w
 			return false;
 		if (Com.GetSceneInt("RR_RestaurantClosed") && Com.GetSceneInt("HitmanInRestaurant"))
 			return false;
-		int iEsc = Com.GetSceneInt("RR_Escorter");
-		if (iEsc != 0 && iEsc != iRefThis)
-			return false;
+		float fRREscU = System.GetTime() + 90.0;
+		Com.SetSceneFloat("RR_EscortUntil", fRREscU);
 		Com.SetSceneInt("RR_Escorter", iRefThis);
 		bRREscorting = true;
 		SwitchState(RREscortApproach);
@@ -196,11 +230,12 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 			{
 				Com.SetSceneInt("RR_SmithShooter", 0);
 				Com.SetSceneInt("RR_SmithCursed", 1);
-				Dialog.SetActorA(TrackLinkObj.Ref());
-				Dialog.SetActorB(0);
 				while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil")) {
 					sleep(0.25);
 				}
+				// the dialog actor is global: set after the wait, another speaker may have set his own (Antigravity 12-25)
+				Dialog.SetActorA(TrackLinkObj.Ref());
+				Dialog.SetActorB(0);
 				System.print("RRSAY AllLevels/GuardsChinese/Action/12G");
 				fRRTime = Dialog.ShowText("AllLevels/GuardsChinese/Action/12G");
 				fRRUntil = System.GetTime() + fRRTime;
@@ -217,6 +252,10 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 		}
 		bRRSmithShooting = false;
 		TrackLinkObj.LookAt(0);
+		// as Alert.StandDown does: the patrol / body guard scripts' own Guard states leave both as they are, so those
+		// men walked on with the gun in hand, status "investigating" (deaf to 47's steps and to calls for help)
+		iStatus = 0;
+		HolsterWeapon();
 		GoToGuardPoint();
 		SwitchAbsDerivedState(Guard);
 
@@ -242,14 +281,38 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 	state RREscortApproach()
 	{
 		iStatus = 0;
+		Com.SetSceneInt("RR_Escorter", iRefThis);      // (again: a load enters this state anew and does not bring the old number back)
+		float fRREscU = System.GetTime() + 90.0;
+		Com.SetSceneFloat("RR_EscortUntil", fRREscU);
 		// strikes: stepping straight back in (within 10 s of leaving) is the same strike, and 2 minutes out of
 		// every restricted zone forgives the warnings (not hostility)
+		// RR_LeftAt 0 = he has not left since the last warning (an escort that ran out): always the next strike
+		// (Antigravity 12-25: an old or 0 RR_LeftAt counted as "2 minutes away" - after t = 120 s warning 1 forever)
+		// RR_WarnStep: 0 a new warning, 1 this one is counted, 2 counted and spoken; back to 0 where an escort ends. A load
+		// enters this state from the top: the same warning counted twice, F5 during the final one loaded into the shooting
+		// (12-26). Not set to 0 where an escort begins: for some seconds after a load RR_Escorter is 0, and another guard
+		// who sees 47 then would count it again
+		int iRRStep = Com.GetSceneInt("RR_WarnStep");
 		int iWarn = Com.GetSceneInt("RR_TrespassWarnings");
-		float fRRAway = System.GetTime() - Com.GetSceneFloat("RR_LeftAt");
-		if (iWarn > 0 && iWarn < 3 && fRRAway > 120.0)
-			iWarn = 0;
-		if (iWarn == 0 || fRRAway > 10.0)
-			iWarn = iWarn + 1;
+		float fRRLeftAt = Com.GetSceneFloat("RR_LeftAt");
+		float fRRAway = System.GetTime() - fRRLeftAt;
+		if (iRRStep == 0)
+		{
+			if (fRRLeftAt > 0.0)
+			{
+				if (iWarn > 0 && iWarn < 3 && fRRAway > 120.0)
+					iWarn = 0;
+				if (iWarn == 0 || fRRAway > 10.0)
+					iWarn = iWarn + 1;
+			}
+			else
+			{
+				iWarn = iWarn + 1;
+			}
+			Com.SetSceneInt("RR_WarnStep", 1);
+		}
+		bRREscorting = true;                           // (a load may not bring it back; RREscortOver needs it)
+		Com.SetSceneFloat("RR_LeftAt", 0.0);
 		Com.SetSceneInt("RR_TrespassWarnings", iWarn);
 		if (iWarn >= 3)
 		{
@@ -267,6 +330,8 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 			TrackLinkObj.DisplayWarning("C1_4/Info/RRTrespassFinal", 1, 0.0, 0.0, 0.0);
 		else
 			TrackLinkObj.DisplayWarning("C1_4/Info/RRTrespass", 1, 0.0, 0.0, 0.0);
+		if (iRRStep == 2)
+			SwitchState(RREscortFollow);               // loaded with his line said: straight to the full 20 s to leave
 		if (TrackLinkObj.GetDistanceToObject(iRefHitman) > 3.0)
 		{
 			StartPath();
@@ -288,21 +353,24 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 		// the warnings are male voices: a female bodyguard warns with the HUD text and the gesture only (playtest 007)
 		if (sGuardDress.contains("Female"))
 		{
+			Com.SetSceneInt("RR_WarnStep", 2);
 			SwitchState(RREscortFollow);
 		}
-		// only the speaking guard is a dialog actor (47 as actor B kept a talk loop - see rr_free_speech.py)
-		Dialog.SetActorA(TrackLinkObj.Ref());
-		Dialog.SetActorB(0);
 		// one voice at a time: wait for any other in-world line to finish, then reserve the time of ours
 		while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil")) {
 			sleep(0.25);
 		}
+		// only the speaking guard is a dialog actor (47 as actor B kept a talk loop - see rr_free_speech.py); set
+		// after the wait, as the actor is global and another speaker may have set his own meanwhile (Antigravity 12-25)
+		Dialog.SetActorA(TrackLinkObj.Ref());
+		Dialog.SetActorB(0);
 		System.print("RRSAY " # sLine);
 		float fTime = Dialog.ShowText(sLine);
 		float fUntil = System.GetTime() + fTime;
 		Com.SetSceneFloat("RR_SpeechUntil", fUntil);
 		Com.SetSceneInt("RR_SubOwner", iRefThis);
 		sleep(fTime);
+		Com.SetSceneInt("RR_WarnStep", 2);
 		float fRRHold2 = 0.0;      // the subtitle stays a moment past the voice line (not once his hooks took it off)
 		while (fRRHold2 < 1.5 && Com.GetSceneInt("RR_SubOwner") == iRefThis) {
 			sleep(0.25);
@@ -315,7 +383,10 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 	// R&R: follow 47 until he leaves the restricted area
 	state RREscortFollow()
 	{
+		Com.SetSceneInt("RR_Escorter", iRefThis);
 		fRRStart = System.GetTime();
+		float fRREscU = fRRStart + 90.0;
+		Com.SetSceneFloat("RR_EscortUntil", fRREscU);
 		while (Com.GetSceneInt("HitmanNotAllowedHere") && System.GetTime() - fRRStart < 20.0)
 		{
 			if (TrackLinkObj.GetDistanceToObject(iRefHitman) > 4.0)
@@ -333,6 +404,7 @@ STATES = """	// R&R: Agent Smith escapes (playtest 004: "guards who see him shoo
 		}
 		bRREscorting = false;
 		Com.SetSceneInt("RR_Escorter", 0);
+		Com.SetSceneInt("RR_WarnStep", 0);             // this warning is over: the next one counts (see RREscortApproach)
 		if (Com.GetSceneInt("HitmanNotAllowedHere"))
 		{
 			if (Com.GetSceneInt("RR_TrespassWarnings") >= 2)
@@ -380,7 +452,8 @@ def patch(read):
     s = _sub(s, "	HandleEvent(InEvent ev)\n	{\n", "	HandleEvent(InEvent ev)\n	{\n" + SMITH_HANDLER)
     # one-pass compiler: functions must be defined before use, so put ours in front of ValidateAttack
     s = _sub(s, "	function int ValidateAttack(int rObject) {\n", FUNCTIONS + "	function int ValidateAttack(int rObject) {\n")
-    s = _sub(s, "	function OnDead() {\n", STOP_SAYING + "	function OnDead() {\n		RRStopSaying();\n		if (bRREscorting) {\n			Com.SetSceneInt(\"RR_Escorter\", 0);\n		}\n")
+    s = _sub(s, "	function OnDead() {\n", STOP_SAYING + "	function OnDead() {\n		RRStopSaying();\n		RREscortOver();\n")
+    s = _sub(s, "	function OnEndStandDown() {\n", "	function OnEndStandDown() {\n		RREscortOver();\n")
     s = _sub(s, OLD_VALIDATE, NEW_VALIDATE)
     i = s.rfind("	HandleEvent(InEvent ev)")
     s = s[:i] + STATES.replace("\n", "\r\n" if "\r\n" in s else "\n") + s[i:]

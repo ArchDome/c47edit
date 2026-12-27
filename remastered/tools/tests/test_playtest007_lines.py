@@ -17,6 +17,9 @@ import c47spk as S
 
 REL = os.path.join(C47, "build", "release")
 if "--release" in sys.argv: REL = sys.argv[sys.argv.index("--release") + 1]
+STOCK = "--stock" in sys.argv          # the clean install's levels (none of the fixes): a module switch for mutate.py
+MUTATE = [("const", "STOCK", True)]
+if STOCK: REL = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
 cp = configparser.ConfigParser(); cp.read(os.path.join(C47, "mod", "features.ini"))
 def on(k):
     for s in cp.sections():

@@ -31,7 +31,7 @@ def apply(lv):
     # c47spk shares one DBL between objects that had the same one in the file (all the chairs share theirs with the plant pots
     # and others), and only the first sharer is written back: the chairs get a DBL of their own (a new offset, shared by the chairs)
     new_off = len(lv.dblbuf)
-    lv.dblbuf = lv.dblbuf + lv._raw_dbl(t[0].dbloff)
+    lv.pdbl.maindata = lv.dblbuf = lv.dblbuf + lv._raw_dbl(t[0].dbloff)
     for o in t:
         o.dbloff = new_off
         o.dbl.entries[0][2] = ROUTINE

@@ -143,3 +143,120 @@ doors that are closed solid (class 0x200000 doors would block guards that the sc
 (the box is 10 cm off the floor; steep steps may count as blocked: unverified), the C1_3 target's boundary entry (he starts outside:
 left alone until free, so he should be exempt; unverified in game), vehicles, NPCs sitting on chairs (seat geometry), cutscene
 actors, one real playtest with the switch on.
+
+## Review findings of 2026-12-24 (review-1224.md 2-4), all fixed in npc_collide.rs
+- **A placement could be undone** (true): for 4 s after a hold a move up to 10 m counted as the engine's catch-up, so a guard a script or a
+  load set behind a wall was put back (test: 155 cm off after 2 frames). Now `placed` stands in the characters' vtable slot 0x5a0, the call
+  scripts (SetAbsolutePosition) and saves.rs / checkpoint.rs `place` use, and clears that character's held state. The engine's own catch-up
+  does not come through it: 113 calls in 2900 frames of C1_4 with 110 characters, so it is not a per-frame call. Another 47, another scene or a
+  game clock that goes back or > 1 s on clears everybody (old plugin: 162 cm off, now 0). A real F9 load was not played for this.
+- **No limit on wall checks** (true by reading, never seen): a rise or drop over 250 cm in one frame is now a teleport for everyone, so a move is
+  at most 129 checks. c47menu_npc[10] = the most seen (20 in the test walk).
+- **Creeping behind the pause menu** (true, smaller than thought): 5 cm in 330 frames with the clock stopped, up to 1.2 m/s in theory (dt was at
+  least 1 ms). Now nothing runs while the clock stands. Speeds are per second of game time; the walk B + C is compared at 30 and 165 fps.
+- test_npc_collision without arguments tested the ORIGINAL game (no plugin) and could not fail; that is how run_all ran it. Now it is
+  `--fixed` + `held()`; the old measurement is `--stock`.
+
+## Catch-up speed limit (2026-12-24, branch hunt-offset-1224)
+test_hunt_walls went red on the merged build: AsianBodyguardLobby1, 1 step through solid scenery at [-633, 223, 1775]. Runs of C1_4 with
+the start 0 / 0.37 / 0.74 s later (the same start repeats the same run, so three equal runs would say nothing), crossings per run:
+
+| arm | 0 | 0.37 | 0.74 | 1.1 | 1.5 |
+|---|---|---|---|---|---|
+| side offset on | 1 | 0 | 1 | | |
+| side offset off | 1 | 0 | 1 | | |
+| offset on, npc_collide from before f92ea85c | 1 | 1 | 1 | | |
+| merged build, no limit | 1 | - | 1 | 0 | 0 |
+| merged build, at most 15 m/s | 0 | 0 | 0 | 0 | 0 |
+| merged build, at most 7.5 m/s | 0 | 10 | 19 | | |
+
+- **Not the side offset** (rr_hunt_ai.py RRHuntLeg): on and off gave the same run step for step. It is only set on a straight run, and those are
+  off outside the C4_ levels (RR_HuntDirect 2). **Not the review fixes of f92ea85c** either: the plugin from before them fails in 3 of 3.
+- **What it is:** a guard held at a corner was far behind his path point and caught up at up to 30 m/s (6 x the gap per second, no limit). Traced
+  frame by frame (scratch/hunt_lat/walls_trace.py, start 0.74): he goes round the corner, every frame's move is free of solid scenery; between two
+  samples 0.1 s apart the straight line cuts the corner. On screen that is a guard shooting past or through a corner.
+- **Limit:** `FASTEST` = 15 m/s. Start 0.74 is the clean pair (same 12760 steps in both): without the limit the chef moved 375 cm in 0.1 s and
+  crossed, with it 150 cm at most and none. 7.5 m/s is too slow: a guard stood 3 s at a pillar, trembling into it, and was then put 10 m on.
+- **The limit alone is not enough:** 5 of 5 starts clean on the PC, but the rebuilt test on the laptop gave another run (13398 steps) with one
+  crossing: the chef, at [1246, 225, 5021]. So `shown` was added: faster than 7.5 m/s only when the straight line from where he was 0.1 s ago is
+  free of walls too (thin box). **Not enough either:** with it the rebuilt C1_4 is clean at start 0.74 (12760 steps), but start 0 (13398
+  steps, now the same run on the PC as on the laptop) still has one: the chef, 47.6 s, [1308, 115, 5024] -> [1231, 115, 5013] at [1298, 225, 5023].
+  The table above is from the C1_4 built at 08:54; the rebuild changed the runs.
+- See "What the player saw" below: the test's rule was changed there.
+- Not proven: why the 07:20 run on the laptop passed; other levels and frame rates than 30 fps.
+
+## Scan for new characters by time (2026-12-24)
+The object scan ran every 30 frames (5.5 a second at 165 fps); now every 500 ms of game time and at once after a load. hunt.rs reads
+[Hunt] Level from the ini once instead of at each question (only when the scene does not name the level).
+[Npc] TeleportCm is clamped to 50..1000.
+
+## What the player saw: held guards were drawn at the engine's spot (2026-12-24 afternoon)
+A recording plugin (scratch/hunt_lat/mkrec.py + walls_rec.py: every frame of every NPC, the run itself stays the same) answered the chef:
+- His way is clear: he runs up to a post, steps 23 cm aside and passes it, in 3 frames. In 21138 recorded moves **no** frame's move goes through
+  solid scenery; the straight line over 0.1 s (the old rule of test_hunt_walls) cuts 1 corner, at any catch-up speed down to 7.5 m/s.
+- **Much bigger:** the engine puts a held guard back on its own path point EVERY frame, and nc_frame corrected him in ov_swap, after the drawing.
+  When the camera is set (before the drawing) 3105 of 3109 frames of guards held back more than 30 cm had them at the ENGINE's spot, up to 8 m
+  on, through whatever was between. The tests read the place after the frame, so they were green while the player saw the old picture.
+- **Fix:** `nc_draw` does the work when the camera is set (camera.rs cg_frame, one line), nc_frame in ov_swap only for frames without a camera call.
+  c47menu_npc[11] / [12] count both. Picture proof: guards lifted 60 cm only between the camera call and
+  the swap are drawn 60 cm higher.
+- **Test:** test_hunt_walls now checks every frame's step (they join up, so nothing can slip between) and that the guards are put right before the
+  drawing (old plugin: 0 frames, so it fails). The 0.1 s line is still counted and printed as information. This is a changed rule, not only a fix.
+- A held guard used to look as if he ran on; now he is seen where he is, so every stand and dance shows. Two did, up to 1.7 s, one was then put
+  10 m on: the chef between two tables, AsianBodyguardRest1BalconyDooors beside a door frame. Reason: the slides and side steps look for a way
+  round, while the way the ENGINE walked was open, only closer to the frame than the 25 cm box.
+- **He now walks the engine's own way** after 0.5 s without getting round, or at once when boxed in: its spots since he was held (`crumb`,
+  `join`, `follow`), each piece checked with the thin box. A wall on it (a straight run of the hunt AI) = the side steps as before.
+  Same start: longest stand 1700 -> 233 ms, median distance behind the engine 29 -> 13 cm, blocked frames 2534 -> 1304.
+- **The drawn spot lags:** at the camera call the group's position is one engine step behind wpos every other frame, so writing the difference
+  put him up to 30 cm off, twice into a corner. `shift` now writes the spot itself then.
+
+## Tests of 2026-12-24 evening
+- test_hunt_walls, new rules, shown red: plugin from before the branch = "put right only AFTER the frame is drawn" (0 crossings otherwise); the
+  build before the engine's-own-way change = stands of 1434 and 1700 ms (limit 900). The drawn rule reads the plugin's own counters; that they
+  mean what they say was measured apart: 3105 of 3109 held frames at the engine's spot at the camera call, and the lifted guards on screen.
+(the engine's-own-way change was taken OUT again at 23:05, see below)
+
+## State 2026-12-24 23:05: the engine's own way is out again
+- The branch head has the logic of d0bb5570 (put right before the drawing) plus the stand counter. The "engine's own way" (`crumb`, `join`,
+  `follow`, commit 5c394bb6) is NOT in it: it made test_npc_collision red (leg A 7 cm from a pole, 20 wanted), found only at 18:29.
+- Why 7 cm: the engine's path itself passes WoodPole_04 at 7 cm and cuts its corner. Beside the pole his path point is 5-60 cm away, the side
+  steps (at right angles to the way to it, taken anew each frame) circle round it, 25 cm to and fro a frame for half a second. Then he took the
+  engine's way, and `follow` left him with the thin box.
+- Tried on it, one run each at start 0 (A / B / C cm from a pole; wanted 20 / 0 / 20; longest stand, wanted < 900 ms):
+  wide box first on the engine's way: 6.6 / 18.9 / 19.8, 867 | tight flag repaired: 7.6 / 14.9 / 19.8, 367 | no side step within 60 cm of the
+  point: 7.6 / 28.5 / 23.7, 400 | the same, thin way only when the point is > 1 m on: 28.5 / 27.7 / 23.7, 300, but he ends leg C 15 cm short |
+  step aside at once when the point is in the pole: 15.2 / 26.9 / 23.7, 1367 | direction kept near the point: 7.6 / 21.9 / 24.4, 1866 (start 0.37:
+  2500) | along x or z: 7.6 / 28.5 / 18.2, C does not arrive | within 40 cm: 7.6 / 14.9 / 23.7. The code of the 5th is in commit 'WIP npc_collide'.
+- **Next step:** start from the 4th (all green but C's end: x -415, > -400 wanted). That is a real lag, not the test: he waits ~0.4 s at a dead-on
+  pole, the leg ends by the engine's clock. The other builds end C at -345 .. -380.
+- **Known fault that stays:** a held guard can stand up to 1.4-1.7 s while his way goes on, so test_hunt_walls is RED on its stand rule (900 ms).
+  The rule is right, do not raise it. Before d0bb5570 stands were not visible (he was drawn at the engine's spot); how long they were then was not measured.
+- C1_3: 18 steps of characters who do not hunt go through solid scenery (gates at [-100, 134, -3494], [4504, 134, 7255], ...), all 60 m or more
+  from 47 (FarCm 6000: the plugin leaves them alone). The same places with Collide=0 (29 steps) and in the original game (30, 6 of them by a hunting guard
+  near 47). Nobody hunted there with the plugin, so it says nothing about the hunt on that level.
+- Cost: the frame timers show no difference (165 fps, median 6.06 ms with and without), but nobody was held in that measurement. During the hunt
+  the plugin's own counter says 0.12-0.17 ms a frame on average, 1.1-1.5 ms at most.
+- **Results on commit f51e97ee** (swarm-next 8382d0f9 merged, full build_mod, lint clean, c47menu.asi md5 0324d128, one run each through run_all):
+  test_npc_collision PASS on the PC (the laptop run before it timed out after 120 s, no verdict), test_hunt_move PASS (laptop, 483 s),
+  test_hunt_walls FAIL twice, only on the stand rule: 1434 ms (8 hunted, 0 steps through solid, 3557 frames put right before the drawing, 38 after).
+
+## The switch (2026-12-25, branch guard-switch-1224)
+- Measured from outside the plugins (test_guard_drawn's way), 3 starts: 042 never DRAWS a guard standing while his way goes on, its plugin only
+  keeps him standing (up to 4.5 s); it draws every held guard at the engine's spot. The new drawing shows 1367 / 0 / 1767 ms, two in a row, up to 3 s
+  together, 22 m from 47. By the owner's rule (only faults 042 had) the new drawing is OFF by default.
+- features.ini `guards_drawn_where_held = no`, c47menu.ini [Npc] NpcDrawnWhereHeld=0 (read when the game starts).
+- 0 runs `work_042`: 042's loop word for word (20ff850e), after the drawing. Drawing later alone was not enough: the new work also moves a guard whose
+  leg has ended on to his point (seen as a glide), tracks guards who stand close to a wall, and slides and steps aside in another way.
+- What still differs from 042 with 0, all in npc_collide.rs: (1) `live` checks the pointer before it reads it; (2) after a load / level change and after
+  a script's or a load's placement it forgets where the character was held (042 could undo such a placement of < 1.5 m through a wall);
+  (3) new characters are looked for every 500 ms of game time instead of every 30 frames; (4) TeleportCm is kept within 50..1000 (the ini says nothing, so
+  150 as before). None of these moves a held guard. The hunt AI (hunt.rs, rr_hunt_ai.py) has changed since 042 as well, that is not part of the switch.
+- With 0 the guards' kept places are 042's again too, so what the new work repaired there (jumps of 1.5-4.5 m through a wall, not drawn as such: he was
+  drawn on the path all along) is back in the state the game counts with.
+- Tests: test_guard_drawn = the default; test_npc_collision and test_hunt_walls set the switch to 1; test_hunt_walls is quarantined for the stand rule.
+  test_hunt_move runs without [Npc] at all (no collision, always has), the switch means nothing there.
+- Results on commit eecc2dc8 (full build_mod, lint clean, c47menu.asi md5 287167bc; one PC slot, one run each): test_guard_drawn PASS (starts 0 / 0.37 /
+  0.74: 2278 / 2315 / 3315 held guard frames, 100 % drawn at the engine's spot, 0 stands), with --held FAIL as it must (0 %, 1367 + 1167 ms);
+  test_npc_collision PASS; test_hunt_walls FAIL only on the stand rule (1434 ms; quarantined); test_hunt_move PASS; test_jungle_root_guard PASS (it has
+  Collide=1 and the default); test_features_help PASS.

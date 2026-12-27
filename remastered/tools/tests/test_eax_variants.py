@@ -83,9 +83,9 @@ def main():
     game = headless.GAME
     had_ini = os.path.join(game, "alsoft.ini")
     keep = open(had_ini, "rb").read() if os.path.exists(had_ini) else None
-    res = {}
+    res = {}; tmp = None
     try:
-        I.DATA = os.path.join(tempfile.mkdtemp(prefix="c47eax_data_"), "data")
+        tmp = tempfile.mkdtemp(prefix="c47eax_data_"); I.DATA = os.path.join(tmp, "data")
         shutil.copytree(os.path.join(C47, "mod", "assets"), os.path.join(I.DATA, "assets"), ignore=shutil.ignore_patterns("plugins", "fence", "icons", "scripts"))
         I.eax_reverb(game, Sw())
         for v in variants: res[v] = run(v); print(v, res[v], flush=True)
@@ -97,6 +97,7 @@ def main():
             except PermissionError:
                 if attempt == 29: raise
                 time.sleep(2)
+        if tmp: shutil.rmtree(tmp, ignore_errors=True)        # (C: temp: nearly full)
         if os.path.exists(had_ini) and keep is None: os.remove(had_ini)
         elif keep is not None: open(had_ini, "wb").write(keep)
     ok = all(r["alive"] and r["eax"] > 0 for r in res.values())

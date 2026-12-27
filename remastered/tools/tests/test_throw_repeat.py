@@ -29,6 +29,8 @@ LEVELS = M.arg("--levels", "C5_1,C1_2").split(",")
 THROWS = int(M.arg("--throws", "20"))
 LOADS = int(M.arg("--loads", "3"))
 STOCK = "--stock" in sys.argv
+# a crash soak: the throw off only turns the C1_2 "items really left the hand" check red (the crash checks pass anyway)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 SKIP = ("Ammo", "Binoculars", "Key", "Group")      # pools and the items that are no items in hand
 
 def crash_detail(g):

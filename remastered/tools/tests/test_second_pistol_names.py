@@ -12,10 +12,12 @@ MP = r"J:\GameDev\mind palace\tools"
 if os.path.isdir(MP) and MP not in sys.path: sys.path.append(MP)      # c47_to_glb (worktree_setup note)
 import build_mod as B
 import rr_second_pistols as R
+DUAL = True          # the locale built with dual_pistols on; False = without it (no <item>2 names)
+MUTATE = [("const", "DUAL", False)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 
 def main():
     B.F.update(B.load_features(os.path.join(os.path.dirname(TOOLS), "mod", "features.ini")))
-    B.F["dual_pistols"] = True
+    B.F["dual_pistols"] = DUAL
     src = os.path.join(B.FRESH, "Setup", "locale.zip")
     os.makedirs(os.path.join(TOOLS, "test-results"), exist_ok=True)
     with tempfile.TemporaryDirectory(dir=os.path.join(TOOLS, "test-results")) as td:

@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 from pe_util import Bin
 
+MUTATE = [("ini", "c47turn", "Camera", "HeadFollow", "0")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True
 PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 OUT = os.path.join(TOOLS, "test-results", "head_follow")

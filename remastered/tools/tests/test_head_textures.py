@@ -6,8 +6,11 @@ sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..")))
 import c47spk as S, c47skin as K, c47_head_textures as T
 from PIL import Image
 
+STOCK = "--stock" in sys.argv   # its --stock as a module switch
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
+
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     n = bad = 0
     for z in K.levels(K.FRESH):
         if "Cutscenes" in z or "_Laptop" in z or "_Pre" in z: continue

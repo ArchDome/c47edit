@@ -12,6 +12,10 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, testcopy, rr_enforcers_all
 
 POST = "RedDragonMember#door0"
+# the module switch (tests/mutate.py const): PATCH False = the colleague patch is not applied (enforcers_all off, as in
+# the default build); the disguised run then has no poll to report
+PATCH = True
+MUTATE = [("const", "PATCH", False)]
 
 def build(p, disguised):
     subprocess.run([sys.executable, os.path.join(TOOLS, "re", "place_near_post.py"), "C1_HongKong/C1_2.zip", POST,
@@ -20,9 +24,9 @@ def build(p, disguised):
     texts = {n: z.read(n).decode("latin-1") for n in z.namelist()
              if n.lower().endswith(".sdl") and "RRBarkPoll" in z.read(n).decode("latin-1")}
     z.close()
-    out = rr_enforcers_all.patch_texts(texts)                 # (scripts the build already patched are skipped)
+    out = rr_enforcers_all.patch_texts(texts) if PATCH else {}   # (scripts the build already patched are skipped)
     out.update({n: t for n, t in texts.items() if "RRColleaguePoll" in t and n not in out})
-    assert out, "no small-talk guard scripts to patch"
+    if PATCH: assert out, "no small-talk guard scripts to patch"
     if disguised:
         for n, t in out.items():
             out[n] = t.replace(rr_enforcers_all.SUIT_LINE, "string sRRC47 = sGuardDress;")
@@ -31,7 +35,7 @@ def build(p, disguised):
 def run(disguised):
     src = os.path.join(headless.GAME, "C1_HongKong", "C1_2.zip")
     path, rel = headless.cached_level("C1_HongKong", lambda p: build(p, disguised),
-        key=("enforcers_all", POST, disguised, rr_enforcers_all.FUNCTION),
+        key=("enforcers_all", POST, disguised, rr_enforcers_all.FUNCTION, PATCH),
         depends=[src, os.path.join(TOOLS, "rr_enforcers_all.py"), os.path.join(TOOLS, "re", "place_near_post.py")])
     lines = []
     try:

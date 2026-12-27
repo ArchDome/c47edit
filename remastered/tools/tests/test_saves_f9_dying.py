@@ -7,17 +7,24 @@ between QuitLevel's keys and the game acting on them (a fresh game per case; F9 
 Expected each time: within 60 s a living 47 within 100 cm of the saved spot, no laptop / menu up.
 Prints checkpoint.rs's death-route count (c47menu_ck_ql_death) and restart.rs's QuitLevel stats.
 """
-import os, struct, sys, time
+import os, shutil, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 import numpy as np
 import test_checkpoint as tc
 
+RUN_ALONE = True      # F5 writes the quicksave into the shared test install's C47Saves (was not RUN_ALONE and left it there)
+# mutate.py: [Menu] CheckpointLoadKey=0 = no quicksave keys at all (lib.rs:645 needs both keys) -> F9 starts no QuitLevel,
+# the test kills 47 and nothing brings him back -> red. Setup-level only: the death-route fix (checkpoint.rs CK_QL_DEATH)
+# has no switch; saves off would leave checkpoint.rs's own F5 / F9 on the same restart route (green: lesson 6)
+MUTATE = [("ini", "c47menu", "Menu", "CheckpointLoadKey", "0")]
+SAVES = os.path.join(headless.GAME, "C47Saves")
 ASI = tc.ASI
 CASES = [1, 2]                                      # QuitLevel started, then 47 dies (n - 1) frames later (a fresh game each)
 
 def run_case(steps, checks):
+    shutil.rmtree(SAVES, ignore_errors=True)
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=[ASI])
     timeouts = [0]
     def call(n, *a):
@@ -70,6 +77,7 @@ def run_case(steps, checks):
         checks["%s: 47 back at the saved spot" % name] = ok_at is not None
     finally:
         g.close()
+        shutil.rmtree(SAVES, ignore_errors=True)
 
 def main():
     checks = {}

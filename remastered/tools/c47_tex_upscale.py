@@ -59,6 +59,8 @@ def classify(name, m):
     if 0 <= nc <= 64: return "flat", "%d colours" % nc
     return "photo", "default"
 
+BOOST_KEEP = 0.3
+BOOST_KEEP_OVER = {"Wall_56": 0.5}      # the brick wall turns into planks / pallets at 0.3 (checked in game): keep more of the original
 FORCE = {}          # name -> [methods] overriding the class chain (used by c47_tex_apply_labels.py); extra methods: nearest, gentle (x4plus blended 50% with Lanczos)
 
 def chain_for(n, cls_info, man):
@@ -187,7 +189,7 @@ def finish(name, cls, m, rgb_up, al, pad, scale_used, method, cap=CAP):
     if f < 1.0: img = img.resize((max(1, round(img.size[0] * f)), max(1, round(img.size[1] * f))), Image.LANCZOS)
     out = np.asarray(img).astype(np.float32)
     sh = mean_shift(orig[..., :3], orig[..., 3], out.astype(np.uint8))
-    if np.abs(sh).max() > (MAX_SHIFT * 6 if method == "x4plus2" else MAX_SHIFT): return None, sh      # two passes drift more; the mean shift is removed below
+    if np.abs(sh).max() > (MAX_SHIFT * 6 if method in ("x4plus2", "boost") else MAX_SHIFT): return None, sh      # two passes drift more; the mean shift is removed below
     if np.abs(sh).max() > 1.0: out = np.clip(out - sh, 0, 255)          # remove the small drift
     res = Image.fromarray(out.astype(np.uint8))
     if m["alpha"]:
@@ -208,7 +210,7 @@ def process_chunk(names, cls_info, man, state):
         for method, ns in groups.items():
             shutil.rmtree(tmp, ignore_errors=True); ti, to = os.path.join(tmp, "in"), os.path.join(tmp, "out"); os.makedirs(ti); os.makedirs(to)
             meta = {}
-            scale_used = 16 if method == "x4plus2" else 4          # x4plus2: two Real-ESRGAN passes (tiny ground textures), capped at 1024
+            scale_used = 16 if method in ("x4plus2", "boost") else 4          # x4plus2: two Real-ESRGAN passes (tiny ground textures), capped at 1024
             for i, n in enumerate(ns):
                 c = cls_info[n]["cls"]
                 try: rgb, al, pad = prepare(n, c, man[n])
@@ -227,8 +229,8 @@ def process_chunk(names, cls_info, man, state):
                 for i, (n, al, pad, rgb) in meta.items(): Image.fromarray(rgb).save(os.path.join(ti, "%06d.png" % i))
                 wait_gpu()
                 if os.path.exists(os.path.join(WORK, "STOP")): return results, True
-                run_exe(ti, to, "realesrgan-x4plus" if method in ("gentle", "x4plus2") else method)
-                if method == "x4plus2":
+                run_exe(ti, to, "realesrgan-x4plus" if method in ("gentle", "x4plus2", "boost") else method)
+                if method in ("x4plus2", "boost"):
                     to2 = os.path.join(tmp, "out2"); os.makedirs(to2); run_exe(to, to2, "realesrgan-x4plus"); to = to2
                 for i in list(meta):
                     n, al, pad, rgb = meta[i]; p = os.path.join(to, "%06d.png" % i)
@@ -242,12 +244,14 @@ def process_chunk(names, cls_info, man, state):
                     o = Image.open(os.path.join(SRC, n + ".png")).convert("RGBA"); res = o.resize((o.size[0] * 4, o.size[1] * 4), Image.NEAREST); sh = np.zeros(3)
                     method_used = "nearest"
                 else:
-                    res, sh = finish(n, cls_info[n]["cls"], man[n], up, al, pad, scale_used, method, 1024 if method == "x4plus2" else CAP); method_used = method
+                    res, sh = finish(n, cls_info[n]["cls"], man[n], up, al, pad, scale_used, method, 1024 if method in ("x4plus2", "boost") else CAP); method_used = method
                 if res is None:
                     k = todo[n] + 1
                     if k < len(chain_for(n, cls_info, man)): todo_next[n] = k
                     else: results[n] = dict(status="rejected", why="colour shift %s" % np.round(sh, 1).tolist())
                     continue
+                if method == "boost" and res.mode in ("RGB", "RGBA"):      # 30 % plain bicubic original mixed back: pure x4plus2 turns bricks into planks
+                    o = Image.open(os.path.join(SRC, n + ".png")).convert(res.mode).resize(res.size, Image.BICUBIC); res = Image.blend(res, o, BOOST_KEEP_OVER.get(n, BOOST_KEEP))
                 res.save(os.path.join(OUT, n + ".png"))
                 results[n] = dict(status="ok", method=method_used, shift=np.round(sh, 2).tolist(), size=list(res.size), tries=todo[n] + 1)
         todo = todo_next

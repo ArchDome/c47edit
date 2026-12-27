@@ -16,7 +16,9 @@ class WOW64_CONTEXT(ctypes.Structure):
 k32.OpenThread.restype = wintypes.HANDLE
 k32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 k32.SuspendThread.argtypes = [wintypes.HANDLE]; k32.ResumeThread.argtypes = [wintypes.HANDLE]
-k32.Wow64SuspendThread.argtypes = [wintypes.HANDLE]
+try: SUSPEND = k32.Wow64SuspendThread
+except AttributeError: SUSPEND = k32.SuspendThread       # Wine has no Wow64SuspendThread (Linux test lanes, 2026-12-24)
+SUSPEND.argtypes = [wintypes.HANDLE]
 k32.Wow64GetThreadContext.argtypes = [wintypes.HANDLE, ctypes.POINTER(WOW64_CONTEXT)]
 
 class THREADENTRY32(ctypes.Structure):
@@ -42,7 +44,7 @@ class Sampler:
         ctx = WOW64_CONTEXT()
         while not self._stop.is_set():
             if not self.on.is_set(): time.sleep(0.001); continue
-            if k32.Wow64SuspendThread(self.h) == 0xFFFFFFFF: break
+            if SUSPEND(self.h) == 0xFFFFFFFF: break
             try:
                 ctx.ContextFlags = 0x00010001                    # WOW64_CONTEXT_CONTROL
                 if k32.Wow64GetThreadContext(self.h, ctypes.byref(ctx)):

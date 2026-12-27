@@ -3,11 +3,12 @@
 //! the camera along its view direction (the same scene vfunc 0x3c0 as first_person.rs fp_clamp_ray / lean.rs) and the
 //! distance to the first hit is kept for tests (c47menu_bino_dist). On screen only a small "m" is added right of the
 //! stock overlay's own distance number (owner after 039: no second number). The haze is not touched. Game units are cm.
-//! ini [Menu] BinoDistance=1.
+//! ini [Menu] BinoDistance=0 (default off since playtest 041, Q31: the owner found the "m" misplaced - it sits at a
+//! fixed spot (BD_X / BD_Y) while the stock number's width and the haze view vary - and asked to disable it; 1 = on).
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
-pub(crate) static BD_ON: AtomicUsize = AtomicUsize::new(1);
+pub(crate) static BD_ON: AtomicUsize = AtomicUsize::new(0);
 static mut BD_RAY: [u8; 0x100] = [0; 0x100];
 const REACH: f32 = 30000.0;                                // 300 m
 const START: f32 = 40.0;                                   // past 47's own head

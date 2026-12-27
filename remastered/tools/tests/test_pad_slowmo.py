@@ -11,6 +11,7 @@ import headless
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Controller", "Gameplay", "0")]    # pad_game.rs:372 PADG_ON 0: no PG_SLOWMO (no_plugin would crash in plugin_call)
 Y = 0x8000
 
 def main():

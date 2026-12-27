@@ -6,7 +6,7 @@ Measured 2026-11-30 (scratch/mv_drag_clothes.py): with a body in hand the action
 drag pose covers the clothes animation, so in game the suit just changes. Now c47turn's start stub lets go of the
 body first (hero vfunc 0x934(0) = the engine's drag toggle, MSG_DRAGEND) and DisguiseFull holds 47 for the whole clip.
 
-Set-up: the real fibre-wire kill of test_garrote_real (drag patched in for the test), 47 dragging the victim. Action key,
+Set-up: the real fibre-wire kill of garrote_setup.py (its test-only drag set-up), 47 dragging the victim. Action key,
 forward held from then on. Pass = within 10 frames 47 no longer drags, the plugin reports one body let go and the suit
 swap not before frame 50, 47 moves < 20 cm in the first 4 s (DisguiseHold=50: a move ends the 9.5 s clip from its half on, c3bc873)
 and walks off afterwards (> 100 cm at 13 s).
@@ -15,12 +15,14 @@ import os, re, shutil, struct, sys
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
-import headless, test_garrote_real as T
+import headless, garrote_setup as T
 RUN_ALONE = "timing"  # timing-sensitive under the full suite's load (2026-11-30): runs after the parallel batch
 os.environ["C47_CRASHLOG"] = "0"   # with the crash-catching debugger attached c47turn's counters stay 0 (2026-11-30, cause open: HEADLESS.md)
 from pe_util import Bin
 
 STOCK = "--stock" in sys.argv
+# DisguiseFull=0: no let-go of the body at the start of a change (c47turn cl_start); STOCK: no c47turn at all
+MUTATE = [("ini", "c47turn", "Move", "DisguiseFull", "0"), ("const", "STOCK", True)]
 TURN = os.path.join(C47, "mod", "assets", "plugins", "c47turn.asi")
 
 def main():
@@ -28,8 +30,7 @@ def main():
     def build(p):
         shutil.copy2(src, p); T.place_behind(p, 60.0, True); T.add_check(p)
     path, rel = headless.cached_level("C1_HongKong", build, key=("garrote_real", 60.0, True, False, T.CHECK),
-        depends=[src, os.path.abspath(T.__file__), os.path.join(TOOLS, "re", "testcopy.py"), os.path.join(TOOLS, "c47spk.py"),
-                 os.path.join(TOOLS, "rr_garrote_drag.py")])
+        depends=[src, os.path.abspath(T.__file__), os.path.join(TOOLS, "re", "testcopy.py"), os.path.join(TOOLS, "c47spk.py")])
     b = Bin(TURN); exp = b.exports["c47turn_disguise"] - b.base
     g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1", "giveall"], timeout=120, lock=True,
                       plugins=[] if STOCK else [TURN])

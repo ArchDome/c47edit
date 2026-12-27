@@ -51,7 +51,9 @@ static mut FOLLOW: bool = false;                       // this camera frame: fre
 static mut KEY_TURN: u32 = 0;                          // camera frames left in which 47's turn also turns CH (turn keys)
 static mut LAST_HH: f32 = 0.0;                         // 47's heading at the last camera frame
 static mut LAST_HERO: usize = 0;
+static mut LAST_GEN: u32 = 0;                         // hero_gen at the last orbit_frame
 static mut HH_OFFS: f32 = 0.0;                         // camera's copy of 47's heading - his own (+0x8c4), last frame
+pub(crate) static mut FOLLOW_LIVE: bool = true;        // [Camera] FollowLive: the follow turn's gap from his live heading (Q43)
 
 /// 47's own heading (his matrix at hero+0x8c4, row 0 - as the tests' hero_yaw).
 unsafe fn live_heading(hero: usize) -> f32 {
@@ -102,6 +104,22 @@ unsafe fn aiming(hero: usize, now: f64) -> bool {
     t > 0.0 && now - t < AIM_HOLD && now >= t - 0.5
 }
 
+/// c47menu's knife stab plays as an upper-body layer (c47menu_knife_aim [0] on, [1] its end in game time, knife_aim.rs):
+/// the blade lands where the camera looks, so the body turns to the camera at once meanwhile (HeadFollow would hold it).
+static mut MENU_KNIFE: usize = 0;
+static mut KNIFE_TRIES: u32 = 0;
+unsafe fn menu_stab(now: f64) -> bool {
+    if MENU_KNIFE == 0 {
+        if KNIFE_TRIES % 120 == 0 { MENU_KNIFE = export(module(b"c47menu.asi"), b"c47menu_knife_aim"); }
+        KNIFE_TRIES = KNIFE_TRIES.wrapping_add(1);
+        if MENU_KNIFE == 0 { return false; }
+    }
+    let p = MENU_KNIFE as *const u32;
+    // [7] bit 2 = AimStab; [20] start <= now < [1] end (game time restarts on a load: an old end alone could hold for minutes)
+    p.read_volatile() != 0 && p.add(7).read_volatile() & 2 != 0
+        && f32::from_bits(p.add(20).read_volatile()) as f64 <= now && now < f32::from_bits(p.add(1).read_volatile()) as f64
+}
+
 /// The pickup animation runs (c47menu_cam[14], from first_person.rs fp3_tick).
 unsafe fn menu_pickup() -> bool { MENU_CAM != 0 && (MENU_CAM as *const u32).add(14).read_volatile() != 0 }
 
@@ -112,7 +130,15 @@ pub(crate) unsafe fn orbit_frame(hero: usize, m: *const f32, mouse: f32, prev: f
     let (mode, view) = menu_cam();
     *dbg = mode; *dbg.add(1) = view;
     let hh = atan2(*m.add(2), *m);                      // 47's heading (rotating by a lowers it by a)
-    let fresh = hero != LAST_HERO;                      // first frame / new level: start behind 47
+    // a NaN in 47's matrix gives no orbit this frame and leaves the state alone; a NaN that got into ORB / CH is
+    // dropped (else it stays for good: wrap_pi passes NaN on, and the hook would write a NaN camera) (a3-review 12-24)
+    if hh != hh { return 0.0; }
+    if ORB != ORB || CH != CH { ORB = 0.0; CH = hh; }
+    // first frame / new level / a load or restart: start behind 47. lib.rs hero_gen, not the address alone: a load
+    // can put the new 47 at the old address (a3-fix2), then CH kept the old world heading (a3-review 12-24)
+    let g = crate::hero_gen(hero);
+    let fresh = hero != LAST_HERO || g != LAST_GEN;
+    LAST_GEN = g;
     let moved = wrap_pi(hh - LAST_HH);
     LAST_HERO = hero; LAST_HH = hh;
     HH_OFFS = wrap_pi(hh - live_heading(hero));
@@ -130,8 +156,13 @@ pub(crate) unsafe fn orbit_frame(hero: usize, m: *const f32, mouse: f32, prev: f
         ORB = wrap_pi(hh - CH);
     } else if ACTIVE {
         *dbg.add(5) = (*dbg.add(5)).wrapping_add(1);
-        let d = prev - mouse;                           // same sign as 47's own turn (0xfdf106a)
-        if have_prev && d == d { CH = wrap_pi(CH + d * speed * 0.1 * DEG); }
+        // a new level / load / restart starts behind 47 as FOLLOW does (the F3 mode is kept across levels, so CH held the
+        // old level's world heading: a random start view), and a mouse-counter jump is ignored (a3-hunt 12-24)
+        if fresh { CH = hh; }
+        else {
+            let d = prev - mouse;                       // same sign as 47's own turn (0xfdf106a)
+            if have_prev && d == d && d.abs() < 5000.0 { CH = wrap_pi(CH + d * speed * 0.1 * DEG); }
+        }
         ORB = wrap_pi(hh - CH);
     } else {
         if ORB != 0.0 { ORB *= 0.85; if ORB.abs() < 0.002 { ORB = 0.0; } }
@@ -228,10 +259,22 @@ unsafe fn follow_input(hero: usize) {
     let strangling = st & 0x0800_0000 != 0;
     if WAS_STRANGLE && !strangling { CATCH = true; }
     WAS_STRANGLE = strangling;
-    if st & 0x60 == 0 && !strangling {
+    // Spawn (2026-12-21, found when headless started plugins before the level like the real ASI loader): for the first
+    // 2 frames of a level his own matrix (+0x8c4) still holds the 90 deg default while the camera's copy already has
+    // the level's start heading (C1_4: -60), so HH_OFFS = -150 deg; on frame 3 the engine places him, and the gap below
+    // came out -150 -> HeadFollow turned him round (C1_4: he stood at +10 instead of -60, and every walk test then
+    // walked into a wall). No camera frame tells apart a heading his input can reach in one frame from that: past JUMP
+    // the camera hasn't seen his heading yet - no follow turn until it has (the next camera frame).
+    let stale = HH_OFFS.abs() > JUMP;
+    if st & 0x60 == 0 && !strangling && !stale {
         // the gap from his LIVE heading (the camera frame's ORB can be stale: frames where the camera doesn't update
         // while his input runs made him spin round - seen after input was switched back on)
-        let gap = wrap_pi(live_heading(hero) + HH_OFFS - CH);
+        // Q43 (2026-12-22, q42's C1_3 trace, lockstep 30 fps): live + HH_OFFS is the CAMERA's copy of his heading, and at
+        // <= 30 fps (every frame an input tick) that copy hasn't seen the last tick's turn yet; turning the whole gap
+        // again turned him past the camera: -30 / -5 / +23 / +25 / +2 / -20 / -20 deg a frame as he started to run with
+        // the camera 38 deg round (a 6-frame zig-zag, the turn bits flipping every 2-3 frames). At rest the two headings
+        // are the same (C1_3: -145.67 both), so the gap is taken from his live heading ([Camera] FollowLive=0: as before).
+        let gap = if FOLLOW_LIVE { wrap_pi(live_heading(hero) - CH) } else { wrap_pi(live_heading(hero) + HH_OFFS - CH) };
         let units = (gap / DEG) as f64 / 5.0;
         let mut u = if units > FOLLOW_MAX { FOLLOW_MAX } else if units < -FOLLOW_MAX { -FOLLOW_MAX } else { units };
         // HeadFollow (owner 020: "strange for 47 to turn on a dime"): standing (armed or not, owner 021), the chest and legs hold
@@ -248,7 +291,7 @@ unsafe fn follow_input(hero: usize) {
         let now = crate::game_time();
         let dt = if IN_T >= 0.0 && now > IN_T { (now - IN_T).min(0.1) } else { 0.0 };
         IN_T = now;
-        if HEAD_FOLLOW && st & 0x1f == 0 && !aiming(hero, now) {
+        if HEAD_FOLLOW && st & 0x1f == 0 && !aiming(hero, now) && !menu_stab(now) && !fp_look_down(hero) {
             let a = gap.abs() / DEG;
             if CATCH { if a < 3.0 { CATCH = false; } }
             if !CATCH && a > HEAD_DEG { CATCH = true; }
@@ -257,6 +300,10 @@ unsafe fn follow_input(hero: usize) {
             step = step.max(over).min(a as f64);
             let step = step / 5.0;                                              // units this input frame
             u = if units > 0.0 { step } else { -step };
+            // never more than the moving follow's cap in one input frame (a3-hunt 12-24): a turn over JUMP (45 deg) is read
+            // by orbit_frame as a teleport and moves CH by the same amount, so the gap never closed - 47 and the view
+            // spun on after a fast flick past NECK_DEG + 45 deg (or an ordinary sweep in bullet time)
+            u = u.clamp(-FOLLOW_MAX, FOLLOW_MAX);
         } else { CATCH = false; }
         if u > 0.002 || u < -0.002 {
             st |= if u > 0.0 { 0x40 } else { 0x20 };
@@ -301,6 +348,74 @@ pub static mut c47turn_head_sneak: u32 = 0;
 /// Tests: the clip's head yaw, the chest's (Spine1) yaw, the head's final yaw (f32 degrees, model space), STEADY (f32)
 #[no_mangle]
 pub static mut c47turn_head_pose: [u32; 4] = [0; 4];
+
+// HeadPitch (owner 12-23: "when he looks up and down, 47 is also following the camera, not just when the camera moves left
+// to right ... his body and chest stays pointed forward, but his head is able to look around a little bit"): while the
+// head follows the camera's heading (HeadFollow, free look, third person), it also tilts towards the camera's pitch -
+// the view's forward row in c47menu_fpview (probe 12-23, C1_2 classic view: 0 deg at rest, mouse up = +, ~0.05 deg a
+// mouse count). Head bone only, clamped to HeadPitchUp / HeadPitchDown, eased like the look (10 / s, game time), back to
+// the clip's own pitch when it stops (aiming, dragging, strangling, first person, a head or chest that isn't near level).
+// The tilt turns the head's three columns about the horizontal axis square to its FINAL forward (after the yaw above),
+// so a look up and round is one turn of the head - no twist about the neck. The face is the head's input column 0
+// (m[3..6]; probe 12-23, C1_2 at rest: (0.06, -0.09, -0.99), along the foot -> toe vectors at -57 / -118 deg model yaw,
+// i.e. model -z = his facing); column 1 (m[6..9], +x) is the side axis the yaw code measures its angle on.
+pub(crate) static mut HEAD_PITCH: bool = true;          // [Camera] HeadPitch (missing = 1)
+pub(crate) static mut PITCH_UP: f32 = 30.0;             // [Camera] HeadPitchUp: deg the head tilts up at most
+pub(crate) static mut PITCH_DOWN: f32 = 40.0;           // [Camera] HeadPitchDown: deg the head tilts down at most
+static mut MENU_VIEW: usize = 0;                       // address of c47menu's c47menu_fpview export (0 = not found yet)
+static mut VIEW_TRIES: u32 = 0;
+static mut PITCH_CUR: f32 = 0.0;                       // radians the head is tilted now (eased; + = up)
+/// Tests: [0] the camera's pitch (f32 deg, + = up), [1] the head's tilt now (f32 deg), [2] frames tilted, [3] the face's
+/// (input column 0) pitch after the tilt (f32 deg, model space)
+#[no_mangle]
+pub static mut c47turn_head_pitch: [u32; 4] = [0; 4];
+
+/// The camera's pitch (radians, + = up) from c47menu's last camera set; None while c47menu or its view isn't there,
+/// or stale: its frame counter ([12]) unchanged for VIEW_STALE s of game time. Measured (views probe 12-23): after F2
+/// from the shoulder view back to classic, c47menu stops writing c47menu_fpview (the counter stops) - read as live,
+/// the head would keep the old tilt for the rest of the level; stale, it eases back level.
+static mut VIEW_CNT: f32 = 0.0;
+static mut VIEW_SEEN: f64 = -1.0;
+const VIEW_STALE: f64 = 0.25;
+unsafe fn cam_pitch(now: f64) -> Option<f32> {
+    if MENU_VIEW == 0 {
+        if VIEW_TRIES % 120 == 0 { MENU_VIEW = export(module(b"c47menu.asi"), b"c47menu_fpview"); }
+        VIEW_TRIES = VIEW_TRIES.wrapping_add(1);
+        if MENU_VIEW == 0 { return None; }
+    }
+    let v = MENU_VIEW as *const f32;
+    let cnt = v.add(12).read_volatile();
+    if cnt == 0.0 { return None; }
+    if cnt != VIEW_CNT || now < VIEW_SEEN { VIEW_CNT = cnt; VIEW_SEEN = now; }
+    if now - VIEW_SEEN > VIEW_STALE { return None; }
+    let (x, y, z) = (v.read_volatile(), v.add(1).read_volatile(), v.add(2).read_volatile());
+    let h = crate::sqrt(x * x + z * z);
+    if !(h > 0.1) { return None; }
+    Some(atan2(y, h))
+}
+
+// Looking down in first person (owner, playtest 043: "I should be able to look down in first person and do full 360s ... 47's
+// chest facing one direction but his head trying to look too far to one side"). Exactly that: with nothing in his hands the
+// body held still until the view was HEAD_DEG round and then turned after it at BODY_DPS (measured, C1_4, 60 deg down: view
+// up to 41 deg off his chest), and the turn-in-place clip swings his shoulders - so his shoulder, shirt and arm swept
+// through the camera, which sits 15 cm in front of him then. Now, first person and looking down more than ~20 deg: the body
+// follows the view at once (as with a gun out) and turns in the standing pose (lib.rs head_fix, as SteadyHead).
+pub(crate) static mut LOOK_DOWN_BODY: bool = true;      // [Camera] LookDownBody (missing = 1)
+static mut DOWN_NOW: bool = false;
+const LEAN_BITS: u32 = 0x180_0000;                      // hero+0x3034: leaning left 0x800000 / right 0x1000000 (c47menu lean.rs)
+/// Tests: 1 = the body is locked to the view now.
+#[no_mangle]
+pub static mut c47turn_look_down: u32 = 0;
+/// Not on a ladder (0x400) and not leaning (the engine's two lean bits): there the body holds still as before (review 12-25).
+pub(crate) unsafe fn fp_look_down(hero: usize) -> bool {
+    let st = ((hero + 0x3034) as *const u32).read_unaligned();
+    let on = LOOK_DOWN_BODY && menu_cam().1 == 2 && st & (0x400 | LEAN_BITS) == 0 && match cam_pitch(crate::game_time()) {
+        Some(p) => -p > if DOWN_NOW { 15.0 * DEG } else { 20.0 * DEG },
+        None => false,
+    };
+    DOWN_NOW = on; c47turn_look_down = on as u32;
+    on
+}
 
 pub(crate) unsafe extern "C" fn head_pose(model: usize) {
     let dbg = core::ptr::addr_of_mut!(c47turn_head) as *mut u32;
@@ -357,13 +472,41 @@ pub(crate) unsafe extern "C" fn head_pose(model: usize) {
     }
     let a = wrap_pi(fin - yh);
     c47turn_head_pose = [(yh / DEG).to_bits(), (yc / DEG).to_bits(), (fin / DEG).to_bits(), (STEADY).to_bits()];
-    if a > -0.002 && a < 0.002 { return; }
-    let (s, c) = sincos(a);
-    for j in 0..3 {                                                    // input column j: out x = m[9-3j], out z = m[11-3j]
-        let (x, z) = (*m.add(9 - 3 * j), *m.add(11 - 3 * j));
-        *m.add(9 - 3 * j) = c * x - s * z; *m.add(11 - 3 * j) = s * x + c * z;
+    if a <= -0.002 || a >= 0.002 {
+        let (s, c) = sincos(a);
+        for j in 0..3 {                                                // input column j: out x = m[9-3j], out z = m[11-3j]
+            let (x, z) = (*m.add(9 - 3 * j), *m.add(11 - 3 * j));
+            *m.add(9 - 3 * j) = c * x - s * z; *m.add(11 - 3 * j) = s * x + c * z;
+        }
+        *dbg = (*dbg).wrapping_add(1);
     }
-    *dbg = (*dbg).wrapping_add(1);
+    // HeadPitch (see c47turn_head_pitch): the target is the camera's pitch while the head follows the camera, else 0
+    let pd = core::ptr::addr_of_mut!(c47turn_head_pitch) as *mut u32;
+    let (_, view) = menu_cam();
+    let cp = if HEAD_PITCH && follow && !pick && view != 2 && st & 0x0820_0000 == 0 && !aiming(model, now)
+        && level(m) && level(ms) { cam_pitch(now) } else { None };
+    *pd = (cp.unwrap_or(0.0) / DEG).to_bits();
+    let want = match cp { Some(p) => p.max(-PITCH_DOWN * DEG).min(PITCH_UP * DEG), None => 0.0 };
+    PITCH_CUR += (want - PITCH_CUR) * k;
+    *pd.add(1) = (PITCH_CUR / DEG).to_bits();
+    if PITCH_CUR > -0.002 && PITCH_CUR < 0.002 { return; }
+    // Rodrigues about n = the horizontal axis square to the face (input column 0, m[3..6]): n = f x up levelled, so a
+    // positive angle lifts the face towards model +y (up)
+    let (fx, fz) = (*m.add(3), *m.add(5));
+    let hl = crate::sqrt(fx * fx + fz * fz);
+    if !(hl > 0.1) { return; }
+    let (nx, nz) = (-fz / hl, fx / hl);
+    let (s, c) = sincos(PITCH_CUR);
+    for j in 0..3 {
+        let q = m.add(3 + 3 * j);
+        let (vx, vy, vz) = (*q, *q.add(1), *q.add(2));
+        let d = (nx * vx + nz * vz) * (1.0 - c);
+        *q = vx * c - nz * vy * s + nx * d;
+        *q.add(1) = vy * c + (nz * vx - nx * vz) * s;
+        *q.add(2) = vz * c + nx * vy * s + nz * d;
+    }
+    *pd.add(2) = (*pd.add(2)).wrapping_add(1);
+    *pd.add(3) = (atan2(*m.add(4), crate::sqrt(*m.add(3) * *m.add(3) + *m.add(5) * *m.add(5))) / DEG).to_bits();
 }
 
 /// Free look is on this camera frame (the garrote's own free camera then stays out of the way).

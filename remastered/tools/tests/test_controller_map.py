@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 
 RUN_ALONE = True      # wall-clock polling by the plugin
+MUTATE = [("ini", "c47menu", "Controller", "Gameplay", "0")]   # the map is still read (options page), the held controls are not
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "controller_map_plugins")
 SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")

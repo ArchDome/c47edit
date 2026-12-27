@@ -14,6 +14,7 @@
 //! Shots, disguises and time do not matter. Derived from the counters on every read, so loading an older save gives
 //! it back. The circle: bottom left, small, green while held, red once lost.
 #![allow(unused_imports)]
+use crate::sa_font::{sf_draw, RED_RULE, SHADOW, TIGHT};
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
@@ -57,6 +58,7 @@ unsafe fn load_weights() {
 }
 static mut IGNORE_KILLS: bool = false;   // [Rating] IgnoreKills: every death counts as a target (C5_2: Ort-Meyer + his clones)
 static mut TAG_TRY: f32 = -100.0;
+static mut TAG_SCANS: u32 = 0;           // tries without a level name since this 47 (name_scan_due)
 static mut TAG_TICK: u32 = 0;            // GetTickCount of the last tag scan (load_level)
 
 pub(crate) unsafe fn ini_str(sect: &[u8], key: &[u8], out: &mut [u8]) {
@@ -88,6 +90,10 @@ unsafe fn level_tag_from(nm: usize, out: &mut [u8; 8]) -> bool {
     for k in 0..n { out[k] = c(k); }
     true
 }
+/// The scan of all objects' names for the level's (0.2-0.4 s in C4_1, which has none to find): only on tries 0, 1, 3, 7 and
+/// 15 (3 s apart), then no more for this 47. A level started without the menu ran it every 3 s for ever, here and in
+/// playtest.rs (12-25: a 0.4 s frame every 1.5 s). The scene's name is still asked for on every try.
+pub(crate) fn name_scan_due(tries: u32) -> bool { tries < 16 && (tries + 1).is_power_of_two() }
 /// Find the level tag (a new 47 = a new copy; tried every 3 s of game time until found), then load its target list.
 unsafe fn load_level(nv: &Nav, now: f32) {
     if TAG_TRY == f32::MAX || (now >= TAG_TRY && now < TAG_TRY + 3.0) { return; }   // found: never scan again (a new 47 resets TAG_TRY)
@@ -99,14 +105,15 @@ unsafe fn load_level(nv: &Nav, now: f32) {
     if let Some(tk) = TICKS {
         let t = tk();
         if TAG_TICK != 0 && t.wrapping_sub(TAG_TICK) < 1000 { return; }
-        TAG_TICK = t | 1;
+        TAG_TICK = t.max(1);
     }
     TAG_TRY = now;
     let mut tag = [0u8; 8]; let mut have = false;
     // the pushed level scene first (playtest 035: C3_1 and C4_1 never matched the object-name scan below - no rating,
     // no live timer, no slow-mo drain all mission); the name scan stays as the fallback
     if let Some(l) = crate::playtest::level_from_scene() { tag.copy_from_slice(&l[..8]); have = true; }
-    if !have { for_objects(nv, &mut |p| { if !have { let nm = u32at(p + 0x34); if nm > 0x10000 && nm < 0x7fff_0000 && level_tag_from(nm, &mut tag) { have = true; } } }); }
+    let due = have || name_scan_due(TAG_SCANS); TAG_SCANS += 1;
+    if !have && due { for_objects(nv, &mut |p| { if !have { let nm = u32at(p + 0x34); if nm > 0x10000 && nm < 0x7fff_0000 && level_tag_from(nm, &mut tag) { have = true; } } }); }
     if !have { return; }
     TAG = tag; TAG_TRY = f32::MAX;
     let mut key = [0u8; 9]; key[..8].copy_from_slice(&tag);
@@ -118,6 +125,18 @@ unsafe fn load_level(nv: &Nav, now: f32) {
     let mut ig = [0u8; 128]; ini_str(b"Rating\0", b"IgnoreKills\0", &mut ig);
     IGNORE_KILLS = in_list(&ig, &tag[..tl]);
     *rdbg(13) = NORATE as i32; *rdbg(14) = i32::from_le_bytes([tag[0], tag[1], tag[2], tag[3]]); *rdbg(15) = i32::from_le_bytes([TGT[0], TGT[1], TGT[2], TGT[3]]);
+}
+static mut LEVEL_HERO: usize = 0;
+/// Game thread, every frame of a mission (rt_draw, with [Menu] Rating on or off): a new 47 (a new copy: a mission, a load)
+/// = look for the level tag again and forget the previous level's targets (they answered is_target for the ~0.5-1.5 s
+/// until the tag scan: bughunt-ai.md 4), then load_level.
+unsafe fn rt_level_frame(nv: &Nav, hero: usize) {
+    if hero != LEVEL_HERO {
+        LEVEL_HERO = hero;
+        TAG_TRY = -100.0; TAG_TICK = 0; TAG_SCANS = 0; NORATE = false;
+        (*core::ptr::addr_of_mut!(TGT))[0] = 0;
+    }
+    load_level(nv, sus_now(nv));
 }
 /// Is this group name one of the level's mission targets?
 pub(crate) unsafe fn is_target(nm: usize) -> bool {     // also sedative.rs (TargetPolicy)
@@ -169,9 +188,10 @@ static mut OBJ_OK: bool = false;
 /// slowmo.rs: objectives flipped to done in this mission copy (0 when the list cannot be read).
 pub(crate) fn rt_objectives_done() -> i32 { unsafe { if OBJ_OK { OBJ_DONE } else { 0 } } }
 static mut PEND_D: i32 = 0; static mut PEND_D_AT: f32 = 0.0; static mut PEND_F: i32 = 0; static mut PEND_F_AT: f32 = 0.0;
-unsafe fn poll_objectives(nv: &Nav, now: f32, new_dead: i32) {
+unsafe fn poll_objectives(nv: &Nav, now: f32, new_dead: i32, quiet: bool) {
     let f: unsafe extern "fastcall" fn(*mut u8, i32) -> i32 = core::mem::transmute(rl(nv, OBJ_SER));
     let buf = core::ptr::addr_of_mut!(OBJ_BUF) as *mut u8;
+    if quiet { OBJ_N = 0; }                                     // a load / a new copy: adopt what is done now (as the dead)
     let need = f(core::ptr::null_mut(), 0);
     if need <= 0 || need > 2040 { OBJ_OK = false; return; }
     if f(buf, 2048) <= 0 { OBJ_OK = false; return; }
@@ -193,8 +213,9 @@ unsafe fn poll_objectives(nv: &Nav, now: f32, new_dead: i32) {
     if flips > 0 { PEND_F += flips; PEND_F_AT = now; }
     let m = PEND_D.min(PEND_F);
     if m > 0 { PEND_D -= m; PEND_F -= m; set_scene_int(nv, b"RR_StTgt\0", scene_int(nv, b"RR_StTgt\0") + m); }
-    if PEND_D > 0 && now - PEND_D_AT > 1.0 { PEND_D = 0; }
-    if PEND_F > 0 && now - PEND_F_AT > 1.0 { PEND_F = 0; }
+    // (a load can put the game clock back before AT: that pending one is stale too - bughunt-ai.md 3)
+    if PEND_D > 0 && (now < PEND_D_AT || now - PEND_D_AT > 1.0) { PEND_D = 0; }
+    if PEND_F > 0 && (now < PEND_F_AT || now - PEND_F_AT > 1.0) { PEND_F = 0; }
 }
 unsafe fn poll_dead(nv: &Nav, now: f32) {
     if DEAD_POLL_AT >= 0.0 && now >= DEAD_POLL_AT && now < DEAD_POLL_AT + 0.5 { return; }
@@ -214,7 +235,7 @@ unsafe fn poll_dead(nv: &Nav, now: f32) {
     let new_dead = if quiet { 0 } else { (n - DEAD_NOW).max(0) }; DEAD_POLL_N += 1;
     DEAD_NOW = n; DEAD_TGT = tg;
     if new_dead > 0 { set_scene_int(nv, b"RR_StKDead\0", scene_int(nv, b"RR_StKDead\0") + new_dead); }
-    poll_objectives(nv, now, new_dead);
+    poll_objectives(nv, now, new_dead, quiet);
 }
 
 pub(crate) unsafe fn rt_stats(nv: &Nav) -> Stats {
@@ -269,21 +290,49 @@ unsafe fn suit_hash(nv: &Nav, hero: usize) -> u32 {
     h | 2
 }
 
+#[path = "mission_key_pure.rs"] mod mission_key_pure;          // unit-tested: tools/tests/test_plugin_units.py
+static mut RT_COPIES: mission_key_pure::Copies = mission_key_pure::Copies::new();   // copies of a mission seen by the clock
+static mut RT_BACKS: u32 = 0;                                // new copies rt_draw saw by the clock (tests)
+/// Tests (a3-clock): how often rt_draw saw the game clock go back > 0.5 s and started a new copy (read-only).
+#[no_mangle]
+pub extern "system" fn c47menu_rating_backs() -> u32 { unsafe { RT_BACKS } }
 /// Game thread, every frame: the counters only the plugin sees, then the circle (or the end screen).
 pub(crate) unsafe fn rt_draw(g: &Gl, hdc: usize) {
-    if RT_ON.load(SeqCst) == 0 { return; }
+    // a3-fix2: the game clock went back = a new copy of the mission (a load / restart), even when the new 47 got the old
+    // one's address (LAST_HERO / LEVEL_HERO alone missed that): forget both, so the new-47 path below runs as for a new
+    // address. Only while the mission's UI runs (mission_key_pure.rs): 47's own laptop starts that clock again too, and each
+    // look at it was a new mission - its rating panel never showed (test_rating_laptop). That is seen two UI frames late: a 47
+    // who had his fresh start below in this copy (START_CUI: a few UI frames ago, or none) is not started twice, since who
+    // dies in the 2 s after a fresh start is taken for dead before.
+    if let Some(nv) = &NAV {
+        let c = &mut *core::ptr::addr_of_mut!(RT_COPIES); let n = c.n;
+        c.frame(sus_now(nv), CUI_FRAMES.load(SeqCst));
+        if c.n != n {
+            let done = RT_ON.load(SeqCst) != 0 && LAST_HERO != 0 && CUI_FRAMES.load(SeqCst).wrapping_sub(START_CUI) < 10;
+            if !done { LAST_HERO = 0; LEVEL_HERO = 0; }
+            RT_BACKS = RT_BACKS.wrapping_add(1);
+        }
+    }
+    if RT_ON.load(SeqCst) == 0 {
+        // no rating, but the level's target table still: sedative.rs [Syringe] TargetPolicy=0 asks is_target (bughunt-ai.md 4)
+        if let Some(nv) = &NAV { let h = sus_hero_ptr(nv); if h != 0 { rt_level_frame(nv, h); } else { LEVEL_HERO = 0; } }
+        return;
+    }
     if RT_SHOW.load(SeqCst) != 0 { rt_panel(g, hdc); return; }
     let nv = match &NAV { Some(n) => n, None => return };
     let hero = sus_hero_ptr(nv);
-    if hero == 0 { LAST_HERO = 0; return; }
+    if hero == 0 { LAST_HERO = 0; LEVEL_HERO = 0; return; }
     let shots = SHOT_HERO.load(SeqCst);
     let sh = suit_hash(nv, hero);
     if hero != LAST_HERO {                                       // a new mission / load: start counting from here
         LAST_HERO = hero; LAST_SHOTS = shots; LAST_SUIT = sh; DEAD_POLL_N = 0; DEAD_POLL_AT = -1.0;
-        TAG_TRY = -100.0; TAG_TICK = 0; NORATE = false; START_CUI = CUI_FRAMES.load(SeqCst);
+        START_CUI = CUI_FRAMES.load(SeqCst);
+        // the objective baseline and the pending death / flip pairs belong to one copy (bughunt-ai.md 3: the first read
+        // of the session stayed the baseline of every later mission; a pending kill outlived a load)
+        OBJ_N = 0; OBJ_DONE = 0; OBJ_OK = false; PEND_D = 0; PEND_F = 0;
         ba_reset(); sm_reset();
     }
-    load_level(nv, sus_now(nv));
+    rt_level_frame(nv, hero);
     if NORATE { return; }                                        // the training mission: no rating, no circle
     poll_dead(nv, sus_now(nv));
     // one shot per frame the shot code ran in (badass.rs: a shotgun's pellets = one shot)
@@ -322,7 +371,7 @@ pub(crate) unsafe fn rt_draw(g: &Gl, hdc: usize) {
     if f != CIRC_F { CIRC_F = f; CIRC_F_AT = now; }
     let in_game = now.wrapping_sub(CIRC_F_AT) < 300 && !laptop_up() && pointer(nv).is_none();
     // the mod's own HUD items of playtest 022 (off by default): live timer + stats (badass.rs), slow-mo meter (slowmo.rs)
-    if in_game && HUD_OFF.load(SeqCst) == 0 { ba_live_draw(g, hdc, &s); sm_draw(g, hdc); }
+    if in_game && HUD_OFF.load(SeqCst) == 0 { ba_live_draw(g, hdc, &s); if !crate::death::dh_dead_now() { sm_draw(g, hdc); } }
     if RT_CIRCLE.load(SeqCst) == 0 { *rdbg(12) += 1; return; }
     // the circle is for the game only: never in the laptop, a menu or a pause (only drawn in frames the mission's UI
     // was updated in), and it goes with the HUD (F4)
@@ -355,21 +404,21 @@ unsafe fn rt_mini(g: &Gl, hdc: usize, s: &Stats, lap: bool) {
         let mut b = [0u8; 40]; let mut n = 0usize;
         let l = label.iter().position(|&c| c == 0).unwrap_or(label.len());
         b[..l].copy_from_slice(&label[..l]); n += l; b[n] = b' '; n += 1; put_int(&mut b, &mut n, v);
-        ov_draw_pos(g, hdc, &b, Some(cw * 0.02), Some(y * ch), white, sc);
+        sf_draw(g, hdc, &b, Some(cw * 0.02), y * ch, white, sc, SHADOW);
     };
     let mut head = [0u8; 40]; let rl_ = RATINGS[rating]; let hl = rl_.iter().position(|&c| c == 0).unwrap_or(rl_.len());
     head[..hl].copy_from_slice(&rl_[..hl]);
-    ov_draw_pos(g, hdc, &head, Some(cw * 0.02), Some(y * ch), col, sc + 0.2); y += step * 1.4;
+    sf_draw(g, hdc, &head, Some(cw * 0.02), y * ch, col, sc + 0.2, SHADOW | RED_RULE); y += step * 1.4;
     put(b"Targets\0", s.k_target, y); y += step; put(b"Guards killed\0", s.k_guard, y); y += step;
     put(b"Civilians killed\0", s.k_civ, y); y += step; put(b"Sedated\0", s.sedated, y); y += step;
     put(b"Bodies found\0", s.bodies, y); y += step; put(b"Witnesses\0", s.witnesses, y); y += step;
     put(b"Spotted\0", s.spotted, y); y += step; put(b"Alarms\0", s.alarms, y); y += step * 1.4;
     // Badass Assassin (badass.rs)
     let bc = if s.badass() { (1.0, 0.72, 0.25) } else { (0.62, 0.62, 0.60) };
-    ov_draw_pos(g, hdc, if s.badass() { b"Badass: held\0" } else { b"Badass: lost\0" }, Some(cw * 0.02), Some(y * ch), bc, sc); y += step;
+    sf_draw(g, hdc, if s.badass() { b"Badass: held\0" } else { b"Badass: lost\0" }, Some(cw * 0.02), y * ch, bc, sc, SHADOW); y += step;
     for (label, v) in ba_rows(s).iter() {
         let mut b = [0u8; 40]; let mut n = 0usize; row_text(&mut b, &mut n, label, *v);
-        ov_draw_pos(g, hdc, &b, Some(cw * 0.02), Some(y * ch), white, sc); y += step;
+        sf_draw(g, hdc, &b, Some(cw * 0.02), y * ch, white, sc, SHADOW); y += step;
     }
     if !lap {   // tests (test_hud_bars): the column's box, longest row ~18 characters
         let fh = (ch / 24.0).max(14.0) * sc;
@@ -428,7 +477,7 @@ unsafe fn rt_mini_hub(g: &Gl, hdc: usize, s: &Stats) {
     let sc = 0.75;
     let mut head = [0u8; 40]; let rl_ = RATINGS[rating]; let hl = rl_.iter().position(|&c| c == 0).unwrap_or(rl_.len());
     head[..hl].copy_from_slice(&rl_[..hl]);
-    ov_draw_pos(g, hdc, &head, Some(px(HUB_X)), Some(HUB_Y * k), col, sc + 0.15);
+    sf_draw(g, hdc, &head, Some(px(HUB_X)), HUB_Y * k, col, sc + 0.15, RED_RULE);
     let mut y = HUB_Y + HUB_STEP * 1.3;
     let rows: [(&[u8], i32); 8] = [(b"Targets\0", s.k_target), (b"Guards killed\0", s.k_guard), (b"Civilians killed\0", s.k_civ),
         (b"Sedated\0", s.sedated), (b"Bodies found\0", s.bodies), (b"Witnesses\0", s.witnesses), (b"Spotted\0", s.spotted),
@@ -437,16 +486,16 @@ unsafe fn rt_mini_hub(g: &Gl, hdc: usize, s: &Stats) {
         let mut b = [0u8; 40]; let mut n = 0usize;
         let l = label.iter().position(|&c| c == 0).unwrap_or(label.len());
         b[..l].copy_from_slice(&label[..l]); n += l; b[n] = b' '; n += 1; put_int(&mut b, &mut n, *v);
-        ov_draw_pos(g, hdc, &b, Some(px(HUB_X)), Some(y * k), dark, sc);
+        sf_draw(g, hdc, &b, Some(px(HUB_X)), y * k, dark, sc, 0);
         y += HUB_STEP;
     }
     // second column: Badass Assassin and the gunplay stats (badass.rs)
     let (bc, bt): ((f32, f32, f32), &[u8]) = if s.badass() { ((0.72, 0.42, 0.02), b"Badass: held\0") } else { ((0.45, 0.45, 0.45), b"Badass: lost\0") };
-    ov_draw_pos(g, hdc, bt, Some(px(HUB2_X)), Some(HUB_Y * k), bc, sc + 0.15);
+    sf_draw(g, hdc, bt, Some(px(HUB2_X)), HUB_Y * k, bc, sc + 0.15, 0);
     let mut y2 = HUB_Y + HUB_STEP * 1.3;
     for (label, v) in ba_rows(s).iter() {
         let mut b = [0u8; 40]; let mut n = 0usize; row_text(&mut b, &mut n, label, *v);
-        ov_draw_pos(g, hdc, &b, Some(px(HUB2_X)), Some(y2 * k), dark, sc);
+        sf_draw(g, hdc, &b, Some(px(HUB2_X)), y2 * k, dark, sc, 0);
         y2 += HUB_STEP;
     }
     // (the widest line, "Civilians killed 99", is ~130 page units at this size; the heading ~150; column 2's
@@ -562,6 +611,9 @@ pub(crate) unsafe fn rt_screen_begin() -> bool {
     let nv = match &NAV { Some(n) => n, None => return false };
     if sus_hero_ptr(nv) == 0 { return false; }
     poll_dead(nv, sus_now(nv) + 1.0e6);                          // (forces a fresh look at the dead)
+    // (that poll stamped DEAD_POLL_AT / PEND_*_AT 1e6 s ahead: put the clock back, so a mission that goes on after a
+    // cancelled screen - death.rs dh_forget - polls every 0.5 s again and its pendings expire)
+    { let n = sus_now(nv); DEAD_POLL_AT = n; PEND_D = 0; PEND_F = 0; PEND_D_AT = n; PEND_F_AT = n; }
     ba_flush(nv);
     SNAP = rt_stats(nv);
     pf_mission_done(&*core::ptr::addr_of!(TAG), SNAP.time, rt_rating(&*core::ptr::addr_of!(SNAP)), SNAP.badass());   // profiles.rs: best time / trophy
@@ -590,6 +642,8 @@ pub(crate) fn put_int(b: &mut [u8], n: &mut usize, v: i32) {
     while u > 0 { t[k] = b'0' + (u % 10) as u8; u /= 10; k += 1; }
     while k > 0 { k -= 1; if *n + 1 < b.len() { b[*n] = t[k]; *n += 1; } }
 }
+
+#[path = "end_rows.rs"] pub(crate) mod end_rows;            // the rows' places (unit-tested: tools/tests/test_plugin_units.py)
 
 unsafe fn rt_panel(g: &Gl, hdc: usize) {
     let mut r = [0i32; 4];
@@ -626,8 +680,10 @@ unsafe fn rt_panel(g: &Gl, hdc: usize) {
     let rating = rt_title(s);
     let col = title_col(rating);
     let white = (0.92, 0.92, 0.88);
-    ov_draw_pos(g, hdc, b"MISSION COMPLETE\0", None, Some(ch * 0.17), white, 1.0);
-    ov_draw_pos(g, hdc, RATINGS[rating], None, Some(ch * 0.26), col, 1.5);
+    let lines = pf_lines() + crate::armory::ar_lines();          // the lines under the statistics, counted first
+    let e = end_rows::end_rows(lines);
+    sf_draw(g, hdc, b"MISSION COMPLETE\0", None, ch * e.head, white, 1.0, SHADOW);
+    sf_draw(g, hdc, RATINGS[rating], None, ch * e.title, col, 1.5, SHADOW | RED_RULE);
     ROW_S = *s;
     // two columns: the stealth stats left, the gunplay stats (badass.rs) right
     let rows: [(&[u8], i32); 10] = [(b"Time taken\0", -1), (b"Targets eliminated\0", s.k_target), (b"Guards killed\0", s.k_guard),
@@ -637,20 +693,31 @@ unsafe fn rt_panel(g: &Gl, hdc: usize) {
     let br = ba_rows(s);
     let right: [(&[u8], i32); 8] = [br[1], br[2], br[3], br[4], br[5], (b"Headshot kills\0", s.hs_kills), br[6], br[7]];
     let cell = |x: f32, y: f32, label: &[u8], v: i32, vx: f32| {
-        ov_draw_pos(g, hdc, label, Some(cw * x), Some(y), white, 0.9);
+        sf_draw(g, hdc, label, Some(cw * x), y, white, 0.9, SHADOW | TIGHT);
         let mut b = [0u8; 40]; let mut n = 0usize; row_text(&mut b, &mut n, b"\0", v);
-        ov_draw_pos(g, hdc, &b[1..], Some(cw * vx), Some(y), white, 0.9);
+        sf_draw(g, hdc, &b[1..], Some(cw * vx), y, white, 0.9, SHADOW | TIGHT);
     };
     // (at 640 px "Targets eliminated" is ~0.26 of the width at this size: values at +0.28)
-    for (i, (label, v)) in rows.iter().enumerate() { cell(0.18, ch * (0.34 + 0.040 * i as f32), label, *v, 0.46); }
-    for (i, (label, v)) in right.iter().enumerate() { cell(0.53, ch * (0.34 + 0.040 * i as f32), label, *v, 0.76); }
+    for (i, (label, v)) in rows.iter().enumerate() { cell(0.18, ch * e.stat(i), label, *v, 0.46); }
+    for (i, (label, v)) in right.iter().enumerate() { cell(0.53, ch * e.stat(i), label, *v, 0.76); }
     let mut b = [0u8; 40]; let mut n = 0usize; row_text(&mut b, &mut n, b"Badass slips\0", -3);
-    ov_draw_pos(g, hdc, &b, Some(cw * 0.53), Some(ch * (0.34 + 0.040 * 8.0)), if s.badass() { (1.0, 0.72, 0.25) } else { white }, 0.9);
-    pf_panel(g, hdc, cw, ch);
-    crate::armory::ar_panel(g, hdc, cw, ch);                     // armory.rs: "Unlocked: ..."
-    nt_panel(g, hdc, cw, ch);                                    // notoriety.rs: "Notoriety: N (+d)"                                    // profiles.rs: best time + time trophy
+    sf_draw(g, hdc, &b, Some(cw * 0.53), ch * e.stat(8), if s.badass() { (1.0, 0.72, 0.25) } else { white }, 0.9, SHADOW | TIGHT);
+    nt_panel(g, hdc, cw * 0.53, ch * e.stat(9));                 // notoriety.rs: "Notoriety: N (+d)", the right column's free tenth row
+    let mut k = 0usize;                                          // lines drawn under the statistics so far
+    pf_panel(g, hdc, ch, &e, &mut k);                            // profiles.rs: SA progress, best time, trophies
+    crate::armory::ar_panel(g, hdc, ch, &e, &mut k);             // armory.rs: "Unlocked: ..."
+    END_LINES.store(lines | k << 8, SeqCst);
     let pt = press_text(2, b"Press Enter (or click) to continue\0", b"Press ", b" to continue");
-    ov_draw_pos(g, hdc, pt, None, Some(ch * 0.89), (0.75, 0.75, 0.72), 1.0);
+    sf_draw(g, hdc, pt, None, ch * end_rows::PRESS, (0.75, 0.75, 0.72), 1.0, SHADOW | TIGHT);
+}
+
+static END_LINES: AtomicUsize = AtomicUsize::new(0);
+/// Test export (test_end_screen_rows): lines under the statistics in the last end-screen frame, counted | drawn << 8.
+/// `midair` = 1: as if a weapon had been taken midair in this mission (for the picture; nothing is written).
+#[no_mangle]
+pub extern "system" fn c47menu_end_lines(midair: usize) -> usize {
+    if midair == 1 { crate::trophy_air::AIR_THIS.store(1, SeqCst); }
+    END_LINES.load(SeqCst)
 }
 
 /// Test export: end the mission well, the way the engine does (LevelControl's TerminateLevel through its vtable, so the

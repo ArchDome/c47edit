@@ -21,6 +21,9 @@ import rr_extra_sounds as X
 import rr_sleep
 
 RUN_ALONE = False
+# the module switch (tests/mutate.py const): the clean levels, nothing applied (= --stock)
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
 FRESH = os.path.join(ROOT, "Hitman Codename 47 GOG FRESH")
 OUT = os.path.join(TOOLS, "test-results", "extra_sounds")
 
@@ -84,7 +87,7 @@ def snore(stock):
     return ok and script
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     os.makedirs(OUT, exist_ok=True)
     print("sources:", {n: bool(X.source(n)) for n in X.SRC})
     ok = all(X.source(n) for n in X.SRC)

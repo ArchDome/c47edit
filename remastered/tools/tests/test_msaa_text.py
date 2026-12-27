@@ -15,11 +15,15 @@ sys.path.insert(0, TOOLS); sys.path.insert(0, HERE); sys.path.insert(0, os.path.
 import c47_ttfont_probe as probe
 from PIL import Image
 
-RUN_ALONE = False
+# probe.shoot rewrites the SHARED scripts/c47gfx.ini (graphics preset, MSAA=4) and h47.ini (2560x1440) for its game and
+# puts them back after: any sound=True game of another test started meanwhile would read them (batch 7 audit, lesson 23)
+RUN_ALONE = True
+STOCK = "--stock" in sys.argv   # MSAA2D=1: MSAA on the 2D views too, the old look (expected FAIL)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 7: tasks/notes/test-audit-antigravity.md)
 
 
 def main():
-    v = 1 if "--stock" in sys.argv else 0
+    v = 1 if STOCK else 0
     p, samples, flat = probe.shoot("hud", v)
     probe.crop(p, probe.HUD_BOX, os.path.join(probe.OUT, "hud_%d_crop.png" % v))
     w, h = Image.open(p).size

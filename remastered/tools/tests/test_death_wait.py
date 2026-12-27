@@ -9,6 +9,9 @@ the briefing laptop is pushed by itself. Pass =
   then Enter -> within 8 s "Terminatelevel" and the push of C1_2's laptop.
 `--stock`: the plugin with WaitAfterDeath=0 (its own ini) = the game's own timer (expected to FAIL: the laptop
 comes at ~19 s). The plugin-less game does not survive this way of ending 47 (the process ends at the call).
+Since Q50 (playtest 041: "if you wait long enough on the death cutscene, or just skip it, it should take you to that
+laptop screen") a death with no respawn goes on to the game-over laptop by itself (test_game_over.py). The hold this
+test checks now exists only with the game-over screen off, so both runs use a plugin copy with GameOverScreen=0.
 """
 import os, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -16,6 +19,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = True      # real menu route
+MUTATE = [("ini", "c47menu", "Menu", "WaitAfterDeath", "0")]
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 
 def kill(g):
@@ -25,12 +29,11 @@ def kill(g):
 
 def main():
     stock = "--stock" in sys.argv
-    asi = ASI
-    if stock:
-        import shutil
-        d = os.path.join(TOOLS, "test-results", "death_wait_off"); os.makedirs(d, exist_ok=True)
-        shutil.copy2(ASI, os.path.join(d, "c47menu.asi")); asi = os.path.join(d, "c47menu.asi")
-        with open(os.path.join(d, "c47menu.ini"), "w") as f: f.write("[Menu]" + chr(10) + "WaitAfterDeath=0" + chr(10))
+    import shutil
+    d = os.path.join(TOOLS, "test-results", "death_wait_off" if stock else "death_wait_nogo"); os.makedirs(d, exist_ok=True)
+    shutil.copy2(ASI, os.path.join(d, "c47menu.asi")); asi = os.path.join(d, "c47menu.asi")
+    with open(os.path.join(d, "c47menu.ini"), "w") as f:
+        f.write("[Menu]" + chr(10) + "GameOverScreen=0" + chr(10) + ("WaitAfterDeath=0" + chr(10) if stock else ""))
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, plugins=[asi])
     log = lambda: [l.split(")", 1)[-1].strip() for l in g.take_log()]
     ok = False
@@ -40,7 +43,7 @@ def main():
             if s.startswith("w"): g.advance(float(s[1:]))
             else: g.press(s); g.advance(0.4)
         for k in ("arrowdown", "arrowdown", "arrowdown", "enter", "enter"): g.press(k); g.advance(0.6)
-        g.advance(4); g.press("esc"); g.advance(10); log()
+        g.advance(4); g.briefing_power(); g.advance(10); log()
         kill(g)
         ended_at = None; t = 0.0
         while t < 30.0:

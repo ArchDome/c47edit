@@ -17,16 +17,22 @@ from test_holster_key import hand_types
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
+STOCK = "--stock" in sys.argv   # the CLEAN install's C1_3 (no rr_inventory_rows knife row): expected FAIL. (Until the batch 5
+                                # audit --stock played the TEST install's C1_3, which the build already gives the row
+                                # (inventory_rows = yes): it passed - no feature-off at all)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 
 def main():
     import shutil
     sys.path.insert(0, TOOLS); import rr_inventory_rows
     lvl = "C1_HongKong/C1_3.zip"
-    if "--stock" not in sys.argv:
-        out = os.path.join(TOOLS, "test-results", "inventory_rows"); os.makedirs(out, exist_ok=True)
-        z = os.path.join(out, "C1_3.zip")
+    out = os.path.join(TOOLS, "test-results", "inventory_rows"); os.makedirs(out, exist_ok=True)
+    z = os.path.join(out, "C1_3.zip")
+    if STOCK:
+        shutil.copy2(os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH", lvl), z)
+    else:
         print(rr_inventory_rows.apply_zip(os.path.join(headless.GAME, lvl), z) or "no rows added")
-        lvl = "C1_HongKong/rrinv_C1_3.zip"; shutil.copy2(z, os.path.join(headless.GAME, lvl))
+    lvl = "C1_HongKong/rrinv_C1_3.zip"; shutil.copy2(z, os.path.join(headless.GAME, lvl))
     try: run(lvl)
     finally:
         if lvl.endswith("rrinv_C1_3.zip"): os.remove(os.path.join(headless.GAME, lvl))

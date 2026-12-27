@@ -11,7 +11,9 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, rr_voice
 
-REL = os.path.join(C47, "build", "release")
+STOCK = "--stock" in sys.argv   # the clean install (feature leehong_voice off): expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 6 notes: tasks/notes/test-audit-antigravity.md)
+REL = os.path.join(C47, "Hitman Codename 47 GOG FRESH") if STOCK else os.path.join(C47, "build", "release")
 ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print("%-4s %s %s" % ("ok" if cond else "FAIL", name, extra))
@@ -39,7 +41,7 @@ def static():
     check("locale has the resources", all(b'<resource id="%s">' % r.encode() in x for r, _, _ in rr_voice.LINES))
     z = zipfile.ZipFile(os.path.join(REL, "C1_HongKong", "C1_4.zip")); t = z.read("Scripts/C1_HongKong/C1_4_LeeHong.sdl").decode("latin-1")
     check("script has RRTaunt / RREscape", "function RRTaunt()" in t and "state RREscape()" in t and "SwitchState( RREscape );" in t)
-    if rr_voice.jingle_path():          # a worktree's build has no jingle source (build_mod skips it): say so, not crash
+    if rr_voice.jingle_path() and not STOCK:   # STOCK: the clean install has none (fail on the lines, not a crash); a worktree's build has no jingle source (build_mod skips it): say so, not crash
         check("death jingle shipped", os.path.getsize(os.path.join(REL, "Sounds", "DeathJingle.wav")) > 600000)
     else: print("SKIP death jingle: its source (rr_voice.JINGLE) is not found from this checkout")
 
@@ -70,7 +72,7 @@ def build(p):
     testcopy.make(src, p, scripts={n: t.encode("latin-1")})
 
 def live():
-    path, rel = headless.cached_level("C1_HongKong", build, key=("leehong_voice", 1),
+    path, rel = headless.cached_level("C1_HongKong", build, key=("leehong_voice", 1, STOCK),
                                       depends=[os.path.join(REL, "C1_HongKong", "C1_4.zip"), os.path.join(TOOLS, "rr_voice.py"), __file__])
     said = []; dur = []; errs = []
     try:

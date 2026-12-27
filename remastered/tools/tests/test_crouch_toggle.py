@@ -11,7 +11,8 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE); sys.pat
 import headless
 import test_crouch as C
 from anm_crouch_port import CONTRACTS
-RUN_ALONE = True
+RUN_ALONE = False     # lockstep, own plugin folder and level copy, keys posted to its own window, nothing shared (12-24)
+MUTATE = [("ini", "c47menu", "Menu", "CrouchToggle", "0")]
 PLUG = os.path.join(TOOLS, "test-results", "crouch_toggle_plugin")
 
 def run(toggle):

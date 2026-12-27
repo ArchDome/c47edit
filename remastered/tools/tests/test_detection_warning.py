@@ -10,7 +10,9 @@ Live (headless, muted, god 1; the TEST install's C4_1 - jungle_suit_hostile + hu
   47 in his jungle suit, nothing in his hands, is put D cm in front of a Colombian soldier (along his view
   direction, facing him) and stands still; not seen within 4 s (foliage and terrain hide many spots), the same in front
   of the next soldier (up to 10); one who loses sight of him half way (no rise for 1 s) counts as not seen. The watcher can be his partner: the curve is
-  read at the plugin's own distance to the watcher (c47menu_sus[8], mean over the fill). The test's ini sets StillPercent=PeripheryPercent=100, so the expected time to fill is
+  read at the plugin's own distance to the watcher (c47menu_sus[8], mean over the fill). With two soldiers in sight each
+  fills his own meter; [8] is the TOP watcher's (the one the meter shows, c47menu_sus[5]) since 2026-12-21 - before, it
+  was the last one checked: d200 in front of ColumbianSoldier_01 read his partner's 332 cm while he filled it at 2 m. The test's ini sets StillPercent=PeripheryPercent=100, so the expected time to fill is
   the curve itself. Judged:
     - the meter rises before the attack and the soldier's attack (log "RRJUNGLE attack" / "OV bad guy detected")
       comes only once the meter is full (not before full - 0.05 s);
@@ -26,6 +28,7 @@ import detection_rig as R
 
 STOCK = "--stock" in sys.argv
 CASES = [int(a[1:]) for a in sys.argv[1:] if re.fullmatch(r"d\d+", a)] or [200, 1000, 2000]
+MUTATE = [("ini", "c47menu", "Spotting", "Enabled", "0")]   # the old gates: attack with no meter (= --stock)
 GUARDS = ("ColumbianSoldier", "ColumbianOfficer")       # C4_1's soldiers, in the level's order
 ok = True
 def check(name, cond, extra=""):
@@ -54,14 +57,14 @@ def run(d):
         if suit != "Jungle" or not cands:
             check("d%d: 47 in the jungle suit + soldiers found" % d, False, "%r" % suit); return
         g.capture_log(); g.take_log()
-        first = full = attack = None; dist = []; expect = R.curve_secs(d)
+        first = full = attack = None; dist = []; tops = set(); expect = R.curve_secs(d)
         for A in cands[:10]:                    # the first who sees him there (foliage / terrain hide 47 from many spots)
             gp = g.char_pos(A); fx, fz = R.view_dir(g, A)
             pos = (gp[0] + fx * d, gp[1] + 150.0, gp[2] + fz * d)
             if any(R.hdist(g.char_pos(o), pos) < d - 50 for o in cands if o != A):
                 continue                                   # his partner would be nearer to 47 than he is (paired guards face each other)
             base = rig.sus(); lost = False; gap0 = 0; gap = 0.0
-            first = full = attack = None; dist = []; last_held = (base[1], 0.0)
+            first = full = attack = None; dist = []; tops = set(); last_held = (base[1], 0.0)
             R.place(g, pos, math.degrees(math.atan2(-fz, -fx))); t0 = g.time()
             while g.time() - t0 < max(8.0, 3 * expect + 4) and attack is None:
                 g.step(1); t = g.time() - t0
@@ -76,11 +79,14 @@ def run(d):
                 for l in g.take_log():
                     if attack is None and ("RRJUNGLE attack" in l or "OV bad guy detected" in l): attack = t
                 if first is not None and full is None and s[8]:
-                    dist.append(s[8])                   # the plugin's own distance to the watcher (his partner may be the one)
+                    dist.append(s[8])                   # the plugin's own distance to the top watcher (his partner may be the one)
+                    if s[5]: tops.add(s[5])
             if lost:
                 print("  %s lost sight of him half way, next" % R.name_of(g, A))
                 R.place(g, (gp[0], gp[1] + 3000, gp[2])); g.advance(1.0); first = None; continue
-            if first is not None: print("  in front of %s at %s" % (R.name_of(g, A), [round(v) for v in gp])); break
+            if first is not None:
+                names = ["%s%s" % (R.name_of(g, o), "" if o == A else " (his partner)") for o in cands if o in tops]
+                print("  in front of %s at %s; meter filled by %s" % (R.name_of(g, A), [round(v) for v in gp], names or "?")); break
         sp_ = rig.spot()
         md = sum(dist) / len(dist) if dist else float(d)
         expect = R.curve_secs(md)

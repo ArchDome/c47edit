@@ -101,6 +101,22 @@ def load_parts(path, exclude=None):
                             label=label))
     return out
 
+def fill_untextured(parts):
+    """Give the parts without a texture the texture of the textured part they touch (most shared corner positions), every
+    corner at one plain texel of it. The engine reads a mesh's UV list by FACE NUMBER, but the list has records for the
+    textured faces only: each untextured face shifts the UVs of all the faces after it by one. Silverballer Slide.glb has six
+    (the underside of its rear sight, never seen): its insignia and lettering were torn and moved in the shop and in the
+    missions (owner 2026-12-24; tasks/notes/shop-ballers-1224.md)."""
+    bare = [p for p in parts if p["uv"] is None or p["image"] is None]
+    solid = [p for p in parts if p["uv"] is not None and p["image"] is not None]
+    if not bare or not solid: return parts
+    corners = lambda p: {tuple(v) for v in np.round(p["pos"], 4).tolist()}
+    for p in bare:
+        q = max(solid, key=lambda s: len(corners(s) & corners(p)))
+        at = q["uv"][[int(i) for i in q["tris"][0]]].mean(0)
+        p.update(uv=np.tile(at, (len(p["pos"]), 1)), image=q["image"], texname=q["texname"])
+    return parts
+
 # ---------------------------------------------------------------- game mesh
 def build_mesh(parts, texid_of):
     """parts -> {verts, tris, quads, faces (list of 6-tuples), uv1} in the game's layout. texid_of(part) -> id or None."""
@@ -146,11 +162,11 @@ def _chunk(tag, data):
     return c
 
 # ---------------------------------------------------------------- level writing
-def apply(target_zip, out_zip, jobs, log=print, double_sided=False, alpha=False):
+def apply(target_zip, out_zip, jobs, log=print, double_sided=False, alpha=False, fill=True):
     """jobs: [(object suffix, glb path, exclude regex or None)]. Writes out_zip; returns {suffix: mesh stats}.
     double_sided / alpha: honour glTF doubleSided (faces added reversed) / flag textures with alpha (0x200) - c47edit's
     source does both, but the c47edit build the owner's Silverballer came from did neither (its meshes match only
-    without them; test_glb_import), so both are off by default."""
+    without them; test_glb_import), so both are off by default. fill: no face without a texture (fill_untextured)."""
     T = S.Level(target_zip); zt = zipfile.ZipFile(target_zip)
     pal, dxt = (S.read_chunk(zt.read(m)) for m in ("Pack.PAL", "Pack.DXT"))
     lgt = set(tex_ids(S.read_chunk(zt.read("Pack.LGT")))) if "Pack.LGT" in zt.namelist() else set()
@@ -185,6 +201,7 @@ def apply(target_zip, out_zip, jobs, log=print, double_sided=False, alpha=False)
         if key not in built:
             parts = load_parts(glb, excl)
             if not parts: raise SystemExit("%s: no meshes left (exclude %r)" % (glb, excl))
+            if fill: fill_untextured(parts)
             for p in parts:
                 p["alpha"] = alpha and p["image"] is not None and np.asarray(p["image"])[:, :, 3].min() < 255
                 p["double"] = double_sided and p["double"]

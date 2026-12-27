@@ -16,13 +16,15 @@ damage, die and respawn at the newest save (the death prompt's Enter), sedate (C
 is draggable), take a disguise (T), pick up and drop a gun, throw the item in hand (G), F5 (also mid-combat), F9
 (also 2-3 in a row), Esc -> Exit to main menu -> the same mission again -> F9.
 
-python tests/test_playthrough_messy.py [--seed N] [--levels C1_2,C1_4,C5_1] [--steps N] [--asi PATH] [--strict-hp]
+python tests/test_playthrough_messy.py [--seed N] [--levels C1_2,C1_4,C5_1] [--steps N] [--asi PATH] [--strict-hp] [--sound]
+--sound: with Sound.dll (muted). Without it nobody hears anything: a run for the guard extras needs it.
 Results: tools/test-results/soak/seed<N>/ (timeline.txt, timeline.json, summary.txt, failNN_*.png/.json and the
 plugin's F12 snapshots of each failure). Muted, off-screen, posted window messages only (never the real mouse /
 desktop). RUN_ALONE. run_all runs it as one job per level (RUN_ALL_SPLIT), each with a 480 s step budget
 (--level-secs N; --long = every step, no budget, ~16 min for all 3 levels). Exit 0 = no failed check.
 """
 import glob, json, math, os, random, shutil, struct, sys, time, traceback
+REMOTE_TIMEOUT = 900   # laptop limit (remote.py): a level's 480 s step budget + start + the last F5 / F9; 270 s cut C1_2 at step 9
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, os.path.join(TOOLS, "scratch")); sys.path.insert(0, HERE)
@@ -38,6 +40,14 @@ from test_saves_alert import state
 from test_death_wait import kill as kill_47
 
 RUN_ALONE = True
+# mutate.py (C47_SOAK_LEVELS=C5_1 python tests/mutate.py playthrough_messy): SV_SKIP_LOADS 1 = every load leaves the
+# living where the fresh level has them (saves.rs SV_SKIP bit 1) -> red at "living where saved"; DRAG_SETTLE 0 = the
+# dragged body judged right at the let-go, still swinging -> red at "dragged body rests on the floor"; HELD_VT another
+# vtable = held() takes no wrapper for an item (reads "?") -> red at "item in hand reads" (act_holster_swap)
+MUTATE = [("const", "SV_SKIP_LOADS", 1), ("const", "DRAG_SETTLE", 0.0), ("const", "HELD_VT", 0x0fec7900)]
+HELD_VT = 0x0fec78fc                  # hitmandlc 'Item' wrapper vtable (image base 0x0fcc0000)
+SV_SKIP_LOADS = 0
+DRAG_SETTLE = 10.0                          # s after letting go of a dragged body before its 3 s "at rest" look (act_drag)
 RUN_ALL_SPLIT = [["--levels", "C1_2"], ["--levels", "C1_4"], ["--levels", "C5_1"]]   # run_all: one job (and row) per level
 os.environ.setdefault("C47_CRASHLOG", "1")      # close() prints where a dead game crashed (module + offset)
 u32 = headless.u32
@@ -48,11 +58,12 @@ def arg(name, default):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 
 SEED = int(arg("--seed", "47"))
-LEVELS = arg("--levels", "C1_2,C1_4,C5_1").split(",")
+LEVELS = arg("--levels", os.environ.get("C47_SOAK_LEVELS", "C1_2,C1_4,C5_1")).split(",")   # env: for mutate.py (no argv there)
 STEPS = int(arg("--steps", "24"))
 SRC_ASI = arg("--asi", tc.ASI)
 STRICT_HP = "--strict-hp" in sys.argv
 F12 = "--f12" in sys.argv                   # [Menu] PlaytestDebug=1: F12 snapshots per failure; ~3x slower game (screen read-back)
+SOUND = "--sound" in sys.argv               # with Sound.dll: only then do guards hear 47 (steps, shots, noise_stance, alert_levels' heard shots)
 LIGHT = "--light" in sys.argv               # snapshots by plain memory reads only (no remote calls: crash bisect)
 LONG = "--long" in sys.argv                 # the full soak: every step, no time budget (3 levels ~16 min: past run_all's 900 s)
 LEVEL_SECS = 0 if LONG else float(arg("--level-secs", "480"))   # no new step after this many s in a level (then the last F5 / F9)
@@ -127,20 +138,22 @@ def held(g):
     """(model name of the item in 47's hand or "", that wrapper) - test_saves_dead's reading."""
     h = g.hero(); w = g.p.u32(h + 0x4c) if h else 0
     if not w: return "", 0
-    m = g.p.u32(w + 0x70)
-    if not m:
-        # checkpoint.rs held_wrapper's rule: in C5_1 hero +0x4c holds the level start's "OutLine" object (no model) and
-        # the item in hand is a child of its parent (the "Hero" group) - read as '?' before, 2026-12-20 runs 1-3
-        try:
-            c = g.p.u32(g.p.u32(w + 0x44) + 0x70)
-            vt = g.p.modules()["hitmandlc.dlc"] - 0x0fcc0000 + 0x0fec78fc      # an 'Item' wrapper only (not e.g. PullWeapon)
-            for _ in range(16):
-                if not c: break
-                if c != w and g.p.u32(c) == vt and g.p.u32(c + 0x70):
-                    return g.p.cstr(g.p.u32(g.p.u32(c + 0x70) + 0x34), 48), c
-                c = g.p.u32(c + 0x48)
-        except OSError: pass
-    return (g.p.cstr(g.p.u32(m + 0x34), 48) if m else "?"), w
+    m = tc.item_model(g, w)                      # not the first child: "PullWeapon" stands there while the gun is drawn
+    vt = g.p.modules()["hitmandlc.dlc"] - 0x0fcc0000 + HELD_VT                 # an 'Item' wrapper
+    if m and g.p.u32(w) == vt: return g.p.cstr(g.p.u32(m + 0x34), 48), w
+    # not an item in hero +0x4c: checkpoint.rs held_wrapper's rule (an item only if it is one). In C5_1 the slot holds
+    # the level start's "OutLine" object (no model) and the item in hand is a child of its parent (the "Hero" group) -
+    # read as '?' before, 2026-12-20 runs 1-3. "PullWeapon", read here now and then until 12-25 ("phantom item"), was
+    # the gun itself while the load drew it: the state group is the first child then (tasks/notes/draw-tests.md).
+    try:
+        c = g.p.u32(g.p.u32(w + 0x44) + 0x70)
+        for _ in range(16):
+            if not c: break
+            if c != w and g.p.u32(c) == vt and g.p.u32(c + 0x70):
+                return g.p.cstr(g.p.u32(tc.item_model(g, c) + 0x34), 48), c
+            c = g.p.u32(c + 0x48)
+    except OSError: pass
+    return "?", w
 
 def use_item(g, w):
     """hero vfunc 0x5c8(wrapper ref) on the game thread: what the item menu's pick ends in."""
@@ -166,14 +179,14 @@ def safe_inventory(g):
     h = g.hero(); lst = g.remote.alloc(bytes(1024))
     g.remote.call(0x0fe7e8f0 + tc._rb(g), (), this=lst)
     g.remote.call(tc._vf(g, h, 0x268), (tc._msg(g, "MSG_GETINVENTORYLIST"), lst, 0), this=h)
-    d = g.p.u32(lst + 4); out = []
-    if not d: return out
-    for i in range(min(g.p.u32(d + 8), 200)):
-        w = g.obj(g.p.u32(d + 12 + 4 * i))
+    out = []
+    for r in tc.list_refs(g, lst):
+        w = g.obj(r)
         if not w: continue
-        m = g.p.u32(w + 0x70)
-        if not m: continue
-        try: nm = tc._name(g, m)
+        try:
+            m = tc.item_model(g, w)
+            if not m: continue
+            nm = tc._name(g, m)
         except OSError: continue
         out.append((w, nm, g.remote.call(tc._vf(g, h, 0x7d8), (w,), this=h)))
     return out
@@ -287,7 +300,72 @@ def light_snap(g):
     for nm, t in tc.chars(g).items():
         if nm.startswith("Hero"): continue                # C1_4 has a second "Hero" object (not a character)
         s["chars"][nm] = {"dead": SS._dead(g, t), "pos": SS._pos(g, t), "state": None}
+    s["walk"] = walk_snap(g)
     return s
+
+def world_spots(g, tlos):
+    """Each character's own WORLD position (TLO vfunc 0x190(&matrix, &pos), ret 8 - what saves.rs stores and places
+    with) in ONE game-thread call (al.wpos costs a frame per character)."""
+    if not tlos: return []
+    P = lambda v: struct.pack("<I", v)
+    buf = g.remote.alloc(bytes(64 + 16 * len(tlos)))
+    code = b"\x60"                                                       # pushad
+    for i, t in enumerate(tlos):
+        code += b"\x68" + P(buf + 64 + 16 * i) + b"\x68" + P(buf) + b"\xb9" + P(t) + b"\x8b\x01\xff\x90" + P(0x190)
+    code += b"\x61\xc2\x04\x00"                                          # popad; ret 4
+    g.game_thread_call(g.remote.alloc(code), 0); g.step(1)
+    raw = g.p.read(buf + 64, 16 * len(tlos))
+    return [np.array(struct.unpack_from("<3f", raw, 16 * i)) for i in range(len(tlos))]
+
+def walk_snap(g):
+    """EVERY character as (name, dead, world position) - the 'living where saved' check's reading (2026-12-21, C5_1
+    step 24 "8 of 31 over 2 m"; tools/scratch/c51_living_probe.py against a no-load control):
+    - tc.chars is a dict, ONE character per name, and C5_1 shares names: three "Madman - C112 - 1" (two Maddog
+      patients and the basement CellGuy), two "Madman - C112 - 1#0", a scriptless "CIA_Agent_Madman" double at
+      (0, 0, 0) beside the real agent. Which one the dict kept follows the object table's order, and that order can
+      change with a load - the check then compared two different characters (CIA_Agent_Madman "2323 cm" = the real
+      agent's distance from the double at the origin). Same-name characters are now paired one-to-one (compare).
+    - the group position (+0x44 -> +8) lies in the group's PARENT frame and some C5_1 guards change frame as they
+      walk: SP_North read 27 m away and back within seconds in the no-load control too. The world position (vfunc
+      0x190) is what the load restores. LIGHT runs (memory reads only) keep the group position."""
+    out = []
+    ts_ = []
+    for t in g.characters():
+        if t == g.hero(): continue
+        try: nm = g.p.cstr(g.p.u32(g.p.u32(t + 0x44) + 0x34), 60)
+        except OSError: continue
+        if nm.startswith("Hero"): continue
+        ts_.append((nm, t))
+    world = None
+    if not LIGHT:
+        try: world = world_spots(g, [t for _, t in ts_])
+        except Exception as e: R.log("note", "world positions not read: %r" % e)
+    for i, (nm, t) in enumerate(ts_):
+        p = world[i] if world is not None else SS._pos(g, t)
+        if p is not None and not np.all(np.isfinite(p)): p = None
+        out.append((nm, SS._dead(g, t), p))
+    return out
+
+def pair_walkers(a_walk, b_walk):
+    """[(name, saved pos, loaded pos)] for the characters alive in both: same name, one-to-one, nearest first (a
+    name shared by several characters - see walk_snap - must not pair two of them with one)."""
+    from collections import defaultdict
+    A, B = defaultdict(list), defaultdict(list)
+    for nm, dead, p in a_walk:
+        if not dead and p is not None: A[nm].append(p)
+    for nm, dead, p in b_walk:
+        if not dead: B[nm].append(p)
+    out = []
+    for nm, ps in A.items():
+        qs = list(B.get(nm, []))
+        pairs = sorted(((float(np.linalg.norm(q - p)) if q is not None else 1e9, i, j) for i, p in enumerate(ps) for j, q in enumerate(qs)))
+        used_a, used_b = set(), set()
+        for d, i, j in pairs:
+            if i in used_a or j in used_b: continue
+            used_a.add(i); used_b.add(j); out.append((nm, ps[i], qs[j]))
+        for i, p in enumerate(ps):
+            if i not in used_a and qs: out.append((nm, p, None))    # more saved than loaded: no position
+    return out
 
 def heavy_snap(g):
     """saves_state.snap without its unguarded reads (C5_1: Q.in_hand read [0 + 0x34] and the snapshot raised)."""
@@ -349,7 +427,11 @@ def compare(c, a_list, after, under_fire):
                     a["hero"]["pos"].round(), hb["pos"].round(), hb["hp"])))
     if hb["hp"] is not None and hb["hp"] <= 0:
         out.append(("47 alive after the load", "health %s after the load (saved %s)" % (hb["hp"], [x["hero"]["hp"] for x in a_list])))
-    elif not any_ok(lambda a: a["hero"]["hp"] == hb["hp"]):
+    elif not any_ok(lambda a: a["hero"]["hp"] == hb["hp"]) and not (
+            # between the snapshots taken around the F5: 47 was being hit while it saved (full run 12-24, C1_2 step 24:
+            # 132 before, 126 after, the save wrote 129 = one of the hits in between; three guards had Uzis out)
+            hb["hp"] is not None and None not in [x["hero"]["hp"] for x in a_list]
+            and min(x["hero"]["hp"] for x in a_list) <= hb["hp"] <= max(x["hero"]["hp"] for x in a_list)):
         saved = [x["hero"]["hp"] for x in a_list]
         lower = hb["hp"] is not None and hb["hp"] < min(saved)
         if hb["hp"] is not None and hb["hp"] > max(saved): out.append(("47 health", "%s after the load, saved %s (MORE than saved)" % (hb["hp"], saved)))
@@ -389,11 +471,12 @@ def compare(c, a_list, after, under_fire):
         if d > 100: out.append(("bodies where they lay", "body of %s %.0f cm from where it lay (saved %s, now %s)" % (nm, d, ba["w"].round(), bb["w"].round())))
         if not (bb["state"] or "").endswith("SleepForEver"): out.append(("bodies asleep", "body of %s in script state %s" % (nm, bb["state"])))
         if ba["rag"] and not bb["rag"]: out.append(("bodies ragdoll", "body of %s was a ragdoll at the save, none after the load" % nm))
-    walkers = [(nm, ca) for nm, ca in a["chars"].items() if not ca["dead"] and ca["pos"] is not None and nm in cb and not cb[nm]["dead"]]
+    # world positions, same-name characters paired one-to-one (walk_snap); `after["walk"]` is read the moment the load
+    # is done (after_load_checks), before the level's own scripts move anyone
+    walkers = pair_walkers(a["walk"], after["walk"])
     off = []
-    for nm, ca in walkers:
-        pb = cb[nm]["pos"]
-        if pb is None or np.linalg.norm(pb - ca["pos"]) > 200: off.append((nm, None if pb is None else round(float(np.linalg.norm(pb - ca["pos"])))))
+    for nm, pa, pb in walkers:
+        if pb is None or np.linalg.norm(pb - pa) > 200: off.append((nm, None if pb is None else round(float(np.linalg.norm(pb - pa)))))
     if walkers and len(off) > 0.25 * len(walkers):
         out.append(("living where saved", "%d of %d living characters over 2 m from their saved spot: %s" % (len(off), len(walkers), off[:8])))
     if a["sedated"] is not None and after["sedated"] is not None and a["sedated"] != after["sedated"]:
@@ -413,6 +496,9 @@ def compare(c, a_list, after, under_fire):
             R.log("note", "world items %s at the save (wrapper, parent, holder, pos; %d Item wrappers in all, plugin: %s past its cap): %s" % (
                   m, sum(a["items"].values()), c.call("c47menu_sv_items_over"), a.get("wraps", {}).get(m)))
             R.log("note", "world items %s after the load: %s" % (m, after.get("wraps", {}).get(m)))
+            try: R.log("note", "plugin world items: restore %#x (kept | moved << 8 | made << 16 | taken << 24), check %#x (missing | drops again << 8 | given again << 16)" % (
+                       c.call("c47menu_sv_items"), c.call("c47menu_sv_items_fix")))
+            except Exception as e: R.log("note", "plugin world items: %r" % e)
     return out
 
 def fail(c, check, detail, kind="game?"):
@@ -466,7 +552,13 @@ def wait_load(c, loads0, limit=240, esc_after=60):
             try:
                 if ((c.call("c47menu_sv_dbg") >> 8) & 0xff) > loads0 and (c.call("c47menu_sv_state") >> 28) == 0: return True, brief_secs, escs
             except TimeoutError: pass
-        brief = len(seen) >= 2 and seen[-1].endswith(lv + "_laptop") and any(l.endswith("\\" + lv) for l in seen[-3:-1])
+        # the fresh level's briefing: its laptop pushed after the level, and no scene popped since. C1_1 pushes its
+        # arrival cutscene (CutScenes/C1_HongKong/C1_1_HitmanArrive.zip) right after the laptop, so "the last line is
+        # the laptop" never held there: the test only looked for the load's end after the 90 s fallback, with 47
+        # standing on the restored spot all that time - and C1_1's limo runs him over on the start spot at ~67 s of
+        # game time (nightly 2026-12-21 "C5_1 step 2", which was C1_1: y -999883, health 0; saves-c5_1-load.md)
+        li = max([i for i, l in enumerate(seen) if l.endswith(lv + "_laptop")], default=-1)
+        brief = li >= 1 and any(l.endswith("\\" + lv) for l in seen[max(0, li - 2):li]) and not any("pop scene" in l for l in seen[li + 1:])
         if brief and not brief_at: brief_at = time.time()
         if not brief and brief_at and not powered: powered = time.time(); brief_secs = powered - brief_at
         if brief and brief_at and time.time() - brief_at > esc_after and time.time() - last_esc > 6:
@@ -486,7 +578,7 @@ def wait_after_trigger(c, loads0, how, t_press):
     R.loads.append({"level": R.level, "step": R.step, "how": how, "secs": round(secs, 1), "done": done and alive, "briefing": round(brief, 1), "test_esc": escs})
     R.log("load", "%s: %s in %.1f s (briefing up %.1f s, sv_err %s, new 47 at the old 47's address %s times so far)" % (how, "done" if done else "NOT DONE", secs, brief,
           c.call("c47menu_sv_err") if alive else "-", c.call("c47menu_ck_reuse") if alive else "-"), ok=done and alive)
-    if alive: R.log("note", "load wait (plugin ck_why): %s" % hex(c.call("c47menu_ck_why") or 0))
+    if alive: R.log("note", "load wait (plugin ck_why): %s; trace %s" % (hex(c.call("c47menu_ck_why") or 0), load_trace(c)))
     if alive and secs > 60:
         R.log("note", "slow load: scenes %s; plugin %s" % ([l[-30:] for l in LAST_SCENES], {k[8:]: hex(c.call(k) or 0) for k in (
               "c47menu_sv_state", "c47menu_sv_dbg", "c47menu_rs", "c47menu_checkpoint", "c47menu_ck_repower", "c47menu_ck_cutskip", "c47menu_ck_menu_route", "c47menu_sv_respawns")}))
@@ -510,9 +602,19 @@ def wait_after_trigger(c, loads0, how, t_press):
         return None
     return secs
 
+TRACE_NAMES = {1: "start", 2: "why", 3: "steady", 4: "replay", 5: "scene", 6: "cutscene", 7: "step1"}   # why 80 (hex) = 128
+def load_trace(c):
+    """checkpoint.rs ck_trace of the last load: [event wall-ms game-ms frames scene-seq extra], compact."""
+    try:
+        g = c.g; buf = g.remote.alloc(bytes(32 * 24)); n = c.call("c47menu_ck_trace", buf, 32) or 0
+        raw = struct.unpack("<%dI" % (6 * n), g.p.read(buf, 24 * n)) if n else ()
+        return " ".join("%s:%d/%d/%d/s%d/%x" % (TRACE_NAMES.get(raw[6 * i], raw[6 * i]), *raw[6 * i + 1:6 * i + 6]) for i in range(n))
+    except Exception as e: return "? %r" % e
+
 class GameGone(Exception): pass
 class LevelGone(Exception): pass
 class LoadStuck(Exception): pass
+class WrongLevel(Exception): pass
 
 def after_load_checks(c, how):
     """Right after the load, plain memory reads only (47's spot / health, who is dead, where everyone is, the body
@@ -522,6 +624,11 @@ def after_load_checks(c, how):
     F9 chain lived."""
     g = c.g; g._hero = 0
     if c.saved is None: R.log("note", "no save to compare with"); return
+    # the living where the load put them, read before any time passes: the load is done once they are placed, and
+    # from then on the level's scripts move them as they would without a load. Read 1.5 s later (the old reading),
+    # C5_1's running patients (Maddog.RunAround, ~2.2 m/s) and the orderlies resuming their rounds were 2-4 m on
+    # in 1.5 s - the same speeds as in a run with no load (tools/scratch/c51_living_probe.py, control columns)
+    walk0 = walk_snap(g)
     tc.run(g, 0.5)
     t0 = g.time(); tc.run(g, 1.0); t1 = g.time()
     checked(c, t1 - t0 > 0.3, "game time runs", "game time %.2f -> %.2f in 1 s after %s" % (t0, t1, how))
@@ -534,7 +641,7 @@ def after_load_checks(c, how):
     a = snap(c) if not LIGHT else light_snap(g)
     if LIGHT: a.update(hand="", reserve={}, sedated=None, bodies={})
     R.log("note", "late read %.1f s" % (time.time() - w0))
-    a["hero"]["pos"] = early["hero"]["pos"]; a["hero"]["hp"] = early["hero"]["hp"]
+    a["hero"]["pos"] = early["hero"]["pos"]; a["hero"]["hp"] = early["hero"]["hp"]; a["walk"] = walk0
     for nm, ch in early["chars"].items():
         if nm in a["chars"]: a["chars"][nm].update(dead=ch["dead"], pos=ch["pos"])
         else: a["chars"][nm] = ch
@@ -543,6 +650,14 @@ def after_load_checks(c, how):
         elif LIGHT: a["bodies"][nm] = {"w": w, "rag": False, "state": "SleepForEver"}
     under_fire = c.saved_fire                         # alerted / shooting near the save (the test's own record)
     probs = compare(c, c.saved, a, under_fire)
+    try:                                              # Q18 diagnosis: what the replay wrote, and what the game did next
+        i32 = lambda x: struct.unpack("<i", struct.pack("<I", (x or 0) & 0xffffffff))[0]
+        v = [c.call("c47menu_ck_hp", k) for k in range(16)]
+        seq = " ".join("%d@%.1fs" % (x & 0xffff if x & 0xffff < 0x8000 else (x & 0xffff) - 0x10000, (x >> 16) / 1000.0) for x in v[8:8 + min(v[4], 8)])
+        R.log("note", "47 health the load wrote %d; then %s; lowest so far %d, highest %d, last %d (%d changes: %s)%s; test read %s" % (
+              i32(v[0]), "first change to %d %d ms later" % (i32(v[2]), v[1]) if v[4] else "no change", i32(v[3]), i32(v[5]), i32(v[6]),
+              v[4], seq, "; hero() became another 47 (health %d)" % ((v[7] >> 8) & 0xffff) if v[7] & 1 else "", a["hero"]["hp"]))
+    except Exception as e: R.log("note", "47 health watch: %r" % e)
     # 47's hand: never an item outside his inventory; the saved item from 4 s on
     want = [s["hand"] for s in c.saved]
     if not LIGHT:
@@ -679,6 +794,7 @@ def act_load(c, rng, n=1):
             R.log("F9", "47 is dead: the respawn instead"); act_die(c, rng); return
         loads0 = ((c.call("c47menu_sv_dbg") or 0) >> 8) & 0xff
         c.floor[0] = 0                                # keep-alive off while the level is rebuilt (see keep_alive)
+        if SV_SKIP_LOADS: c.call("c47menu_sv_skip", SV_SKIP_LOADS)
         g.take_log(); t = time.time(); g.press("f9"); tc.run(g, 0.3)
         try: r = wait_after_trigger(c, loads0, "F9 %d/%d" % (k + 1, n), t)
         finally: g._hero = 0; c.floor[0] = HP_FLOOR
@@ -699,6 +815,7 @@ def act_die(c, rng):
     if not held_: fail(c, "death prompt", "no respawn prompt within 40 s of 47's death"); c.floor[0] = HP_FLOOR; raise LoadStuck()
     tc.run(g, rng.uniform(0.5, 4.0))
     loads0 = ((c.call("c47menu_sv_dbg") or 0) >> 8) & 0xff
+    if SV_SKIP_LOADS: c.call("c47menu_sv_skip", SV_SKIP_LOADS)
     g.take_log(); t = time.time(); g.press("enter"); tc.run(g, 0.3)
     try: r = wait_after_trigger(c, loads0, "respawn", t)
     finally: c.floor[0] = HP_FLOOR
@@ -732,7 +849,11 @@ def act_drag(c, rng):
     p0 = DR.bpos(g, t); DR.drag(g, t)
     was = DR.dragging(g)
     g.hold("back", rng.uniform(1.5, 3.5)); tc.run(g, 0.3)
-    p1 = DR.bpos(g, t); DR.drag(g, 0); tc.run(g, 4.0); p2 = DR.wpos(g, t); tc.run(g, 3.0); p3 = DR.wpos(g, t)
+    # "at rest" is judged 10-13 s after the let-go (was 4-7 s): a body let go on C5_1's porch settles for up to
+    # ~9-12 s - the engine's own ragdoll (2026-12-21 soak step 17, "moving 13.1 cm in 3 s"; scratch/c51_drag_probe.py:
+    # 11.5 cm at 4-7 s, 2.4 cm at 6-9 s, 0.1 cm from 9 s on, asleep at ~21 s; with NO plugin loaded the same: 15.8 cm
+    # at 4-7 s, 0.1-0.5 cm at 9-12 s. Not a saves fault, and in play it is the body coming to rest after the drop)
+    p1 = DR.bpos(g, t); DR.drag(g, 0); tc.run(g, DRAG_SETTLE); p2 = DR.wpos(g, t); tc.run(g, 3.0); p3 = DR.wpos(g, t)
     moved = float(np.linalg.norm((p1 - p0)[[0, 2]])) if p1 is not None and p0 is not None else 0.0
     loaded_body = c.saved is not None and nm in c.saved[0]["bodies"]
     R.log("drag", "body of %s%s: dragging %s, moved %.0f cm, still afterwards %.1f cm, %.0f cm lower than before" % (nm,
@@ -800,8 +921,12 @@ def act_throw(c, rng):
 
 def act_holster_swap(c, rng):
     g = c.g; nm = take_item(g, lambda n: rng.random() < 0.3)
-    if rng.random() < 0.4: g.press("holster"); tc.run(g, 1.0)
-    R.log("hand", "took %s, in hand %r" % (nm, held(g)[0]))
+    hol = rng.random() < 0.4
+    if hol: g.press("holster"); tc.run(g, 1.0)
+    now = held(g)[0]
+    R.log("hand", "took %s, in hand %r" % (nm, now))
+    # held()'s reading itself (the load checks lean on it): the item just taken reads as that item
+    if nm and not hol: checked(c, now == nm, "item in hand reads", "took %s, held() reads %r" % (nm, now))
 
 def act_exit_reload(c, rng):
     g = c.g
@@ -831,7 +956,7 @@ def enter_level(c, again=False):
     g.capture_log()
     if not again:
         if lv == "C5_1":
-            g.menu_start_level("C5_1"); g.press("esc"); g.advance(8.0); g.press("esc"); g.advance(3.0)
+            g.menu_start_level("C5_1"); g.briefing_power(); g.advance(8.0); g.press("esc"); g.advance(3.0)
         else:
             al.to_level(g, al.ROW[lv], True)
     else:                                   # main menu -> Start game -> profile -> the level list
@@ -843,7 +968,15 @@ def enter_level(c, again=False):
             g.press("esc"); g.advance(8.0); g.press("esc"); g.advance(3.0)
         else:
             for k in ["arrowdown"] * (al.ROW[lv] + 1) + ["enter", "enter"]: g.press(k); g.advance(0.6)
-            g.advance(4); g.press("esc"); g.advance(10)
+            g.advance(4); g.briefing_power(); g.advance(10)
+    # the level that really started: "The Setup" (C5_1) is reached by a click only, and a missed click lets Enter
+    # start the default C1_1 - the nightly of 2026-12-21 then judged C1_1 as "C5_1" (its limo death read as a saves bug)
+    started = [l.rstrip().lower() for l in g.take_log() if "push scene" in l.lower()]
+    want = "\\" + lv.lower()
+    if not any(l.endswith(want) for l in started):
+        fail(c, "level started", "%s did not start (scenes pushed: %s) - the level list click / keys missed it" % (
+             lv, [l[-30:] for l in started][-3:]), "test")
+        raise WrongLevel()
     new_world(g)
     for i in range(6):                          # an intro scene still up: Esc it (test_saves_dead)
         if not ((c.call("c47menu_sv_state") or 0) >> 1) & 1: break
@@ -896,7 +1029,7 @@ def play_level(lv, rng):
         if not os.path.exists(bak): shutil.copy2(lvl, bak)
         shutil.copy2(bak, lvl); SSL.patch_level(lvl)
     shutil.rmtree(ts.SAVES, ignore_errors=True)
-    g = headless.Game(None, lock=True, timeout=240, own_profile=True, plugins=[ASI], cmds=["giveall"])
+    g = headless.Game(None, lock=True, timeout=240, own_profile=True, plugins=[ASI], cmds=["giveall"], sound=SOUND)
     c = Ctx(g); c.level = lv; c.saved_fire = False; c.spotted_at = 0.0
     stop = keep_alive(c)
     weights = [w for _, w in ACTIONS]
@@ -920,7 +1053,7 @@ def play_level(lv, rng):
                 if hp(g) is not None and hp(g) <= 0 and c.floor[0]:      # died on its own anyway: the respawn prompt
                     R.log("note", "47 died on his own"); R.current = "die"; act_die(c, rng); continue
                 R.current = NAMES[i]; ACTIONS[i][0](c, rng)
-            except (GameGone, LoadStuck, LevelGone): raise
+            except (GameGone, LoadStuck, LevelGone, WrongLevel): raise
             except Exception as e:
                 # VirtualQueryEx failing / no hitmandlc module = the process is gone even if alive() still says yes
                 # (2026-12-15 C1_4: 6 steps of "test errors" after the game died, and no crash row)
@@ -953,11 +1086,12 @@ def play_level(lv, rng):
         # end of the level: one last save + load
         try:
             if act_save(c, rng): act_load(c, rng, 1)
-        except (GameGone, LoadStuck, LevelGone): raise
+        except (GameGone, LoadStuck, LevelGone, WrongLevel): raise
         except Exception as e: R.log("test error", "last F5 / F9: %r" % e); traceback.print_exc()
     except GameGone: R.log("abort", "%s: the game is gone" % lv)
     except LoadStuck: R.log("abort", "%s: a load / death never finished" % lv)
     except LevelGone: R.log("abort", "%s: the level is gone (no 47 in the object table); rest of the level skipped" % lv)
+    except WrongLevel: R.log("abort", "%s: another level started; nothing of it tested" % lv)
     finally:
         stop()
         try: g.close()

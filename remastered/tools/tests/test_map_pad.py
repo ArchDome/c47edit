@@ -20,6 +20,7 @@ import headless
 from test_map_zoom import find_location, zoom
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Controller", "Enabled", "0"), ("ini", "c47menu", "Menu", "LaptopKeys", "0")]   # input.rs:190 pad_init / lib.rs:377
 OUT = os.path.join(TOOLS, "test-results", "map_pad")
 PLUG = os.path.join(OUT, "plugin")
 SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")

@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "LoadScreen", "0")]   # lib.rs:722 ls_init
 ASI_SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "loadscreen_plugin")
 ASI = os.path.join(PLUG, "c47menu.asi")

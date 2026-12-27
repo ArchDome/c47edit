@@ -1,7 +1,8 @@
 //! c47menu: PLAYTEST DEBUG MODE (ini [Menu] PlaytestDebug=1; the installer switch `playtest_debug`; make_playtest turns it on).
 //! The owner's notes come with data, so nobody has to ask what happened:
-//!   F12 (SnapshotKey)       <game>\Feedback\NNN_<level>_<hhmmss>.png + .json: the GAME frame (read from the GL back buffer at
-//!                           SwapBuffers, before any plugin overlay; with a menu / the laptop up the last clean frame, at most
+//!   F12 (SnapshotKey)       <game>\Feedback\NNN_<level>_<hhmmss>.png + .json: the frame as the player sees it (read from the GL
+//!                           back buffer at SwapBuffers, after the mod's HUD, before this file's toast; [Menu] SnapshotHud=0:
+//!                           before any plugin overlay, the game's alone); with a menu / the laptop up the last menu-free frame, at most
 //!                           8 s old, is used - a menu opened just before F12 does not end up in it; older than that,
 //!                           the screen as it is now, e.g. the debrief laptop) and the state: level, game time, wall
 //!                           clock, build (BUILD.txt), 47 (position, facing, health, armour, outfit, item in hand, inventory,
@@ -20,6 +21,13 @@
 #![allow(unused_imports)]
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+#[path = "data_trap.rs"]
+mod data_trap;                                                     // who overwrites HitmanDlc's data ([Menu] DataTrap)
+pub(crate) use data_trap::{trap_healed, trap_tick};
+#[path = "data_heal.rs"]
+mod data_heal;                                                     // puts the crash's known spots back ([Menu] DataHeal)
+pub(crate) use data_heal::heal_tick;
 
 type FnCreate = unsafe extern "system" fn(*const u8, u32, u32, usize, u32, u32, usize) -> isize;
 type FnWrite = unsafe extern "system" fn(isize, *const u8, u32, *mut u32, usize) -> i32;
@@ -296,6 +304,33 @@ unsafe fn where_str(b: &mut Buf<4096>, addr: usize) {
     if m.n > 0 { b.s(&m.b[..m.n]); b.s(b"+"); hex8(b, off); } else { hex8(b, addr); }
 }
 unsafe fn in_module(addr: usize) -> bool { let mut m: Buf<48> = Buf::new(); module_of(addr, &mut m); m.n > 0 }
+// The Jade Figurine crash (042, 030: HitmanDlc+0x1c1238) means that one of three spots in HitmanDlc's data was overwritten; the
+// registers and the stack are the same for all (tasks/notes/minigun-jade-1224.md). The report prints them: rva, name, clean bytes.
+// The type table's row holds two: its letter (0x23c4a7) and its letter count (0x23c4a8).
+const DLC_STAMP: usize = 0x3a27_b1fa;                                   // HitmanDlc.dlc's link time in its PE header
+pub(crate) const CR_SPOTS: [(usize, &[u8], &[u8]); 2] = [
+    (0x22_074c, b"the string rItem", b"rItem\0\0\0"),
+    (0x23_c4a4, b"type table, row r", &[0x20, 0x20, 0x20, 0x72, 1, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0]),
+];
+/// VirtualQuery before each read (no page is touched to find out), and only in the HitmanDlc the addresses belong to.
+unsafe fn cr_spots(r: &mut Buf<4096>) {
+    let base = module(b"hitmandlc.dlc") as usize;
+    if base == 0 || !vq_readable(base) { return; }
+    let pe = base + u32at(base + 0x3c);
+    if !vq_readable(pe) || !vq_readable(pe + 11) || u32at(pe + 8) != DLC_STAMP { r.s(b"HitmanDlc data: another version, not read\n"); return; }
+    r.s(b"HitmanDlc data (tasks/notes/minigun-jade-1224.md):\n");
+    for (rva, name, clean) in CR_SPOTS.iter() {
+        let a = base + rva;
+        r.s(b"  +"); hex8(r, *rva); r.s(b" "); r.s(name); r.s(b": ");
+        if !vq_readable(a) || !vq_readable(a + clean.len() - 1) { r.s(b"not readable\n"); continue; }
+        let mut buf = [0u8; 20];
+        let v = &mut buf[..clean.len()];
+        for i in 0..v.len() { v[i] = ((a + i) as *const u8).read_volatile(); }
+        for &c in v.iter() { for d in [c >> 4, c & 15] { r.s(&[if d < 10 { b'0' + d } else { b'a' + d - 10 }]); } r.s(b" "); }
+        r.s(b"|"); for &c in v.iter() { r.s(&[if c >= 32 && c < 127 { c } else { b'.' }]); }
+        r.s(if *v == **clean { b"| as shipped\n" } else { b"| CHANGED\n" });
+    }
+}
 pub(crate) unsafe fn pt_crash_report(info: usize) {
     if info == 0 { return; }
     let rec = u32at(info); let ctx = u32at(info + 4);
@@ -319,6 +354,8 @@ pub(crate) unsafe fn pt_crash_report(info: usize) {
         r.s(b"\n     eax "); hex8(r, u32at(ctx + 0xB0)); r.s(b" ebx "); hex8(r, u32at(ctx + 0xA4)); r.s(b" ecx "); hex8(r, u32at(ctx + 0xAC));
         r.s(b" edx "); hex8(r, u32at(ctx + 0xA8)); r.s(b"\n     esi "); hex8(r, u32at(ctx + 0xA0)); r.s(b" edi "); hex8(r, u32at(ctx + 0x9C)); r.s(b"\n");
     }
+    cr_spots(r);
+    data_trap::trap_report(r);
     if esp != 0 {
         r.s(b"stack refs (return addresses in loaded modules, nearest first):\n");
         let mut found = 0;
@@ -391,11 +428,25 @@ static mut SUBS: usize = 0;
 static mut LAST_HP: i32 = 0;
 static mut LAST_SUB_KEY: usize = 0;
 static mut LAST_SCAN: u32 = 0;
-static mut LVL_TRY: u32 = 0;
+static mut LVL_TRY: u32 = 0; static mut LVL_SCANS: u32 = 0;   // tries without a name since this 47 (rating.rs name_scan_due)
 static mut LAST_POS: u32 = 0;
 static mut LAST_GRAB: u32 = 0;
 
 static mut BASELINE: bool = true;
+static PT_REBASES: AtomicUsize = AtomicUsize::new(0);
+/// Tests: baselines asked for by a load (pt_rebase).
+#[no_mangle]
+pub extern "system" fn c47menu_pt_rebases() -> usize { PT_REBASES.load(SeqCst) }
+/// Game thread (checkpoint.rs after a load's replay, saves.rs after its restore): the load has just set the world - the
+/// saved dead killed again, 47's health written, the living put in their saved states. Those are not events of the
+/// play: the log took them for new kills, a hit on 47 and state changes (the fresh 47's own baseline is a scan or
+/// more before the replay). The next scan only notes what is there; 47's health is read afresh.
+/// ini [Saves] LogRebase=0 = as before (MUTATE; read by saves.rs sv_init).
+pub(crate) static PT_REBASE_ON: AtomicUsize = AtomicUsize::new(1);
+pub(crate) unsafe fn pt_rebase() {
+    if PT_REBASE_ON.load(SeqCst) == 0 { return; }
+    BASELINE = true; LAST_HP = i32::MIN; PT_REBASES.fetch_add(1, SeqCst);
+}
 
 pub(crate) unsafe fn level_from(nm: usize, out: &mut [u8; 24]) -> bool {
     // "<Dir>/C1_2-Facade.zip" -> "C1_2" (not AllLevels / CutScenes, which have no mission code)
@@ -438,7 +489,9 @@ unsafe fn scan(nv: &Nav) {
             if n < MAXCH && ok(p, 0x900) {
                 let g = u32at(p + 0x44);
                 if ok(g, 0x14) {
-                    cur[n] = Ch { tlo: p, name: u32at(g + 0x34), pos: [f32at(g + 8), f32at(g + 12), f32at(g + 16)], dead: *((p + 0x76e) as *const u8) != 0, state: [0; 40] };
+                    // his world spot: the group's +8 is his spot inside his parent group (C1_4's men under CenterRoom)
+                    let pos = crate::sedative::world_spot(p).unwrap_or([0.0; 3]);
+                    cur[n] = Ch { tlo: p, name: u32at(g + 0x34), pos, dead: *((p + 0x76e) as *const u8) != 0, state: [0; 40] };
                     if let Some(st) = script_state(p) { let k = st.len().min(39); cur[n].state[..k].copy_from_slice(&st[..k]); }
                     n += 1;
                 }
@@ -453,11 +506,16 @@ unsafe fn scan(nv: &Nav) {
     if hero != 0 { if let Some(l) = level_from_scene() { lvl = l; have_lvl = true; } }
     if !have_lvl && hero != 0 && (hero != HERO || level_str().is_empty()) && now_ms().wrapping_sub(LVL_TRY) >= 3000 {
         LVL_TRY = now_ms();
-        for_objects(nv, &mut |p| { if !have_lvl { let nm = u32at(p + 0x34); if nm > 0x10000 && nm < 0x7fff_0000 && level_from(nm, &mut lvl) { have_lvl = true; } } });
+        if hero != HERO { LVL_SCANS = 0; }
+        let due = crate::rating::name_scan_due(LVL_SCANS); LVL_SCANS += 1;
+        if due { for_objects(nv, &mut |p| { if !have_lvl { let nm = u32at(p + 0x34); if nm > 0x10000 && nm < 0x7fff_0000 && level_from(nm, &mut lvl) { have_lvl = true; } } }); }
     }
     // level load: the level name or 47's object changed -> a new baseline (no kill events for what is already dead)
     let changed = (have_lvl && lvl != *core::ptr::addr_of!(LEVEL)) || (hero != 0 && hero != HERO);
     if have_lvl { LEVEL = lvl; }
+    // no 47 (front end, briefing laptop, a load in progress): no level - snapshots, log lines and crash reports there
+    // were labelled with the last mission played (a3-hunt 12-24). The next level / load sets it again (and logs "level").
+    else if hero == 0 { LEVEL = [0; 24]; }
     if hero != HERO { HERO = hero; if hero != 0 { LAST_HP = i32::MIN; } }
     SUBS = subs;
     if changed && hero != 0 { BASELINE = true; let mut t: Buf<96> = Buf::new(); t.s(level_str()); pt_event(b"level", &t.b[..t.n]); }
@@ -501,15 +559,26 @@ unsafe fn scan(nv: &Nav) {
 }
 fn dist(a: [f32; 3], b: [f32; 3]) -> f32 { let (x, y, z) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]); sqrt_f(x * x + y * y + z * z) }
 
-unsafe fn hero_hp() -> Option<(i32, i32)> {
-    if HERO == 0 || !ok(HERO, 0x3040) { return None; }
-    Some((((HERO + 0x3024) as *const i32).read_unaligned(), ((HERO + 0x3028) as *const i32).read_unaligned()))
+/// The cached 47 (scan(), once a second) if he still is one, else 0. A mission's end frees him between two scans and his
+/// memory stays readable: playtest 042 logged "47 died, health -4142893". Read HERO's fields only through this.
+unsafe fn hero_live() -> usize {
+    match &NAV { Some(nv) if HERO != 0 && ok(HERO, 0x3040) && u32at(HERO) == rl(nv, VT_PLAYER) => HERO, _ => 0 }
 }
+unsafe fn hero_hp() -> Option<(i32, i32)> {
+    let h = hero_live();
+    if h == 0 { return None; }
+    Some((((h + 0x3024) as *const i32).read_unaligned(), ((h + 0x3028) as *const i32).read_unaligned()))
+}
+/// Test export: make `p` the cached 47 until the next scan, a second from now (a freed 47: test_death_log.py).
+#[no_mangle]
+pub unsafe extern "system" fn c47menu_pt_test_hero(p: usize) -> usize { LAST_SCAN = now_ms(); LAST_POS = 0; LAST_HP = 150; HERO = p; 1 }
 
 /// SubTitles window: a new text pointer / length = a new dialogue line.
 unsafe fn poll_dialogue() {
     let w = SUBS;
-    if w == 0 || !ok(w, 0x90) || u32at(w + 0x3c) & SHOWN == 0 { LAST_SUB_KEY = 0; return; }
+    // the same once-a-second cache as HERO: still the window, not what took its memory
+    let ours = match &NAV { Some(nv) => w != 0 && ok(w, 0x90) && u32at(w) == rl(nv, VT_SUBTITLES), None => false };
+    if !ours || u32at(w + 0x3c) & SHOWN == 0 { LAST_SUB_KEY = 0; return; }
     let key = u32at(w + 0x80) ^ (u32at(w + 0x7c) << 24);
     if key == LAST_SUB_KEY { return; }
     LAST_SUB_KEY = key;
@@ -522,6 +591,7 @@ unsafe fn poll_dialogue() {
 }
 
 // ---------------------------------------------------------------- frame grab + PNG
+const JB: usize = 192 * 1024;                                         // the snapshot JSON (was 120 KB)
 static mut FRAME: *mut u8 = core::ptr::null_mut();
 static mut FRAME_CAP: usize = 0;
 static mut FRAME_W: i32 = 0;
@@ -536,12 +606,7 @@ unsafe fn grab(g: &Gl, hdc: usize) -> bool {
     let w = (g.win_from_dc)(hdc);
     if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 16 || r[3] < 16 || r[2] > 8192 || r[3] > 8192 { return false; }
     let (cw, ch) = (r[2], r[3]);
-    let need = (cw * ch * 3) as usize + 65536;                          // slack: never let a driver write past the end
-    if need > FRAME_CAP {
-        FRAME = (a.valloc)(core::ptr::null_mut(), need, 0x3000, 0x04);
-        FRAME_CAP = if FRAME.is_null() { 0 } else { need };
-        if FRAME.is_null() { return false; }
-    }
+    if !frame_room(cw, ch) { return false; }
     let mut rb = 0i32;
     (a.get_i)(0x0c02, &mut rb);                                          // GL_READ_BUFFER
     (g.push_cattrib)(1);
@@ -551,9 +616,183 @@ unsafe fn grab(g: &Gl, hdc: usize) -> bool {
     (a.read_buf)(rb as u32);
     (g.pop_cattrib)();
     FRAME_W = cw; FRAME_H = ch; FRAME_AT = now_ms(); FRAME_VALID = true;
-    dbg_add(2, 1);
+    dbg_add(2, 1); PB_GRABS.fetch_add(1 << 16, SeqCst);
     true
 }
+
+unsafe fn frame_room(cw: i32, ch: i32) -> bool {
+    let a = match &API { Some(a) => a, None => return false };
+    let need = (cw * ch * 3) as usize + 65536;                          // slack: never let a driver write past the end
+    if need > FRAME_CAP {
+        FRAME = (a.valloc)(core::ptr::null_mut(), need, 0x3000, 0x04);
+        FRAME_CAP = if FRAME.is_null() { 0 } else { need };
+        if FRAME.is_null() { return false; }
+    }
+    true
+}
+
+// ---------------------------------------------------------------- the periodic grab, off the game thread (J26)
+// The "last clean frame" (kept for an F12 over a menu) was a glReadPixels of the whole back buffer on the game thread
+// every 2 s: it waits for the GPU to finish the frame and converts it to RGB (2560x1440 = 11 MB), a hitch every 2 s
+// for anyone playing with PlaytestDebug=1 (playtest 042: 219 hitches, "aim judder"). Now the read goes into a pixel pack
+// buffer (GL 1.5 / 2.1: the driver copies it in the background, glReadPixels returns at once), two frames later the
+// buffer is mapped and a one-shot thread converts it into FRAME (BGRA -> RGB), and the frame after that it is unmapped.
+// Without PBOs (no entry points): the old synchronous grab.
+type FnGlGenBuffers = unsafe extern "system" fn(i32, *mut u32);
+type FnGlBindBuffer = unsafe extern "system" fn(u32, u32);
+type FnGlBufferData = unsafe extern "system" fn(u32, isize, *const u8, u32);
+type FnGlMapBuffer = unsafe extern "system" fn(u32, u32) -> *mut u8;
+type FnGlUnmapBuffer = unsafe extern "system" fn(u32) -> u8;
+const PACK_BUF: u32 = 0x88eb;                                          // GL_PIXEL_PACK_BUFFER
+struct Pbo { gen: FnGlGenBuffers, bind: FnGlBindBuffer, data: FnGlBufferData, map: FnGlMapBuffer, unmap: FnGlUnmapBuffer }
+static mut PBO: Option<Pbo> = None;
+static mut PBO_CTX: usize = 0;                                         // the context PBO / PBO_ID belong to (0 = none yet)
+static mut PBO_ID: u32 = 0;
+static mut PBO_CAP: usize = 0;
+static PB_STATE: AtomicUsize = AtomicUsize::new(0);                    // 0 idle, 1 read issued, 2 mapped + copying, 3 copied
+static PB_GRABS: AtomicUsize = AtomicUsize::new(0);                    // tests: grabs through the PBO | sync grabs << 16
+static mut PB_FRAMES: u32 = 0;
+static mut PB_AT: u32 = 0;
+static mut PB_W: i32 = 0;
+static mut PB_H: i32 = 0;
+static mut PB_SRC: *const u8 = core::ptr::null();
+unsafe fn pbo_ready(g: &Gl) -> bool {
+    let ctx = (g.get_ctx)();
+    if ctx == 0 { return false; }
+    if PBO_CTX != ctx {                                                // first use, or a new context (its buffers are its own)
+        PBO_CTX = ctx; PBO = None; PBO_ID = 0; PBO_CAP = 0;
+        let gpa = export(module(b"opengl32.dll"), b"wglGetProcAddress");
+        if gpa == 0 { return false; }
+        let gpa: unsafe extern "system" fn(*const u8) -> usize = core::mem::transmute(gpa);
+        let f = |a: &[u8], b: &[u8]| { let x = gpa(a.as_ptr()); if x > 3 && x != usize::MAX { x } else { let y = gpa(b.as_ptr()); if y > 3 && y != usize::MAX { y } else { 0 } } };
+        let (ge, bi, da, ma, un) = (f(b"glGenBuffers\0", b"glGenBuffersARB\0"), f(b"glBindBuffer\0", b"glBindBufferARB\0"),
+            f(b"glBufferData\0", b"glBufferDataARB\0"), f(b"glMapBuffer\0", b"glMapBufferARB\0"), f(b"glUnmapBuffer\0", b"glUnmapBufferARB\0"));
+        if [ge, bi, da, ma, un].iter().any(|&x| x == 0) { return false; }
+        PBO = Some(Pbo { gen: core::mem::transmute(ge), bind: core::mem::transmute(bi), data: core::mem::transmute(da),
+                         map: core::mem::transmute(ma), unmap: core::mem::transmute(un) });
+        let mut id = 0u32;
+        (PBO.as_ref().unwrap().gen)(1, &mut id);
+        PBO_ID = id;
+    }
+    PBO.is_some() && PBO_ID != 0
+}
+unsafe extern "system" fn pb_copy(_: *mut u8) -> u32 {
+    let (w, h) = (PB_W as usize, PB_H as usize);
+    let (s, d) = (PB_SRC, FRAME);
+    for i in 0..w * h { *d.add(3 * i) = *s.add(4 * i + 2); *d.add(3 * i + 1) = *s.add(4 * i + 1); *d.add(3 * i + 2) = *s.add(4 * i); }
+    PB_STATE.store(3, SeqCst);
+    0
+}
+/// Game thread, every frame: moves a PBO grab along (read -> map + copy thread -> unmap). `issue`: start one if idle.
+unsafe fn pb_step(g: &Gl, hdc: usize, issue: bool) -> bool {
+    let st = PB_STATE.load(SeqCst);
+    if st == 0 && !issue { return true; }
+    let Some(a) = &API else { return false };
+    if st == 3 {
+        if let Some(p) = &PBO { if PBO_CTX == (g.get_ctx)() { (p.bind)(PACK_BUF, PBO_ID); (p.unmap)(PACK_BUF); (p.bind)(PACK_BUF, 0); } }
+        FRAME_W = PB_W; FRAME_H = PB_H; FRAME_AT = PB_AT; FRAME_VALID = true;
+        dbg_add(2, 1); PB_GRABS.fetch_add(1, SeqCst);
+        PB_STATE.store(0, SeqCst);
+        return true;
+    }
+    if st == 2 { return true; }                                        // the thread is copying
+    if !pbo_ready(g) { PB_STATE.store(0, SeqCst); return false; }
+    let p = PBO.as_ref().unwrap();
+    if st == 1 {
+        PB_FRAMES += 1;
+        if PB_FRAMES < 2 { return true; }
+        (p.bind)(PACK_BUF, PBO_ID);
+        let m = (p.map)(PACK_BUF, 0x88b8);                             // GL_READ_ONLY
+        (p.bind)(PACK_BUF, 0);
+        if m.is_null() || !frame_room(PB_W, PB_H) {
+            if !m.is_null() { (p.bind)(PACK_BUF, PBO_ID); (p.unmap)(PACK_BUF); (p.bind)(PACK_BUF, 0); }
+            PB_STATE.store(0, SeqCst); return false;
+        }
+        PB_SRC = m; PB_STATE.store(2, SeqCst);
+        if !spawn(pb_copy) { pb_copy(core::ptr::null_mut()); }
+        return true;
+    }
+    // st == 0, issue
+    let mut r = [0i32; 4];
+    let w = (g.win_from_dc)(hdc);
+    if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 16 || r[3] < 16 || r[2] > 8192 || r[3] > 8192 { return false; }
+    let need = (r[2] * r[3] * 4) as usize;
+    (p.bind)(PACK_BUF, PBO_ID);
+    if need > PBO_CAP { (p.data)(PACK_BUF, need as isize, core::ptr::null(), 0x88e1); PBO_CAP = need; }   // GL_STREAM_READ
+    let mut rb = 0i32;
+    (a.get_i)(0x0c02, &mut rb);                                          // GL_READ_BUFFER
+    (g.push_cattrib)(1);
+    (g.pixel_store)(0x0d05, 4);                                          // GL_PACK_ALIGNMENT (rows of 4-byte pixels)
+    (a.read_buf)(0x0405);                                                // GL_BACK
+    (a.read_pixels)(0, 0, r[2], r[3], 0x80e1, 0x1401, core::ptr::null_mut());   // GL_BGRA, GL_UNSIGNED_BYTE -> the PBO
+    (a.read_buf)(rb as u32);
+    (g.pop_cattrib)();
+    (p.bind)(PACK_BUF, 0);
+    PB_W = r[2]; PB_H = r[3]; PB_AT = now_ms(); PB_FRAMES = 0;
+    PB_STATE.store(1, SeqCst);
+    true
+}
+/// A one-shot thread running `f`; its handle is closed at once (the thread runs on: a grab every 2 s used to leak one
+/// handle each). false: no thread (the caller runs `f` itself).
+unsafe fn spawn(f: unsafe extern "system" fn(*mut u8) -> u32) -> bool {
+    let k = module(b"kernel32.dll");
+    let (ct, ch) = (export(k, b"CreateThread"), export(k, b"CloseHandle"));
+    if ct == 0 { return false; }
+    let c: FnCreateThread = core::mem::transmute(ct);
+    let h = c(core::ptr::null_mut(), 0, f, core::ptr::null_mut(), 0, core::ptr::null_mut());
+    if h.is_null() { return false; }
+    if ch != 0 { let c: FnClose = core::mem::transmute(ch); c(h as isize); }
+    true
+}
+/// A copy still running is waited for (Sleep(1), at most `ms`). false: it still runs.
+unsafe fn pb_wait(ms: u32) -> bool {
+    let sl = export(module(b"kernel32.dll"), b"Sleep");
+    let t0 = now_ms();
+    while PB_STATE.load(SeqCst) == 2 && now_ms().wrapping_sub(t0) < ms {
+        if sl != 0 { let s: unsafe extern "system" fn(u32) = core::mem::transmute(sl); s(1); } else { core::hint::spin_loop(); }
+    }
+    PB_STATE.load(SeqCst) != 2
+}
+static mut REAL_DELCTX: usize = 0;
+/// RenderOpenGL.dll's wglDeleteContext (a display mode change): the context takes the mapped pixel buffer with it, so a
+/// copy thread still reading it gets its few ms to finish first (plugin audit 12-24). A read not mapped yet is dropped, and
+/// the buffer is forgotten here: a new context can get the old one's handle value, which pbo_ready would take for it.
+unsafe extern "system" fn pt_delete_ctx(ctx: usize) -> i32 {
+    pb_wait(2000);
+    if ctx != 0 && ctx == PBO_CTX {
+        let _ = PB_STATE.compare_exchange(1, 0, SeqCst, SeqCst);
+        PBO_CTX = 0; PBO = None; PBO_ID = 0; PBO_CAP = 0;
+    }
+    let real: unsafe extern "system" fn(usize) -> i32 = core::mem::transmute(REAL_DELCTX);
+    real(ctx)
+}
+unsafe extern "system" fn pb_slow(_: *mut u8) -> u32 {
+    let sl = export(module(b"kernel32.dll"), b"Sleep");
+    if sl != 0 { let s: unsafe extern "system" fn(u32) = core::mem::transmute(sl); s(500); }
+    PB_STATE.store(3, SeqCst); 0
+}
+/// Test export: k = 1 starts a stand-in copy that takes 500 ms (only when no grab is under way); the state of the grab
+/// (PB_STATE) either way (test_snapshot_ctx.py).
+#[no_mangle]
+pub unsafe extern "system" fn c47menu_pt_test_copy(k: usize) -> usize {
+    if k == 1 && PB_STATE.compare_exchange(0, 2, SeqCst, SeqCst).is_ok() && !spawn(pb_slow) { PB_STATE.store(0, SeqCst); }
+    PB_STATE.load(SeqCst)
+}
+/// Before anything else uses FRAME (an F12): a PBO grab still in flight is finished or dropped (read issued, not yet
+/// mapped), so FRAME is not written behind the snapshot's back. A copy still running is waited for (Sleep(1), at most
+/// 100 ms); if it is still running after that, false: the caller leaves FRAME alone and tries again next frame.
+unsafe fn pb_settle(g: &Gl, hdc: usize) -> bool {
+    pb_wait(100);
+    match PB_STATE.load(SeqCst) {
+        2 => false,
+        3 => { pb_step(g, hdc, false); true }
+        1 => { PB_STATE.store(0, SeqCst); true }
+        _ => true,
+    }
+}
+/// Test export: periodic grabs through the PBO | synchronous grabs << 16 (snapshots, or no PBO).
+#[no_mangle]
+pub extern "system" fn c47menu_pt_grabs() -> usize { PB_GRABS.load(SeqCst) }
 
 unsafe fn crc_init() {
     for n in 0..256u32 { let mut c = n; for _ in 0..8 { c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 }; } CRC_T[n as usize] = c; }
@@ -561,10 +800,9 @@ unsafe fn crc_init() {
 fn crc_up(mut c: u32, d: &[u8]) -> u32 { unsafe { for &b in d { c = *(core::ptr::addr_of!(CRC_T) as *const u32).add(((c ^ b as u32) & 0xff) as usize) ^ (c >> 8); } } c }
 
 /// The frame (bottom-up RGB rows) as an uncompressed (stored deflate) PNG, streamed to the file.
-unsafe fn write_png(path: &[u8]) -> bool {
+unsafe fn write_png(path: &[u8], src: *const u8, w: usize, h: usize) -> bool {
     let a = match &API { Some(a) => a, None => return false };
-    if !FRAME_VALID { return false; }
-    let (w, h) = (FRAME_W as usize, FRAME_H as usize);
+    if src.is_null() || w == 0 || h == 0 { return false; }
     let stride = 1 + 3 * w;
     let raw_len = stride * h;
     let nblocks = (raw_len + 65534) / 65535;
@@ -595,7 +833,7 @@ unsafe fn write_png(path: &[u8]) -> bool {
             let m = (off + n - i).min(stage.len());
             for k in 0..m {
                 let idx = i + k; let (row, col) = (idx / stride, idx % stride);
-                let b = if col == 0 { 0 } else { *FRAME.add((h - 1 - row) * 3 * w + col - 1) };
+                let b = if col == 0 { 0 } else { *src.add((h - 1 - row) * 3 * w + col - 1) };
                 stage[k] = b; s1 = (s1 + b as u32) % 65521; s2 = (s2 + s1) % 65521;
             }
             put(&stage[..m]); crc = crc_up(crc, &stage[..m]);
@@ -630,25 +868,22 @@ unsafe extern "system" fn pt_frustum(l: f64, r: f64, b: f64, t: f64, n: f64, f: 
         if let Some(a) = &API { (a.get_i)(0x0ba2, core::ptr::addr_of_mut!(VW) as *mut i32); }   // GL_VIEWPORT
     }
 }
-unsafe fn hook_iat(base: *const u8, func: &[u8], new: usize, real: &mut usize, vprot: FnVirtualProtect) -> bool {
+unsafe fn hook_iat(base: *const u8, func: &[u8], new: usize, real: &mut usize) -> bool {
     let slot = iat_slot(base, b"opengl32.dll", func);
     if slot == 0 { return false; }
     let p = slot as *mut usize;
     if p.read() == new { return true; }
     *real = p.read();
-    let mut old = 0u32;
-    if vprot(p as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
-    p.write(new);
-    vprot(p as *mut u8, 4, old, &mut old);
-    true
+    crate::vprot::write_slot(p, new)
 }
-/// Worker: once RenderOpenGL.dll is loaded, redirect its glFrustum / glMultMatrixf imports.
-pub(crate) unsafe fn pt_hooks_install(vprot: FnVirtualProtect) -> bool {
+/// Worker: once RenderOpenGL.dll is loaded, redirect its glFrustum and wglDeleteContext imports.
+pub(crate) unsafe fn pt_hooks_install() -> bool {
     if PT_ON.load(SeqCst) == 0 { return true; }
     let rgl = module(b"renderopengl.dll");
     if rgl.is_null() || API.is_none() { return false; }
     let mut bits = PT_HOOKED.load(SeqCst);
-    if bits & 1 == 0 && hook_iat(rgl, b"glFrustum", pt_frustum as usize, &mut *core::ptr::addr_of_mut!(REAL_FRUSTUM), vprot) { bits |= 1; }
+    if bits & 1 == 0 && hook_iat(rgl, b"glFrustum", pt_frustum as usize, &mut *core::ptr::addr_of_mut!(REAL_FRUSTUM)) { bits |= 1; }
+    hook_iat(rgl, b"wglDeleteContext", pt_delete_ctx as usize, &mut *core::ptr::addr_of_mut!(REAL_DELCTX));
     PT_HOOKED.store(bits, SeqCst);
     dbg(6, bits as i32);
     bits == 1
@@ -673,6 +908,30 @@ unsafe fn project(p: [f32; 3]) -> Option<(f32, f32)> {
     Some((w[0] as f32 + (nx + 1.0) * 0.5 * w[2] as f32, (w[1] + w[3]) as f32 - (ny + 1.0) * 0.5 * w[3] as f32))
 }
 
+/// Which way a world point lies on screen from the 3D view's centre (x right, y UP; to scale, not in pixels), at any depth: the
+/// projection of `project` without the divide by depth, so a point behind the camera still gives its side (left /
+/// right / below) instead of the mirrored one. None: no camera yet. meter.rs aims the detection arrows by it (Q47).
+/// Behind the camera (forward . d <= 0) it points into the bottom half: down by how far behind plus how far off the
+/// camera's level, never up - "up" means ahead (Q47b: a standing guard behind a crouched 47, one uphill or on a
+/// balcony behind him, or the camera pitched up gave yu > 0 and an arrow pointing up, as if he were in front).
+/// `fold` = false: the first Q47 version (no fold) - [Menu] DetectionArrows=3, for mutate.py only.
+pub(crate) unsafe fn pt_screen_dir(p: [f32; 3], vw: f32, vh: f32, fold: bool) -> Option<(f32, f32)> {
+    let v = &*core::ptr::addr_of!(c47menu_fpview);
+    if v[12] == 0.0 { return None; }
+    let d = [p[0] - v[9], p[1] - v[10], p[2] - v[11]];
+    let zf = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+    let yu = v[3] * d[0] + v[4] * d[1] + v[5] * d[2];
+    let xr = v[6] * d[0] + v[7] * d[1] + v[8] * d[2];
+    let dy = if fold && zf <= 0.0 { -(yu.abs() - zf) } else { yu };
+    Some((xr * pt_px_ratio(vw, vh), dy))
+}
+/// How many times more screen pixels a camera-space unit across gives than one up: (vw / r) / (vh / t) from the frame's
+/// glFrustum, 1 (square) without one.
+pub(crate) unsafe fn pt_px_ratio(vw: f32, vh: f32) -> f32 {
+    let f = &*core::ptr::addr_of!(FR_USE);
+    if HAVE_CAM && f[1] > 0.0 && f[3] > 0.0 && vh > 0.0 { (vw / f[1] as f32) / (vh / f[3] as f32) } else { 1.0 }
+}
+
 // ---------------------------------------------------------------- snapshot content
 fn atan2_deg(y: f32, x: f32) -> f32 {
     let (ax, ay) = (if x < 0.0 { -x } else { x }, if y < 0.0 { -y } else { y });
@@ -692,9 +951,12 @@ unsafe fn held_item(nv: &Nav, h: usize) -> usize {
     obj_name(u32at(w + 0x70))
 }
 
-unsafe fn ini_lines(path: &[u8], j: &mut Buf<{ 120 * 1024 }>) {
-    let mut f = [0u8; 6144];
-    let n = read_file(path, &mut f);
+// The whole ini (playtest 042: the first 6144 bytes of the 60 KB c47menu.ini are comments only, so the F12 json
+// listed none of its settings).
+static mut INI_BUF: [u8; 128 * 1024] = [0; 128 * 1024];
+unsafe fn ini_lines(path: &[u8], j: &mut Buf<{ JB }>) {
+    let f = &mut *core::ptr::addr_of_mut!(INI_BUF);
+    let n = read_file(path, f);
     let mut start = 0usize; let mut first = true;
     for i in 0..=n {
         if i == n || f[i] == b'\n' {
@@ -728,7 +990,7 @@ pub(crate) unsafe fn pt_look(m: *const f32, pos: *const f32) {
     LK_T[n % NLK] = t; LK_V[n % NLK] = [yaw, pitch, *pos, *pos.add(2)];
     LK_N.store(n + 1, SeqCst);
 }
-unsafe fn look_json(j: &mut Buf<{ 120 * 1024 }>) {
+unsafe fn look_json(j: &mut Buf<{ JB }>) {
     let total = LK_N.load(SeqCst);
     let last = if total > 0 { LK_T[(total - 1) % NLK] } else { 0 };
     let mut from = total.saturating_sub(NLK);
@@ -781,7 +1043,7 @@ unsafe fn build_json(nv: &Nav, frame_name: &[u8], menu: bool, frame_age: u32, sn
     j.s(b",\"pad\":[");                                            // input.rs pad_diag: the controller as the worker saw it
     for (k, v) in crate::input::pad_diag().iter().enumerate() { if k != 0 { j.s(b","); } j.int(*v); }
     j.s(b"]");
-    let h = HERO;
+    let h = hero_live();                                            // fresh: snapshot() scans first; the outfit is a virtual call
     j.s(b",\"hero\":{");
     let mut hp = [0.0f32; 3];
     if h != 0 && ok(h, 0x3040) {
@@ -798,7 +1060,7 @@ unsafe fn build_json(nv: &Nav, frame_name: &[u8], menu: bool, frame_age: u32, sn
         }
         j.s(b"\",\"in_hand\":\""); j.gstr(held_item(nv, h), 48);
         j.s(b"\",\"inventory\":[");
-        let mut ws = [0usize; 64];
+        let mut ws = [0usize; crate::checkpoint::INV_MAX];
         let n = inventory(nv, h, &mut ws);
         for i in 0..n { if i > 0 { j.s(b","); } j.s(b"\""); j.gstr(obj_name(u32at(ws[i] + 0x70)), 48); j.s(b"\""); }
         j.s(b"]");
@@ -830,7 +1092,7 @@ unsafe fn build_json(nv: &Nav, frame_name: &[u8], menu: bool, frame_age: u32, sn
     let from = if total > NEV { total - NEV } else { 0 };
     for k in from..total {
         let e = (*core::ptr::addr_of!(EVS))[k % NEV];
-        let ago = now.wrapping_sub(e.at);
+        let ago = (now.wrapping_sub(e.at) as i32).max(0) as u32;   // logged by another thread after `now` was read: 0, not 49 days
         if ago > 30_000 { continue; }
         if !first { j.s(b","); } first = false;
         j.s(b"{\"ago_s\":"); j.f1(ago as f32 / 1000.0); j.s(b",\"game_time_s\":"); j.f1(e.gt);
@@ -841,7 +1103,7 @@ unsafe fn build_json(nv: &Nav, frame_name: &[u8], menu: bool, frame_age: u32, sn
     let mut first = true;
     for k in (if total > NSCR { total - NSCR } else { 0 })..total {
         let e = (*core::ptr::addr_of!(SCR))[k % NSCR];
-        let ago = now.wrapping_sub(e.at);
+        let ago = (now.wrapping_sub(e.at) as i32).max(0) as u32;   // logged by another thread after `now` was read: 0, not 49 days
         if ago > 30_000 { continue; }
         if !first { j.s(b","); } first = false;
         j.s(b"{\"ago_s\":"); j.f1(ago as f32 / 1000.0); j.s(b",\"text\":\""); j.esc(&e.text[..cstr_len(&e.text)]); j.s(b"\"}");
@@ -859,15 +1121,26 @@ unsafe fn build_json(nv: &Nav, frame_name: &[u8], menu: bool, frame_age: u32, sn
     j.s(b"]}}\n");
     j.n
 }
-static mut JBUF: Buf<{ 120 * 1024 }> = Buf::new();
+static mut JBUF: Buf<{ JB }> = Buf::new();
+/// saves_menu.rs (the save browser's sidecar <save>.json, 12-23): this snapshot JSON of the moment (no frame); empty
+/// when playtest mode is off. Game thread.
+pub(crate) unsafe fn pt_state_json(nv: &Nav) -> &'static [u8] {
+    if (*core::ptr::addr_of!(API)).is_none() { return &[]; }
+    // an F12 snapshot's writer thread is still writing JBUF: nothing (the sidecar's state is null), not a torn JSON
+    if SNAP_BUSY.load(SeqCst) != 0 { return &[]; }
+    scan(nv);                                                     // the characters as they are now (as snapshot does)
+    let n = build_json(nv, b"", false, 0, 0); &(&*core::ptr::addr_of!(JBUF)).b[..n]
+}
 
 unsafe fn snapshot(nv: &Nav, g: &Gl, hdc: usize, menu: bool) {
+    if SNAP_BUSY.swap(1, SeqCst) != 0 { dbg(1, 4); pt_event(b"error", b"snapshot refused: the last one is still being written"); return; }
+    let t0 = now_ms();
     let n = PT_N.load(SeqCst) + 1;
     scan(nv);
     // with a menu up the last clean frame is used, but only while it is recent: a debrief laptop / long menu otherwise
     // showed a minutes-old game frame (owner, playtest 031: 47's death instead of the debrief) -> grab what is on screen
     let stale = now_ms().wrapping_sub(FRAME_AT) > 8000;
-    if !menu || !FRAME_VALID || stale { if !grab(g, hdc) { dbg(1, 1); return; } }
+    if !menu || !FRAME_VALID || stale { if !grab(g, hdc) { dbg(1, 1); SNAP_BUSY.store(0, SeqCst); return; } }
     let age = now_ms().wrapping_sub(FRAME_AT);
     let t = local_time();
     let mut nm: Buf<96> = Buf::new();
@@ -877,17 +1150,59 @@ unsafe fn snapshot(nv: &Nav, g: &Gl, hdc: usize, menu: bool) {
     nm.s(b"_"); nm.pad2(t[4]); nm.pad2(t[5]); nm.pad2(t[6]);
     let mut png: Buf<112> = Buf::new(); png.s(&nm.b[..nm.n]); png.s(b".png");
     let mut jn: Buf<112> = Buf::new(); jn.s(&nm.b[..nm.n]); jn.s(b".json");
-    let ok_png = write_png(&feedback(&png.b));
-    let len = build_json(nv, &png.b[..png.n], menu, age, n);
-    let ok_json = write_all(&feedback(&jn.b), &(&*core::ptr::addr_of!(JBUF)).b[..len]);
-    if !ok_png || !ok_json { dbg(1, if ok_png { 3 } else { 2 }); pt_event(b"error", b"snapshot files not written"); return; }
-    PT_N.store(n, SeqCst); dbg(0, n as i32); dbg(1, 0);
-    PT_TOAST_N.store(n, SeqCst); PT_TOAST_AT.store(now_ms() as usize | 1, SeqCst);
-    pt_event(b"snapshot", &nm.b[..nm.n]);
+    // The game thread only copies the frame and builds the JSON (game state is read here); the PNG (11 MB at
+    // 2560x1440, stored, CRC + Adler over every byte) and the files are written by a one-shot thread. Playtest 042:
+    // written here they froze the game thread for the whole write, and the sound looped its old buffers ("a deep roar").
+    let a = match &API { Some(a) => a, None => { SNAP_BUSY.store(0, SeqCst); return } };
+    let need = (FRAME_W * FRAME_H * 3) as usize;
+    if need > SNAP_CAP {
+        SNAP = (a.valloc)(core::ptr::null_mut(), need + 65536, 0x3000, 0x04);
+        SNAP_CAP = if SNAP.is_null() { 0 } else { need + 65536 };
+        if SNAP.is_null() { dbg(1, 2); pt_event(b"error", b"snapshot: no memory for the frame copy"); SNAP_BUSY.store(0, SeqCst); return; }
+    }
+    core::ptr::copy_nonoverlapping(FRAME, SNAP, need);
+    SNAP_W = FRAME_W as usize; SNAP_H = FRAME_H as usize;
+    SNAP_JLEN = build_json(nv, &png.b[..png.n], menu, age, n);
+    SNAP_PNG = feedback(&png.b); SNAP_JSON = feedback(&jn.b);
+    SNAP_NM = [0; 96]; SNAP_NM[..nm.n.min(96)].copy_from_slice(&nm.b[..nm.n.min(96)]); SNAP_NML = nm.n.min(96);
+    SNAP_NUM = n;
+    if !spawn(snap_writer) { snap_writer(core::ptr::null_mut()); }  // no thread: write here, as before
+    SNAP_GAME_MS.store(now_ms().wrapping_sub(t0) as usize, SeqCst);
 }
 
+// The snapshot being written (one at a time: an F12 while one is still being written is refused, not queued).
+static SNAP_BUSY: AtomicUsize = AtomicUsize::new(0);
+static SNAP_GAME_MS: AtomicUsize = AtomicUsize::new(0);           // tests: game-thread ms of the last snapshot
+static mut SNAP: *mut u8 = core::ptr::null_mut();
+static mut SNAP_CAP: usize = 0;
+static mut SNAP_W: usize = 0;
+static mut SNAP_H: usize = 0;
+static mut SNAP_JLEN: usize = 0;
+static mut SNAP_PNG: [u8; 320] = [0; 320];
+static mut SNAP_JSON: [u8; 320] = [0; 320];
+static mut SNAP_NM: [u8; 96] = [0; 96];
+static mut SNAP_NML: usize = 0;
+static mut SNAP_NUM: usize = 0;
+unsafe extern "system" fn snap_writer(_: *mut u8) -> u32 {
+    let ok_png = write_png(&*core::ptr::addr_of!(SNAP_PNG), SNAP, SNAP_W, SNAP_H);
+    let ok_json = write_all(&*core::ptr::addr_of!(SNAP_JSON), &(&*core::ptr::addr_of!(JBUF)).b[..SNAP_JLEN]);
+    if !ok_png || !ok_json { dbg(1, if ok_png { 3 } else { 2 }); pt_event(b"error", b"snapshot files not written"); SNAP_BUSY.store(0, SeqCst); return 0; }
+    let n = SNAP_NUM;
+    PT_N.store(n, SeqCst); dbg(0, n as i32); dbg(1, 0);
+    crate::saves_menu::sm_snapshot_save(&*core::ptr::addr_of!(SNAP_JSON));        // the newest save along (<snapshot>_save.*; save browser 12-23)
+    PT_TOAST_N.store(n, SeqCst); PT_TOAST_AT.store(now_ms() as usize | 1, SeqCst);
+    pt_event(b"snapshot", &(&*core::ptr::addr_of!(SNAP_NM))[..SNAP_NML]);
+    SNAP_BUSY.store(0, SeqCst);
+    0
+}
+/// Test export: game-thread ms the last F12 snapshot took (the copy + the JSON; the files are written elsewhere) |
+/// a snapshot still being written << 31.
+#[no_mangle]
+pub extern "system" fn c47menu_pt_snap_ms() -> usize { SNAP_GAME_MS.load(SeqCst) | SNAP_BUSY.load(SeqCst) << 31 }
+
 // ---------------------------------------------------------------- called from overlay.rs (game thread)
-/// SwapBuffers hook, first thing (the frame is the game's alone): requests, polling, the periodic clean-frame grab.
+/// SwapBuffers hook, first thing: polling, this frame's camera, the menu test. The grab / F12 snapshot is pt_grab, after the
+/// HUD (with SnapshotHud=0 here, while the frame is the game's alone).
 pub(crate) unsafe fn pt_swap(g: &Gl, hdc: usize) {
     if PT_ON.load(SeqCst) == 0 || API.is_none() { return; }
     let nv = match &NAV { Some(n) => n, None => return };
@@ -910,19 +1225,46 @@ pub(crate) unsafe fn pt_swap(g: &Gl, hdc: usize) {
         }
         LAST_HP = hp;
     }
-    if now.wrapping_sub(LAST_POS) >= 1000 && HERO != 0 && ok(HERO, 0x900) {
+    let h = hero_live();
+    if now.wrapping_sub(LAST_POS) >= 1000 && h != 0 {
         LAST_POS = now;
         let mut b: Buf<512> = Buf::new();
         stamp(&mut b);
-        b.s(b",\"e\":\"pos\",\"x\":"); b.f1(f32at(HERO + 0x8e8)); b.s(b",\"y\":"); b.f1(f32at(HERO + 0x8ec)); b.s(b",\"z\":"); b.f1(f32at(HERO + 0x8f0));
+        b.s(b",\"e\":\"pos\",\"x\":"); b.f1(f32at(h + 0x8e8)); b.s(b",\"y\":"); b.f1(f32at(h + 0x8ec)); b.s(b",\"z\":"); b.f1(f32at(h + 0x8f0));
         if let Some((hp, ar)) = hero_hp() { b.s(b",\"hp\":"); b.int(hp as i64); b.s(b",\"armour\":"); b.int(ar as i64); }
         if menu { b.s(b",\"menu\":true"); }
         b.s(b"}\n");
         lock(); log_write(&b.b[..b.n]); unlock();
     }
-    if !menu && now.wrapping_sub(LAST_GRAB) >= 2000 && PT_REQ.load(SeqCst) == 0 { LAST_GRAB = now; grab(g, hdc); }
-    if PT_REQ.swap(0, SeqCst) != 0 { snapshot(nv, g, hdc, menu); }
+    PT_MENU = menu;
+    if PT_HUD.load(SeqCst) == 0 { frame_grab(nv, g, hdc, menu, false); }       // SnapshotHud=0: the clean game frame, as before
 }
+
+/// The periodic frame grab and an F12 request. With a menu up no periodic grab (the menu would end up in the "last clean
+/// frame"); nor under a curtain (load screen / checkpoint, nothing of the game to keep), but F12 then saves that screen.
+unsafe fn frame_grab(nv: &Nav, g: &Gl, hdc: usize, menu: bool, curtain: bool) {
+    let now = now_ms();
+    let due = !menu && !curtain && now.wrapping_sub(LAST_GRAB) >= 2000 && PT_REQ.load(SeqCst) == 0;
+    if due { LAST_GRAB = now; }
+    if !pb_step(g, hdc, due) && due { grab(g, hdc); }                   // no PBO: the old synchronous grab
+    if PT_REQ.swap(0, SeqCst) != 0 {
+        if pb_settle(g, hdc) { snapshot(nv, g, hdc, menu); } else { PT_REQ.store(1, SeqCst); }   // copy still running: next frame
+    }
+}
+
+/// SwapBuffers hook, after the mod's HUD (meter, arrows, SA circle, markers, ...) and before pt_draw's own toast / overlay:
+/// owner, playtest 041 "my screenshots aren't capturing any of the new HUD" - the snapshot is the picture they see.
+/// `curtain`: the load-screen / checkpoint curtain is up instead of the HUD (overlay.rs).
+pub(crate) unsafe fn pt_grab(g: &Gl, hdc: usize, curtain: bool) {
+    if PT_ON.load(SeqCst) == 0 || API.is_none() || PT_HUD.load(SeqCst) == 0 { return; }
+    let nv = match &NAV { Some(n) => n, None => return };
+    frame_grab(nv, g, hdc, PT_MENU, curtain);
+}
+static mut PT_MENU: bool = false;                                  // pt_swap's menu test, for pt_grab later in the same frame
+/// [Menu] SnapshotHud (default 1): snapshots show the mod's HUD; 0 = the game's frame alone (grabbed before any overlay).
+pub(crate) static PT_HUD: AtomicUsize = AtomicUsize::new(1);
+#[no_mangle]
+pub extern "system" fn c47menu_pt_hud() -> usize { PT_HUD.load(SeqCst) }
 
 unsafe fn text_ensure(g: &Gl, hdc: usize, fh: i32) -> bool {
     let ctx = (g.get_ctx)();
@@ -1002,15 +1344,16 @@ pub(crate) unsafe fn pt_draw(g: &Gl, hdc: usize) {
         let line = fh as f32 * 1.2;
         let mut bu: Buf<48> = Buf::new(); bu.s(b"since launch "); up_str(&mut bu, up_secs());
         text_at(g, hdc, cw, ch, 8.0, line * 3.0, &bu.b, (1.0, 1.0, 0.5));
-        if HERO != 0 && ok(HERO, 0x900) {
+        let h = hero_live();
+        if h != 0 {
             let mut b: Buf<128> = Buf::new();
-            b.s(b"47  x "); b.f1(f32at(HERO + 0x8e8)); b.s(b"  y "); b.f1(f32at(HERO + 0x8ec)); b.s(b"  z "); b.f1(f32at(HERO + 0x8f0));
+            b.s(b"47  x "); b.f1(f32at(h + 0x8e8)); b.s(b"  y "); b.f1(f32at(h + 0x8ec)); b.s(b"  z "); b.f1(f32at(h + 0x8f0));
             text_at(g, hdc, cw, ch, 8.0, line, &b.b, (1.0, 1.0, 0.5));
             let mut b2: Buf<128> = Buf::new(); b2.s(level_str());
             if let Some((hp, ar)) = hero_hp() { b2.s(b"  health "); b2.int(hp as i64); b2.s(b"  armour "); b2.int(ar as i64); }
             text_at(g, hdc, cw, ch, 8.0, line * 2.0, &b2.b, (1.0, 1.0, 0.5));
         }
-        let hp = if HERO != 0 && ok(HERO, 0x900) { [f32at(HERO + 0x8e8), f32at(HERO + 0x8ec), f32at(HERO + 0x8f0)] } else { [0.0; 3] };
+        let hp = if h != 0 { [f32at(h + 0x8e8), f32at(h + 0x8ec), f32at(h + 0x8f0)] } else { [0.0; 3] };
         let vp = &*core::ptr::addr_of!(VW_USE);
         for i in 0..NCH {
             let c = (*core::ptr::addr_of!(CHS))[i];
@@ -1024,7 +1367,7 @@ pub(crate) unsafe fn pt_draw(g: &Gl, hdc: usize) {
                 text_at(g, hdc, cw, ch, sx - 3.0 * b.n as f32, sy, &b.b, if c.dead { (1.0, 0.4, 0.4) } else { (0.7, 1.0, 1.0) });
             }
         }
-        if HERO != 0 { if let Some((sx, sy)) = project([hp[0], hp[1] + 170.0, hp[2]]) { dbg(7, (sx * 10.0) as i32); dbg(8, (sy * 10.0) as i32); } else { dbg(7, -1); dbg(8, -1); } }
+        if h != 0 { if let Some((sx, sy)) = project([hp[0], hp[1] + 170.0, hp[2]]) { dbg(7, (sx * 10.0) as i32); dbg(8, (sy * 10.0) as i32); } else { dbg(7, -1); dbg(8, -1); } }
         let _ = vp;
         dbg_add(4, 1);
     }
@@ -1137,6 +1480,11 @@ pub(crate) unsafe fn pt_init(want: bool, key: usize) -> bool {
     }
     PT_N.store(next - 1, SeqCst); dbg(0, 0);
     PT_KEY.store(key, SeqCst); dbg(12, key as i32);
+    let gpi = e(k, b"GetPrivateProfileIntA");
+    if gpi != 0 {
+        let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+        PT_HUD.store((f(b"Menu\0".as_ptr(), b"SnapshotHud\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0) as usize, SeqCst);
+    }
     // crashes: chain the unhandled-exception filter
     let set: FnSetUef = core::mem::transmute(uef);
     PREV_UEF = set(pt_uef as usize);
@@ -1212,7 +1560,7 @@ unsafe extern "system" fn log_thread(_: *mut u8) -> u32 {
     0
 }
 /// Worker, until true: start the listener window, patch the two gates, point the engine's log at the window.
-unsafe fn pt_log_install(vprot: FnVirtualProtect) -> bool {
+unsafe fn pt_log_install() -> bool {
     let st = LOG_STATE.load(SeqCst);
     dbg2(1, st as i32 + 10 * (LOG_HWND.load(SeqCst) != 0) as i32);
     if st >= 2 { return true; }
@@ -1237,8 +1585,7 @@ unsafe fn pt_log_install(vprot: FnVirtualProtect) -> bool {
     }
     for va in [0x0ffa_47deusize, 0x0ffa_4993] {
         let a = (sys + (va - 0x0ffa_0000)) as *mut u8;
-        let mut old = 0u32;
-        if vprot(a, 1, 0x40, &mut old) != 0 { *a = 0xeb; vprot(a, 1, old, &mut old); }
+        crate::vprot::write_nofault(a, &[0xeb]);
     }
     ((sc + 0x1f) as *mut u32).write_unaligned(hw as u32);
     *((sc + 0x12) as *mut u8) = 1;
@@ -1303,7 +1650,7 @@ unsafe extern "system" fn async_key(vk: i32) -> i16 {
 }
 pub(crate) fn pt_async_is(v: usize) -> bool { v == async_key as usize }
 /// Worker: system.dll's GetAsyncKeyState import -> async_key.
-pub(crate) unsafe fn pt_async_install(vprot: FnVirtualProtect) -> bool {
+pub(crate) unsafe fn pt_async_install() -> bool {
     let sys = module(b"system.dll");
     if sys.is_null() { return false; }
     let slot = iat_slot(sys, b"user32.dll", b"GetAsyncKeyState");
@@ -1311,11 +1658,7 @@ pub(crate) unsafe fn pt_async_install(vprot: FnVirtualProtect) -> bool {
     let p = slot as *mut usize;
     if p.read() == async_key as usize { return true; }
     REAL_ASYNC = p.read();
-    let mut old = 0u32;
-    if vprot(p as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
-    p.write(async_key as usize);
-    vprot(p as *mut u8, 4, old, &mut old);
-    true
+    crate::vprot::write_slot(p, async_key as usize)
 }
 pub(crate) unsafe fn ip_debug_var() -> usize {
     let nv = match &NAV { Some(n) => n, None => return 0 };
@@ -1360,8 +1703,52 @@ pub(crate) unsafe fn pt_block(msg: u32, wp: usize) -> bool {
 }
 
 /// Worker tick (until true): the engine log capture and the GetAsyncKeyState override (system.dll is up by then).
-pub(crate) unsafe fn pt_late_install(vprot: FnVirtualProtect) -> bool {
-    let a = pt_log_install(vprot); let b = pt_async_install(vprot);
+// ---------------------------------------------------------------- the game's music moods (playtest 042, J26a)
+// "There are times in the game where I just hear the main menu theme playing": every song change the engine asks of
+// its music player ([sysi+0x38f5] -> +0x1c; vfunc 0x104(mood): 5 = Main2.sgt, the menu theme, in set 1 = the
+// menus; HitmanDlc 0x0fd07950 registers each region's moods - China: 1 Stealth, 2 Fight, 3 Scary, 6 InsideHQ,
+// 7 Movie1, 8 Movie2) goes into the session log as a "music" event with the level. The player exists only with
+// Sound.dll (never in headless tests without sound): the worker retries until it is there.
+static MUS_ORIG: AtomicUsize = AtomicUsize::new(0);
+static MUS_SLOT: AtomicUsize = AtomicUsize::new(0);
+static MUS_LAST: AtomicUsize = AtomicUsize::new(usize::MAX);
+static MUS_N: AtomicUsize = AtomicUsize::new(0);              // tests: mood calls seen
+unsafe extern "thiscall" fn mus_mood(this: usize, mood: u32) -> usize {
+    let orig: unsafe extern "thiscall" fn(usize, u32) -> usize = core::mem::transmute(MUS_ORIG.load(SeqCst));
+    MUS_N.fetch_add(1, SeqCst);
+    if MUS_LAST.swap(mood as usize, SeqCst) != mood as usize {
+        let mut b: Buf<64> = Buf::new(); b.s(b"mood "); b.int(mood as i64);
+        if mood == 5 { b.s(b" (Main2: the menu theme)"); }
+        pt_event(b"music", &b.b[..b.n]);
+    }
+    orig(this, mood)
+}
+/// Worker: put the mood hook on the music player's vtable once the player exists (true = done or not wanted).
+pub(crate) unsafe fn pt_music_install(vprot: FnVirtualProtect) -> bool {
+    if PT_ON.load(SeqCst) == 0 || MUS_SLOT.load(SeqCst) != 0 { return true; }
+    let Some(nv) = &NAV else { return false };
+    let iat = rl(nv, SYS_IAT);
+    if !ok(iat, 4) || !ok(u32at(iat), 4) { return false; }
+    let si = u32at(u32at(iat));
+    if !ok(si, 0x38fc) { return false; }
+    let snd = u32at(si + 0x38f5);
+    if !ok(snd, 0x20) { return false; }
+    let mp = u32at(snd + 0x1c);
+    if !ok(mp, 4) || !ok(u32at(mp), 0x108) { return false; }
+    let slot = u32at(mp) + 0x104;
+    let cur = u32at(slot);
+    if cur == mus_mood as usize || !ok(cur, 1) { return false; }
+    MUS_ORIG.store(cur, SeqCst);
+    if !write(slot as *mut u8, &(mus_mood as usize as u32).to_le_bytes(), vprot, 0) { MUS_ORIG.store(0, SeqCst); return false; }
+    MUS_SLOT.store(slot, SeqCst);
+    true
+}
+/// Test export: music mood calls seen | the hook in << 31.
+#[no_mangle]
+pub extern "system" fn c47menu_pt_music() -> usize { MUS_N.load(SeqCst) & 0x7fff_ffff | ((MUS_SLOT.load(SeqCst) != 0) as usize) << 31 }
+
+pub(crate) unsafe fn pt_late_install() -> bool {
+    let a = pt_log_install(); let b = pt_async_install();
     a && b
 }
 
@@ -1414,7 +1801,9 @@ pub(crate) unsafe fn pt_focus(h: usize, msg: u32, wp: usize, lp: isize) {
     let fg = core::mem::transmute::<usize, FnFlFg>(f[0])();
     let mut pid = 0u32; core::mem::transmute::<usize, FnFlPid>(f[1])(fg, &mut pid);
     let mine = pid == core::mem::transmute::<usize, FnFlMyPid>(f[6])();
-    let mut ci = [0u32; 6]; ci[0] = 20;   // sizeof(CURSORINFO) on 32-bit = 20 (24 made it fail: 'HIDDEN handle=0' in playtest 013) core::mem::transmute::<usize, FnFlCursor>(f[2])(ci.as_mut_ptr());
+    let mut ci = [0u32; 6]; ci[0] = 20;   // sizeof(CURSORINFO) on 32-bit = 20 (24 made it fail: 'HIDDEN handle=0' in playtest 013)
+    // (the call sat inside the comment above from 3ba83a77 to a3-hunt 12-24: every focus_log line said cursor=HIDDEN handle=0)
+    core::mem::transmute::<usize, FnFlCursor>(f[2])(ci.as_mut_ptr());
     let mut clip = [0i32; 4]; core::mem::transmute::<usize, FnFlRect>(f[3])(clip.as_mut_ptr());
     let mut wr = [0i32; 4]; core::mem::transmute::<usize, FnFlWRect>(f[4])(h, wr.as_mut_ptr());
     let style = core::mem::transmute::<usize, FnFlLong>(f[5])(h, -16) as u32;

@@ -44,26 +44,42 @@ fn scan_for(t: &[u8], action: &[u8]) -> usize {
 static CFG_N: AtomicUsize = AtomicUsize::new(usize::MAX);     // bytes of Hitman.cfg read (MAX = not read yet)
 
 /// The last scan code Hitman.cfg (game folder) maps to `action` (e.g. b"\"DoAction\""), 0 = none / no file.
-/// Read once (worker); shared with ctx_hold.rs.
+/// Read once (worker), again after a rebind (cfg_reload); shared with ctx_hold.rs and the other readers.
 pub(crate) unsafe fn cfg_scan(action: &[u8]) -> usize {
-    if CFG_N.load(SeqCst) == usize::MAX {
-        let k = module(b"kernel32.dll");
-        let (cf, rf, ch) = (export(k, b"CreateFileA"), export(k, b"ReadFile"), export(k, b"CloseHandle"));
-        let mut n = 0u32;
-        if cf != 0 && rf != 0 && ch != 0 {
-            let h = (core::mem::transmute::<usize, FnCreateFileA>(cf))(b"Hitman.cfg\0".as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
-            if h != -1 {
-                let buf = &mut *core::ptr::addr_of_mut!(CFG);
-                (core::mem::transmute::<usize, FnReadFile>(rf))(h, buf.as_mut_ptr(), buf.len() as u32 - 1, &mut n, 0);
-                (core::mem::transmute::<usize, FnCloseHandle>(ch))(h);
-            }
-        }
-        CFG_N.store(n as usize, SeqCst);
-    }
+    if CFG_N.load(SeqCst) == usize::MAX { cfg_read(); }
     let n = CFG_N.load(SeqCst);
     let all: &[u8; 16384] = &*core::ptr::addr_of!(CFG);
     let sc = scan_for(&all[..n], action);
     if sc < 0x200 { sc } else { 0 }
+}
+
+/// native_keys.rs nk_apply (Ok on the stock key list has just saved Hitman.cfg): read the file again, then the
+/// features keyed to stock actions take the new keys without a restart (bughunt-menus.md 4: they kept the keys of the
+/// session's start - hold-E on the old Use key, Mouse 4 / 5 posting the old turn codes, the map redirect).
+pub(crate) unsafe fn cfg_reload() {
+    cfg_read();
+    if MT_ON.load(SeqCst) != 0 { mt_scans(); }
+    crate::camera::tank_init();
+    crate::ctx_hold::hc_rescan();
+    crate::items::holster_rescan();
+    crate::caps_run::caps_rescan();
+    crate::lappage::mr_rescan();
+    crate::skip_hint::cs_key_init();
+}
+
+unsafe fn cfg_read() {
+    let k = module(b"kernel32.dll");
+    let (cf, rf, ch) = (export(k, b"CreateFileA"), export(k, b"ReadFile"), export(k, b"CloseHandle"));
+    let mut n = 0u32;
+    if cf != 0 && rf != 0 && ch != 0 {
+        let h = (core::mem::transmute::<usize, FnCreateFileA>(cf))(b"Hitman.cfg\0".as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
+        if h != -1 {
+            let buf = &mut *core::ptr::addr_of_mut!(CFG);
+            (core::mem::transmute::<usize, FnReadFile>(rf))(h, buf.as_mut_ptr(), buf.len() as u32 - 1, &mut n, 0);
+            (core::mem::transmute::<usize, FnCloseHandle>(ch))(h);
+        }
+    }
+    CFG_N.store(n as usize, SeqCst);
 }
 
 /// Worker, at start. `on` = ini MouseTurn.

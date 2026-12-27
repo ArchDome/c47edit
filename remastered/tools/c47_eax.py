@@ -58,6 +58,8 @@ LIMITS = {"room": (-10000, 0), "room_hf": (-10000, 0), "reflections": (-10000, 1
           "decay_hf_ratio": (0.1, 2.0), "reflections_delay": (0.0, 0.3), "reverb_delay": (0.0, 0.1), "diffusion": (0.0, 1.0), "size": (1.0, 100.0),
           "air_absorption": (-100.0, 0.0), "rolloff": (0.0, 10.0)}
 INI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mod", "eax_tuning.ini")
+if not os.path.exists(INI):                            # inside the installer: the bundled copy (package_nexus.DATA_FILES)
+    INI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "eax_tuning.ini")
 
 def load_table(path=INI, variant=None):
     """mod/eax_tuning.ini -> {"global": {...}, "preset": {NAME: {...}}, "room": {name: {...}}} (values float). `variant`: the section prefix

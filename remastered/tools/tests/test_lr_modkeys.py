@@ -9,6 +9,7 @@ QuickRestartKey=161 (R Shift).
 3. L Alt (WM_SYSKEYDOWN VK_MENU) -> bullet time (the time scale 1.0 -> 0.1), again -> 1.0.
 4. R Shift (scan 0x36) once -> the restart toast is armed (c47menu_restart's armed bit); L Shift does not arm it.
 """
+import contextlib
 import os, sys, shutil, struct
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
@@ -16,6 +17,7 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47menu", "Menu", "DragKey", "0"), ("ini", "c47menu", "Menu", "QuickRestartKey", "0")]   # key 0 = row not shown, Hitman.cfg not applied (native_keys.rs:522); NativeKeys=0 would keep the same keys from the ini
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "lr_modkeys_plugins")
 u32 = headless.u32
@@ -28,9 +30,11 @@ def main():
     os.makedirs(PLUG, exist_ok=True)
     for n in ("c47menu.asi", "c47hud.asi"): shutil.copy2(os.path.join(G.PLUGINS, n), os.path.join(PLUG, n))
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f:
-        f.write("[Menu]\nDragKey=163\nBulletTimeKey=164\nDualKey=9\nQuickRestartKey=161\n")
+        f.write("[Menu]\nDragKey=163\nBulletTimeKey=164\nDualKey=9\nQuickRestartKey=161\nJumpKey=0\n")   # no jump: it takes L Alt first (window.rs jp_msg)
     with open(os.path.join(PLUG, "c47hud.ini"), "w") as f: f.write("[HUD]\nScale=auto\n")
     asi, hud = os.path.join(PLUG, "c47menu.asi"), os.path.join(PLUG, "c47hud.asi")
+    cfgk = contextlib.ExitStack()    # the plugin takes its keys from Hitman.cfg (native keys): bind there, restored at the end
+    cfgk.enter_context(headless.cfg_keys({"RRDragBody": 0xa3, "RRBulletTime": 0xa4, "RRDualWield": 9, "RRRestart": 0xa1}))
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1"], plugins=[asi, hud])
     res = {}
     try:
@@ -61,7 +65,7 @@ def main():
         res["R Shift arms restart, L Shift not"] = r0 == 0 and r1 == 0 and r2 == 1
         res["alive"] = g.alive()
     finally:
-        g.close()
+        g.close(); cfgk.close()
     print(res)
     ok = all(res.values()) and len(res) == 6
     print("PASS" if ok else "FAIL")

@@ -14,6 +14,7 @@ import headless
 from test_death_wait import ASI
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "FocusGraceMs", "0")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 u32 = headless.u32
 
 def main():

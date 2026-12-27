@@ -17,6 +17,19 @@ go, keep the mod customizable but as lean as possible. No new features until a f
 4. **A test must agree with its own log.** No PASS with "mission not up after 90 s" in it.
 5. **Known-fail list only shrinks.** Each entry has an owner decision or a plan; otherwise it's fixed or removed.
 
+## Tooling (QA guards, 2026-12-20; how-to in tools/re/HEADLESS.md "QA guards")
+- **Every test can fail.** `tools/tests/lint_tests.py` has no unexplained findings for a new / changed test (an
+  accepted exception goes in `lint_tests_allow.txt` with its reason). A test with a feature switch declares `MUTATE`
+  and `tests/mutate.py NAME` shows "passes normally, red under every sabotage" before its card is approved; quote that
+  line in the handoff. "red (crash)" is a weak proof: prefer a sabotage that reaches the test's own verdict.
+- **Log agrees with verdict (policy 4) is enforced** by run_all (`FAIL(log)`). Fix the test or harness; `LOG_OK`
+  only with a comment saying why the phrase is harmless there. `NORUN` (exit 0 after `SKIP:`) is not a pass.
+- **No blank picture passes.** `Game.shot()` raises on a one-colour capture; `blank_ok=True` only where the black
+  frame is the thing being checked.
+- **Flakes are counted, not forgotten.** Every result lands in `test-results/history.jsonl`; read `tests/flakes.py`
+  at session start. Over 10 % flaky over the last 20 runs -> `tests/QUARANTINE.txt` (still runs, shown apart, doesn't
+  block a ship) + a fix card; it leaves after 20 clean runs. Max 4 quarantined; above that, fix flakes first.
+
 ## Order
 1. **Movement: walk / run / sneak / crouch, every direction, vs Contracts** (first test card, below).
 2. The 74 "check" tests from the GIF review (tools/test-results/review/index.html), action tests first.

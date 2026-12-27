@@ -24,6 +24,16 @@ pub(crate) static QI_REQ: AtomicUsize = AtomicUsize::new(0);                 // 
 pub(crate) static QI_REQ_UNTIL: AtomicUsize = AtomicUsize::new(0);           // give the stub until then
 pub(crate) static QI_HOOKED: AtomicUsize = AtomicUsize::new(0);              // 1 = the stub is in place
 pub(crate) static mut QI_SELBAR: usize = 0;                                   // the menu's Inventory_Select highlight
+// Q44 (tasks/notes/q44-geom-root.md): the jump used to also write the bar's y (row y + 4 = 14 + 16 k) straight to
+// QI_SELBAR + 0xc, an address found by name in the object table from the worker thread and checked only for being
+// readable. Both owner crashes at a level end (041 C2_2 [ext+0xc] = 46.0, 018 C1_4 = 14.0) had exactly such a y in a
+// geom's extension block. The write was never needed: the stub ends with the selection's vfunc 0xa4 = 0x0fd16970, the
+// engine's own bar mover (through the bar's ref). [Menu] BarViaEngine=1 (default) = only the engine moves the bar;
+// 0 = the old raw write as well (mutate's sabotage).
+pub(crate) static QI_BAR_POKE: AtomicUsize = AtomicUsize::new(0);
+pub(crate) unsafe fn qi_bar_poke(by: f32) {
+    if QI_BAR_POKE.load(SeqCst) != 0 && QI_SELBAR != 0 && ok(QI_SELBAR, 0x10) { ((QI_SELBAR + 0xc) as *mut f32).write_unaligned(by); }
+}
 
 /// Stub for the selection object's slot +0x1c: mov [QI_CTL], ecx ; jmp original.
 pub(crate) unsafe fn qi_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) -> bool {
@@ -59,11 +69,9 @@ pub(crate) unsafe fn qi_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) 
     let rel = (orig as i32).wrapping_sub((at + 4) as i32);
     c.b[c.n - 4..c.n].copy_from_slice(&rel.to_le_bytes());
     for i in 0..c.n { *mem.add(i) = c.b[i]; }
-    let mut old = 0u32;
-    if vprot(slot as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
-    slot.write_unaligned(mem as u32);
-    vprot(slot as *mut u8, 4, old, &mut old);
-    true
+    // startup-death-1224: can't fault if the loader / another patcher takes the page back (vprot.rs write_nofault)
+    let _ = vprot;
+    crate::vprot::write_nofault(slot as *mut u8, &(mem as u32).to_le_bytes())
 }
 // Playtest 006 (owner: "Q drops everything in his hands; make it Holster like in the inventory"): the key the player's
 // Hitman.cfg maps to EmptyHands (stock Q) is taken here (window.rs) and runs the item menu's own InvNothing row - the
@@ -76,6 +84,11 @@ pub(crate) unsafe fn holster_init() {
     let sc = cfg_scan(b"\"EmptyHands\"");
     for (i, c) in b"InvNothing".iter().enumerate() { QI_PAT[QI_HOLSTER][i] = *c; }
     QI_HOLSTER_SC.store(sc, SeqCst);
+}
+/// mouse_turn.rs cfg_reload (a rebind on the stock key list): the holster key again (once holster_init ran).
+pub(crate) unsafe fn holster_rescan() {
+    if QI_READY.load(SeqCst) == 0 { return; }
+    QI_HOLSTER_SC.store(cfg_scan(b"\"EmptyHands\""), SeqCst);
 }
 /// Does this key message carry the holster key?
 pub(crate) fn holster_hit(lp: isize) -> bool {
@@ -153,7 +166,9 @@ pub(crate) unsafe fn qi_rank(slot: usize, nm: usize) -> Option<usize> {
 pub(crate) unsafe fn qi_list(nv: &Nav) -> usize {
     let vt = rl(nv, VT_INVLIST);
     let c = QI_LIST.load(SeqCst);
-    if c != 0 && ok(c, 0xd8) && u32at(c) == vt { return c; }
+    // Q44: the menu is made again by every load (a new InventoryList), and a freed list can keep its vtable bytes:
+    // the cache holds only while the engine's object table still says this ref is this object (checkpoint.rs obj_of)
+    if c != 0 && ok(c - 4, 0xdc) && u32at(c) == vt && crate::checkpoint::obj_of(nv, u32at(c - 4)) == c { return c; }
     let mut found = 0;
     for_objects(nv, &mut |p| {
         if found != 0 || u32at(p) != vt { return; }
@@ -218,7 +233,7 @@ pub(crate) unsafe fn qi_owns(slot: usize) -> Option<bool> {
     if !hero_ids_ok(nv, h) { return None; }
     let grp = items_group(nv);
     if grp == 0 { return None; }
-    let mut ws = [0usize; 64];
+    let mut ws = [0usize; crate::checkpoint::INV_MAX];
     let n = inventory(nv, h, &mut ws);
     let mut unknown = false;
     for &w in &ws[..n] {
@@ -227,6 +242,9 @@ pub(crate) unsafe fn qi_owns(slot: usize) -> Option<bool> {
         let model = obj_name(u32at(w + 0x70));
         if model != 0 && (qi_match(model, b"Ammo*") || qi_match(model, b"PistolAmmo")) { continue; }
         let nm = obj_name(template_of(grp, w));
+        // no model at all (giveall leaves some; seen since the list is read past its 32nd item): no weapon, so a slot of
+        // named kinds passes over it; the "everything else" slot still can't tell
+        if model == 0 && !(QI_PAT[slot][0] == b'?' && QI_PAT[slot][1] == 0) { continue; }
         if nm == 0 { unknown = true; continue; }
         if qi_rank(slot, nm).is_some() { return Some(true); }
     }
@@ -349,11 +367,14 @@ pub(crate) unsafe fn qi_tick(now: u32) {
                 }
                 QI_AT.store(now.wrapping_add(10) as usize, SeqCst); return;
             }
+            // the stub took the jump, but the menu may have closed meanwhile (list 0 = nothing to write to; Antigravity
+            // 12-25): no bar write and no click on whatever is under the centre now
+            if !open { stop(false); return; }
             let ty = f32::from_bits(QI_TARGET.load(SeqCst) as u32);
             let ti = (0..QI_NROWS).find(|&i| QI_ROWS[i].0 == ty).unwrap_or(0);
             let by = QI_ROWS[ti].0 + 4.0;
             ((list + 0xd4) as *mut f32).write_unaligned(by);
-            if QI_SELBAR != 0 && ok(QI_SELBAR, 0x10) { ((QI_SELBAR + 0xc) as *mut f32).write_unaligned(by); }
+            qi_bar_poke(by);
             if !qi_takes() {                                        // highlight only: the player clicks
                 QI_LAST.store(QI_NROWS | (ti << 8) | 0x4000_0000 | 0x8000_0000, SeqCst);
                 stop(false); return;
@@ -391,6 +412,8 @@ unsafe fn w_wait(now: u32, ms: u32, f: usize) {
     W_FAT.store(CUI_FRAMES.load(SeqCst).wrapping_add(f), SeqCst);
 }
 pub(crate) static W_UNTIL: AtomicUsize = AtomicUsize::new(0);
+/// when wheel_tick pressed its key: the release waits for key_release_ok (2 frames and 40 ms), as wheel.rs does
+static W_DOWN_MS: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static W_DIR: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static W_HWND: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static W_OPEN_AT: AtomicUsize = AtomicUsize::new(0);              // when the menu was first seen open (0 = not yet)
@@ -447,11 +470,14 @@ pub(crate) unsafe fn wheel_tick(now: u32) {
     match st {
         0 => {
             W_UNTIL.store(now.wrapping_add(3000) as usize, SeqCst);
-            if open { W_STATE.store(2, SeqCst); W_OPEN_AT.store(now as usize | 1, SeqCst); return; }   // already open: no wait
+            if open { W_STATE.store(2, SeqCst); W_OPEN_AT.store((now as usize).max(1), SeqCst); return; }   // already open: no wait
             W_OPEN_AT.store(0, SeqCst);
-            qi_key(h, 0x22, false); W_STATE.store(1, SeqCst); w_wait(now, 40, 1);
+            qi_key(h, 0x22, false); W_DOWN_MS.store(now as usize, SeqCst); W_STATE.store(1, SeqCst); w_wait(now, 40, 1);
         }
-        1 => { qi_key(h, 0x22, true); W_STATE.store(2, SeqCst); w_wait(now, 30, 1); }
+        1 => {
+            if !key_release_ok(W_DOWN_MS.load(SeqCst) as u32, now) { w_wait(now, 10, 1); return; }   // one frame is not enough at high fps
+            qi_key(h, 0x22, true); W_STATE.store(2, SeqCst); w_wait(now, 30, 1);
+        }
         2 => {
             if !open {                                           // not open (yet), or closed by the player
                 if due(W_UNTIL.load(SeqCst)) || W_PEND.load(SeqCst) == 0 { wheel_reset(); }
@@ -460,12 +486,12 @@ pub(crate) unsafe fn wheel_tick(now: u32) {
             W_UNTIL.store(now.wrapping_add(3000) as usize, SeqCst);
             // a step right after the menu appears is lost: let it run ~60 ms first
             let oa = W_OPEN_AT.load(SeqCst);
-            if oa == 0 { W_OPEN_AT.store(now as usize | 1, SeqCst); w_wait(now, 60, 2); return; }
+            if oa == 0 { W_OPEN_AT.store((now as usize).max(1), SeqCst); w_wait(now, 60, 2); return; }
             let p = W_PEND.load(SeqCst);
             if p != 0 {
                 let vk = if p > 0 { 0x22 } else { 0x21 };
                 W_PEND.fetch_sub(if p > 0 { 1 } else { -1 }, SeqCst);
-                qi_key(h, vk, false); W_DIR.store(vk, SeqCst);
+                qi_key(h, vk, false); W_DIR.store(vk, SeqCst); W_DOWN_MS.store(now as usize, SeqCst);
                 W_STATE.store(3, SeqCst); w_wait(now, 25, 1); return;
             }
             let take = WHEEL_TAKE_MS.load(SeqCst) as u32;
@@ -476,7 +502,10 @@ pub(crate) unsafe fn wheel_tick(now: u32) {
                 W_STATE.store(4, SeqCst); w_wait(now, 50, 2);
             } else { w_wait(now, 20, 1); }
         }
-        3 => { qi_key(h, W_DIR.load(SeqCst), true); W_STATE.store(2, SeqCst); w_wait(now, 25, 1); }
+        3 => {
+            if !key_release_ok(W_DOWN_MS.load(SeqCst) as u32, now) { w_wait(now, 10, 1); return; }
+            qi_key(h, W_DIR.load(SeqCst), true); W_STATE.store(2, SeqCst); w_wait(now, 25, 1);
+        }
         _ => {
             (nv.post.unwrap())(h, 0x0202, 0, CLICK_AT.load(SeqCst) as isize);
             wheel_reset();

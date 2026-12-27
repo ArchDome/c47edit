@@ -210,3 +210,42 @@ def baseline_ini(**extra):
     try: yield
     finally:
         shutil.copy2(bak, ini); os.remove(bak)
+
+def displays():
+    """[(device name, width, height, primary)] of the displays attached to the desktop now (EnumDisplayDevicesA +
+    ENUM_CURRENT_SETTINGS)."""
+    import ctypes
+    out = []; u = ctypes.windll.user32
+    for i in range(16):
+        dd = ctypes.create_string_buffer(424); struct.pack_into("<I", dd, 0, 424)
+        if not u.EnumDisplayDevicesA(None, i, dd, 0): break
+        name = dd.raw[4:36].split(b"\0")[0]; flags = struct.unpack_from("<I", dd, 164)[0]
+        if not flags & 1: continue                                   # DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+        dm = ctypes.create_string_buffer(220); struct.pack_into("<H", dm, 36, 156)
+        if u.EnumDisplaySettingsA(name, 0xFFFFFFFF, dm):
+            w, h = struct.unpack_from("<2i", dm, 108); out.append((name.decode(), w, h, bool(flags & 4)))
+    return out
+
+def display_modes():
+    """{(w, h)} the primary display offers (EnumDisplaySettingsA(NULL, i)): what c47gfx lists in Options > Graphics."""
+    import ctypes
+    modes = set(); dm = ctypes.create_string_buffer(220); struct.pack_into("<H", dm, 36, 156)
+    i = 0
+    while ctypes.windll.user32.EnumDisplaySettingsA(None, i, dm):
+        modes.add(struct.unpack_from("<2i", dm, 108)); i += 1
+    return modes
+
+def no_wide_display(sizes=()):
+    """None when the primary display offers a widescreen mode (w > 1.4 h) and every size in `sizes`; else the reason,
+    for a "SKIP: " line. Q22: the owner's 2560x1440 main monitor drops out of Windows when it sleeps (12-22 ~05:00-11:00
+    only DISPLAY2, 1080x1920 portrait, was attached): Options > Graphics then lists portrait sizes only and the
+    widescreen / 1280x720 checks failed overnight - the machine, not the mod."""
+    modes = display_modes()
+    wide = [m for m in modes if m[0] * 10 > m[1] * 14]
+    missing = [s for s in sizes if tuple(s) not in modes]
+    if wide and not missing: return None
+    return ("no wide display attached (displays now: %s; the primary offers %d sizes, %d widescreen%s) - the owner's "
+            "main monitor is probably asleep" % (", ".join("%s %dx%d%s" % (n.split("\\")[-1], w, h, " primary" if p else "")
+                                                         for n, w, h, p in displays()) or "none",
+                                                 len(modes), len(wide),
+                                                 ", missing %s" % ", ".join("%dx%d" % tuple(s) for s in missing) if missing else ""))

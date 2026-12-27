@@ -7,11 +7,19 @@
 //! (weapon wheel 0.25, second wind, fast forward, the frozen load screen) are not bullet time and cost nothing.
 //!
 //! The bar refills from what 47 does (percent of the bar, [SlowMo] table, read at each level load):
-//!   Kill=15       a kill by 47's gun that was not a headshot (badass.rs: the victim 47 last shot died)
-//!   Headshot=35   a kill by a headshot (RR_StHsKill), instead of Kill
-//!   Takedown=30   any other kill (wire, knife, syringe kill, unarmed, pushed) and a non-target put to sleep
-//!   Objective=60  an objective flipped to done (rating.rs objective list)
+//!   Kill=30       a kill by 47's gun that was not a headshot (badass.rs: the victim 47 last shot died)
+//!   Headshot=70   a kill by a headshot (RR_StHsKill), instead of Kill
+//!   Takedown=60   any other kill (wire, knife, syringe kill, unarmed, pushed) and a non-target put to sleep
+//!   Objective=120 an objective flipped to done (rating.rs objective list; over 100 = a full bar)
 //!   Start=100     the bar at the start of a mission
+//! (owner 12-23: refills doubled from 15 / 35 / 30 / 60; the bar is called "Focus" in everything the player reads.)
+//! Passive refill (owner 12-23), by the mission's difficulty (respawn.rs rp_difficulty_now: 0 Easy, 1 Normal,
+//! 2 Professional; the engine keeps it in the profile, +0x14 of the current savegame entry): an empty bar fills on its
+//! own in RegenEasy=45 / RegenNormal=150 / RegenPro=0 seconds (0 = no passive refill). Counted in GAME time
+//! (sus_now: the engine's clock, so the fps doesn't matter and fast forward speeds it up) and only in played frames;
+//! it pauses while Focus is in use (the bar drains then). Combat doesn't pause it (kept simple).
+//! The look: each frame sm_frame tells c47gfx whether bullet time runs (c47gfx_post_focus: a cool tint + trail blur).
+
 //! Counted as running totals against the numbers when this mission copy began (a load: the saved stats are not new
 //! deeds), so a kill the rating polls later than its headshot still pays once. The bar is the scene int RR_SlowFill
 //! (fill x10 + 1; 0 = a new mission), so saves.rs saves and restores it. Drawn bottom left, right of the Silent
@@ -23,10 +31,15 @@ use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 pub(crate) static SM_ON: AtomicUsize = AtomicUsize::new(0);         // [SlowMo] Meter
 pub(crate) static SM_INF: AtomicUsize = AtomicUsize::new(0);        // cheat "bullet time" (cheats.rs): the bar never drains
 static mut SECS: f32 = 3.0;
-static mut V_KILL: f32 = 15.0;
-static mut V_HEAD: f32 = 35.0;
-static mut V_TAKE: f32 = 30.0;
-static mut V_OBJ: f32 = 60.0;
+static mut V_KILL: f32 = 30.0;
+static mut V_HEAD: f32 = 70.0;
+static mut V_TAKE: f32 = 60.0;
+static mut V_OBJ: f32 = 120.0;
+static mut REGEN_S: [f32; 3] = [45.0, 150.0, 0.0];                 // RegenEasy / RegenNormal / RegenPro: empty -> full, s (0 = none)
+static mut LAST_GT: f32 = -1.0;                                     // game time at the last played frame (sus_now)
+static mut REGEN_ACC: f32 = 0.0;                                    // tests: percent refilled passively
+static GFX_FN: AtomicUsize = AtomicUsize::new(0);                  // c47gfx_post_focus (1 = looked, none)
+static mut GFX_SENT: i32 = -1;
 static mut V_START: f32 = 100.0;
 const BULLET: f32 = 0.1;
 const GRACE_MS: u32 = 2000;                                         // after a new 47 / a load: the counts settle first
@@ -40,9 +53,10 @@ static mut LAST_T: u32 = 0;
 static mut ACTIVE: bool = false;                                    // bullet time running (last played frame)
 static mut FLASH_UNTIL: u32 = 0;                                    // the bar flashes after a refill
 /// Tests: [0] frames run, [1] fill x10, [2] bullet-time frames drained, [3] times bullet time was stopped (empty),
-/// [4] refills, [5] last refill x10, [6] frames drawn, [7] the time scale x1000 at the last look.
+/// [4] refills, [5] last refill x10, [6] frames drawn, [7] the time scale x1000 at the last look,
+/// [8] passive refill x1000 (percent), [9] the difficulty regen used (0..2), [10] frames the look was asked on.
 #[no_mangle]
-pub static mut c47menu_slowmo: [i32; 8] = [0; 8];
+pub static mut c47menu_slowmo: [i32; 11] = [0; 11];
 unsafe fn d(i: usize) -> *mut i32 { (core::ptr::addr_of_mut!(c47menu_slowmo) as *mut i32).add(i) }
 unsafe fn now_ms() -> u32 { match TICKS { Some(t) => t(), None => 0 } }
 unsafe fn scale_ptr(nv: &Nav) -> Option<*mut f32> {
@@ -54,23 +68,51 @@ unsafe fn scale_ptr(nv: &Nav) -> Option<*mut f32> {
 pub(crate) unsafe fn sm_settings(get: &mut dyn FnMut(&[u8]) -> Option<i32>) {
     if let Some(v) = get(b"Meter\0") { SM_ON.store((v != 0) as usize, SeqCst); }
     if let Some(v) = get(b"Seconds\0") { SECS = (v as f32).clamp(1.0, 60.0); }
-    if let Some(v) = get(b"Kill\0") { V_KILL = v.clamp(0, 100) as f32; }
-    if let Some(v) = get(b"Headshot\0") { V_HEAD = v.clamp(0, 100) as f32; }
-    if let Some(v) = get(b"Takedown\0") { V_TAKE = v.clamp(0, 100) as f32; }
-    if let Some(v) = get(b"Objective\0") { V_OBJ = v.clamp(0, 100) as f32; }
+    if let Some(v) = get(b"Kill\0") { V_KILL = v.clamp(0, 200) as f32; }
+    if let Some(v) = get(b"Headshot\0") { V_HEAD = v.clamp(0, 200) as f32; }
+    if let Some(v) = get(b"Takedown\0") { V_TAKE = v.clamp(0, 200) as f32; }
+    if let Some(v) = get(b"Objective\0") { V_OBJ = v.clamp(0, 200) as f32; }
+    if let Some(v) = get(b"RegenEasy\0") { REGEN_S[0] = v.clamp(0, 3600) as f32; }
+    if let Some(v) = get(b"RegenNormal\0") { REGEN_S[1] = v.clamp(0, 3600) as f32; }
+    if let Some(v) = get(b"RegenPro\0") { REGEN_S[2] = v.clamp(0, 3600) as f32; }
     if let Some(v) = get(b"Start\0") { V_START = v.clamp(0, 100) as f32; }
 }
 
 /// rating.rs: a new 47 (new mission / a load).
-pub(crate) unsafe fn sm_reset() { GRACE_UNTIL = now_ms().wrapping_add(GRACE_MS) | 1; WROTE = -1; ACTIVE = false; }
+pub(crate) unsafe fn sm_reset() { GRACE_UNTIL = now_ms().wrapping_add(GRACE_MS) | 1; WROTE = -1; ACTIVE = false; LAST_GT = -1.0; gfx_focus(false); }
+
+/// Tell c47gfx (if loaded) whether bullet time runs: its Focus look fades in / out (post.rs c47gfx_post_focus).
+unsafe fn gfx_focus(on: bool) {
+    if GFX_SENT == on as i32 { return; }
+    let mut f = GFX_FN.load(SeqCst);
+    if f == 0 {
+        let m = module(b"c47gfx.asi");
+        if m.is_null() { return; }
+        let e = export(m, b"c47gfx_post_focus");
+        f = if e == 0 { 1 } else { e };
+        GFX_FN.store(f, SeqCst);
+    }
+    GFX_SENT = on as i32;
+    if f > 1 { (core::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(f))(on as usize); }
+}
 
 /// rating.rs rt_draw, every frame of a rated mission, after badass.rs ba_frame (`s` = this frame's stats).
 pub(crate) unsafe fn sm_frame(nv: &Nav, s: &Stats) {
     let t = now_ms();
     let dt = t.wrapping_sub(LAST_T).min(100) as f32;
     LAST_T = t;
-    if SM_ON.load(SeqCst) == 0 || !ba_playing() { ACTIVE = false; return; }
+    if !ba_playing() { ACTIVE = false; LAST_GT = -1.0; gfx_focus(false); return; }
+    if SM_ON.load(SeqCst) == 0 {                                    // no meter: the look still follows bullet time
+        ACTIVE = false; LAST_GT = -1.0;
+        let bt = match scale_ptr(nv) { Some(p) => (p.read_unaligned() - BULLET).abs() < 0.002, None => false };
+        if bt { *d(10) += 1; }
+        gfx_focus(bt);
+        return;
+    }
     *d(0) += 1;
+    let gt = sus_now(nv);
+    let gdt = if LAST_GT >= 0.0 && gt > LAST_GT && gt - LAST_GT < 0.5 { gt - LAST_GT } else { 0.0 };
+    LAST_GT = gt;
     // the bar: the scene int is the truth (a load puts the saved one back)
     let v = scene_int(nv, b"RR_SlowFill\0");
     if v != WROTE { FILL = if v > 0 { ((v - 1) as f32 / 10.0).clamp(0.0, 100.0) } else { V_START }; }
@@ -104,6 +146,16 @@ pub(crate) unsafe fn sm_frame(nv: &Nav, s: &Stats) {
             if FILL <= 0.0 { p.write_unaligned(1.0); *d(3) += 1; ACTIVE = false; }
         }
     }
+    // passive refill (game time, by difficulty), not while Focus is in use
+    let diff = rp_difficulty_now().min(2);
+    *d(9) = diff as i32;
+    let rs = REGEN_S[diff];
+    if !ACTIVE && rs > 0.0 && gdt > 0.0 && FILL < 100.0 && SM_INF.load(SeqCst) == 0 {
+        let add = (gdt / rs * 100.0).min(100.0 - FILL);
+        FILL += add; REGEN_ACC += add; *d(8) = (REGEN_ACC * 1000.0) as i32;
+    }
+    if ACTIVE { *d(10) += 1; }
+    gfx_focus(ACTIVE);
     *d(1) = (FILL * 10.0) as i32;
     let nvv = (FILL * 10.0) as i32 + 1;
     if nvv != v { set_scene_int(nv, b"RR_SlowFill\0", nvv); }
@@ -178,26 +230,28 @@ pub(crate) unsafe fn sm_draw(g: &Gl, hdc: usize) {
     if FILL <= 0.0 { rects[1].4.3 = 0.0; }
     hud_rects(g, hdc, &rects);
     let ty = y0 - ch * 0.008;
-    ov_draw_pos(g, hdc, b"SLOW-MO\0", Some(x0), Some(ty), HUD_TEXT, 0.55);
+    ov_draw_pos(g, hdc, b"FOCUS\0", Some(x0), Some(ty), HUD_TEXT, 0.55);
     // the label's box, as ov_draw_pos sizes it (font height max(14, ch / 24) x scale; ~0.56 of that per character)
     let fh = (ch / 24.0).max(14.0) * 0.55;
     hud_bar_note(2, [x0, y0, x1, y1]);
-    hud_bar_note(3, [x0, ty - fh, x0 + 7.0 * fh * 0.56, ty]);
+    hud_bar_note(3, [x0, ty - fh, x0 + 5.0 * fh * 0.56, ty]);
     *d(6) += 1;
 }
 
 /// Test export: op 0 = read c47menu_slowmo[`v`], 1 = set the bar to `v` percent, 2 = the time scale x1000,
-/// 3 = set the time scale to `v` / 1000 (as the SlowMotion key does), 4 = the switch on (`v` = 1) / off.
+/// 3 = set the time scale to `v` / 1000 (as the SlowMotion key does), 4 = the switch on (`v` = 1) / off,
+/// 5 = zero the passive-refill counter.
 #[no_mangle]
 pub extern "system" fn c47menu_slowmo_test(op: usize, v: usize) -> isize {
     unsafe {
         let nv = match &NAV { Some(n) => n, None => return -1 };
         match op {
-            0 => if v < 8 { *d(v) as isize } else { -1 },
+            0 => if v < 11 { *d(v) as isize } else { -1 },
             1 => { FILL = (v as f32).min(100.0); let x = (FILL * 10.0) as i32 + 1; set_scene_int(nv, b"RR_SlowFill\0", x); WROTE = x; 1 }
             2 => match scale_ptr(nv) { Some(p) => (p.read_unaligned() * 1000.0) as isize, None => -1 },
             3 => match scale_ptr(nv) { Some(p) => { p.write_unaligned(v as f32 / 1000.0); 1 } None => -1 },
             4 => { SM_ON.store((v != 0) as usize, SeqCst); 1 }
+            5 => { REGEN_ACC = 0.0; *d(8) = 0; 1 }
             _ => -1,
         }
     }

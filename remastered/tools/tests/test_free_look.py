@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 from pe_util import Bin
 
+MUTATE = [("ini", "c47turn", "Camera", "FreeLook", "0")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 
 def wrap(a): return (a + 180) % 360 - 180

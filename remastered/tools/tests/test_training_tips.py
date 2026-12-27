@@ -16,7 +16,9 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, pscr, rr_training_tips as T, c47spk as S
 
-REL = os.path.join(C47, "build", "release")
+STOCK = "--stock" in sys.argv   # the clean install (feature training_tips off): locale + C0_1 static, the clean C0_1 live: expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
+REL = os.path.join(C47, "Hitman Codename 47 GOG FRESH") if STOCK else os.path.join(C47, "build", "release")
 ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print("%-4s %s %s" % ("ok" if cond else "FAIL", name, extra))
@@ -37,8 +39,15 @@ def static():
 
 def live():
     shown = []; tips = []; disp = []; errs = []
-    g = headless.Game("C0_Training/C0_1.zip", cmds=["god 1"], text=True, lock=True, timeout=120)
+    path, rel = None, "C0_Training/C0_1.zip"
+    if STOCK:                                   # a private copy of the clean C0_1 (no tips in its MissionControl)
+        import shutil
+        clean = os.path.join(REL, "C0_Training", "C0_1.zip")
+        path, rel = headless.cached_level("C0_Training", lambda p: shutil.copy2(clean, p), key=("training_tips_stock", 1), depends=[clean])
+        rel = rel.replace("\\", "/")
     try:
+      g = headless.Game(rel, cmds=["god 1"], text=True, lock=True, timeout=120)
+      try:
         g.capture_log()
         for _ in range(200):                                      # up to 100 s of game time
             g.advance(0.5)
@@ -53,8 +62,10 @@ def live():
                 if "/RRTips/" in key: shown.append((round(tm, 1), key.rsplit("/", 1)[-1], txt[:40]))
             if len(disp) >= 2 and len(shown) >= 2: break
         alive = g.alive()
-    finally:
+      finally:
         g.close()
+    finally:
+        if path and os.path.exists(path): os.remove(path)
     print("RRTIP:", tips); print("RRTIPSHOW:", disp); print("shown:", shown)
     check("Camera then Saves tips posted (MissionControl)", tips[:2] == ["Camera", "Saves"], str(tips))
     check("a dummy showed both (Dummy.sdl)", disp[:2] in (["CameraK", "SavesK"], ["CameraP", "SavesP"]), str(disp))

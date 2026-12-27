@@ -10,6 +10,8 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, testcopy
 
+STOCK = "--stock" in sys.argv   # the clean install's C4_3 as the "built" level (fence_shortcut off); a const sabotage
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 FENCE_Z = -17160.0
 START = np.array([51800.0, 120.0, -17000.0])
 
@@ -29,7 +31,8 @@ def walk(src):
         if os.path.exists(path): os.remove(path)
 
 def main():
-    built = walk(os.path.join(headless.GAME, "C4_ColombianRainForest", "C4_3.zip"))
+    built = walk(os.path.join(C47, "Hitman Codename 47 GOG FRESH", "C4_ColombianRainForest", "C4_3.zip") if STOCK
+                 else os.path.join(headless.GAME, "C4_ColombianRainForest", "C4_3.zip"))
     vanilla = walk(os.path.join(C47, "Hitman Codename 47 GOG FRESH", "C4_ColombianRainForest", "C4_3.zip"))
     print("built:   z %.0f -> %.0f" % built)
     print("vanilla: z %.0f -> %.0f (fence intact)" % vanilla)

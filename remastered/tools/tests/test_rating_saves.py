@@ -15,6 +15,7 @@ import test_checkpoint as tc
 
 RUN_ALONE = True
 ASI = tc.ASI
+MUTATE = [("feature_off", "saves"), ("ini", "c47menu", "Menu", "Rating", "0")]   # tests/mutate.py (audit batch 9)
 IDX = dict(circle=0, lost=1, shots=2, disg=3, k_guard=4, k_civ=5, k_target=6, bodies=7, witnesses=8, spotted=9, alarms=10, time=11)
 
 def main():

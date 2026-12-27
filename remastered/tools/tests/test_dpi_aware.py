@@ -7,7 +7,7 @@ Started through the real ASI loader (the widescreen fix's dsound.dll, pulled in 
 every scripts\\*.asi of the test install), then read from outside:
   - the process's DPI awareness (user32 GetDpiAwarenessContextForProcess) and
   - the GAME WINDOW's own awareness (GetWindowDpiAwarenessContext) - what decides whether Windows scales it.
-Pass = both per-monitor aware (2). `--stock`: c47gfx.asi hidden (expected to FAIL: 0 = unaware).
+Pass = both per-monitor aware (2). `--stock`: c47gfx.asi's DllMain skipped (expected to FAIL: 0 = unaware).
 """
 import ctypes, os, sys
 from ctypes import wintypes
@@ -22,17 +22,19 @@ u32.GetDpiAwarenessContextForProcess.argtypes = [wintypes.HANDLE]
 u32.GetWindowDpiAwarenessContext.restype = ctypes.c_void_p
 u32.GetWindowDpiAwarenessContext.argtypes = [wintypes.HWND]
 u32.GetAwarenessFromDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+# the module switch (tests/mutate.py const; c47gfx comes in through the install's ASI loader, so no_plugin can't
+# drop it and the test pops C47GFX_NO_DPI): c47gfx.asi hidden (= --stock)
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
 NAMES = {-1: "invalid", 0: "unaware", 1: "system aware", 2: "per-monitor aware"}
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     os.environ.pop("C47GFX_NO_DPI", None)          # headless keeps test games unaware (menu clicks); not here
-    asi = os.path.join(headless.GAME, "scripts", "c47gfx.asi"); hidden = asi + ".off"
-    if stock and os.path.exists(asi): os.replace(asi, hidden)
-    try:
-        g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, sound=True)
-    finally:
-        if os.path.exists(hidden): os.replace(hidden, asi)
+    # stock: the install's c47gfx.asi is mapped but its DllMain made a no-op (headless.SKIP_SCRIPTS). It used to be
+    # renamed in the SHARED test install for the start, so any other game starting meanwhile lost it too (audit batch 3)
+    if stock: headless.SKIP_SCRIPTS.add("c47gfx.asi")
+    g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, sound=True)
     ok = False
     try:
         g.advance(2)
@@ -42,7 +44,7 @@ def main():
         k32.CloseHandle(h)
         win = u32.GetAwarenessFromDpiAwarenessContext(u32.GetWindowDpiAwarenessContext(g.hwnd))
         loaded = "c47gfx.asi" in g.p.modules()
-        print("c47gfx loaded: %s; process: %s (%d); game window: %s (%d)" % (loaded, NAMES.get(proc, proc), proc,
+        print("c47gfx mapped: %s (its DllMain skipped: %s); process: %s (%d); game window: %s (%d)" % (loaded, stock, NAMES.get(proc, proc), proc,
               NAMES.get(win, win), win))
         ok = proc == 2 and win == 2 and g.alive()
     finally:

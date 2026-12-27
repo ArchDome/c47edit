@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 import numpy as np
 
+MUTATE = [("no_plugin", "c47turn"), ("ini", "c47menu", "Menu", "CameraDistanceKey", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 PLUG = os.path.join(TOOLS, "test-results", "camera_modes_plugins")
 

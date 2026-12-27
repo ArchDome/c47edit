@@ -20,6 +20,99 @@ FEATURES = os.path.join(ROOT, "features.ini")
 BACKUP_NAME = "_RemasteredRestored_backup"
 ADDED_NAME = "_RemasteredRestored_added.txt"     # files the mod added (no original): uninstall deletes them
 INI_COPY = "Hitman.ini.before_RemasteredRestored"   # your Hitman.ini as it was before the first max-graphics install
+INI_RECORD = "_RemasteredRestored_inis"          # each .ini the mod ships, as the last install wrote it (merge_ini)
+WORK_PREFIX = "_c47rr_work_"                     # the build's work folder in the game folder (removed after; a stale one too)
+PART = ".c47rr_part"                             # a file being copied: renamed to its real name only once complete
+MANIFEST = "MANIFEST.txt"                        # data\MANIFEST.txt: "<size><TAB><path>" of every file of data\ (package_nexus)
+
+class InstallError(Exception):
+    """A problem the player can fix (game running, folder not writable, download not extracted ...): the message is
+    shown on its own, without a traceback."""
+
+def copy_file(src, dst):
+    """Copy src to dst so dst is never left half-written: an interrupted copy (window closed, power cut, disk full)
+    leaves only dst + PART, never a truncated dst - a truncated file in the backup folder would be taken for the
+    player's original on every later run. A read-only dst (a game copied from CD) is made writable first."""
+    os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+    if os.path.exists(dst) and not os.access(dst, os.W_OK):
+        os.chmod(dst, 0o666)
+    tmp = dst + PART
+    if os.path.exists(tmp): os.chmod(tmp, 0o666); os.remove(tmp)     # a cut-off copy's leftover (copy2 keeps read-only)
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+
+def write_text_file(path, text):
+    """Write text (latin-1, newlines as given) the same never-half-written way as copy_file."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    if os.path.exists(path) and not os.access(path, os.W_OK):
+        os.chmod(path, 0o666)
+    with open(path + PART, "w", encoding="latin-1", newline="") as f: f.write(text)
+    os.replace(path + PART, path)
+
+def clean_leftovers(game):
+    """Work folders and half-copied files of an install that was cut off (closed window, crash): hundreds of MB that
+    nothing else would ever remove."""
+    for d in os.listdir(game):
+        if d.startswith(WORK_PREFIX) and os.path.isdir(os.path.join(game, d)):
+            shutil.rmtree(os.path.join(game, d), ignore_errors=True)
+    for d, ds, fs in os.walk(game):
+        for f in fs:
+            if f.endswith(PART):
+                try: os.chmod(os.path.join(d, f), 0o666); os.remove(os.path.join(d, f))
+                except OSError: pass
+
+def preflight(game):
+    """Checks before anything in the game folder changes: the folder can be written, the game is not running."""
+    probe = os.path.join(game, "_c47rr_write_test.tmp")
+    try:
+        open(probe, "w").close(); os.remove(probe)
+    except OSError:
+        raise InstallError("Windows does not let the installer change files in\n  %s\n"
+                           "Right-click the installer and pick 'Run as administrator', or move the game out of"
+                           " 'Program Files'. Nothing was changed." % game)
+    exe = os.path.join(game, "hitman.exe")
+    if os.path.exists(exe) and os.access(exe, os.W_OK):         # (a read-only hitman.exe can't tell us anything)
+        try:
+            open(exe, "r+b").close()
+        except OSError:
+            raise InstallError("Hitman: Codename 47 is running (hitman.exe is in use). Close the game, then try again."
+                               " Nothing was changed.")
+    clean_leftovers(game)
+
+def check_package():
+    """The installer's own folder must hold features.ini and data\\ (the whole download, extracted). Run straight out of
+    the .zip in Explorer, Windows unpacks only the exe into a temporary folder."""
+    if not os.path.isfile(FEATURES) or not os.path.isdir(os.path.join(DATA, "assets")):
+        raise InstallError("The installer's files were not found next to it (features.ini and the data folder).\n"
+                           "Extract the whole download first (right-click the .zip > Extract All), then run\n"
+                           "\"C47 Remastered and Restored.exe\" from the extracted folder.")
+    # every file of data\ as packaged (package_nexus writes MANIFEST.txt): an antivirus often quarantines the mod's
+    # DLLs (unsigned: c47load.dll, dsoal.dll, the .asi plugins) and a cut-off download / extraction leaves files out;
+    # the build then went ahead without them and the game started with features silently missing
+    man = os.path.join(DATA, MANIFEST)
+    if os.path.isfile(man):
+        bad = []
+        for line in open(man, encoding="utf-8"):
+            size, _, rel = line.rstrip("\n").partition("\t")
+            p = os.path.join(DATA, rel)
+            if rel and (not os.path.isfile(p) or str(os.path.getsize(p)) != size): bad.append(rel.replace("/", "\\"))
+        if bad:
+            raise InstallError("%d of the installer's own files are missing or damaged, e.g.\n  %s\n"
+                               "Your antivirus may have taken them (the mod's DLL and .asi files are unsigned): restore them\n"
+                               "from its quarantine and allow this folder, or extract the download again. Nothing was changed."
+                               % (len(bad), "\n  ".join("data\\" + b for b in bad[:8])))
+
+def check_space(game, backup, rels):
+    """Enough free space on the game's drive for the install (refused before anything changes, not half way through
+    with "No space left on device"): the originals still to back up + the build's work copy of data\\ + the release
+    it writes (~300 MB) - about 1 GB the first time, a little less later."""
+    need = sum(os.path.getsize(os.path.join(game, r)) for r in rels
+               if os.path.isfile(os.path.join(game, r)) and not os.path.exists(os.path.join(backup, r)))
+    need += sum(os.path.getsize(os.path.join(d, f)) for d, ds, fs in os.walk(DATA) for f in fs) + 300 * 2**20
+    free = shutil.disk_usage(game).free
+    if free < need:
+        raise InstallError("Not enough free space on the game's drive: the install needs about %.1f GB while it runs,"
+                           " %.1f GB is free.\nFree some space, then try again. Nothing was changed." % (need / 2**30, free / 2**30))
 
 def max_graphics(game, B):
     """First install with max_graphics on: Hitman.ini gets the maximum-quality graphics keys (a copy of the old
@@ -137,7 +230,70 @@ def sound_channels(game, B, uninstall=False):
     open(cfg, "w", encoding="latin-1", newline="").write(new)
     print("Hitman.cfg: %d sound channels (was %d)" % (B.SOUND_CHANNELS, B.numbuffers(text)))
 
-EAX_NOTE = "_RemasteredRestored_eax.txt"                 # eax_reverb: the files that step created (uninstall / switching off removes them)
+KEYS_NOTE = "Hitman.cfg.Controls_before_RemasteredRestored"   # default_keys: your key lines before the mod, verbatim
+# The game's own key set as shipped (EngineData's WSAD default table 0x0ff930c8 = the GOG Hitman.cfg; the key list's
+# "IOI original" button): W run, S walk forward, A / D turn ...
+STOCK_KEYS = [("WalkForward", 31), ("WalkBackWard", 45), ("WalkLeft", 44), ("WalkRight", 46), ("Run", 17), ("TurnLeft", 30),
+              ("TurnRight", 32), ("LeanOutLeft", 16), ("LeanOutRight", 18), ("Sneak", 5), ("ToggleMouseControl", 4),
+              ("FireWeapon", 356), ("ReloadWeapon", 2), ("ToggleWeaponMode", 15), ("SelectNext2", 34), ("SelectPrev2", 20),
+              ("DropItemInHand", 33), ("DoAction", 57), ("ShowMap", 50), ("ShowLaptop", 59), ("ShowStatus", 60),
+              ("Binoculars", 3), ("EmptyHands", 19)]
+# "WASD (recommended)" (owner 2026-12-22, Q54 / Q54b: the default on new installs) = mod/setup/Hitman.cfg's key lines
+# (test_install_cli checks they are the same): the numpad set, then the WASD key per action (only an action's last
+# mapping acts), Binoculars / ToggleMouseControl / ShowStatus without a key (the mod replaces them; c47menu native_keys.rs).
+RECOMMENDED_KEYS = [("WalkForward", 76), ("WalkBackWard", 80), ("WalkLeft", 79), ("WalkRight", 81), ("Run", 72),
+                    ("TurnLeft", 75), ("TurnRight", 77), ("LeanOutLeft", 71), ("LeanOutRight", 73), ("Sneak", 78),
+                    ("ToggleMouseControl", 511), ("FireWeapon", 356), ("ReloadWeapon", 327), ("ToggleWeaponMode", 335),
+                    ("SelectNext2", 337), ("SelectPrev2", 329), ("DropItemInHand", 74), ("DoAction", 284), ("ShowMap", 50),
+                    ("ShowLaptop", 59), ("ShowStatus", 511), ("Binoculars", 511), ("EmptyHands", 338), ("WalkForward", 17),
+                    ("Run", 42), ("WalkLeft", 30), ("WalkRight", 32), ("WalkBackWard", 31), ("TurnLeft", 2),
+                    ("TurnRight", 3), ("LeanOutLeft", 44), ("LeanOutRight", 46), ("DoAction", 18), ("Sneak", 57),
+                    ("DropItemInHand", 34), ("EmptyHands", 16), ("ReloadWeapon", 19), ("ToggleWeaponMode", 45),
+                    ("ShowLaptop", 48)]
+_MAPPING = re.compile(r'<Mapping Action="(\w+)"([^>]*)>(.*?)</Mapping>[ \t]*(?:\r?\n)?', re.S)
+
+def _mappings(text):
+    """[(action, attributes, scan codes, match)] of every <Mapping> in Hitman.cfg text, in order."""
+    return [(m.group(1), m.group(2).strip(), tuple(int(c) for c in re.findall(r'SCode="(\d+)"', m.group(3))), m)
+            for m in _MAPPING.finditer(text)]
+
+def _acting(maps):
+    """Stock action -> the keys of its LAST mapping (the one the game uses)."""
+    return {a: k for a, _, k, _ in maps if not a.startswith("RR")}
+
+def default_keys(game, uninstall=False):
+    """New installs start on the mod's "WASD (recommended)" keys (owner 2026-12-22, Q54b). Only a Hitman.cfg whose stock
+    key lines are exactly the game's own shipped set (never changed) is rewritten: its key lines are saved verbatim in
+    KEYS_NOTE, then they become RECOMMENDED_KEYS (the mod's own RR... lines, if any, are kept). Changed keys, reinstalls
+    and updates (KEYS_NOTE there) are left alone. Uninstall puts the saved lines back - unless the keys were changed
+    since (then the player's keys stay). env C47RR_DEFAULT_KEYS=0: skipped (the tests' sabotage)."""
+    cfg, note = os.path.join(game, "Hitman.cfg"), os.path.join(game, KEYS_NOTE)
+    if not os.path.exists(cfg): return                       # (Steam ships none: the game makes its own at first start)
+    text = open(cfg, encoding="latin-1", newline="").read()
+    maps = _mappings(text)
+    span = (maps[0][3].start(), maps[-1][3].end()) if maps else None
+    rec = [(a, "", (k,), None) for a, k in RECOMMENDED_KEYS]
+    if uninstall:
+        if not os.path.exists(note): return
+        if span and _acting(maps) == _acting(rec):
+            old = open(note, encoding="latin-1", newline="").read()
+            open(cfg, "w", encoding="latin-1", newline="").write(text[:span[0]] + old + text[span[1]:])
+            print("Hitman.cfg: your keys from before the mod are back")
+        else:
+            print("Hitman.cfg: keys changed since the install - kept as they are")
+        os.remove(note); return
+    if os.environ.get("C47RR_DEFAULT_KEYS") == "0" or os.path.exists(note) or not span: return
+    stock = sorted((a, at, k) for a, at, k, _ in maps if not a.startswith("RR"))
+    if stock != sorted((a, "", (k,)) for a, k in STOCK_KEYS): return      # the player's own keys: never touched
+    nl = "\r\n" if "\r\n" in text else "\n"
+    block = "".join('<Mapping Action="%s">%s<Key SCode="%d"/>%s</Mapping>%s' % (a, nl, k, nl, nl) for a, k in RECOMMENDED_KEYS)
+    block += "".join(m.group(0) for a, _, _, m in maps if a.startswith("RR"))
+    open(note, "w", encoding="latin-1", newline="").write(text[span[0]:span[1]])
+    open(cfg, "w", encoding="latin-1", newline="").write(text[:span[0]] + block + text[span[1]:])
+    print("Hitman.cfg: keys set to the mod's WASD (recommended); the game's own set is one click away in Options >"
+          " Mouse & Keyboard (IOI original)")
+
+EAX_NOTE = "_RemasteredRestored_eax.txt"                # eax_reverb: the files that step created (uninstall / switching off removes them)
 EAX_DSOUND = "dsound.dll.before_RemasteredRestored"      # eax_reverb: the dsound.dll that was there (the widescreen fix's ASI loader)
 EAX_FILES = (("c47load.dll", "dsound.dll"), ("dsoal.dll", "dsoal.dll"), ("dsoal-aldrv.dll", "dsoal-aldrv.dll"), ("alsoft.ini", "alsoft.ini"))
 
@@ -176,6 +332,54 @@ def eax_reverb(game, B, uninstall=False):
     open(note, "w", encoding="utf-8").write("".join(f + chr(10) for f in sorted(made)))
     print("EAX reverb: DSOAL installed (dsound.dll is now the mod's loader); Options > Sound: tick Use hardware / Use EAX")
 
+_SECTION = re.compile(r"^\[([^\]]*)\]")
+
+def _ini_values(text):
+    """{(section, key) lower case: (key, value)} of the Key=value lines; the FIRST one counts, as for Windows'
+    GetPrivateProfileString, which the plugins read and write their ini files with."""
+    out = {}; sec = name = ""
+    for line in text.splitlines():
+        s = line.strip(); m = _SECTION.match(s)
+        if m: name = m.group(1).strip(); sec = name.lower(); continue
+        if not s or s[0] in ";#" or s.startswith("//") or "=" not in s: continue
+        k, v = s.split("=", 1)
+        out.setdefault((sec, k.strip().lower()), (name, k.strip(), v.strip()))
+    return out
+
+def merge_ini(new, installed, current):
+    """An update / reinstall writes the plugins' ini files anew (new keys, new defaults), but the player's own choices
+    in them (Options menu keys, subtitles, HUD size, the settings window's boxes ...) must stay. installed = the file as
+    the last install wrote it, current = the file now: every value that differs from installed (or a key the game or
+    the player added) is the player's and goes into new; everything else takes new's value."""
+    inst, cur = _ini_values(installed), _ini_values(current)
+    keep = {sk: kv for sk, kv in cur.items() if sk not in inst or inst[sk][2] != kv[2]}
+    if not keep: return new
+    nl = "\r\n" if "\r\n" in new else "\n"
+    lines = new.split(nl); sec = ""; seen = set(); anchor = {}; done = set()
+    for i, line in enumerate(lines):
+        s = line.strip(); m = _SECTION.match(s)
+        if m:
+            sec = m.group(1).strip().lower()
+            if sec in seen: sec = "\0dup"                         # a repeated section: Windows reads the first one
+            else: seen.add(sec); anchor[sec] = i
+            continue
+        if not s or s[0] in ";#" or s.startswith("//") or "=" not in s: continue
+        if sec in anchor: anchor[sec] = i
+        sk = (sec, s.split("=", 1)[0].strip().lower())
+        if sk in keep and sk not in done:
+            lines[i] = line[:line.index("=") + 1] + keep[sk][2]; done.add(sk)
+    adds, names = {}, {}
+    for (sec, k), (name, key, val) in keep.items():
+        if (sec, k) not in done: adds.setdefault(sec, []).append("%s=%s" % (key, val)); names[sec] = name
+    for sec in sorted((s for s in adds if s in anchor), key=lambda s: -anchor[s]):    # bottom up: indexes stay right
+        lines[anchor[sec] + 1:anchor[sec] + 1] = adds[sec]
+    tail = [s for s in adds if s not in anchor and s]        # (keys above every section: Windows never reads them)
+    if tail:
+        while lines and lines[-1] == "": lines.pop()
+        for sec in tail: lines += ["[%s]" % names[sec]] + adds[sec]
+        lines.append("")
+    return nl.join(lines)
+
 def read_added(game):
     p = os.path.join(game, ADDED_NAME)
     return set(l.strip() for l in open(p, encoding="utf-8") if l.strip()) if os.path.exists(p) else set()
@@ -203,8 +407,23 @@ def game_build(game):
     except (OSError, ValueError): return "unknown"
     return {0x3a3e13d1: "steam", 0x3a27b1fa: "gog"}.get(ts, "unknown")
 
+def path_argument(argv):
+    """The game folder given on the command line: the first argument that is not an option (--uninstall may come
+    first) and not the value of --contracts. Quotes and a trailing backslash are dropped ("D:\\Games\\Hitman\\" reaches
+    Python as D:\\Games\\Hitman")."""
+    args = list(argv[1:])
+    while args:
+        a = args.pop(0)
+        if a == "--contracts": args[:1] = []; continue
+        if a.startswith("--"): continue
+        return a.strip().strip('"').rstrip("\\/") or a
+    return None
+
 def find_game():
-    if len(sys.argv) > 1 and not sys.argv[1].startswith("--") and is_game(sys.argv[1]): return sys.argv[1]
+    given = path_argument(sys.argv)
+    if given is not None:                       # a folder was named: never quietly install into a different one
+        if is_game(given): return os.path.abspath(given)
+        raise InstallError("hitman.exe was not found in\n  %s\nGive the folder that holds hitman.exe." % given)
     for c in (os.path.dirname(ROOT), ROOT, os.path.join(ROOT, ".."), r"C:\GOG Games\Hitman Codename 47",
               r"C:\Program Files (x86)\GOG Galaxy\Games\Hitman Codename 47",
               *[os.path.join(l, "steamapps", "common", "Hitman Codename 47") for l in steam_libs()]):
@@ -299,7 +518,7 @@ def crouch_step(game, work):
                 import contextlib, io
                 log = io.StringIO()
                 with contextlib.redirect_stdout(log): P.port(p, out, src, CONTRACTS_MEMBER, game)   # its check table: quiet
-                shutil.copy2(out, p); n += 1
+                copy_file(out, p); n += 1
             except BaseException as e:                       # (the port signals failed checks with SystemExit)
                 failed.append("%s (%s)" % (f, (str(e) or log.getvalue().strip()[-120:])[:120]))
     print("Crouch walk: animations %s added to %d mission levels%s." % ("from your Hitman: Contracts" if src else "(only the mirrored reload clips, no Contracts)", n, ("; failed: " + ", ".join(failed)) if failed else ""))
@@ -336,7 +555,7 @@ def walk_step(game, work):
                 if not any(m.upper().endswith(".ANM") for m in zipfile.ZipFile(p).namelist()): continue
                 out = os.path.join(out_dir, f)
                 with contextlib.redirect_stdout(log): W.port(p, out, src, CONTRACTS_MEMBER, game, clips=W.CLIPS, quiet=True)
-                shutil.copy2(out, p); n += 1
+                copy_file(out, p); n += 1
             except BaseException as e:
                 failed.append("%s (%s)" % (f, (str(e) or log.getvalue().strip()[-120:])[:120]))
     print("Contracts walk: 47's walk, run and idles from your Hitman: Contracts in %d mission levels%s." % (n, ("; failed: " + ", ".join(failed)) if failed else ""))
@@ -374,7 +593,7 @@ def takedown_step(game, work):
                 with contextlib.redirect_stdout(log):
                     good = T.run(p, out, src, T.MEMBER, game, list(T.PAIRS), "keep", False)
                 if not good or not os.path.exists(out): failed.append("%s (checks)" % f); continue
-                shutil.copy2(out, p); n += 1
+                copy_file(out, p); n += 1
             except BaseException as e:                       # the port signals failed checks / "already in" with SystemExit
                 msg = str(e) or log.getvalue().strip()[-120:]
                 if "already in" in msg: n += 1; continue
@@ -388,9 +607,20 @@ def main():
 def install(game, uninstall=False):
     """Back up originals, then build + install with features.ini (or restore the originals)."""
     print("Game folder:", game, "(%s version)" % {"steam": "Steam", "gog": "GOG"}.get(game_build(game), "unknown"))
+    if not uninstall: check_package()
+    preflight(game)                                            # writable, game not running; a cut-off run's leftovers go
     backup = os.path.join(game, BACKUP_NAME)
     first_install = not os.path.isdir(backup)                  # first_launch_resolution: only the very first time
-    os.makedirs(backup, exist_ok=True)
+    if first_install and os.path.exists(os.path.join(game, ADDED_NAME)):
+        # the mod is in, its backup is gone (deleted to save space?): the files here now are the MOD's, and taking
+        # them for the originals would build the mod on top of itself and make uninstall "restore" modded files
+        raise InstallError("The mod is installed here, but its backup of your original game files (%s) is gone,\n"
+                           "so the installer can't tell your originals from the mod's files. Nothing was changed.\n"
+                           "Restore the original game first (Steam: Properties > Installed Files > Verify integrity;\n"
+                           "GOG Galaxy: Manage installation > Verify / Repair), then delete %s in the game folder\n"
+                           "and run the installer again." % (BACKUP_NAME, ADDED_NAME))
+    if first_install and uninstall:          # never installed here: nothing to restore (it used to "back up" ~100 MB
+        print("Nothing to uninstall: the mod was never installed in this folder."); return   # and then skip the first-install steps)
     # every mission level + menu + locale + the hand-made files
     # + HitmanDlc.dlc and Repeat.PAL/.DXT (read by the laptop hi-res preview step; Repeat.ANM: brothel_patdown expands C1_4's animations; the build treats this backup as the clean game; the mod
     # never changes it) and every mission laptop (C?_?_Laptop.zip: donors for that step, and rewritten by it)
@@ -402,31 +632,37 @@ def install(game, uninstall=False):
         if os.path.isdir(os.path.join(game, d)) and d[:1] == "C" and d[1:2].isdigit():
             for f in os.listdir(os.path.join(game, d)):
                 if (len(f) == 8 and f.endswith(".zip")) or f.lower().endswith("_laptop.zip"): rels.add(d + "/" + f)
-    new_backups = 0; added = read_added(game)
+    added = read_added(game)
+    if not uninstall: check_space(game, backup, rels - added)
+    os.makedirs(backup, exist_ok=True)
+    new_backups = 0
     for rel in sorted(rels - added):          # never back up a file the mod itself added (e.g. BARCODE.txt)
         src, dst = os.path.join(game, rel), os.path.join(backup, rel)
         if os.path.exists(src) and not os.path.exists(dst):
-            os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copy2(src, dst); new_backups += 1
+            copy_file(src, dst); new_backups += 1
     print("Backup: %d new original files saved in %s" % (new_backups, BACKUP_NAME))
 
     if uninstall:
         for d, ds, fs in os.walk(backup):
             for f in fs:
-                p = os.path.join(d, f); shutil.copy2(p, os.path.join(game, os.path.relpath(p, backup)))
+                p = os.path.join(d, f); copy_file(p, os.path.join(game, os.path.relpath(p, backup)))
         for rel in sorted(added):
             p = os.path.join(game, rel)
             if os.path.exists(p): os.remove(p)
         restore_ini_files(game)                                    # h47.ini / Hitman.ini back as they were
         sound_channels(game, None, uninstall=True)                 # Hitman.cfg NumBuffers back as it was
+        default_keys(game, uninstall=True)                         # Hitman.cfg key lines back (if untouched since)
         eax_reverb(game, None, uninstall=True)                     # dsound.dll back (DSOAL out, ASI loader's extra winmm.dll out)
-        for extra in (ADDED_NAME, "RemasteredRestored_install_log.txt", "c47_checkpoint.bin", os.path.join("scripts", "c47campaign.ini")):   # + the F5 checkpoint
+        for extra in (ADDED_NAME, "RemasteredRestored_install_log.txt", "c47_checkpoint.bin", os.path.join("scripts", "c47campaign.ini"),   # + the F5 checkpoint
+                      "C47Settings.log"):                          # (the settings window's report file, older versions wrote it on every start)
             if os.path.exists(os.path.join(game, extra)): os.remove(os.path.join(game, extra))
+        shutil.rmtree(os.path.join(game, INI_RECORD), ignore_errors=True)
         # c47gfx's decoded-texture cache (TextureCache=1): made by the game at run time, so it is not in the added list
         shutil.rmtree(os.path.join(game, "scripts", "textures", "cache"), ignore_errors=True)
         print("Original files restored%s." % (", %d added files removed" % len(added) if added else "")); return
 
     # work files next to the game, not in %TEMP%: hundreds of MB on C: per install (owner: never fill C:)
-    work = tempfile.mkdtemp(prefix="_c47rr_work_", dir=game)
+    work = tempfile.mkdtemp(prefix=WORK_PREFIX, dir=game)
     try:
         # rebuild hand-made files (loose zip members -> real zips) on top of the originals
         hm_out = os.path.join(work, "handmade"); hm = os.path.join(DATA, "handmade")
@@ -445,6 +681,7 @@ def install(game, uninstall=False):
         B.VERSION_FILE = os.path.join(DATA, "VERSION")          # the main menu version text (package_nexus ships it)
         if hasattr(B, "rebase_models"): B.rebase_models()          # glb model paths follow the installer's assets copy
         B.REPEAT_DIR = game                                    # global Repeat.PAL/.DXT live in the game folder
+        B.OWN_CLIPS = False                                    # crouch_step adds C47's own clips after the build (Q23)
         B.LOUD_ICON = os.path.join(assets, "icons", "Weapons_Monitor_Silverballer.png")
         B.SD_ICON = os.path.join(assets, "icons", "Weapons_Monitor_SilverballerSilenced.png")
         B.FENCE_MOD = os.path.join(assets, "fence", "C4_3.zip")
@@ -455,31 +692,62 @@ def install(game, uninstall=False):
         sys.argv = [argv[0], "--no-test-install", "--features", FEATURES]
         try: B.main()
         finally: sys.argv = argv
-        # install: release files over the game; files the mod no longer changes go back to original
         shipped = set()
         for d, ds, fs in os.walk(B.RELEASE):
             for f in fs:
-                if f == "BUILD_LOG.txt": continue
-                p = os.path.join(d, f); rel = os.path.relpath(p, B.RELEASE).replace("\\", "/"); shipped.add(rel)
-                dst = os.path.join(game, rel); os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copy2(p, dst)
+                if f != "BUILD_LOG.txt": shipped.add(os.path.relpath(os.path.join(d, f), B.RELEASE).replace("\\", "/"))
+        # every file the release overwrites that has an original here is backed up first, not only the ones listed
+        # above: one the list missed was recorded as "added" and uninstall DELETED the player's original
+        for rel in sorted(shipped - added):
+            src, dst = os.path.join(game, rel), os.path.join(backup, rel)
+            if os.path.isfile(src) and not os.path.exists(dst): copy_file(src, dst); print("Backup: " + rel)
+        now_added = set(r for r in shipped if not os.path.exists(os.path.join(backup, r)))
+        # written BEFORE the copy: an install cut off half way still lets uninstall find every file it put in
+        write_text_file(os.path.join(game, ADDED_NAME), "".join(r + chr(10) for r in sorted(added | now_added)))
+        # install: release files over the game (the player's own ini values kept); files the mod no longer changes
+        # go back to original
+        record = os.path.join(game, INI_RECORD); kept = 0
+        for rel in sorted(shipped):
+            p, dst, rec = os.path.join(B.RELEASE, rel), os.path.join(game, rel), os.path.join(record, rel)
+            if rel.lower().endswith(".ini") and os.path.isfile(dst) and os.path.isfile(rec):
+                rd = lambda q: open(q, encoding="latin-1", newline="").read()
+                new, cur = rd(p), rd(dst); merged = merge_ini(new, rd(rec), cur)
+                kept += merged != new
+                write_text_file(dst, merged)
+            else:
+                copy_file(p, dst)
+            if rel.lower().endswith(".ini"): copy_file(p, rec)       # the mod's own text, to tell the player's changes by
+        if os.path.isdir(record):
+            for d, ds, fs in os.walk(record):
+                for f in fs:
+                    rel = os.path.relpath(os.path.join(d, f), record).replace("\\", "/")
+                    if rel not in shipped: os.remove(os.path.join(d, f))
+        if kept: print("Settings: your own choices kept in %d ini file%s" % (kept, "s" if kept > 1 else ""))
         for d, ds, fs in os.walk(backup):
             for f in fs:
                 p = os.path.join(d, f); rel = os.path.relpath(p, backup).replace("\\", "/")
-                if rel not in shipped: shutil.copy2(p, os.path.join(game, rel))
-        # remember which shipped files had no original; drop ones a previous install added but this one doesn't ship
-        now_added = set(r for r in shipped if not os.path.exists(os.path.join(backup, r)))
+                if rel not in shipped: copy_file(p, os.path.join(game, rel))
+        # drop files a previous install added but this one doesn't ship
         for rel in sorted(added - now_added):
             p = os.path.join(game, rel)
             if os.path.exists(p): os.remove(p)
-        open(os.path.join(game, ADDED_NAME), "w", encoding="utf-8").write("".join(r + chr(10) for r in sorted(now_added)))
+        write_text_file(os.path.join(game, ADDED_NAME), "".join(r + chr(10) for r in sorted(now_added)))
         shutil.copy2(os.path.join(B.RELEASE, "BUILD_LOG.txt"), os.path.join(game, "RemasteredRestored_install_log.txt"))
         max_graphics(game, B)
         if first_install: first_launch_resolution(game)
         sound_channels(game, B)
+        default_keys(game)                                         # an untouched stock key set -> WASD (recommended)
         eax_reverb(game, B)
         crouch_step(game, work)
         takedown_step(game, work)
         walk_step(game, work)
+        # an antivirus may delete a fresh DLL / .asi right after it was written: say so instead of "Installed"
+        gone = sorted(r for r in shipped if not os.path.isfile(os.path.join(game, r)))
+        if gone:
+            raise InstallError("The mod was copied in, but %d of its files are gone again, e.g.\n  %s\n"
+                               "Your antivirus probably removed them: restore them from its quarantine and allow the game\n"
+                               "folder, then install again (your original files are safe in %s)."
+                               % (len(gone), "\n  ".join(gone[:8]), BACKUP_NAME))
         print("\nInstalled %d files. Change the switches and install again to adjust; Uninstall restores the originals." % len(shipped))
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -493,8 +761,16 @@ if __name__ == "__main__":
         if c47rr_gui:
             c47rr_gui.run(sys.modules[__name__]); sys.exit(0)
     if "--cli" in sys.argv: sys.argv.remove("--cli")
-    try: main()
+    failed = True
+    try: main(); failed = False
     except SystemExit: raise
+    except InstallError as e:
+        print("\n" + str(e))
     except Exception:
-        traceback.print_exc(); print("\nInstall failed; your original files are in the backup folder.")
-    if getattr(sys, "frozen", False): input("\nPress Enter to close.")
+        traceback.print_exc()
+        print("\nInstall failed (the lines above say where). Your original files are safe in the %s folder: run the"
+              " installer again, or run it with --uninstall to put them back." % BACKUP_NAME)
+    if getattr(sys, "frozen", False):
+        try: input("\nPress Enter to close.")
+        except EOFError: pass
+    sys.exit(1 if failed else 0)

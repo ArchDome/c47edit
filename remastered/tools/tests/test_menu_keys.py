@@ -15,6 +15,7 @@ import headless
 import numpy as np
 
 RUN_ALONE = True      # menu input: under the full parallel suite cursor moves get lost (see HEADLESS.md)
+MUTATE = [("ini", "c47menu", "Menu", "MenuKeys", "0")]   # lib.rs:395
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 
 def pointer(g):
@@ -54,6 +55,9 @@ def main():
     extra = {"res": "1280x720"} if wide else {}
     if wide: plugins = wide_plugins() + plugins
     ok = False
+    # Options -> Ok writes the TEST install's Hitman.cfg (shared by every test); put it back after each game
+    # (run_all's state guard caught the leak, 2026-12-21)
+    cfg = os.path.join(headless.GAME, "Hitman.cfg"); cfg_keep = open(cfg, "rb").read()
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins, **extra)
     try:
         g.capture_log()
@@ -79,7 +83,7 @@ def main():
     except StopIteration:
         pass
     finally:
-        g.close()
+        g.close(); open(cfg, "wb").write(cfg_keep)
     if wide: plugins = wide_plugins() + [ASI]
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins, **extra)
     try:
@@ -90,7 +94,7 @@ def main():
         laptop = any("C1_2_Laptop" in s for s in pushed)
         print("level list: pointer after Down x3 %s, Enter Enter -> %s" % (row, pushed[-1:] if pushed else []))
     finally:
-        g.close()
+        g.close(); open(cfg, "wb").write(cfg_keep)
     if wide: ok = opt and laptop
     else:
         ok = (at is not None and abs(at[0] - 497) < 4 and abs(at[1] - 409) < 4 and opt and slid

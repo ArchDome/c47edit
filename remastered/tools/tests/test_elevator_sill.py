@@ -23,6 +23,9 @@ import test_checkpoint as tc
 import test_saves_ragdoll as rgt
 from test_elevator_body_ride import name, houses, elev, ride, GUARD, DRAG, ASI, SetupError
 
+# the module switch (tests/mutate.py const): c47menu_el_set(0) (= --stock; el_set at run time beats the ini)
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
 START = (-5120.0, 730.0, 1800.0)
 DOOR_X = -5000.0
 
@@ -93,7 +96,7 @@ def attempt(rel, stock, checks):
         g.close()
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     checks = {}
     for k in range(3):                                # setup flakes only (as test_elevator_body_ride)
         path, rel = headless.private_level("C1_HongKong")

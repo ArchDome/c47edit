@@ -11,6 +11,7 @@ DisablePAL, TrilinearFiltering, ShadowDetail 2, TextureResolution 0, ColorDepth 
      Cancel (nothing applied)
 `--stock`: without the plugin (expected to FAIL: compression / vertex lighting boxes show unticked although the
 quality is at its best, the antialias box is dead, 4:3 sizes only, Load default = low settings).
+SKIP (not FAIL) when the primary display offers no widescreen size (the owner's main monitor asleep, Q22).
 """
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -19,15 +20,22 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True      # menu clicks (see HEADLESS.md)
+# c47gfx is the feature (Game(plugins=[G.GFX]); no plugin_call). Not no_plugin c47menu: it isn't loaded here (NOT APPLIED)
+MUTATE = [("no_plugin", "c47gfx")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 LABEL_KEYS = ("RRScreen", "RRTexturesFull", "RRPaletteFull", "RRLightMaps", "RRTrilinear")
 
 def main():
     stock = "--stock" in sys.argv
+    why = G.no_wide_display()          # Q22: "all sizes incl. widescreen" needs a landscape primary display
+    if why: print("SKIP: " + why); sys.exit(0)
     out = os.path.join(TOOLS, "test-results", "graphics_menu"); os.makedirs(out, exist_ok=True)
     tag = "stock_" if stock else ""
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, text=True,
                       plugins=[] if stock else [G.GFX])
     checks = {}
+    # Options -> Ok writes the TEST install's Hitman.cfg (shared by every test): put it back afterwards (as
+    # test_graphics_resolution; run_all's state guard: "LEAK: Hitman.cfg changed")
+    cfg = os.path.join(headless.GAME, "Hitman.cfg"); cfg_keep = open(cfg, "rb").read()
     try:
         ini0 = G.ini_lines(g.ini)
         G.boot(g)
@@ -84,7 +92,7 @@ def main():
     except StopIteration:
         pass
     finally:
-        g.close()
+        g.close(); open(cfg, "wb").write(cfg_keep)
     for k, v in checks.items(): print("%-28s %s" % (k, "ok" if v else "FAIL"))
     ok = bool(checks) and all(checks.values())
     print("PASS" if ok else "FAIL")

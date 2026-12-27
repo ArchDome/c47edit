@@ -13,6 +13,7 @@ import headless
 from gfx_common import GFX
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47gfx", "Window", "ConsoleScale", "1"), ("no_plugin", "c47gfx")]   # ConsoleScale 1 = the stock size (focus.rs; 0 = auto)
 OUT = os.path.join(TOOLS, "test-results", "console_font")
 
 def font(g):

@@ -179,15 +179,39 @@ pub(crate) fn parse_buttons(s: &[u8]) -> u16 {
     m
 }
 
-/// Worker, once at start (MenuKeys on): read [Controller], load XInput.
-pub(crate) unsafe fn pad_init(k: *const u8, gpi: usize, gps: usize) {
+/// 1 = the pad drives the menus and the laptop ([Controller] Enabled=1 and MenuKeys on). 0 with PAD_ON = the pad
+/// plays missions only ([Controller] Gameplay=1): pad_tick posts no menu presses.
+pub(crate) static PAD_MENUS: AtomicUsize = AtomicUsize::new(0);
+
+/// The menu pointer lookup (NAV) without MenuKeys, as lib.rs sets it up for the other features: the gameplay stage
+/// posts its key messages through it and reads the engine's mouse accumulators (pad_game.rs).
+unsafe fn nav_lookup(k: *const u8, dlc: usize) {
+    let g = module(b"globals.dll"); let user = module(b"user32.dll");
+    let (si, sm, bad) = (export(g, b"?g_pSysInterface@@3PAVZSysInterface@@A"),
+                         export(g, b"?g_pSysMem@@3PAVZSysMem@@A"), export(k, b"IsBadReadPtr"));
+    let (post, rect) = (export(user, b"PostMessageA"), export(user, b"GetClientRect"));
+    let vt_ok = [VT_POINTER, VT_WINDOWS, VT_BUTTON].iter().all(|&v| {
+        let e = rd32(rb(v, PREF_BASE, dlc) as *const u8) as usize; e > dlc && e < dlc + 0x300000 });
+    if si != 0 && sm != 0 && bad != 0 && post != 0 && rect != 0 && vt_ok { NAV_LOOKUP_ONLY.store(1, SeqCst);
+        NAV = Some(Nav { dlc, sysi_var: si, sysmem_var: sm, bad: Some(core::mem::transmute(bad)),
+                         post: Some(core::mem::transmute(post)), rect: Some(core::mem::transmute(rect)),
+                         tx: 0.0, ty: 0.0, valid: false, k: (0.0, 0.0) }); }
+}
+
+/// Worker, once at start: read [Controller], load XInput. Menus need Enabled=1 and MenuKeys; missions need only
+/// Gameplay=1 (a3-camkeys: "Controller in missions" did nothing without "Controller in menus").
+pub(crate) unsafe fn pad_init(k: *const u8, gpi: usize, gps: usize, dlc: usize) {
     let ini = core::ptr::addr_of!(INI) as *const u8;
     let int = |key: &[u8], def: i32| -> i32 {
         if gpi == 0 { return def; }
         let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
         f(b"Controller\0".as_ptr(), key.as_ptr(), def, ini) as i32
     };
-    if int(b"Enabled\0", 1) == 0 || !menu_keys_on() { return; }
+    let menus = int(b"Enabled\0", 1) != 0 && menu_keys_on();
+    if !menus && int(b"Gameplay\0", 1) == 0 { return; }
+    if NAV.is_none() { nav_lookup(k, dlc); }
+    if NAV.is_none() { return; }                                     // (another game version)
+    PAD_MENUS.store(menus as usize, SeqCst);
     PAD_STICK = int(b"Stick\0", 1) != 0;
     PAD_DEAD = int(b"DeadZone\0", 8000).clamp(1000, 30000);
     PAD_DELAY = int(b"RepeatDelay\0", 400).clamp(100, 2000) as u32;
@@ -262,9 +286,23 @@ pub(crate) unsafe fn pad_diag() -> [i64; 9] {
 }
 
 /// Worker, every ~10 ms: turn the pad's state into action presses / repeats / releases for the game window.
+static NO_PAD_TICKS: AtomicUsize = AtomicUsize::new(0);   // pad_read gave None this many ticks running
 pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
     if PAD_ON.load(SeqCst) == 0 || h == 0 { return; }
-    let (b, lx, ly) = match pad_read(now) { Some(v) => v, None => { padg_release(h); (0, 0, 0) } };
+    let (b, lx, ly) = match pad_read(now) {
+        Some(v) => { NO_PAD_TICKS.store(0, SeqCst); v }
+        None => {
+            padg_release(h);
+            // a3-frame: no pad (and no fake one) for a second tick running, nothing posted or held, no capture page:
+            // nothing to do, so no menu_up_worker (a full object-table scan every 100 ms in every mission without a pad).
+            // The first pad-less tick still runs below: it releases what a pad pulled out mid-press had sent.
+            if NO_PAD_TICKS.fetch_add(1, SeqCst) >= 1 && PAD_POSTED == 0 && PAD_HELD == 0 && PADG_CAP.load(SeqCst) == 0 {
+                for i in 0..3 { PAD_LAST[i].store(0, SeqCst); }
+                return;
+            }
+            (0, 0, 0)
+        }
+    };
     PAD_LAST[0].store(lx as isize, SeqCst); PAD_LAST[1].store(ly as isize, SeqCst); PAD_LAST[2].store(b as isize, SeqCst);
     if b != 0 || lx.abs() > PAD_DEAD || ly.abs() > PAD_DEAD || PAD_RX.abs() > PAD_DEAD || PAD_RY.abs() > PAD_DEAD
         || PAD_LT > 100 || PAD_RT > 100 { note_pad(now); PAD_USED.store(1, SeqCst); }      // last device = the pad (pad_game.rs)
@@ -281,7 +319,8 @@ pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
         return;
     }
     if in_menu { padg_release(h); }
-    if in_menu {                                                 // laptop map: right stick pans, triggers zoom (laptop.rs)
+    let menus = PAD_MENUS.load(SeqCst) != 0;                     // 0: Controller in missions only (Enabled=0 / MenuKeys=0)
+    if in_menu && menus {                                        // laptop map: right stick pans, triggers zoom (laptop.rs)
         let live = PAD_DBG.load(SeqCst) & 4 != 0 || FAKE_ON.load(SeqCst) != 0;   // no pad now: its last values are stale
         if live { map_pad(lx, ly, PAD_RX, PAD_RY, PAD_LT, PAD_RT, PAD_DEAD); } else { map_pad(0, 0, 0, 0, 0, 0, PAD_DEAD); }
     }
@@ -300,6 +339,7 @@ pub(crate) unsafe fn pad_tick(h: usize, now: u32) {
         PAD_HELD = 0xffff;
         return;
     }
+    if !menus { PAD_HELD = 0; return; }                          // missions only: no menu presses (PAD_POSTED stays 0)
     let mut act = 0u16;
     for i in 0..9 { if PAD_MAP[i] != 0 && b & PAD_MAP[i] != 0 { act |= 1 << i; } }
     if PAD_STICK && !map_up() {                                  // left stick: its dominant axis past the dead zone (the map pans with it)

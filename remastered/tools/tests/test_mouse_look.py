@@ -17,6 +17,8 @@ import headless
 from pe_util import Bin
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
+# camera.rs:74-75; no_plugin would crash (modules()["c47menu.asi"]) (batch 7: tasks/notes/test-audit-antigravity.md)
+MUTATE = [("ini", "c47menu", "Menu", "KeepMouseControl", "0"), ("ini", "c47menu", "Menu", "FirstPersonTurnSpeed", "0")]
 
 def wrap(a): return (a + 180) % 360 - 180
 

@@ -18,10 +18,13 @@ import test_saves_alert as ta
 import test_saves_all_levels as al
 
 RUN_ALONE = True
+# mutate.py: saves off -> no refusal message (15) and no quicksave file -> red. scene_busy itself (saves.rs:424) has
+# no switch of its own, so this only proves the checks see the saves code at all
+MUTATE = [("feature_off", "saves")]
 ASI = tc.ASI
 
 def quick_mtime():
-    fs = glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)
+    fs = ts.quick_saves()
     return max((os.path.getmtime(f) for f in fs), default=0.0)
 
 def main():
@@ -34,7 +37,7 @@ def main():
         call("c47menu_sv_set_difficulty", 0)
         for i in range(6):
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            g.press("esc"); tc.run(g, 5.0)
+            g.briefing_power(); tc.run(g, 5.0)
         tc.run(g, 2.0)
         cs = tc.chars(g)
         for tag, who, busy, calm in (("dialog", "BrothelMadame", "C1_4_Madame.Dialog", "C1_4_Madame.Idle"),
@@ -57,6 +60,7 @@ def main():
         print("  error: %s" % e)
     finally:
         g.close()
+        shutil.rmtree(ts.SAVES, ignore_errors=True)    # the quicksaves in the shared test install's C47Saves (were left behind)
     ok = len(checks) == 6 and all(checks.values())
     for k, v in checks.items(): print("  %-40s %s" % (k, "ok" if v else "FAIL"))
     print("PASS" if ok else "FAIL")

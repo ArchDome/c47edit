@@ -81,15 +81,15 @@ pub(crate) unsafe fn nt_mission_done(s: &Stats, rating: usize) {
     *dbg(1) = new - old; *dbg(2) += 1; *dbg(0) = new;
 }
 
-/// rating.rs rt_panel: the notoriety line (right half, the profile line's row).
-pub(crate) unsafe fn nt_panel(g: &Gl, hdc: usize, cw: f32, ch: f32) {
+/// rating.rs rt_panel: the notoriety line at (x, y): the right column's last row.
+pub(crate) unsafe fn nt_panel(g: &Gl, hdc: usize, x: f32, y: f32) {
     let l = &*core::ptr::addr_of!(LAST);
     if NT_ON.load(SeqCst) == 0 || !l.0 || CFG[SHOW] == 0 { return; }
     let mut b = Buf::new();
     b.s(b"Notoriety: ").u(l.1 as u32);
     if l.2 > 0 { b.s(b" (+").u(l.2 as u32).s(b")"); } else if l.2 < 0 { b.s(b" (-").u((-l.2) as u32).s(b")"); }
     let col = if l.2 > 0 { (0.98, 0.55, 0.25) } else { (0.55, 0.85, 0.55) };
-    ov_draw_pos(g, hdc, &b.b, Some(cw * 0.62), Some(ch * 0.77), col, 0.9);
+    crate::sa_font::sf_draw(g, hdc, &b.b, Some(x), y, col, 0.9, crate::sa_font::SHADOW | crate::sa_font::TIGHT);
 }
 
 /// Test export: set this profile + difficulty's value (as if earned); returns the value now.
@@ -114,5 +114,8 @@ pub(crate) unsafe fn nt_init() {
     let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
     if f(b"Notoriety\0".as_ptr(), b"Enabled\0".as_ptr(), 0, ini) == 0 { return; }
     for i in 0..13 { CFG[i] = f(b"Notoriety\0".as_ptr(), KEYS[i].as_ptr(), CFG[i], ini) as i32; }
+    // a negative Max made nt_mission_done's clamp(0, Max) panic (min > max) = the panic handler's endless loop, a hung
+    // rating screen; a negative SusPerPoint made every suspicion rate <= 0 (bughunt-ai.md 8)
+    CFG[MAX] = CFG[MAX].max(0); CFG[SUS] = CFG[SUS].max(0);
     NT_ON.store(1, SeqCst);
 }

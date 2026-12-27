@@ -25,6 +25,8 @@ RUN_ALONE = False
 OUT = os.path.join(TOOLS, "test-results", "world_textures")
 FRESH = os.path.join(headless.C47, "Hitman Codename 47 GOG FRESH")
 REL = os.path.join("C3_BudapestHotel", "C3_1.zip")
+STOCK = "--stock" in sys.argv   # C3_1 smoothed with the playtest 015 face-count rule: expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 BACKDROP = (0.45, 0.08, 1.0, 0.45)       # x0, y0, x1, y1 (fractions): sky + the city across the river, right of the street lamps
 HERO = (0.36, 0.62, 0.64, 1.0)           # 47 seen from behind, bottom centre
 
@@ -66,7 +68,7 @@ def measure(p):
                 hero_mean=float(hero.mean()), hero_extreme=float(((hero < 4) | (hero > 250)).mean()))
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     os.makedirs(OUT, exist_ok=True)
     if stock:
         import test_level_face_count as F

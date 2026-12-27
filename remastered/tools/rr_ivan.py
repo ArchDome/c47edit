@@ -92,6 +92,9 @@ def patch_text(t, lines=True, body=True):
         t = _sub(t, LEAVE_OLD, LEAVE_NEW)
     if body:
         t = _sub(t, TYPO_OLD, TYPO_NEW)
+        # once he leaves, no more: he rides hidden in the car, and a body reported to him there (the gang is
+        # dead before he comes) would switch him to walking there, away from the ride that ends the level
+        t = _sub(t, LEAVE_OLD, LEAVE_OLD + "\t\tbRRAtDeal = false;\t\t// R&R: he is leaving - no body stops him now\n")
     return t.replace("\n", nl)
 
 def patch(read, names, lines=True, body=True):

@@ -24,6 +24,7 @@ const SLOTS: [(usize, &[u8]); 7] = [
     (0x20a9, b"RR_Crouch_Turn90_Left\0"), (0x214d, b"RR_Crouch_Turn90_Right\0"),
 ];
 static mut HERO: usize = 0;              // the 47 the handles below belong to
+static mut HERO_KEY: usize = 0;          // ... and his set-up: the stairs slot's handle (hero +0x1f61, c47turn SLOT_KEY)
 static mut CROUCH_H: [u32; 7] = [0; 7];  // looked-up crouch handles (per 47 object)
 static mut SAVED_H: [u32; 7] = [0; 7];   // the replaced handles while crouching
 static mut SNEAK_BEFORE: bool = false;
@@ -84,9 +85,14 @@ pub(crate) unsafe fn find_clip(anchor: usize, name: &[u8]) -> u32 {
 #[no_mangle]
 pub extern "system" fn c47menu_crouch() -> usize { CROUCH_DBG.load(SeqCst) | (CROUCH_ON.load(SeqCst) << 24) }
 
-/// Toggle mode: CROUCH_ON is left over from another 47 (new level / restart): the press should crouch, not release.
+/// Set-up identity of 47 (c47turn clips(): the stairs slot's handle, nobody rewrites it). The same 47 address after a
+/// restart / load gets a new set-up and new clip handles (c47turn 8ac20b7), so the handles are keyed on both.
+unsafe fn setup_key(h: usize) -> usize { if ok(h, 0x1f65) { u32at(h + 0x1f61) } else { 0 } }
+
+/// CROUCH_ON / the handles are left over from another 47 or another set-up of him (new level / restart / load): the
+/// press should crouch, not release, and the old handles must not be written into his slots.
 pub(crate) unsafe fn crouch_stale() -> bool {
-    match &NAV { Some(nv) => { let h = hero(nv); h != 0 && h != HERO } None => false }
+    match &NAV { Some(nv) => { let h = hero(nv); h != 0 && (h != HERO || setup_key(h) != HERO_KEY) } None => false }
 }
 
 /// Game thread (window hook). true = engaged / released; false = nothing done (no 47, no clips).
@@ -95,7 +101,7 @@ pub(crate) unsafe fn crouch_set(on: bool) -> bool {
     let h = hero(nv);
     if !on {
         if CROUCH_ON.swap(0, SeqCst) == 0 { return false; }
-        if h != 0 && h == HERO && ok(h, 0x3040) {
+        if h != 0 && h == HERO && ok(h, 0x3040) && setup_key(h) == HERO_KEY {
             for (i, (off, _)) in SLOTS.iter().enumerate() {
                 if u32at(h + off) as u32 != CROUCH_H[i] { continue; }
                 if IMG_READY && i > 0 {
@@ -110,9 +116,12 @@ pub(crate) unsafe fn crouch_set(on: bool) -> bool {
         }
         return true;
     }
-    if CROUCH_ON.load(SeqCst) == 1 || h == 0 || !ok(h, 0x3040) || ((h + 0x3024) as *const i32).read_unaligned() <= 0 { return false; }
+    if h == 0 || !ok(h, 0x3040) || ((h + 0x3024) as *const i32).read_unaligned() <= 0 { return false; }
+    // still on from another 47 / set-up (its key-up never came: a load in between): forget it, his slots are new
+    if CROUCH_ON.load(SeqCst) == 1 { if crouch_stale() { CROUCH_ON.store(0, SeqCst); } else { return false; } }
     CROUCH_DBG.fetch_add(1, SeqCst);
-    if h != HERO {                                                    // a new 47 (level start / restart): look up again
+    let key = setup_key(h);
+    if h != HERO || key != HERO_KEY {                                 // a new 47 or set-up (level start / restart / load): look up again
         // walk 47's clip array from his own Sneak_Ambient (always in the slot); the engine lookup as a fallback
         let anchor = u32at(h + 0x1001);
         let find: unsafe extern "thiscall" fn(usize, *const u8) -> u32 = core::mem::transmute(u32at(u32at(h) + 0x690));
@@ -120,7 +129,7 @@ pub(crate) unsafe fn crouch_set(on: bool) -> bool {
             let c = find_clip(anchor, nm);
             CROUCH_H[i] = if c != 0 { c } else { find(h, nm.as_ptr()) };
         }
-        HERO = h;
+        HERO = h; HERO_KEY = key;
         IMG_READY = false;
     }
     if CROUCH_H.iter().any(|&x| x == 0) { CROUCH_DBG.fetch_or(1 << 16, SeqCst); return false; }

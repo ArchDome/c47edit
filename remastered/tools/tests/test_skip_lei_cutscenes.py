@@ -27,13 +27,17 @@ END_NEW = '\t\twaitForEvent( CutSequence_End );\n\t\tSystem.print("RRCS end");\n
 ESC_AT = 3.0
 LADDER_HERO = np.array([4181.0, 14.0, 3956.0]); LEI_MARK = np.array([4263.0, 0.0, 4186.0]); LEI_SAFE = np.array([5852.0, 2.0, 1294.0])
 GOODBYE_HERO = np.array([5848.0, 14.0, 1365.0])
+FRESH = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH")
+STOCK = "--stock" in sys.argv   # MustFinish 1, Lei's script from the clean install (so it also runs on a build with the switch on)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 
 def h(a, b): return float(np.linalg.norm((np.asarray(a) - np.asarray(b))[[0, 2]]))
 
 def source(which, stock):
     z = zipfile.ZipFile(os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")); t = z.read(MEMBER).decode("latin-1"); z.close()
     if not stock and "rRRLadderEndHm" not in t: t = R.patch_lei_text(t)
-    if stock and "rRRLadderEndHm" in t: raise SystemExit("--stock needs a build with skip_lei_cutscenes off")
+    if stock and "rRRLadderEndHm" in t:              # the build has the switch on: the clean install's script (batch 11)
+        z = zipfile.ZipFile(os.path.join(FRESH, "C1_HongKong", "C1_4.zip")); t = z.read(MEMBER).decode("latin-1"); z.close()
     nl = "\r\n" if "\r\n" in t else "\n"; t = t.replace("\r\n", "\n")
     assert t.count(START_OLD) == 1 and t.count(END_OLD) == 2
     t = t.replace(START_OLD, '\t\tSleep(5.0);\n\t\tSystem.print("RRCS start");\n\t\tSwitchState( %s );\n' % STATES[which])
@@ -83,7 +87,7 @@ def run(which, stock):
     return r
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     ok = True
     for which in ("ladder", "goodbye"):
         r = run(which, stock)

@@ -114,7 +114,7 @@ def strafe_frames(fps, side_step, yaw, scale):
 def mirror_frames(fps, strafe_right, yaw, scale):
     """{"right": frames, "left": frames}: right from his start, left back from there; 0.3 s still, the key held 3 s, 0.4 s after.
     [Move] StrafeRight=strafe_right ("0" = 022: Contracts' own strafe right; "1" = the mirrored strafe left)."""
-    r = Run(fps, False, [("Move", "StrafeRight", strafe_right)]); out = {}
+    r = Run(fps, False, [("Move", "StrafeRightClip", "1" if strafe_right == "0" else "2")]); out = {}   # 2026-12-20 keys
     try:
         for key in ("right", "left"):
             fr = []
@@ -133,7 +133,7 @@ def sneak_frames(fps, mirror, yaw, scale):
     """{"right": W+D frames, "left": W+A frames} sneaking (Space toggled), each from his start: 0.3 s still, the keys
     held 2.5 s (W+D reaches a kerb at ~2.8 s), 0.4 s after. [Move] SneakFwdRight=mirror ("0" = 022: Contracts' own
     W+D; "1" = the W+A one mirrored)."""
-    r = Run(fps, False, [("Move", "SneakFwdRight", mirror)]); out = {}
+    r = Run(fps, False, [("Move", "SneakFwdRightClip", "1" if mirror == "0" else "2")]); out = {}   # 2026-12-20 keys
     try:
         for tag, keys in (("right", ("forward", "right")), ("left", ("forward", "left"))):
             fr = []

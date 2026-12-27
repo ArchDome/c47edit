@@ -11,8 +11,12 @@ Real route (menu -> level list -> C1_2 -> laptop -> start) with an OLD player's 
   pixels at its row, right of the cut-sequence's "Esc to skip"; a build without the message-handler zeroing draws
   "(2/2)" there, 2026-12-16);
   Space (and Enter) during the death camera -> 47 stays dead (health <= 0), no engine respawn in the log;
-  the death ends in the held mission-failed screen (death.rs).
-`--stock`: the main checkout's plugin (it gives the old ini's counts: left > 0, Space respawns - expected FAIL).
+  the death ends on the laptop's mission-failed page by itself (death.rs game over: c47menu_gameover state 2, its buttons
+  drawn). Until 2026-12-24 this asked for the end HELD on the body, which Q50 (dd1ec0a4; the owner after
+  playtest 041) took away for a death that offers no respawn - this run is Professional, so it never does. The hold itself:
+  test_death_wait.py. C47Saves is emptied first, so nothing an earlier test left plays a part.
+Sabotage (tests/mutate.py): [Menu] EngineRespawnOff=0 - the hooks stay in, the 0 / 0 write is skipped (left = 2, the line is
+drawn, Space stands 47 up). The old --stock copied main's plugin, which has had the fix since 030: removed (Q6).
 """
 import os, shutil, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -20,8 +24,11 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = True      # real menu route
+# tests/mutate.py: the 0 / 0 write off on its own (respawn.rs RP_ZERO_ON, Q6). It replaces audit batch 9's LaptopKeys=0, which
+# only took rp_init out with the whole laptop block (red at "hook in", a set-up failure).
+MUTATE = [("ini", "c47menu", "Menu", "EngineRespawnOff", "0")]
+SAVES = os.path.join(headless.GAME, "C47Saves")
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
-STOCK_SRC = r"J:\GameDev\C47\mod\assets\plugins\c47menu.asi"
 headless.Game.KEYS.setdefault("space", (0x20, 0x39))
 
 def kill(g):
@@ -30,11 +37,11 @@ def kill(g):
     g.game_thread_call(g.remote.alloc(code), 0)
 
 def main():
-    stock = "--stock" in sys.argv
     d = os.path.join(TOOLS, "test-results", "respawns_plugin"); os.makedirs(d, exist_ok=True)
-    shutil.copy2(STOCK_SRC if stock else ASI, os.path.join(d, "c47menu.asi")); asi = os.path.join(d, "c47menu.asi")
+    shutil.copy2(ASI, os.path.join(d, "c47menu.asi")); asi = os.path.join(d, "c47menu.asi")
     with open(os.path.join(d, "c47menu.ini"), "w") as f:
         f.write("[Menu]\nRespawns=1\nRespawnsEasy=3\nRespawnsNormal=2\nRespawnsPro=1\nDeathCamSecs=0\n")
+    shutil.rmtree(SAVES, ignore_errors=True)
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, plugins=[asi])
     log = lambda: [l.split(")", 1)[-1].strip() for l in g.take_log()]
     res = {}
@@ -44,11 +51,11 @@ def main():
             if s.startswith("w"): g.advance(float(s[1:]))
             else: g.press(s); g.advance(0.4)
         for k in ("arrowdown", "arrowdown", "arrowdown", "enter", "enter"): g.press(k); g.advance(0.6)
-        g.advance(4); g.press("esc"); g.advance(10); log()
+        g.advance(4); g.briefing_power(); g.advance(10); log()
         st = g.plugin_call(asi, "c47menu_respawn")
         print("mission start: LevelControl slots hooked %d" % (st & 0xff))
         try: sm = g.plugin_call(asi, "c47menu_respawn_msg")
-        except KeyError: sm = 0                 # --stock: an older plugin without the message hooks
+        except KeyError: sm = 0                 # an older plugin without the message hooks
         print("message handler slots %d, lNumberRestarts copy slots %d (want 1, 1)" % (sm & 0xff, (sm >> 8) & 0xff))
         res["hook in"] = st & 0xff == 1 and sm == 0x101
         # playtest 031: the engine copies lNumberRestarts (a mission x difficulty table, C1_4 Normal = 2) into
@@ -84,13 +91,16 @@ def main():
         lines = [l[-60:] for l in log() if "espawn" in l or "RESPAWN" in l]
         print("after Space / Enter / Space: health %d, engine respawn log lines %s" % (hp, lines[:4]))
         res["Space does not respawn"] = hp <= 0 and not lines
-        held = 0
-        for _ in range(30):                     # the rest of the death camera, then death.rs holds the failed end
-            g.advance(1.0)
-            held = (g.plugin_call(asi, "c47menu_death") >> 8) & 1
-            if held: break
-        print("mission-failed screen held: %d" % held)
-        res["mission failed held"] = held == 1
+        go = 0; pushed = None; seen_held = 0; laptop = []
+        for i in range(40):                     # the rest of the death camera, then the laptop builds its page up
+            g.advance(1.0); laptop += [l for l in log() if "_Laptop" in l]
+            if laptop and pushed is None: pushed = i + 1
+            seen_held |= (g.plugin_call(asi, "c47menu_death") >> 8) & 1
+            go = g.plugin_call(asi, "c47menu_gameover")
+            if go & 0xf == 2 and go >> 24: break
+        print("the end: laptop pushed %s; game-over page state %d, button frames %d; held on the body: %d"
+              % ("%d s after the last key" % pushed if pushed else "NOT within 40 s", go & 0xf, go >> 24, seen_held))
+        res["laptop's mission failed"] = pushed is not None and go & 0xf == 2 and go >> 24 > 0
         res["alive"] = g.alive()
     finally:
         g.close()

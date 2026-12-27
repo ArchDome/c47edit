@@ -35,11 +35,12 @@ const VT_CHAROBJ: usize = 0x0feb_4b48;
 const VT_STATEWIN: usize = 0x0feb_41c8;
 const WIN_CREATE_FN: usize = 0x0fd6_c5f0;
 const RRFOV_ID: usize = 0x5246;               // "RF": not a page id
+const RRFP_ID: usize = 0x524b;                // after native_rows' 0x5247..0x524a (options.rs GFX_ROWS): ids must not repeat
 const ROW: (f32, f32) = (30.0, 391.0);        // the first row (menu 640x480): under the mod's rows (25 px apart), left column
 // per row: button id, object name, label, ini key, row y
 const ROWS: [(usize, &[u8], &[u8], &[u8], f32); 2] = [
     (RRFOV_ID, b"RRFov\0", b"FOV, third person\0", b"FieldOfView\0", ROW.1),
-    (RRFOV_ID + 1, b"RRFpFov\0", b"FOV, first person\0", b"FirstPersonFov\0", ROW.1 + 25.0),
+    (RRFP_ID, b"RRFpFov\0", b"FOV, first person\0", b"FirstPersonFov\0", ROW.1 + 25.0),
 ];
 
 pub(crate) static FOV_PCT: AtomicUsize = AtomicUsize::new(100);          // third person
@@ -66,7 +67,8 @@ unsafe extern "thiscall" fn fv_setfov(this: usize, deg: f64) {
     let fp = crate::first_person::FP_ON.load(SeqCst) == 2;
     let pct = if fp { FP_PCT.load(SeqCst) } else { FOV_PCT.load(SeqCst) };
     let mut d = deg;
-    if pct != 100 && this != 0 && this != FV_OTHER.load(SeqCst) {
+    let kh = crate::keyhole::kh_fov();                   // keyhole peek: its own narrow angle (keyhole.rs)
+    if (pct != 100 || kh.is_some()) && this != 0 && this != FV_OTHER.load(SeqCst) {
         if this != FV_MAIN.load(SeqCst) {
             if ok(this, 0x48) && name_is(u32at(this + 0x34), b"Camera01\0") { FV_MAIN.store(this, SeqCst); }
             else { FV_OTHER.store(this, SeqCst); }
@@ -74,6 +76,7 @@ unsafe extern "thiscall" fn fv_setfov(this: usize, deg: f64) {
         if this == FV_MAIN.load(SeqCst) && !cs_playing() {
             d = deg * pct as f64 / 100.0;
             if d > 150.0 { d = 150.0; }
+            if let Some(k) = kh { d = k; }
         }
     }
     FV_LAST_IN.store(((deg * 100.0) as usize & 0xffff) | ((d * 100.0) as usize & 0xffff) << 16, SeqCst);

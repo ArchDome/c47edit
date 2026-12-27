@@ -20,6 +20,9 @@ import headless, testcopy, rr_sleep
 import test_syringe as TS
 
 RUN_ALONE = True
+# tests/mutate.py: sedative.rs:430 TargetPolicy=1 = the stock death (a sedated victim dies: RRDEADSTATE before the shot,
+# no sleep hooks - sedative.rs:447) and :427 Enabled=0 (no syringe at all)
+MUTATE = [("ini", "c47menu", "Syringe", "TargetPolicy", "1"), ("ini", "c47menu", "Syringe", "Enabled", "0")]
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "syringe_sleep_plugins")
 SRC_ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
@@ -39,6 +42,8 @@ def patch_level(path):
         m = re.search(r"function OnDead\(\)\s*\{", pa); assert m, "ProfAss OnDead"
         extra[prof[0]] = (pa[:m.end()] + " " + TCHECK + pa[m.end():]).encode("latin-1")
     b = rr_sleep.patch_being(b, SNORE)
+    if SNORE and "RR_Snore" not in b:        # the build has the syringe but not sleep_sounds: patch_being leaves a patched script alone
+        i = b.index("state RRSedated()"); j = b.index("\t\tsleep(10);", i); b = b[:j] + rr_sleep.SNORE.replace("\n", "\r\n" if "\r\n" in b else "\n") + b[j:]
     nl = "\r\n" if "\r\n" in b else "\n"
     m = re.search(r"\n\tstate Dead\(\) \{[^\n]*\n", b); assert m, "state Dead"
     b = b[:m.end()] + CHECK + nl + b[m.end():]
@@ -59,8 +64,14 @@ def main():
     shutil.copy2(SRC_ASI, os.path.join(PLUG, "c47menu.asi"))
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Syringe]\nEnabled=1\nUses=2\nTargetPolicy=2\n")
     asi = os.path.join(PLUG, "c47menu.asi")
+    # c47turn as in the release: its RagdollTime steps bodies in whole 25 ms steps. With the engine's own step a screenshot
+    # threw the body 1e9 cm away and the game ran out of memory (about every second run, 12-24; also with no plugin at
+    # all): g.shot() runs frames with dt = 0, the engine's smoothed frame time shrinks to ~1e-9 s, and the next step scales
+    # the body's speed by dt / that (HitmanDlc 0x0fe63ff0).
+    turn = os.path.join(PLUG, "c47turn.asi"); shutil.copy2(os.path.join(os.path.dirname(SRC_ASI), "c47turn.asi"), turn)
+    with open(os.path.join(PLUG, "c47turn.ini"), "w") as f: f.write("[Physics]\nRagdollTime=1\nRagdollSmooth=1\n")
     res = {}; logs = []
-    g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1", "giveall"], timeout=150, lock=True, plugins=[asi])
+    g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1", "giveall"], timeout=150, lock=True, plugins=[asi, turn])
     u32 = headless.u32
     def call(n):
         try: return g.plugin_call(asi, n)
@@ -172,7 +183,7 @@ def main():
     finally:
         g.close()
     print(res)
-    ok = all(res.values()) and len(res) == 9 + TARGET
+    ok = all(res.values()) and len(res) == 9 + TARGET + SNORE      # (+ SNORE: --snore adds a check and could never pass)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

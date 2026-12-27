@@ -20,6 +20,9 @@ import test_saves_all_levels as al
 import test_quick_items as Q
 
 RUN_ALONE = True
+# mutate.py: saves off -> red at "quicksave written" / "load done". Setup-level only: held_restore (saves.rs:1010) has
+# no switch and no SV_SKIP bit
+MUTATE = [("feature_off", "saves")]
 ASI = sys.argv[sys.argv.index("--asi") + 1] if "--asi" in sys.argv else tc.ASI
 
 def rows(g):
@@ -56,7 +59,7 @@ def main():
         call("c47menu_sv_set_difficulty", 0)
         for i in range(6):
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            g.press("esc"); tc.run(g, 5.0)
+            g.briefing_power(); tc.run(g, 5.0)
         tc.run(g, 3.0); tc.keep_alive(g)
         rs = rows(g)
         print("  item bar rows: %s" % rs)

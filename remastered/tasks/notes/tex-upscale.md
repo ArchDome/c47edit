@@ -175,3 +175,24 @@ Strong settings (--strength 1.0 --sigma 0.06) applied to Soil_02a and C1_Grass_0
 in git; originals on F:\C47-backups\textures-before-deblotch-2026-12-07). Comparisons: tasks/notes/img/deblotch(/strong).
 Works on dirt/soil, slightly on grass, not on pavement (slab pattern) or C1_Asphalt_01a (hard seam in the source).
 FOR PLAYTEST 018 eyes-on: dirt and grass patches - repeat less visible, nothing looks washed out.
+
+## 2026-12-24: C1 restaurant dirt strips (job 9) and the sign comparison (job 12); pictures for the owner, no pack file or default changed
+- New tool tools/c47_tex_spots.py SPOTS.json: same-camera shots per texture folder with its own camera (stub on the engine's camera set call), fixed spots or
+  "straight in front of the largest piece of texture X". A level that opens with a cutscene is waited out. Lists used: tools/test-results/spots/*.json (not in git).
+- **Dirt:** every strip at the C1_2 entrance (in front of the steps: Ground_03; under and beside the hedges: Ground_01, Ground_02) is **Soil_01**, 32 px,
+  in the pack at 128 px. One copy covers 4 to 16 m of ground, so a pixel of the original is 12 to 50 cm wide: that is the blur. The hedge is Bush_01 (512 px in
+  the pack), the pavement Pavement_01 (512 px): both fine.
+- Job 8's method on Soil_01 still invents brick ruins (checked, dropped). New: tools/c47_tex_self_detail.py OUTDIR = the texture's own grain at 4, 8 and 16 times
+  smaller over a softened original, 1024 px, seamless, same mean colour. The file: tools/test-results/spots/new_soil/Soil_01.png. To use it: `fine_dirt = yes`
+  in mod/features.ini (see Switches). Also used by C1_4 and the C1_1 arrival scene (not looked at there).
+- **Signs:** the pack's nearest x4 keeps letters right but shows pixel steps up close (EXIT, posters, traffic sign). Alternative in the sheet: Lanczos x8 (x4 above 128 px)
+  + unsharp (radius 0.9 x scale, 110 %): no steps, no invented letters, slightly darker outlines. To use it: `smooth_signs = yes`.
+- test_textures_v2 PASS on C1_2 (and C5_1, C0_1, C1_1) with the new Soil_01 in a copy of the pack.
+- Pictures: tools/test-results/owner-1224/.
+- **Switches** (mod/features.ini, all `no`; tools/c47_tex_options.py, called by build_mod after the pack is copied into the build, so mod/assets/textures itself never
+  changes): `fine_dirt` (1 file: Soil_01), `smooth_signs` (63 signs, posters and labels that the pack enlarges by nearest x4; Poster_01 stays, it has another method),
+  `sharp_theatre_walls` (4 files, the job 8 list). Need hd_textures = yes. Checked by sha256 over the 3218 files: all off = identical to the pack, each switch changes
+  only its own files. A feature file without the words leaves them off.
+  All three on: test_textures_v2 PASS on C1_2 and C5_1; the dirt and the signs looked right in same-camera shots at the C1_2 entrance. The 32 px paper label
+  C2_2_Container_01-Sign gets blotchy when smoothed (no readable text on it either way).
+

@@ -16,13 +16,14 @@ c47menu after a slow shot and then reads the frame before the curtain), the miss
 load > 20 (measured 8.7 / 8.7 / 61.1).
 `--stock`: without the plugin (expected to FAIL).
 """
-import glob, os, sys, time, struct
+import glob, os, sys, time, struct, re
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 import numpy as np
 
 RUN_ALONE = True      # real menu route + wall-clock plugin logic
+MUTATE = [("feature_off", "saves"), ("ini", "c47menu", "Menu", "CheckpointLoadKey", "0")]   # saves off: the old checkpoint route still answers F5 / F9; LoadKey=0: no quicksave keys at all (lib.rs needs both keys)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 headless.Game.KEYS["f5"] = (0x74, 0x3F); headless.Game.KEYS["f9"] = (0x78, 0x43)   # load: F9 since playtest 004 (was F8)
 DIE = 0xfe009c0
@@ -39,10 +40,13 @@ def chars(g):
 def wait_ready(g, stock, limit=90.0):
     """The mission is really up: briefing laptop gone, a living 47, the level's characters there. to_mission's fixed
     waits ran short under the ship's load (2026-12-09: game 2's F9 came before that and did nothing - a fresh start)."""
+    # ask the c47menu the game really loaded: tests that run a plugin copy (test_saves_load_theme.plugin_copy) don't have
+    # ASI, and asking it threw every time - the wait then ran its full 90 s (found by run_all's log guard, 2026-12-20)
+    menu = next((p for p in (getattr(g, "plugins", None) or ()) if "c47menu" in os.path.basename(str(p)).lower()), ASI)
     t0 = time.time()
     while time.time() - t0 < limit:
         try:
-            up = 0 if stock else g.plugin_call(ASI, "c47menu_laptop_up", ()) & 1
+            up = 0 if stock else g.plugin_call(menu, "c47menu_laptop_up", ()) & 1
             g._hero = 0; h = g.hero()
             if not up and h and struct.unpack("<i", g.p.read(h + 0x3024, 4))[0] > 0 and chars(g): return time.time() - t0
         except (OSError, Exception): pass
@@ -91,7 +95,11 @@ def run(g, secs):
     while time.time() < end: g.step(1); time.sleep(0.02)
 
 def move(g, obj, pos):
-    bm = g.remote.alloc(g.p.read(obj + 0x8c4, 36) + bytes(16)); bp = g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))
+    """Put a character at pos, facing as before. Only 47's facing is at +0x8c4; on a living man those bytes are something else, often not a number,
+    and his place became NaN for good (test_saves_waiters, 2026-12-25): his is asked for as saves.rs does, vfunc 0x190(matrix, position)."""
+    if obj == g.hero() or g.p.read(obj + 0x76e, 1)[0]: m = g.p.read(obj + 0x8c4, 36)          # 47, or a dead body: as ever
+    else: a = g.remote.alloc(bytes(52)); g.remote.call(g.p.u32(g.p.u32(obj) + 0x190), (a, g.remote.alloc(bytes(16))), this=obj); m = g.p.read(a, 36)
+    bm = g.remote.alloc(m + bytes(16)); bp = g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))
     g.remote.call(g.p.u32(g.p.u32(obj) + 0x5a0), (bm, bp), this=obj)
 
 def dress(g):
@@ -105,17 +113,38 @@ def _rb(g): return g.p.modules()["hitmandlc.dlc"] - 0x0fcc0000
 def _msg(g, name):
     mgr = g.p.u32(g.sysinterface() + 0x59)
     return g.remote.call(_vf(g, mgr, 0xf8), (g.remote.alloc(name.encode() + b"\0"), 0x0fedfc98 + _rb(g), 1), this=mgr)
+# children that are not the item's model: the state groups (PullWeapon while a gun is drawn, HolsterWeapon while it is put
+# away: the engine puts a group FIRST in the list) and the muzzle boxes. The stock kinds' state groups, 12-25;
+# not in it: LAMP_OFF (Button_01) and Group (Compass), which those items show at rest (tasks/notes/draw-tests.md).
+PARTS = re.compile(r"(?:HolsterWeapon|PullWeapon|SwingWeapon|Swing|Use|UseWire|ActivateGroup|VacuumSound|PosBox_.*"
+                   r"|.*_Empty|.*_Reload(?:ClipIn|ClipOut|Chamber)(?:#\d+)?)$", re.I)
+def item_model(g, w):
+    """The item's model child (state groups and muzzle boxes passed over); its first child if there is
+    nothing else, 0 if it has none. Memory reads only."""
+    first = c = g.p.u32(w + 0x70)
+    for _ in range(32):
+        if not c: break
+        if not PARTS.match(_name(g, c)): return c
+        c = g.p.u32(c + 0x48)
+    return first
+def list_refs(g, lst):
+    """The refs in an engine list object: a chain of blocks of 32 ([+0] previous, [+4] next, [+8] count, [+0xc] refs).
+    Until 12-25 only the first block was read: 47's items past the 32nd were missing."""
+    out = []; d = g.p.u32(lst + 4)
+    while d and len(out) < 512:
+        out += [g.p.u32(d + 12 + 4 * i) for i in range(g.p.u32(d + 8))]; d = g.p.u32(d + 4)
+    return out
 def inventory(g):
-    """[(wrapper, model name, reserve ammo)]"""
+    """[(wrapper, model name, reserve ammo)]; a wrapper with no model (seen after giveall / a removal: [w+0x70] = 0) is left
+    out. Every block of the list (list_refs: past the 32nd item too), the model past state groups (item_model)."""
     h = g.hero(); lst = g.remote.alloc(bytes(1024))
     g.remote.call(0x0fe7e8f0 + _rb(g), (), this=lst)
     g.remote.call(_vf(g, h, 0x268), (_msg(g, "MSG_GETINVENTORYLIST"), lst, 0), this=h)
-    d = g.p.u32(lst + 4); out = []
-    if not d: return out
-    n = g.p.u32(d + 8)
-    for i in range(n):
-        w = g.obj(g.p.u32(d + 12 + 4 * i))
-        if w: out.append((w, _name(g, g.p.u32(w + 0x70)), g.remote.call(_vf(g, h, 0x7d8), (w,), this=h)))
+    out = []
+    for r in list_refs(g, lst):
+        w = g.obj(r)
+        m = item_model(g, w) if w else 0
+        if m: out.append((w, _name(g, m), g.remote.call(_vf(g, h, 0x7d8), (w,), this=h)))
     return out
 def give(g, template):
     mgr = g.p.u32(g.sysinterface() + 0x59); db = g.remote.call(_vf(g, mgr, 0x30), (), this=mgr)
@@ -133,7 +162,7 @@ def to_mission(g):
         if s.startswith("w"): g.advance(float(s[1:]))
         else: g.press(s); g.advance(0.4)
     for k in ("arrowdown", "arrowdown", "arrowdown", "enter", "enter"): g.press(k); g.advance(0.6)
-    g.advance(4); g.press("esc"); g.advance(10)
+    g.advance(4); g.briefing_power(); g.advance(10)
 
 def power_briefing(g):
     """A load's fresh level shows its briefing laptop: the plugin powers it itself ([Saves] AutoBriefing=1).
@@ -161,10 +190,10 @@ def load_and_check(g, saved, save_pos, stock, tag):
                 print("   F9 not taken (sv_f5 %s): pressed again" % f5); g.press("f9"); t8 = time.time()
         if not dark and time.time() - t8 > 6:                # the death screen is up: the curtain must cover it
             c0 = (0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")); run(g, 0.5); drawn.append((0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")) - c0)
-            dark.append(float(np.asarray(g.shot().convert("L")).mean()))
+            dark.append(float(np.asarray(g.shot(blank_ok=True).convert("L")).mean()))   # a black curtain is the point
         if any("Prescene push C1_HongKong" in l for l in seen) and any(l.rstrip().endswith("C1_2_Laptop") for l in seen[-3:]):
             c0 = (0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")); run(g, 0.5); drawn.append((0 if stock else g.plugin_call(ASI, "c47menu_ck_curtain")) - c0)                  # the briefing laptop: covered too
-            dark.append(float(np.asarray(g.shot().convert("L")).mean()))
+            dark.append(float(np.asarray(g.shot(blank_ok=True).convert("L")).mean()))   # a black curtain is the point
             break
     power_briefing(g)               # the briefing laptop's power button starts the mission
     # wait for the plugin to report the replay finished (loads counter up, phase back to idle) - a fixed 4 s was too
@@ -240,7 +269,7 @@ def main():
         ok1 = load_and_check(g, saved, save_pos, stock, "same game, F9")
     finally:
         g.close()
-    print("quicksave written:", glob.glob(os.path.join(saves, "*_99.sav")) != [])
+    print("quicksave written:", glob.glob(os.path.join(saves, "**", "m*_[0-9][0-9].sav"), recursive=True) != [])
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, plugins=plugins)
     try:
         to_mission(g); wait_ready(g, stock)

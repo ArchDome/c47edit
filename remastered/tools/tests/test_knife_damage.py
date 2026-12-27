@@ -24,6 +24,7 @@ RUN_ALONE = False
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 headless.Game.KEYS.setdefault("one", (0x31, 0x02))
 MAX_STABS = 4
+MUTATE = [("ini", "c47menu", "Menu", "KnifeWeaponDamage", "0")]   # tests/mutate.py: damage.rs:44 (no_plugin would crash on modules()["c47menu.asi"]; batch 6 notes)
 
 def main():
     stock = "--stock" in sys.argv

@@ -6,12 +6,13 @@ C1_2 test copy: 47 starts 4 m from the door guard (RedDragonMember#door0), "god 
   2. 47 draws the silenced Silverballer (PageDown x3 + click) and shoots at the guard (a click every 0.4 s, up to 40 s):
      shots > 0 (47's own), the guard recognised 47 (witnesses >= 1, spotted >= 1) and went for him (alarms >= 1).
   3. the guard is killed (Die native; the plugin counts the dead character): 1 kill is counted and Silent Assassin is lost.
-`--stock` (no Rating, the clean scripts): expected FAIL - nothing is counted.
+Sabotage (tests/mutate.py): [Menu] Rating=0 - nothing is counted. (There is no --stock run.)
 """
 import os, shutil, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
+from test_quick_items import to_row
 from headless import u32, wintypes, ctypes
 from test_hold_context import wall
 
@@ -20,6 +21,7 @@ POST = "RedDragonMember#door0"
 PLUG = os.path.join(TOOLS, "test-results", "rating_stats_plugin")
 ASI_SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 IDX = dict(circle=0, lost=1, shots=2, disg=3, k_guard=4, k_civ=5, k_target=6, bodies=7, witnesses=8, spotted=9, alarms=10, time=11)
+MUTATE = [("ini", "c47menu", "Menu", "Rating", "0")]   # tests/mutate.py (lib.rs:480 RT_ON; audit batch 9; there is no --stock)
 
 def build_level():
     def build(p):
@@ -45,7 +47,7 @@ def main():
         checks["calm: zero counters, SA held, circle drawn"] = (s0["lost"] == 0 and s0["k_guard"] + s0["k_civ"] + s0["k_target"] == 0
                                                                and s0["bodies"] == 0 and s0["witnesses"] == 0 and s0["circle"] > 0)
         r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)
-        for _ in range(3): g.press("pagedown"); g.step(3)
+        to_row(g, "GunBeretta92Silenced")     # by name: the 3rd row became the syringe (8d61930e, 2026-12-23)
         t0 = time.time(); s = s0
         while time.time() - t0 < 40:
             u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, c)

@@ -17,6 +17,7 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "OptionsRows", "0")]   # op_init: weak - nr_init itself has no ini switch
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "native_subtitles_plugin")
 SOUND = (191, 168)
@@ -55,6 +56,7 @@ def main():
         G.boot(g)
         if stock: raise SystemExit("stock run: no plugin - FAIL")
         res["sound up"] = sound()
+        if not res["sound up"]: raise SystemExit("the Sound page never came up (no options page): FAIL")   # not a read of a stale row
         img = g.shot(os.path.join(OUT, "native_subtitles.png"))
         on, dbg, b, v = state()
         dlc = p.modules()["hitmandlc.dlc"]; R = lambda x: x - dlc + PREF

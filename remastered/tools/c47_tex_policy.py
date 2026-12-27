@@ -7,6 +7,8 @@ Rules, in this order (first match wins):
   text      sign / poster / newspaper / label / banner ... textures: nearest x4 (pixel exact, no invented letters)
   ground    small (<= 128 px) opaque dirt / soil / grass / gravel / bush ... textures: two Real-ESRGAN passes ("x4plus2", 16x, capped at 1024)
             so close-up ground is not a blur
+  (BOOST: the 32 px walls / floor / ceiling of the C5_1 operating theatre, owner playtest 038. Not part of the plan: features.ini sharp_theatre_walls
+            puts them over the pack at build time, tools/c47_tex_options.py. An explicit list: a <= 32 px rule would also catch UI / decals / effects)
   material  everything else: one method per material group. Group = the name without its trailing variant number / letter
             (Wall_05, Wall_10c -> "wall"; C1_Floor_03a -> "c1_floor"). Method = the majority of the owner's explicit candidate picks in the
             group, else the majority of the group's current methods (Real-ESRGAN photo / anime / animevideo). Effect frames ('#') and
@@ -18,8 +20,9 @@ INTRO_ONLY = {"Intro", "FlashBack1_4", "FlashBack2_2", "FlashBack3_1", "FlashBac
 TEXT_RE = re.compile(r"sign|poster|newspaper|label|billboard|banner|plaque|notice|ticket", re.I)
 GROUND_RE = re.compile(r"dirt|soil|mud|grass|gravel|sand|ground|bush|hedge|moss|foliage|earth|rubble|path", re.I)
 SKIP_RE = re.compile(r"#\d+$|lightmap|^lm_|shadowmap", re.I)
+BOOST = {"Wall_56", "Wall_57a", "Ceiling_15", "Floor_53"}
 NORM = {"realesrgan-x4plus": "x4plus", "realesrgan-x4plus-anime": "anime", "realesr-animevideov3": "animevideo", "lanczos": "lanczos", "nearest": "nearest",
-        "x4plus2": "x4plus2", "gentle": "gentle"}
+        "x4plus2": "x4plus2", "boost": "boost", "gentle": "gentle"}
 
 def key(n):
     return re.sub(r"(_?\d+[a-z]?\d*)+$", "", n.lower())

@@ -1,7 +1,10 @@
 """Automated headless test: the mod's Options pages (c47menu options.rs pages; spec 2.1 / 2.4, 007).
 
 Main menu; c47menu, c47hud, c47gfx, c47turn copied to a test folder with their own inis.
-1. Options > Graphics > "Post FX & camera": the page opens. Bloom: Off -> Subtle (c47gfx.ini Bloom=1,
+1. Options > Graphics > "Post FX & camera": the page opens. Graphics preset (c47gfx.ini starts Custom with bloom +
+   sharpen on): Custom -> Original turns every effect off LIVE (c47gfx_post_count(0) mask 0, no restart), Original ->
+   Modern puts the Modern set on (mask != 0, level grade mode 1) - the row's c47gfx_preset call used to pass the name
+   with a trailing \\0, which c47menu's export() never matches (bughunt-menus.md 2). Bloom: Off -> Subtle (c47gfx.ini Bloom=1,
    BloomStrength=35; live: c47gfx's effect mask has bloom). Camera sway: 50% -> 75% (ScreenSway=1, SwayStrength=75;
    live: c47gfx_sway strength 75). Esc closes the page, the Graphics screen stays.
 2. Options > Mouse & Keyboard > "More settings": the Mod & controller page. "Number key" -> Take at once
@@ -16,6 +19,10 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "OptionsRows", "0"), ("ini", "c47menu", "Controller", "Enabled", "0")]    # no pages / no pad (B)
+# "" = the built c47menu.asi; a name = tools/test-results/menus_fix/<name>/c47menu.asi, a build with one fix reverted
+# (mutate.py --sabotage "const:MENU_ASI:'nofix1'" = the preset row's old b"c47gfx_preset\\0": expected FAIL)
+MENU_ASI = ""
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "options_pages_plugins")
 KEYS = (207, 250)
@@ -29,8 +36,9 @@ def ini(name):
 def main():
     os.makedirs(PLUG, exist_ok=True)
     for n in ("c47menu.asi", "c47hud.asi", "c47gfx.asi", "c47turn.asi"): shutil.copy2(os.path.join(G.PLUGINS, n), os.path.join(PLUG, n))
+    if MENU_ASI: shutil.copy2(os.path.join(OUT, "menus_fix", MENU_ASI, "c47menu.asi"), os.path.join(PLUG, "c47menu.asi")); print("c47menu.asi:", MENU_ASI)
     for n, t in (("c47menu.ini", "[Menu]\nQuickTake=0\n[Controller]\nEnabled=1\n"), ("c47hud.ini", "[HUD]\nScale=auto\n"),
-                 ("c47gfx.ini", "[Post]\nBloom=0\n[Window]\nScreenSway=1\nSwayStrength=50\n"), ("c47turn.ini", "[Turn]\nSteadyHead=1\n")):
+                 ("c47gfx.ini", "[Post]\nPreset=2\nBloom=1\nBloomStrength=35\nSharpen=1\n[Window]\nScreenSway=1\nSwayStrength=50\n"), ("c47turn.ini", "[Turn]\nSteadyHead=1\n")):
         with open(os.path.join(PLUG, n), "w") as f: f.write(t)
     asi = os.path.join(PLUG, "c47menu.asi"); gfx = os.path.join(PLUG, "c47gfx.asi")
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, text=True,
@@ -56,6 +64,15 @@ def main():
         res["graphics up"] = go(G.GRAPHICS, 2)
         g.menu_click(100, 373); g.advance(0.8)
         res["post page open"] = page() & 0xf == 1
+        m0 = g.plugin_call(gfx, "c47gfx_post_count", (0,))
+        g.menu_click(150, ROW(0)); g.advance(0.6)                       # Graphics preset: Custom -> Original
+        m1 = g.plugin_call(gfx, "c47gfx_post_count", (0,)); i1 = ini("c47gfx.ini")
+        g.menu_click(150, ROW(0)); g.advance(0.6)                       # Original -> Modern
+        m2 = g.plugin_call(gfx, "c47gfx_post_count", (0,)); lv2 = g.plugin_call(gfx, "c47gfx_post_count", (10,)); i2 = ini("c47gfx.ini")
+        print("preset: mask %#x (Custom, bloom + sharpen) -> Original %#x (Preset=0 %s) -> Modern %#x level mode %d (Preset=1 %s)"
+              % (m0, m1, "Preset=0" in i1, m2, lv2, "Preset=1" in i2))
+        res["preset Original applies live"] = m0 != 0 and m1 == 0 and "Preset=0" in i1 and "Bloom=0" in i1
+        res["preset Modern applies live"] = m2 != 0 and lv2 == 1 and "Preset=1" in i2
         g.menu_click(150, ROW(3)); g.advance(0.6)                       # Bloom (row 0 is the preset)
         mask = g.plugin_call(gfx, "c47gfx_post_count", (0,))
         res["bloom subtle"] = "Bloom=1" in ini("c47gfx.ini") and "BloomStrength=35" in ini("c47gfx.ini") and mask & 4 != 0
@@ -84,7 +101,7 @@ def main():
     finally:
         g.close()
     print(res)
-    ok = all(res.values()) and len(res) >= 12
+    ok = all(res.values()) and len(res) >= 14
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

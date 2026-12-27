@@ -1,7 +1,8 @@
 //! c47menu: the death jingle (owner's "Full Death Jingle", 2026-12-02). The game's own death has no music of its own
 //! (the cut track was never found), so when 47's health reaches 0 this plays <game folder>\Sounds\DeathJingle.wav
-//! through winmm's PlaySoundA (async, its own mixer voice) and stops it when the mission is left (47's object gone) or
-//! 47 is alive again (a load). Not for the plugin's own restart / checkpoint load (they kill 47 on purpose: the
+//! through winmm's PlaySoundA (async, its own mixer voice). It plays on over the mission-failed laptop (death.rs, Q50: that
+//! page comes 4 s after the death and 47's object is gone with the level) and stops when a mission has a living 47 again, or
+//! at once when a restart or a load starts (Restart mission, Load save, a respawn). Not for the plugin's own restart / checkpoint load (they kill 47 on purpose: the
 //! curtain), and only for a death seen live - a hero that is already dead when first seen (a level load) stays quiet.
 //! ini [Menu] DeathJingle=1 (0 = off); no file = silence.
 #![allow(unused_imports)]
@@ -72,7 +73,8 @@ unsafe fn dj_read() {
 }
 
 unsafe fn dj_stop() {
-    if DJ_PLAYING.swap(0, SeqCst) != 0 { if let Some(p) = DJ_PLAY { p(core::ptr::null(), 0, 0); } }
+    // (the load curtain's track on the same voice has already replaced the jingle: leave that one alone)
+    if DJ_PLAYING.swap(0, SeqCst) != 0 && !crate::loadscreen::ls_track_playsound() { if let Some(p) = DJ_PLAY { p(core::ptr::null(), 0, 0); } }
     unduck();
 }
 
@@ -106,15 +108,18 @@ pub(crate) unsafe fn dj_tick(now: u32) {
     if now.wrapping_sub(DJ_NEXT.load(SeqCst) as u32) >= 0x8000_0000 { return; }
     DJ_NEXT.store(now.wrapping_add(200) as usize, SeqCst);
     let nv = match &NAV { Some(n) => n, None => { dj_stop(); return; } };
+    let du = DJ_DUCK_UNTIL.load(SeqCst);
+    if du != 0 && now.wrapping_sub(du as u32) < 0x8000_0000 { unduck(); }
+    if DJ_PLAYING.load(SeqCst) != 0 && (RS_STATE.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0 || SV_LOADING.load(SeqCst) != 0) { dj_stop(); }
     let mut h = DJ_HERO.load(SeqCst);
     if h == 0 || !ok(h, 0x3030) || u32at(h) != rl(nv, VT_PLAYER) {
         let n = hero(nv);
-        if n != h { dj_stop(); DJ_ALIVE.store(0, SeqCst); }                 // another mission / a load: the jingle ends
+        // the level is gone or another one is up. The jingle plays on: the mission-failed laptop has no 47 (until 12-24 it
+        // was cut here, 4 s after the death); the next living 47 stops it below.
+        if n != h { DJ_ALIVE.store(0, SeqCst); }
         h = n; DJ_HERO.store(h, SeqCst);
     }
-    if h == 0 || !ok(h, 0x3030) { dj_stop(); return; }
-    let du = DJ_DUCK_UNTIL.load(SeqCst);
-    if du != 0 && now.wrapping_sub(du as u32) < 0x8000_0000 { unduck(); }
+    if h == 0 || !ok(h, 0x3030) { return; }
     let hp = ((h + 0x3024) as *const i32).read_unaligned();
     if hp > 0 {
         DJ_ALIVE.store(1, SeqCst);

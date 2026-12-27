@@ -12,12 +12,14 @@ import math, os, shutil, struct, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless, watch
+from test_quick_items import to_row
 os.environ["C47_CRASHLOG"] = "0"
 from headless import u32, wintypes, ctypes
 from pe_util import Bin
 import numpy as np
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "CinematicCursor", "0")]
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 
 def plugin_dir(on):
@@ -39,7 +41,7 @@ def main():
     try:
         g.advance(2)
         r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); W, H = r.right, r.bottom; cx, cy = W // 2, H // 2
-        for _ in range(3): g.press("pagedown"); g.step(3)
+        to_row(g, "GunBeretta92Silenced")     # by name: the 3rd row became the syringe (8d61930e, 2026-12-23)
         u32.PostMessageW(g.hwnd, 0x0201, 1, (cy << 16) | cx); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, (cy << 16) | cx); g.advance(2)
         b = Bin(asi); base = g.p.modules()["c47menu.asi"] - b.base
         cam = lambda: struct.unpack("<12I", g.p.read(base + b.exports["c47menu_cam"], 48))

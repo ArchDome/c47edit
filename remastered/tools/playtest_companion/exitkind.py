@@ -38,7 +38,8 @@ def exit_kind(feedback, gone_at):
             t = dt.datetime.combine(gone_at.date(), dt.datetime.strptime(hhmmss, "%H:%M:%S").time())
         except ValueError:
             return False
-        return abs((gone_at - t).total_seconds()) < within
+        # the marker may be from just before midnight and gone_at just after (or the other way round)
+        return min(abs((gone_at - t + dt.timedelta(days=k)).total_seconds()) for k in (-1, 0, 1)) < within
     try:
         names = os.listdir(feedback)
     except OSError:

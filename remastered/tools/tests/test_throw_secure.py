@@ -22,6 +22,7 @@ import numpy as np
 import rr_coin, rr_secure
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47menu", "Throw", "Secure", "0")]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "throw_secure_plugins")
 POST = "RedDragonMember#door0"

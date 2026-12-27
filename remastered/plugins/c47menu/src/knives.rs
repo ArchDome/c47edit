@@ -113,7 +113,7 @@ pub extern "system" fn c47menu_knife_held_names(out: *mut u8, cap: usize) -> usi
 #[no_mangle]
 pub extern "system" fn c47menu_knife_throw() -> usize { KN_REQ.fetch_add(1, SeqCst); KN_ON.load(SeqCst) }
 
-unsafe fn name_has(nm: usize, pat: &[u8]) -> bool {
+pub(crate) unsafe fn name_has(nm: usize, pat: &[u8]) -> bool {
     if !ok(nm, 2) { return false; }
     let mut name = [0u8; 64]; let mut n = 0;
     while n < 63 && ok(nm + n, 1) && *((nm + n) as *const u8) != 0 { name[n] = *((nm + n) as *const u8); n += 1; }
@@ -126,7 +126,7 @@ unsafe fn name_has(nm: usize, pat: &[u8]) -> bool {
 /// item's +0x34 named nothing while the item menu showed ClosecombatKnifePentagon in hand.)
 const VT_WEAPON_GROUP: usize = 0x0fec_827c;
 const ITEM_GROUP_REF: usize = 0xb9;
-unsafe fn held_group(nv: &Nav, h: usize) -> (usize, usize) {
+pub(crate) unsafe fn held_group(nv: &Nav, h: usize) -> (usize, usize) {
     let it = if ok(h, 0x50) { u32at(h + 0x4c) } else { 0 };
     if !ok(it, 0x104) { return (0, 0); }
     let r = u32at(it + ITEM_GROUP_REF);
@@ -143,10 +143,7 @@ unsafe fn holding_knife(nv: &Nav, h: usize) -> bool {
 }
 
 unsafe fn pos_of(t: usize) -> Option<[f32; 3]> {
-    let g = u32at(t + 0x44);
-    if !ok(g, 0x14) { return None; }
-    let p = core::slice::from_raw_parts((g + 8) as *const f32, 3);
-    Some([p[0], p[1], p[2]])
+    crate::sedative::world_spot(t)   // world spot (vfunc 0x190): his group's +8 is parent-space (C1_4's CenterRoom men, ~22 m off; Antigravity 12-25)
 }
 // Line of sight (stage 2): the scene's ray cast, as first_person.rs fp_clamp_ray / cursor_aim.rs ca_pick call it:
 // scene = [[[g_pSysInterface import]]+0x59]+0x10a; vfunc 0x3c0(ray, mask, -1) (test_signatures covers it); ray block
@@ -222,7 +219,7 @@ unsafe fn run_probe(nv: &Nav) {
 }
 
 unsafe fn alive_char(nv: &Nav, t: usize) -> bool {
-    u32at(t) == rl(nv, VT_TLO) && ok(t, 0xa48) && *((t + 0x76e) as *const u8) != 1 && u32at(t + 0xa43) != 0
+    ok(t, 0xa48) && u32at(t) == rl(nv, VT_TLO) && *((t + 0x76e) as *const u8) != 1 && u32at(t + 0xa43) != 0   // ok() first: kept pointers
 }
 unsafe fn hero_pos(h: usize) -> [f32; 3] { [f32at(h + 0x8e8), f32at(h + 0x8ec), f32at(h + 0x8f0)] }
 
@@ -358,7 +355,7 @@ pub(crate) static KN_VISIBLE_ON: AtomicUsize = AtomicUsize::new(0);
 const KN_DROP_BACK: f32 = 50.0;                              // cm short of the victim, towards 47 (not inside him)
 unsafe fn drop_knife(nv: &Nav, h: usize, gref: usize, from: [f32; 3], to: [f32; 3]) {
     if !hero_ids_ok(nv, h) { return; }
-    let mut ws = [0usize; 64];
+    let mut ws = [0usize; crate::checkpoint::INV_MAX];
     let k = inventory(nv, h, &mut ws);
     let it = u32at(h + 0x4c);
     let mine = |w: usize| ok(w, 0x104) && u32at(w + ITEM_GROUP_REF) == gref;
@@ -377,7 +374,7 @@ unsafe fn obj_of_ref(nv: &Nav, r: usize) -> usize {
     f(r)
 }
 /// The weapon ref of the knife 47 holds (the ProjectileHit block's +0xc): his weapon group's ref when its type is 6.
-unsafe fn held_knife_ref(nv: &Nav, h: usize) -> usize {
+pub(crate) unsafe fn held_knife_ref(nv: &Nav, h: usize) -> usize {
     let (r, g) = held_group(nv, h);
     if g != 0 && u32at(g + 0xd9) & 0xff == 6 { r } else { 0 }
 }
@@ -389,10 +386,13 @@ static mut KN_DIE_FALLBACK: bool = true;                    // [Knives] DieFallb
 static mut KN_CHECK: usize = 0;
 static mut KN_CHECK_AT: f32 = -1.0;
 const DIE_NATIVE: usize = 0x0fe0_09c0;
+/// throw_any.rs c47menu_throw_test_rewind: a pending kill check moved `d` seconds later (true = one was pending).
+pub(crate) unsafe fn kn_test_rewind(d: f32) -> bool { if KN_CHECK != 0 { KN_CHECK_AT += d; true } else { false } }
 unsafe fn check_kill(nv: &Nav, now: f32) {
-    if KN_CHECK == 0 || now < KN_CHECK_AT && now + 5.0 > KN_CHECK_AT { return; }
+    // the clock went back (a load) = drop it, never fire it (throw_any.rs stale_or_wait; bughunt-combat.md #2)
+    if KN_CHECK == 0 || crate::throw_any::stale_or_wait(now, KN_CHECK_AT, core::ptr::addr_of_mut!(KN_CHECK)) { return; }
     let t = KN_CHECK; KN_CHECK = 0;
-    if u32at(t) != rl(nv, VT_TLO) || !ok(t, 0xa48) { return; }
+    if !ok(t, 0xa48) || u32at(t) != rl(nv, VT_TLO) { return; }
     if *((t + 0x76e) as *const u8) == 1 { *dbg(11) = 1; return; }
     let die: unsafe extern "thiscall" fn(usize) = core::mem::transmute(rl(nv, DIE_NATIVE));
     die(t);

@@ -24,6 +24,8 @@ RUN_ALONE = False
 FRESH = os.path.join(ROOT, "Hitman Codename 47 GOG FRESH")
 OUT = os.path.join(TOOLS, "test-results", "weapon_sounds")
 NEW = ["GunDeserteagle", "GunBeretta92_Silenced", "RifleM16A2", "GunDerringer"]
+STOCK = "--stock" in sys.argv   # step 2 without rr_weapon_sounds: expected FAIL (step 1 reads the built install either way)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 
 def wave_of(z, lv, sid):
     """Pack.WAV / PackRepeat wave bytes of sound id `sid` in level zip z, or None."""
@@ -114,7 +116,7 @@ def synthetic(stock):
     return all(res.values())
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     root = sys.argv[sys.argv.index("--dir") + 1] if "--dir" in sys.argv else None
     if root is None:
         import headless; root = headless.GAME

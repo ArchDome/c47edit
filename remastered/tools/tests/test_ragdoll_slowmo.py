@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 import numpy as np
 RUN_ALONE = "timing"  # long lockstep runs
+MUTATE = [("ini", "c47turn", "Physics", "RagdollTime", "0")]   # tests/mutate.py (c47turn lib.rs:1636 RD_ON; audit batch 9)
 PB = 0x0fcc0000
 RD_UPDATE = 0x0fe59660                        # the body update (its entry: push ebp; mov ebp,esp; sub esp,0x180)
 RD_ORIG = bytes.fromhex("558bec81ec80010000")

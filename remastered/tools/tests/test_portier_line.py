@@ -12,10 +12,19 @@ sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.pa
 import walklib
 
 ALL = []
+C47 = os.path.dirname(TOOLS)
+STOCK = "--stock" in sys.argv   # the clean install's C5_1 (portier_line off, no RRPORTIER prints): expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (level-script feature, lesson 10; audit batch 9)
 def main():
     lv = walklib.Level("C5_1")
     import headless
-    g = headless.Game("C5_Sanitarium/C5_1.zip", cmds=["god 1"], lock=True, timeout=300)
+    level, path = "C5_Sanitarium/C5_1.zip", None
+    if STOCK:                           # a private copy: the shared test install's C5_1 stays as it is
+        import shutil
+        path, rel = headless.private_level("C5_Sanitarium")
+        shutil.copy2(os.path.join(C47, "Hitman Codename 47 GOG FRESH", "C5_Sanitarium", "C5_1.zip"), path)
+        level = rel.replace("\\", "/")
+    g = headless.Game(level, cmds=["god 1"], lock=True, timeout=300)
     call = lambda *a: 0
     got = []
     g.capture_log()
@@ -64,6 +73,7 @@ def main():
         ok = "start" in v and "end" in v and v["end"][0] - v["start"][0] >= 3.0
     finally:
         g.close()
+        if path and os.path.exists(path): os.remove(path)
     print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)
 
 if __name__ == "__main__":

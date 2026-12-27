@@ -95,6 +95,7 @@ STATE = """	// R&R guard_chat: one exchange, in-world
 		fRRT = Dialog.ShowText(sRRA);
 		fRRU = System.GetTime() + fRRT + 0.3;
 		Com.SetSceneFloat("RR_SpeechUntil", fRRU);
+		Com.SetSceneInt("RR_SubOwner", iRefThis);
 		sleep(fRRT);
 		sleep(0.3);
 		if (!TrackLinkObj.IsDeadBody(iRRYou)) {
@@ -104,9 +105,14 @@ STATE = """	// R&R guard_chat: one exchange, in-world
 			fRRT = Dialog.ShowText(sRRB);
 			fRRU = System.GetTime() + fRRT;
 			Com.SetSceneFloat("RR_SpeechUntil", fRRU);
+			Com.SetSceneInt("RR_SubOwner", iRefThis);
 			sleep(fRRT);
 		}
-		Dialog.RemoveText();
+		// the subtitle comes off only if it is still ours (RR_SubOwner, as rr_trespass / rr_free_speech; Antigravity 12-25)
+		if (Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+			Com.SetSceneInt("RR_SubOwner", 0);
+			Dialog.RemoveText();
+		}
 		TrackLinkObj.LookAt(0);
 		switchAbsDerivedState(Guard);
 	}

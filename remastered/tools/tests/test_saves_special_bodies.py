@@ -33,6 +33,7 @@ import test_saves_drag as sd
 from test_saves_alert import state
 
 RUN_ALONE = True
+MUTATE = [("feature_off", "saves")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 ASI = sys.argv[sys.argv.index("--asi") + 1] if "--asi" in sys.argv else tc.ASI
 sd.ASI = ASI
 DRAGGED, STRIPPED, CLOSET = "RedDragonMember#NE1", "RedDragonMember#NE2", "RedDragonMember#inside2"
@@ -172,15 +173,19 @@ def main():
                 # 47 drags slowly (~10-20 cm/s in C1_2's street; before the save 3 s moved it 50-70 cm): a body that can't be
                 # dragged (the Die pose) moves 0
                 checks = {k: v for k, v in checks.items() if "moves with him" not in k}
-                # 47 can back into a wall / car / the body itself (sb_rep1: 23 cm, 212 cm before the save): drag again,
-                # walking each other way, and take the best
-                for key in ("forward", "left", "right"):
+                # try_drag puts 47 70 cm to the body's +x and walks him back: something can be behind him there. Full run
+                # 12-24 (a3-redfix probe): at this body's spot 47 walked back 1-30 cm in 3 s WITHOUT dragging anything, and
+                # 14-22 cm with the body; from -x / +z he dragged it 63-187 cm (47 311-321 cm), with or without a drag
+                # going on at the F5. So drag again from the other sides (walking back) and take the best.
+                for ox, oz in ((-70.0, 0.0), (0.0, 70.0), (0.0, -70.0)):
                     if moved >= 50: break
+                    p = sd.wpos(g, t)
+                    tc.move(g, g.hero(), (float(p[0]) + ox, float(p[1]) + 10.0, float(p[2]) + oz)); tc.run(g, 1.0)
                     b0 = sd.bpos(g, t); sd.drag(g, t)
-                    for _ in range(2): sd.heal(g); g.hold(key, 1.5)
+                    for _ in range(2): sd.heal(g); g.hold("back", 1.5)
                     b1 = sd.bpos(g, t); sd.drag(g, 0); tc.run(g, 1.0)
                     m = float(np.linalg.norm((b1 - b0)[[0, 2]])) if b0 is not None and b1 is not None else 0.0
-                    print("  DRAGGED after the load, again walking %s: body moved %.0f cm" % (key, m))
+                    print("  DRAGGED after the load, again from side (%+.0f, %+.0f): body moved %.0f cm" % (ox, oz, m))
                     moved = max(moved, m)
                 checks["DRAGGED after the load: it moves with him (>= 25 cm)"] = moved >= 25
             checks["game alive"] = g.alive()
@@ -189,6 +194,7 @@ def main():
         print("  error: %s" % e)
     finally:
         g.close()
+        shutil.rmtree(ts.SAVES, ignore_errors=True)     # the shared test install's C47Saves (batch 11: was left full)
     ok = bool(checks) and all(checks.values()) and len(checks) >= 22
     for k, v in checks.items(): print("  %-75s %s" % (k, "ok" if v else "FAIL"))
     print("PASS" if ok else "FAIL")

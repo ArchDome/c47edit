@@ -24,6 +24,7 @@ from test_walk_feet import ported_level
 from capture_gif import ini_set
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47turn", "Camera", "UnlockedMove", "0")]   # = --classic; tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 TOL = 15.0
 MAX_DPS = 450.0          # UnlockedTurnSpeed 360 + margin (the engine steps the turn at its 30 Hz input rate)
 

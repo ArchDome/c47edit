@@ -27,6 +27,7 @@ import numpy as np
 import rr_lure, rr_coin
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47menu", "Throw", "OneInvestigator", "0")]    # coin.rs:194 = its --stock (object order, no glances; no victim rule)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "one_investigator_plugins")
 POSTS = [(-4646, 801, 2844), (-4344, 801, 2841), (-4674, 801, 3075), (-4413, 801, 3589), (-4333, 801, 3548)]

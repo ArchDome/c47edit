@@ -17,6 +17,8 @@ import headless
 from test_laptop_previews import centre, objects, FRESH, VT_BUTTON
 
 RUN_ALONE = True      # menu clicks
+STOCK = "--stock" in sys.argv   # the clean C2_1 laptop as the "new" one (no Silverballer)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 6 notes)
 REL = "C2_RotterdamHarbor/C2_1_Laptop.zip"
 OUT = os.path.join(TOOLS, "test-results", "laptop_silverballer")
 
@@ -64,7 +66,7 @@ def preview(src, tag, labels=("silverballer", "amt 1911 'hardballer'", "hardball
         except OSError: pass
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     clean = os.path.join(FRESH, REL)
     new = os.path.join(OUT, "C2_1_Laptop_new.zip"); os.makedirs(OUT, exist_ok=True)
     if stock: shutil.copy2(clean, new)

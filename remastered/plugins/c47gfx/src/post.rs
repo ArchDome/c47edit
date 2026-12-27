@@ -49,6 +49,16 @@
 //!   CRT-only pass runs at the frame's end. c47menu calls c47gfx_post_crt_frame() from its SwapBuffers hook after its
 //!   overlays are drawn; without c47menu (never called) it runs at present (glFinish) instead. Laptop / menu frames
 //!   (no 3D view) get none, as before. Runtime: c47gfx_post_crt_hud(0|1).
+//!   FocusLook=0|1|2|3 (default 1; owner 12-23 "a cool tint with extra motion blur, look at Hitman: Absolution"): while
+//!   bullet time runs (c47menu slowmo.rs calls c47gfx_post_focus(1) / (0) as it starts / ends) the scene fades over
+//!   FocusFadeMs (200) into a cool, drained look: desaturation, a blue/teal tint, a darker vignette, a trail (each
+//!   frame mixed with the last finished one: the history texture TEX[7], copied from the back buffer after the
+//!   pass; blended over the finished frame LAST, after vignette / CRT / grain / FXAA, so it never feeds them back
+//!   into themselves - review 12-23; P_TRAIL) and, in some variants, a zoom blur toward the view centre. 1 Cool (default), 2 Drained (Absolution-like:
+//!   darker, nearly grey, zoom blur), 3 Dream (light tint, long trail, strong zoom blur). 0 = off. It needs nothing
+//!   else on: with FocusLook > 0 the pass is patched in, and runs only on frames where the look is fading or on.
+//!   Test / tuning: c47gfx_post_focus(v) (0 off, 1 on, 2 on at once, 3 off at once; returns state),
+//!   c47gfx_post_focus_variant(n).
 //! Test hooks: env C47GFX_POST=<mask> (1 grade, 2 grain, 4 bloom, 8 FXAA, 16 AO, 0x40 show the AO buffer, 0x80 run at
 //! present) overrides the ini and patches even with mask 0; exports c47gfx_post() (state), c47gfx_post_count(i),
 //! c47gfx_post_set(mask) and c47gfx_post_param(i, v) (tools/tests/test_post_*.py).
@@ -62,6 +72,28 @@ const VT_BEGINVIEW: usize = 0x0fb9_f340 + 0x30;  // device vtable slot 0x30: Beg
 const BEGINVIEW: usize = 0x0fb9_8a40;
 
 static MASK: AtomicUsize = AtomicUsize::new(0);  // 1 colour grade, 2 film grain
+// The Focus look (bullet time; see the header). FOCUS_BIT is never in MASK: eff_mask adds it while the look shows.
+const FOCUS_BIT: usize = 0x1000;
+static FOCUS_VAR: AtomicUsize = AtomicUsize::new(0); // [Post] FocusLook: 0 off, 1..3 the variant
+static FOCUS_ON: AtomicUsize = AtomicUsize::new(0);  // c47menu: bullet time runs
+static FOCUS_FRAMES: AtomicUsize = AtomicUsize::new(0);   // tests: passes drawn with the look
+static mut FOCUS_K: f32 = 0.0;                   // the look's amount now, 0..1 (fades)
+static mut FOCUS_FADE_MS: f32 = 200.0;
+static mut FOCUS_T: u32 = 0;                     // GetTickCount at the last fade step
+static mut FOCUS_GTC: usize = 0;
+static mut HIST_FRESH: bool = false;             // the history texture holds last frame's finished image
+static HISTFIX: AtomicUsize = AtomicUsize::new(1);   // tests (mutation proof, env C47GFX_FOCUS_HISTFIX=0): the pre-a4f75b37
+                                                     // behaviour, the CRT-only HUD pass clears the history (no trail with a CRT)
+static TRAIL_LAST: AtomicUsize = AtomicUsize::new(1);  // tests (mutation proof, env C47GFX_FOCUS_TRAILLAST=0): the trail
+                                                       // inside the composite, before vignette / CRT / grain (the 4fbcd268 order)
+static TRAIL_OVR: AtomicUsize = AtomicUsize::new(usize::MAX);  // tests: the trail in percent instead of the variant's (MAX = none)
+static FOCUS_TRAIL: AtomicUsize = AtomicUsize::new(0);   // tests: passes drawn with the look AND a trail (history was fresh)
+/// Variants 1..3: desaturation, trail (mix with the last frame), zoom blur, tint (multiplier), vignette.
+const FOCUS_PRESETS: [[f32; 7]; 3] = [
+    [0.60, 0.45, 0.25, 0.70, 0.94, 1.22, 0.45],  // 1 Cool: teal-blue, most colour gone, a short trail, a hint of zoom
+    [0.78, 0.30, 0.5, 0.74, 0.92, 1.10, 0.65],   // 2 Drained: nearly grey and dark at the edges, light zoom blur
+    [0.25, 0.62, 1.0, 0.86, 1.00, 1.12, 0.20],   // 3 Dream: light tint, long trail, strong zoom blur
+];
 static WANT: AtomicUsize = AtomicUsize::new(0);  // patch at all (an effect on in the ini, or the test env)
 static PATCHED: AtomicUsize = AtomicUsize::new(0);   // RenderOpenGL base we patched
 static OK_GL: AtomicUsize = AtomicUsize::new(0); // 1 program built, 2 failed (no GL 2.0 / shader error)
@@ -119,11 +151,11 @@ static mut LUT_PATHS: [[u8; 300]; 7] = [[0; 300]; 7];
 static LUT_RELOAD: AtomicUsize = AtomicUsize::new(0);  // a path changed at run time (c47gfx_post_lut): upload again
 
 // ---------------------------------------------------------------- GL entry points
-const NAMES11: [&[u8]; 23] = [b"glPushAttrib\0", b"glPopAttrib\0", b"glPushClientAttrib\0", b"glPopClientAttrib\0",
+const NAMES11: [&[u8]; 24] = [b"glPushAttrib\0", b"glPopAttrib\0", b"glPushClientAttrib\0", b"glPopClientAttrib\0",
     b"glEnable\0", b"glDisable\0", b"glGenTextures\0", b"glBindTexture\0", b"glTexImage2D\0", b"glTexParameteri\0",
     b"glCopyTexSubImage2D\0", b"glViewport\0", b"glBegin\0", b"glEnd\0", b"glTexCoord2f\0", b"glVertex2f\0",
     b"glColorMask\0", b"glDepthMask\0", b"glReadBuffer\0", b"glPixelStorei\0", b"wglGetCurrentContext\0",
-    b"wglGetProcAddress\0", b"glGetFloatv\0"];
+    b"wglGetProcAddress\0", b"glGetFloatv\0", b"glBlendFunc\0"];
 const NAMES20: [&[u8]; 21] = [b"glCreateShader\0", b"glShaderSource\0", b"glCompileShader\0", b"glGetShaderiv\0",
     b"glCreateProgram\0", b"glAttachShader\0", b"glLinkProgram\0", b"glGetProgramiv\0", b"glUseProgram\0",
     b"glGetUniformLocation\0", b"glUniform1i\0", b"glUniform1f\0", b"glActiveTexture\0", b"glUniform2f\0",
@@ -136,7 +168,8 @@ const DIS: usize = 5; const GENTEX: usize = 6; const BINDTEX: usize = 7; const T
 const COPYSUB: usize = 10; const VIEWPORT: usize = 11; const BEGIN: usize = 12; const END: usize = 13;
 const TC2: usize = 14; const V2: usize = 15; const CMASK: usize = 16; const DMASK: usize = 17; const READBUF: usize = 18;
 const PSTORE: usize = 19; const CURCTX: usize = 20; const GPA: usize = 21; const GETF: usize = 22;
-const B20: usize = 23;
+const BLENDF: usize = 23;
+const B20: usize = 24;
 const CSH: usize = B20; const SSRC: usize = B20 + 1; const COMP: usize = B20 + 2; const GSHIV: usize = B20 + 3;
 const CPROG: usize = B20 + 4; const ATT: usize = B20 + 5; const LINK: usize = B20 + 6; const GPROGIV: usize = B20 + 7;
 const USE: usize = B20 + 8; const ULOC: usize = B20 + 9; const U1I: usize = B20 + 10; const U1F: usize = B20 + 11;
@@ -251,6 +284,25 @@ uniform float hazek;
 uniform float hazeblack;
 uniform float tonek;
 uniform vec4 crt;                /* CRT: x scanlines, y aperture mask, z curvature, w glow (0 = off) */
+uniform sampler2D hist;          /* the last finished frame (Focus trail) */
+uniform vec4 focus;              /* Focus look: x amount (0 = off), y desaturation, z trail, w zoom blur */
+uniform vec4 focus2;             /* its tint (rgb multiplier) and vignette (a) */
+/* Focus zoom blur: the scene sampled along the line to the view centre (a rush toward the middle of the screen) */
+vec3 focus_zoom(vec3 c, vec2 t) {
+    vec2 dv = (t - (vp.xy + vp.zw * 0.5)) * focus.w * 0.05;
+    vec3 s = c;
+    for (int i = 1; i < 6; i++) s += texture2D(scene, t - dv * (float(i) / 5.0)).rgb;
+    return mix(c, s / 6.0, focus.x);
+}
+/* Focus colour: drained, tinted cool, darker edges; then mixed with the last frame (the trail) */
+vec3 focus_look(vec3 c, vec2 t) {
+    vec3 g = mix(c, vec3(luma(c)), focus.y) * focus2.rgb;
+    vec2 q = ((t - vp.xy) / vp.zw - 0.5) * vec2(1.0, 0.85);
+    g *= 1.0 - focus2.a * smoothstep(0.20, 0.72, length(q));
+    c = mix(c, g, focus.x);
+    if (focus.z > 0.0) c = mix(c, texture2D(hist, t).rgb, focus.z * focus.x);
+    return c;
+}
 /* barrel curvature: the screen bulges, the corners round off; returns the uv to sample (outside -> < 0) */
 vec2 crt_warp(vec2 t) {
     if (crt.z <= 0.0) return t;
@@ -312,6 +364,7 @@ void main() {
     vec2 t = crt_warp(uv);
     if (t.x < 0.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
     vec3 c = crt.z > 0.0 ? texture2D(scene, t).rgb : sharpen(scene, texture2D(scene, uv).rgb);
+    if (focus.x > 0.0 && focus.w > 0.0) c = focus_zoom(c, t);
     if (aok > 0.0) {
         float o = texture2D(ao, t).r;
         if (showao > 0.0) c = vec3(o); else c *= mix(1.0, o, aok);
@@ -321,6 +374,7 @@ void main() {
     c = haze(c);
     c = tonemap(c);
     if (grade > 0.0) c = clamp(mix(c, lookup(clamp(c, 0.0, 1.0)), grade), 0.0, 1.0);   /* grade > 1: extrapolated */
+    if (focus.x > 0.0) c = focus_look(c, t);
     if (crt.x > 0.0 || crt.y > 0.0 || crt.z > 0.0) c = crt_apply(c, t);
     gl_FragColor = vec4(clamp(add_grain(vignette(c)), 0.0, 1.0), 1.0);
 }
@@ -454,23 +508,36 @@ void main() {
     gl_FragColor = vec4(clamp(add_grain(c), 0.0, 1.0), 1.0);
 }
 \0";
-const FS_ALL: [&[u8]; 6] = [FS_FINAL, FS_AO, FS_AOBLUR, FS_BRIGHT, FS_BLUR, FS_FXAA];
+// 6: the Focus trail: the last finished frame, blended over the finished frame with alpha k (applied LAST, after
+// vignette / CRT / grain / FXAA, so it never feeds those back into themselves: review 12-23)
+static FS_TRAIL: &[u8] = b"uniform sampler2D src;
+uniform float k;
+void main() { gl_FragColor = vec4(texture2D(src, uv).rgb, k); }
+\0";
+const FS_ALL: [&[u8]; 7] = [FS_FINAL, FS_AO, FS_AOBLUR, FS_BRIGHT, FS_BLUR, FS_FXAA, FS_TRAIL];
 const P_FINAL: usize = 0; const P_AO: usize = 1; const P_AOBLUR: usize = 2; const P_BRIGHT: usize = 3;
-const P_BLUR: usize = 4; const P_FXAA: usize = 5;
+const P_BLUR: usize = 4; const P_FXAA: usize = 5; const P_TRAIL: usize = 6;
 
 // per GL context (a driver / size switch makes a new one)
 static mut CTX: usize = 0;
-static mut PROGS: [u32; 6] = [0; 6];
+static mut PROGS: [u32; 7] = [0; 7];
 static mut FBO_OK: bool = false;
 static mut FBO: u32 = 0;
 static mut LUT_TEX: u32 = 0;
 // textures: 0 scene, 1 depth, 2 composite (FXAA input), 3/4 AO (1/2 size), 5/6 bloom (1/4 size)
-static mut TEX: [u32; 7] = [0; 7];
+static mut TEX: [u32; 8] = [0; 8];               // ... 7 = the last finished frame (Focus trail)
 static mut TEX_W: i32 = 0;
 static mut TEX_H: i32 = 0;
 static mut LUT_N: i32 = 32;
 static mut PROJ: [f32; 4] = [0.0; 4];            // P0, P5, P10, P14 of the 3D view (read before the HUD view)
 static mut VPT: [f32; 4] = [0.0, 0.0, 1.0, 1.0]; // its viewport as fractions of the window (letterboxed scenes)
+// gfx-fix 2026-12-22 (bughunt-gfx #10): VPT used to be set only by read_proj, which runs only while AO or haze is on.
+// Switch those off during a letterboxed cutscene and the vignette / CRT curve kept the letterbox rectangle for the rest
+// of the session (and with the CRT alone the end pass never refreshed it). Now every frame that asks for a pass notes
+// the 3D view's viewport (note_vp, just before crt_split: before the HUD view, or at present for frames without one)
+// and pass() turns that into VPT, whatever effects are on.
+static mut VP_PX: [f32; 4] = [0.0; 4];           // this frame's viewport in pixels (note_vp)
+static VPFIX: AtomicUsize = AtomicUsize::new(1); // tests (mutation proof): 0 = the old behaviour (VPT from read_proj only)
 static mut SHADER_LOG: [u8; 1024] = [0; 1024];   // first compile / link error (c47gfx_post_count(3) = its address)
 
 unsafe fn shader(kind: u32, src: &[u8]) -> u32 {
@@ -508,7 +575,7 @@ unsafe fn build() -> bool {
         (core::ptr::addr_of_mut!(PROGS) as *mut u32).add(i).write(p);
     }
     call!(GENTEX, TGen, 1, core::ptr::addr_of_mut!(LUT_TEX));
-    call!(GENTEX, TGen, 7, core::ptr::addr_of_mut!(TEX) as *mut u32);
+    call!(GENTEX, TGen, 8, core::ptr::addr_of_mut!(TEX) as *mut u32);
     if FBO_OK { call!(GENFB, TGen, 1, core::ptr::addr_of_mut!(FBO)); }
     upload_lut();
     true
@@ -585,7 +652,7 @@ unsafe fn load_bmp() -> bool {
     let (n, top_down) = (hh.unsigned_abs() as usize, hh < 0);
     if !(2..=32).contains(&n) || w as usize != n * n || !(bpp == 24 || bpp == 32) || !(comp == 0 || comp == 3) { return false; }
     let stride = (w as usize * bpp / 8 + 3) & !3;
-    if off + stride * n > got { return false; }
+    if off > got || stride * n > got - off { return false; }     // (off comes from the file: off + ... could wrap)
     let lut = &mut *core::ptr::addr_of_mut!(LUT);
     for y in 0..n {                                  // image row 0 (top) = green 0; BMP stores bottom-up
         let src_row = if top_down { y } else { n - 1 - y };
@@ -633,6 +700,8 @@ unsafe fn alloc_all(w: i32, h: i32) {
     alloc(2, w, h, 0x8058, 0x1908, 0x1401, LIN);                 // composite (FXAA input)
     for i in [3usize, 4] { alloc(i, w / 2, h / 2, 0x8058, 0x1908, 0x1401, LIN); }
     for i in [5usize, 6] { alloc(i, w / 4, h / 4, 0x8058, 0x1908, 0x1401, LIN); }
+    alloc(7, w, h, 0x8058, 0x1908, 0x1401, LIN);                 // history (Focus trail)
+    HIST_FRESH = false;
     if FBO_OK {                                                  // one FBO, retargeted per pass: check it once
         call!(BINDFB, T2, 0x8D40, FBO);
         call!(FBTEX, T5, 0x8D40, 0x8CE0, TEX2D, TEX[5], 0);
@@ -693,11 +762,18 @@ unsafe fn read_proj() -> bool {
     true
 }
 
+/// The viewport the frame's 3D view drew with (GL_VIEWPORT before the HUD view sets its own; or at present).
+unsafe fn note_vp() {
+    let mut v = [0f32; 4];
+    call!(GETF, TGetF, 0x0BA2, v.as_mut_ptr());     // GL_VIEWPORT
+    VP_PX = v;
+}
+
 unsafe fn pass(mask: usize, pre_hud: bool) {
     let ctx = call!(CURCTX, T0r);
     if ctx == 0 { return; }
     if ctx != CTX {                                  // new context: build everything again
-        CTX = ctx; PROGS = [0; 6]; TEX_W = 0; TEX_H = 0;
+        CTX = ctx; PROGS = [0; 7]; TEX_W = 0; TEX_H = 0;
         OK_GL.store(0, SeqCst);
     }
     if OK_GL.load(SeqCst) == 2 { return; }
@@ -726,6 +802,10 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
     call!(ACTTEX, T1, 0x84C0);
     call!(EN, T1, TEX2D);
     if w != TEX_W || h != TEX_H { alloc_all(w, h); TEX_W = w; TEX_H = h; }
+    if VPFIX.load(SeqCst) != 0 {                     // this frame's viewport for the vignette / CRT (and AO, haze)
+        let v = VP_PX;
+        VPT = if v[2] < 8.0 || v[3] < 8.0 { [0.0, 0.0, 1.0, 1.0] } else { [v[0] / w as f32, v[1] / h as f32, v[2] / w as f32, v[3] / h as f32] };
+    }
 
     // which effects can run: bloom / AO / FXAA need the FBO; AO needs the 3D view's depth + projection (pre-HUD)
     let fbo = FBO_OK;
@@ -736,6 +816,7 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
     let glow = fbo && crt && CRT_P[3] > 0.0;
     let bloom = fbo && (mask & 4 != 0 || glow);       // the CRT glow reuses the bloom blur
     let fxaa = fbo && mask & 8 != 0 && !crt;          // FXAA would smear the CRT mask
+    let focus = mask & FOCUS_BIT != 0 && FOCUS_K > 0.0;
     AO_RAN.store(ao as usize, SeqCst);
 
     bind(0, TEX[0]);
@@ -794,6 +875,19 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
     u1i(p, b"depth\0", 4); u1f(p, b"hazek\0", if haze { HAZE_K } else { 0.0 });
     u1f(p, b"hazeblack\0", if HAZE_BLACK.load(SeqCst) != 0 { 1.0 } else { 0.0 });
     u1f(p, b"tonek\0", if mask & 0x400 != 0 { TONE_K } else { 0.0 });
+    let trail_last = TRAIL_LAST.load(SeqCst) != 0;
+    let fv = FOCUS_PRESETS[FOCUS_VAR.load(SeqCst).clamp(1, 3) - 1];
+    let trail = if !focus || !HIST_FRESH { 0.0 }         // the first frame of the look has no last frame yet
+        else { match TRAIL_OVR.load(SeqCst) { usize::MAX => fv[1], t => t.min(100) as f32 / 100.0 } };
+    if trail > 0.0 { FOCUS_TRAIL.fetch_add(1, SeqCst); }
+    {
+        let f = fv;
+        let k = if focus { FOCUS_K } else { 0.0 };
+        let l = loc(p, b"focus\0"); if l >= 0 { call!(U4F, TU4f, l, k, f[0], if trail_last { 0.0 } else { trail }, f[2]); }
+        let l = loc(p, b"focus2\0"); if l >= 0 { call!(U4F, TU4f, l, f[3], f[4], f[5], f[6]); }
+        u1i(p, b"hist\0", 5);
+        if focus { bind(5, TEX[7]); }
+    }
     if haze { bind(4, TEX[1]); }
     bind(3, TEX[3]); bind(2, TEX[5]); bind(1, LUT_TEX); bind(0, TEX[0]);
     quad();
@@ -806,6 +900,21 @@ unsafe fn pass(mask: usize, pre_hud: bool) {
         u1f(p, b"vigk\0", if mask & 0x100 != 0 { VIG_K } else { 0.0 });
         bind(0, TEX[2]); quad();
     }
+    if trail > 0.0 && trail_last {                   // the trail: last frame blended over the finished one
+        if fbo { target(usize::MAX, w, h); } else { call!(VIEWPORT, T4, 0, 0, w as u32, h as u32); }
+        let p = use_prog(P_TRAIL, w, h);
+        u1i(p, b"src\0", 0); u1f(p, b"k\0", trail * FOCUS_K);
+        call!(EN, T1, 0x0BE2); call!(BLENDF, T2, 0x0302, 0x0303);   // GL_BLEND, SRC_ALPHA / ONE_MINUS_SRC_ALPHA
+        bind(0, TEX[7]); quad();
+        call!(DIS, T1, 0x0BE2);
+    }
+    if focus {                                       // the finished frame -> history, for the next frame's trail
+        if fbo { call!(BINDFB, T2, 0x8D40, 0); }
+        bind(0, TEX[7]);
+        call!(COPYSUB, T8, TEX2D, 0, 0, 0, 0, 0, w as u32, h as u32);
+        HIST_FRESH = true;
+        FOCUS_FRAMES.fetch_add(1, SeqCst);
+    } else if mask != CRT_BIT || HISTFIX.load(SeqCst) == 0 { HIST_FRESH = false; }    // (the CRT-only HUD pass keeps the scene pass's history: Antigravity 12-23)
     FRAMES.fetch_add(1, SeqCst);
     call!(USE, T1, 0);
     call!(POPCA, T0);
@@ -864,9 +973,10 @@ unsafe extern "thiscall" fn begin_view(this: usize, cam: usize, clear: u32) {
         if *((cam + 0xbd) as *const u8) == 0 { if !SCENE { crate::stencil::new_frame(); } SCENE = true; fog_follow(cam); }
         else if SCENE && !DONE {
             crate::stencil::draw();                  // stencil shadow volumes (default off), before the post pass
-            let m = MASK.load(SeqCst);
+            let m = eff_mask();
             if m != 0 && m & AT_PRESENT == 0 && g(GPA) != 0 && NO_LEVEL.load(SeqCst) == 0 {
                 DONE = true;
+                note_vp();
                 let mp = crt_split(m);
                 if mp != 0 { pass(mp, true); }
                 PRE_HUD.fetch_add(1, SeqCst);
@@ -881,6 +991,19 @@ unsafe extern "thiscall" fn begin_view(this: usize, cam: usize, clear: u32) {
 unsafe fn crt_split(m: usize) -> usize {
     if m & CRT_BIT != 0 && CRT_HUD.load(SeqCst) != 0 { CRT_PENDING.store(1, SeqCst); m & !CRT_BIT } else { m }
 }
+/// The frame's mask: MASK, plus FOCUS_BIT while the Focus look shows. Steps the fade (real time, FocusFadeMs).
+unsafe fn eff_mask() -> usize {
+    let m = MASK.load(SeqCst);
+    if FOCUS_VAR.load(SeqCst) == 0 { FOCUS_K = 0.0; return m; }
+    if FOCUS_GTC == 0 { FOCUS_GTC = export(module(b"kernel32.dll"), b"GetTickCount"); if FOCUS_GTC == 0 { FOCUS_GTC = 1; } }
+    let now = if FOCUS_GTC > 1 { (core::mem::transmute::<usize, T0r>(FOCUS_GTC))() as u32 } else { FOCUS_T.wrapping_add(16) };
+    let dt = (now.wrapping_sub(FOCUS_T).min(100)) as f32;
+    FOCUS_T = now;
+    let step = if FOCUS_FADE_MS > 0.0 { dt / FOCUS_FADE_MS } else { 1.0 };
+    FOCUS_K = if FOCUS_ON.load(SeqCst) != 0 { (FOCUS_K + step).min(1.0) } else { (FOCUS_K - step).max(0.0) };
+    if FOCUS_K > 0.0 { m | FOCUS_BIT } else { m }
+}
+
 /// c47menu's SwapBuffers hook, after its overlays: the CRT-only pass on the finished frame (HUD + overlays), if this
 /// frame's scene pass asked for it. Returns 1 when it ran.
 #[no_mangle]
@@ -906,8 +1029,8 @@ pub extern "system" fn c47gfx_post_crt_hud(on: usize) -> usize {
 /// without a HUD view, or the AT_PRESENT test mode), then the real glFinish.
 unsafe extern "system" fn post_entry() {
     crate::smooth::flush();
-    let m = MASK.load(SeqCst);
-    if m != 0 && g(GPA) != 0 && SCENE && !DONE && NO_LEVEL.load(SeqCst) == 0 { let mp = crt_split(m); if mp != 0 { pass(mp, false); } }
+    let m = if SCENE && !DONE { eff_mask() } else { MASK.load(SeqCst) };
+    if m != 0 && g(GPA) != 0 && SCENE && !DONE && NO_LEVEL.load(SeqCst) == 0 { note_vp(); let mp = crt_split(m); if mp != 0 { pass(mp, false); } }
     // CrtOnHud without c47menu: the CRT-only pass here, on the frame with its HUD (c47menu's overlays come later)
     if CRT_MENU.load(SeqCst) == 0 && CRT_PENDING.swap(0, SeqCst) != 0 && g(GPA) != 0 { pass(CRT_BIT, false); CRT_END.fetch_add(1, SeqCst); }
     SCENE = HOOKED.load(SeqCst) == 0;            // no BeginView hook (unknown build): every frame at present
@@ -962,6 +1085,8 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             FOG_FOLLOW.store((gp(s, b"FogFollowsGrade\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
             GRADE_K = (gp(s, b"GradeStrength\0".as_ptr(), 100, ini).min(200)) as f32 / 100.0;   // > 100: extrapolated (playtest 032)
             GRAIN_K = (gp(s, b"GrainStrength\0".as_ptr(), 30, ini).min(100)) as f32 / 400.0;
+            FOCUS_VAR.store((gp(s, b"FocusLook\0".as_ptr(), 1, ini).min(3)) as usize, SeqCst);
+            FOCUS_FADE_MS = (gp(s, b"FocusFadeMs\0".as_ptr(), 200, ini).min(2000)) as f32;
             let gs = export(module(b"kernel32.dll"), b"GetPrivateProfileStringA");
             if gs != 0 {
                 let keys: [&[u8]; 7] = [b"LutFile0\0", b"LutFile1\0", b"LutFile2\0", b"LutFile3\0", b"LutFile4\0",
@@ -975,8 +1100,10 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             }
         }
     }
-    let mut want = mask != 0;
+    let mut want = mask != 0 || FOCUS_VAR.load(SeqCst) != 0;
     if let Some(v) = env_num(b"C47GFX_POST\0") { mask = v & 0xfff; want = true; }
+    if env_num(b"C47GFX_FOCUS_HISTFIX\0") == Some(0) { HISTFIX.store(0, SeqCst); }
+    if env_num(b"C47GFX_FOCUS_TRAILLAST\0") == Some(0) { TRAIL_LAST.store(0, SeqCst); }
     MASK.store(mask, SeqCst); WANT.store(want as usize, SeqCst);
     crate::trace::setup();
     let u = module(b"user32.dll");
@@ -1013,20 +1140,46 @@ pub(crate) unsafe fn tick() {
     ENTRY_CELL = post_entry as usize;
     let mut old = 0u32;
     let Some(vp) = VPROT else { return };
-    if vp((site + 2) as *mut u8, 4, 0x40, &mut old) == 0 { return; }
-    ((site + 2) as *mut u32).write_volatile(core::ptr::addr_of!(ENTRY_CELL) as u32);   // aligned: one atomic store
-    vp((site + 2) as *mut u8, 4, old, &mut old);
+    let _ = (vp, &mut old);
+    // startup-death-1224: can't fault if the page is taken back (vprot.rs write_slot)
+    if !crate::vprot::write_slot((site + 2) as *mut usize, core::ptr::addr_of!(ENTRY_CELL) as usize) { return; }
     if FLUSH != 0 { let f: FnFlushIC = core::mem::transmute(FLUSH); f(-1, site as *const u8, 6); }
     let slot = rl(VT_BEGINVIEW, RGL_PREF, b);
     if u32at(slot) == rl(BEGINVIEW, RGL_PREF, b) {   // the BeginView hook (vtable in .rdata: one aligned store)
         ORIG_BV = u32at(slot);
-        if vp(slot as *mut u8, 4, 0x04, &mut old) != 0 {
-            (slot as *mut u32).write_volatile(begin_view as usize as u32);
-            vp(slot as *mut u8, 4, old, &mut old);
-            HOOKED.store(b, SeqCst);
-        }
+        if crate::vprot::write_slot(slot as *mut usize, begin_view as usize) { HOOKED.store(b, SeqCst); }
     }
     PATCHED.store(b, SeqCst);
+}
+
+/// c47menu slowmo.rs: bullet time started (1) / ended (0); the Focus look fades in / out. Tests: 2 = on at once,
+/// 3 = off at once, 9 = only read. Returns the amount x 1000 | on << 11 | passes drawn with the look << 12.
+#[no_mangle]
+pub extern "system" fn c47gfx_post_focus(v: usize) -> usize {
+    unsafe {
+        match v {
+            0 | 1 => FOCUS_ON.store(v, SeqCst),
+            2 => { FOCUS_ON.store(1, SeqCst); FOCUS_K = 1.0; }
+            3 => { FOCUS_ON.store(0, SeqCst); FOCUS_K = 0.0; }
+            _ => {}
+        }
+        ((FOCUS_K * 1000.0) as usize).min(1000) | FOCUS_ON.load(SeqCst) << 11 | (FOCUS_FRAMES.load(SeqCst) & 0xf_ffff) << 12
+    }
+}
+/// Tests: passes drawn with the Focus look and its trail (the history was fresh).
+#[no_mangle]
+pub extern "system" fn c47gfx_post_focus_trail() -> usize { FOCUS_TRAIL.load(SeqCst) }
+/// Tests: the trail in percent (0..100) instead of the variant's; > 100 = the variant's again. Returns the old value.
+#[no_mangle]
+pub extern "system" fn c47gfx_post_focus_trail_set(v: usize) -> usize { TRAIL_OVR.swap(if v > 100 { usize::MAX } else { v }, SeqCst) }
+
+/// FocusLook at run time (0 off, 1..3 the variant; > 3 only reads). Returns the old value. Turning it on from 0 needs
+/// the pass patched (FocusLook > 0 in the ini, or any other effect on).
+#[no_mangle]
+pub extern "system" fn c47gfx_post_focus_variant(n: usize) -> usize {
+    let old = FOCUS_VAR.load(SeqCst);
+    if n <= 3 { FOCUS_VAR.store(n, SeqCst); }
+    old
 }
 
 /// Test export: 1 patched (this RenderOpenGL) | 2 program built | 4 program failed | 8 LutFile loaded |
@@ -1044,7 +1197,9 @@ pub extern "system" fn c47gfx_post() -> usize {
 /// Test export: 0 mask, 1 frames drawn, 2 frames drawn before the HUD, 3 shader error text address, 4 FBOs usable,
 /// 5 the last pass drew AO, 6..9 the 3D view's projection P0, P5, P10, P14 (f32 bits), 10 LevelGrade on, 11 chapter
 /// wanted, 12 chapter built, 13 no level running (c47gfx_post_menu), 14 the 3D camera's own fog colour (0xRRGGBB),
-/// 15 the fog colour fog_follow wrote (usize::MAX = none: stock), 16 3D views fog_follow saw, 17 AO fade end (units).
+/// 15 the fog colour fog_follow wrote (usize::MAX = none: stock), 16 3D views fog_follow saw, 17 AO fade end (units),
+/// 18..21 the viewport the last pass used, as fractions of the window x 10000 (x, y, w, h), 22..25 the last noted
+/// viewport in pixels (x, y, w, h).
 #[no_mangle]
 pub extern "system" fn c47gfx_post_count(i: usize) -> usize {
     unsafe { match i {
@@ -1053,8 +1208,13 @@ pub extern "system" fn c47gfx_post_count(i: usize) -> usize {
         6..=9 => PROJ[i - 6].to_bits() as usize, 10 => LEVEL_MODE.load(SeqCst), 11 => CH_WANT.load(SeqCst),
         12 => CH_BUILT.load(SeqCst), 13 => NO_LEVEL.load(SeqCst),
         14 => FOG_STOCK.load(SeqCst), 15 => FOG_SET.load(SeqCst), 16 => FOG_SEEN.load(SeqCst),
-        17 => (AO_FADE + 0.5) as usize, _ => 0 } }
+        17 => (AO_FADE + 0.5) as usize,
+        18..=21 => (VPT[i - 18] * 10000.0 + 0.5).max(0.0) as usize, 22..=25 => VP_PX[i - 22].max(0.0) as usize, _ => 0 } }
 }
+/// Tests (mutation proof, bughunt-gfx #10): 0 = the old behaviour (the viewport only refreshed while AO / haze run),
+/// 1 = every pass (default). Returns the old value.
+#[no_mangle]
+pub extern "system" fn c47gfx_post_vpfix(on: usize) -> usize { VPFIX.swap((on != 0) as usize, SeqCst) }
 /// Set the effect mask (see the header) at run time; returns the old one. An effect on = the pass is wanted: the
 /// watcher patches RenderOpenGL now if it had nothing on at start (c47menu's Options > Graphics > Post FX page).
 #[no_mangle]

@@ -9,7 +9,8 @@ PrevItem none). Fake pad (c47menu_fake_pad / c47menu_fake_pad2):
 3. LB let go (stick still pushed) -> the wheel closes, one take (c47menu_wheel bits 24+), and the item in hand is a
    different one than before (test_quick_items.held).
 Screenshot of the ring: tools/test-results/weapon_wheel.png.
-`--stock`: the main checkout's c47menu.asi (no wheel) - expected to FAIL.
+`--stock`: [Controller] WeaponWheel=0 (the wheel off) - expected to FAIL. (It used to load the main checkout's c47menu.asi,
+from before the wheel; main has the wheel now, so that proved nothing - batch 13 audit.)
 """
 import os, sys, shutil, time, math
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -20,15 +21,15 @@ RUN_ALONE = True      # wall-clock polling by the plugin
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "weapon_wheel_plugins")
 SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
-STOCK_SRC = r"J:\GameDev\C47\mod\assets\plugins\c47menu.asi"
+MUTATE = [("ini", "c47menu", "Controller", "WeaponWheel", "0")]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 LB = 0x100
 
 def main():
     stock = "--stock" in sys.argv
     os.makedirs(PLUG, exist_ok=True)
-    shutil.copy2(STOCK_SRC if stock else SRC, os.path.join(PLUG, "c47menu.asi"))
+    shutil.copy2(SRC, os.path.join(PLUG, "c47menu.asi"))
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f:
-        f.write("[Menu]\nQuickItems=1\n[Controller]\nEnabled=1\nGameplay=1\nRumble=0\nWeaponWheel=1\n")
+        f.write("[Menu]\nQuickItems=1\n[Controller]\nEnabled=1\nGameplay=1\nRumble=0\nWeaponWheel=%d\n" % (0 if stock else 1))
     asi = os.path.join(PLUG, "c47menu.asi")
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1"], plugins=[asi])
     res = {}

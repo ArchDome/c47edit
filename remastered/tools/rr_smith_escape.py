@@ -129,6 +129,11 @@ EVENT_NEW = """		StartDialog:
 		}
 """
 
+# 2026-12-25: saved on his run and loaded, he stood on the spot for 92 s. A load puts his state (Leaving) back while his script still
+# sleeps in the state the fresh level gave him, DoNothing: one Sleep(100). Now short sleeps: he runs on at once. Only he is touched.
+WAIT_OLD = "\tstate DoNothing()\n\t{\n\t\tSleep( 100 );\n\t}\n"
+WAIT_NEW = "\tstate DoNothing()\n\t{\n\t\twhile ( 1 )\n\t\t{\n\t\t\tSleep(0.25);      // R&R: was one Sleep(100); a loaded game puts Leaving back meanwhile\n\t\t}\n\t}\n"
+
 def patch_text(t):
     nl = "\r\n" if "\r\n" in t else "\n"
     ev = EVENT_OLD.replace("\n", nl)
@@ -142,6 +147,9 @@ def patch_text(t):
     t = t.replace(head, head + LEAVING_DECL.replace("\n", nl))      # GSC: declarations at the top of the block
     anchor = FUNC_ANCHOR.replace("\n", nl)
     assert t.count(anchor) == 1, "Leaving state header"
+    wait = WAIT_OLD.replace("\n", nl)
+    assert t.count(wait) == 1, "CIA agent DoNothing state not as expected"
+    t = t.replace(wait, WAIT_NEW.replace("\n", nl))
     return t.replace(anchor, FUNC.replace("\n", nl) + anchor)      # functions before use (one-pass compiler)
 
 def patch(read):

@@ -18,6 +18,7 @@ from test_map_zoom import find_location
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "LaptopKeys", "0")]   # lib.rs:377: no build_map_zoom -> no map_hand_tick
 OUT = os.path.join(TOOLS, "test-results", "map_hand")
 LAPTOPS = {"C1_4": "C1_HongKong/C1_4_Laptop.zip", "C1_2": "C1_HongKong/C1_2_Laptop.zip"}
 

@@ -20,6 +20,9 @@ import test_saves_alert as ta
 import test_saves_c1_4 as t4
 
 RUN_ALONE = True
+# mutate.py: saves off -> red at "load done". Setup-level only: the pending-walk restore (saves.rs pw_fresh / pw_restore)
+# has no switch, and "keeps away from the door" also passes when the staff never walk there
+MUTATE = [("feature_off", "saves")]
 ASI = tc.ASI
 STAFF = ("AsianChef", "AsianWaiter_Yellow", "AsianWaiter_Green")
 SPOT = np.array([-776.0, -6.0, -128.0])

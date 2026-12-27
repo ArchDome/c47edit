@@ -11,7 +11,7 @@ C1_2, Normal, sound=True (Sound.dll loaded; the test game's audio session stays 
     curtain and they were silenced (the laptop / level start), and after the curtain nothing is muted any more;
   - 47 back at the saved spot.
 """
-import os, sys, time
+import os, shutil, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
@@ -19,8 +19,16 @@ import numpy as np
 import test_checkpoint as tc
 from test_saves_load_theme import plugin_copy
 
+RUN_ALONE = True      # F5 writes the quicksave into the shared test install's C47Saves (was not RUN_ALONE and left it there)
+# mutate.py: [Menu] LoadScreen=0 (lib.rs:722 ls_init; dsmute.rs:137 / :234 hook nothing while LS_ON is 0) -> red at "the
+# hook is in" / "muted while the curtain was up". The plugin copy is private, so the ini edit reaches it (sound=True:
+# the install's own c47menu.asi is shadowed by the one passed in plugins=)
+MUTATE = [("ini", "c47menu", "Menu", "LoadScreen", "0")]
+SAVES = os.path.join(headless.GAME, "C47Saves")
+
 def main():
     asi = plugin_copy()
+    shutil.rmtree(SAVES, ignore_errors=True)
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, plugins=[asi], sound=True)
     call = lambda n, *a: g.plugin_call(asi, n, a)
     checks = {}
@@ -54,6 +62,7 @@ def main():
         checks["47 at the saved spot (%d cm)" % d] = d < 50
     finally:
         g.close()
+        shutil.rmtree(SAVES, ignore_errors=True)
     for k, v in checks.items(): print("  %-50s %s" % (k, "ok" if v else "FAIL"))
     ok = bool(checks) and all(checks.values())
     print("PASS" if ok else "FAIL")

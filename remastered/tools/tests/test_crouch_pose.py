@@ -11,6 +11,8 @@ plugins; the clip from the level's Pack.ANM via tools/anm_bvh.py), per direction
          cycle): the legs ran 1.5x too slow against the body (ratio 1.5-1.6 before, ~1.0 with [Move] CrouchSteps=1).
   pose   mean joint error (tools/walk_gifs.pose_error, hips-relative feet / calves / hands against the closest clip phase)
          <= MAX_ERR cm.
+  pop    worst one-frame hips-relative ankle step <= MAX_STEP cm (movement plan step 2: with the foot IK on the kneeling
+         shin popped 15-26 cm once a cycle; with [Move] CrouchLegs=1 it is 5-9 cm, with =0 up to 26).
 Planted-toe slide is measured on the geometry position, which the BVH capture does not hold: run
 `tools/tests/test_walk_feet.py --ported --crouch --stats [--crouchsteps]` for it.
 `--steps`: [Move] CrouchSteps=1 (the slot's step lengths scaled to the crouch clip; off by default).   exit 0 = pass
@@ -23,8 +25,10 @@ import test_walk_feet as W
 import anm_decode as A, anm_bvh as B
 import walk_gifs as G
 
-RUN_ALONE = True
-MAX_HIPS, SYNC_LO, SYNC_HI, MAX_ERR, SKIP = 5.0, 0.8, 1.25, 8.0, 30
+RUN_ALONE = False     # lockstep, own plugin folder and level copy, keys posted to its own window, nothing shared (12-24)
+MUTATE = [("ini", "c47menu", "Menu", "CrouchKey", "0"),   # Ctrl does nothing: 47 walks, the pose is far from the crouch clip
+          ("ini", "c47turn", "Move", "CrouchLegs", "0")]   # engine foot IK squats the kneeling leg (pose 10-20 cm)
+MAX_HIPS, SYNC_LO, SYNC_HI, MAX_ERR, MAX_STEP, SKIP = 5.0, 0.8, 1.25, 8.0, 16.0, 30
 CASES = [("crouch", "RR_Crouch_Forward", True), ("crouch_back", "RR_Crouch_Backwards", True),
          ("crouch_dl", "RR_Crouch_Fwd45_Left", True), ("crouch_dr", "RR_Crouch_Fwd45_Right", True),
          ("crouch_l", "RR_Crouch_Strafe_Left", False), ("crouch_r", "RR_Crouch_Strafe_Right", False)]   # False: sync printed only
@@ -62,10 +66,12 @@ def main():
         clip_cycle_cm = math.hypot(*c.dc)                     # root motion of one clip cycle
         sync = leg * s.ft * ground_speed(s, SKIP) / clip_cycle_cm
         g_hips = abs(gh - ch) <= MAX_HIPS; g_sync = SYNC_LO <= sync <= SYNC_HI or not judged; g_err = err <= MAX_ERR
-        ok &= g_hips and g_sync and g_err
+        g_step = step <= MAX_STEP
+        ok &= g_hips and g_sync and g_err and g_step
         print("%-10s hips %5.1f vs clip %5.1f (%s) | legs x speed = %.2f clip cycles (%s%s) | mean joint error %5.1f cm (max %.1f): %s"
+              " | worst ankle step %5.1f cm (max %.1f): %s"
               % (scen, gh, ch, "ok" if g_hips else "FAIL", sync, "ok" if g_sync else "FAIL", "" if judged else ", not judged",
-                 err, MAX_ERR, "ok" if g_err else "FAIL"))
+                 err, MAX_ERR, "ok" if g_err else "FAIL", step, MAX_STEP, "ok" if g_step else "FAIL"))
     print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)
 
 

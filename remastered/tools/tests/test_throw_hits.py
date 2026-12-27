@@ -12,6 +12,10 @@ ArmCm 60, LegPct 80, ReachCm 60). One knife (quick key 1), turned to face the gu
    the knife lies by him.
 3. chest: centred, G held 2 s -> zone chest, the knife kill, he dies; the knife lies within 200 cm of him and is
    taken back.
+4. load (bughunt-combat.md #2): as chest, but right after the release the game clock "goes back" 30 s under the
+   pending hit (c47menu_throw_test_rewind: what an F9 load / a respawn mid-flight does to the level's game time) ->
+   the pending hit is dropped (dbg[66] +1), never delivered: no kill / limb / item hit, no landing noise, he lives.
+   [Throw] DropStale=0 (the old code: fire it at once) -> FAIL.
 Diagnosis flags: --diag, --noanim, --miss (chest case, line 200 cm off), --direct [--close] (sedative's test hit).
 --stock: [Throw] Enabled=0 -> expected FAIL.
 """
@@ -20,10 +24,13 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS); sys.path.insert(0, HERE)
 import headless
 from headless import u32
+
+MUTATE = [("ini", "c47menu", "Throw", "DropStale", "0")]   # tests/mutate.py: the pending hit fires after the "load"
 import numpy as np
 from test_throwing_knives import build_level
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47menu", "Throw", "Enabled", "0")]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "throw_hits_plugins")
 for k, v in {"one": (0x31, 0x02), "g": (0x47, 0x22)}.items():
@@ -54,7 +61,7 @@ def main():
                 + ("[Knives]\nEnabled=1\nNeedKnife=0\nDamage=1\nCount=2\nCadenceMs=1200\n" if "--alert" in sys.argv else ""))
     asi = os.path.join(PLUG, "c47menu.asi")
     res = {}
-    cases = [a[7:] for a in sys.argv if a.startswith("--case=")] or ["arm", "leg", "chest"]
+    cases = [a[7:] for a in sys.argv if a.startswith("--case=")] or ["arm", "leg", "chest", "load"]
     try:
         for case in cases:  # each case in a fresh game: after a limb hit the guard reacts and walks off
             print("== case", case)
@@ -64,7 +71,7 @@ def main():
                 def ta():
                     k = g.p.modules()["kernel32.dll"] + headless.Game._k32["GetProcAddress"]
                     base = g.remote.call(k, (g.plugin_handles[asi], g.remote.alloc(b"c47menu_throw\x00")))
-                    return struct.unpack("<40I", g.p.read(base, 160)) if base else (0,) * 40
+                    return struct.unpack("<68I", g.p.read(base, 272)) if base else (0,) * 68
                 in_hand = lambda: g.plugin_call(asi, "c47menu_throw_held")
                 dead = lambda t: g.p.read(t + 0x76e, 1)[0] == 1
                 if "--log" in sys.argv: g.capture_log()
@@ -211,9 +218,29 @@ def main():
                     print("   chest: engine kills +%d, swallowed by his script state +%d, Die fallbacks +%d"
                           % (k1[38] - k0[38], k1[39] - k0[39], k1[31] - die0))
                     res["chest: the hit is classed (engine kill or swallowed)"] = (k1[38] - k0[38]) + (k1[39] - k0[39]) == 1
-                    g.shot(os.path.join(TOOLS, "test-results", "throw_hits_kill.png"))
+                    if "--shots" in sys.argv: g.shot(os.path.join(TOOLS, "test-results", "throw_hits_kill.png"))   # not by default: a shot with a body down kills the engine (system.dll+0x2767e) when c47turn is not loaded
                     res["chest: the knife stays by the body"] = near < 200
                     res["chest: 47 takes the knife back"] = take_back()
+                elif case == "load":
+                    e = face(); k0 = ta()
+                    g.hold("g", 2.0)
+                    moved = 0
+                    for _ in range(8):                  # the release is handled within a frame; the flight is ~4 frames
+                        g.step(1)
+                        moved = g.plugin_call(asi, "c47menu_throw_test_rewind", (30,)) or 0
+                        if moved: break
+                    g.advance(3.0)
+                    k1 = ta()
+                    print("load: heading err %.1f; throws +%d, target %s, zone %d; pending moved %#x (1 hit, 2 Die, 4 retry);"
+                          " dropped as stale +%d; knife kills +%d, limb hits +%d, item hits +%d, Die fallbacks +%d, noises +%d;"
+                          " guard dead %s" % (e, k1[1] - k0[1], "the guard" if k1[18] == guard else hex(k1[18]), k1[19], moved,
+                                              k1[66] - k0[66], k1[23] - k0[23], k1[24] - k0[24], k1[22] - k0[22],
+                                              k1[31] - k0[31], k1[32] - k0[32], dead(guard)))
+                    res["load: a throw at the guard, its hit caught in flight"] = k1[1] - k0[1] == 1 and k1[18] == guard and moved & 1 == 1
+                    res["load: the pending hit dropped, not delivered"] = (k1[66] - k0[66] >= 1 and k1[23] == k0[23]
+                                                                          and k1[24] == k0[24] and k1[22] == k0[22] and k1[31] == k0[31])
+                    res["load: no landing noise at the old spot"] = k1[32] == k0[32]
+                    res["load: he lives"] = not dead(guard)
                 elif case == "arm":
                     ok1, z, kills, limbs, near = throw("arm", 2.0, lat=40)
                     res["arm: the guard is the target"] = ok1
@@ -233,7 +260,7 @@ def main():
     finally:
         if os.path.exists(path): os.remove(path)
     print(res)
-    ok = all(res.values()) and len(res) >= 1 + sum({"arm": 6, "leg": 3, "chest": 5, "late": 2}[c] for c in cases)
+    ok = all(res.values()) and len(res) >= 1 + sum({"arm": 6, "leg": 3, "chest": 5, "late": 2, "load": 5}[c] for c in cases)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

@@ -13,6 +13,11 @@ use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 #[no_mangle]
 pub static mut c47menu_meter: [i32; 8] = [0; 8];
 unsafe fn mdbg(i: usize) -> *mut i32 { (core::ptr::addr_of_mut!(c47menu_meter) as *mut i32).add(i) }
+/// For tests (Q47): the arrows drawn last frame - [0] count, then per arrow i (up to 8): [1 + 3i] the watcher's
+/// track-link object, [2 + 3i] the arrow's angle in degrees x 10 (0 = up, + = clockwise / right), [3 + 3i] his fill x1000;
+/// [31] the frame's pixel ratio across / up of a camera-space unit x 10000 (playtest.rs pt_px_ratio)
+#[no_mangle]
+pub static mut c47menu_arrows: [i32; 32] = [0; 32];
 type FnGlBegin = unsafe extern "system" fn(u32);
 type FnGlV2 = unsafe extern "system" fn(f32, f32);
 type FnGlBlend = unsafe extern "system" fn(u32, u32);
@@ -162,16 +167,31 @@ pub(crate) unsafe fn sus_draw(g: &Gl, hdc: usize) {
     hud_bar_note(1, [tx - t * 0.55, ch - (ty + t * 0.55), tx + t * 0.55, ch - (ty - t * 0.45)]);
     let _ = reason;
     // playtest 038 owner: "add back in detection arrows ... know who's detecting me from what direction". One arrow per
-    // watcher noticing 47, on a ring around the screen centre, pointing his way (up = ahead of 47, clockwise = to his
-    // right), white -> red with that watcher's own fill; a full one is solid red. [Menu] DetectionArrows=0 hides them.
+    // watcher noticing 47, on a ring around the screen centre, white -> red with that watcher's own fill.
+    // [Menu] DetectionArrows=0 hides them. Q47 (playtest 041): "not quite pointing exactly at the person ... pointing to the
+    // character relative to the screen position" - each arrow points where he is ON SCREEN (playtest.rs pt_screen_dir:
+    // the camera's view, not 47's facing, which drifted whenever the camera wasn't straight behind him; behind the
+    // camera it shows his side). "Once detection happens, these arrows should go away too, unless it's a new person
+    // that hasn't spotted 47 yet": a watcher whose meter is full (he spotted 47) has none.
+    // DetectionArrows=2: the playtest 038 arrows (by 47's facing, full watchers too); 3: the first Q47 arrows (a watcher
+    // behind the camera not folded into the bottom half) - both for tests (mutate.py) only.
+    let old = SUS_ARROWS.load(SeqCst) == 2;
+    let fold = SUS_ARROWS.load(SeqCst) != 3;
     let mut shown = 0;
+    let arr = core::ptr::addr_of_mut!(c47menu_arrows) as *mut i32;
     if SUS_ARROWS.load(SeqCst) != 0 && !preview {
         let ring = ch * 0.22 * tune.meter_size.max(0.5);
         let a = ch * 0.03;
         let (ccx, ccy) = (cw / 2.0, ch / 2.0);
         for x in (*core::ptr::addr_of!(WATCH)).iter() {
-            if x.tlo == 0 || x.s <= 0.001 { continue; }
-            let ang = sus_bearing(hero, x.pos);
+            if x.tlo == 0 || x.s <= 0.001 || (x.full && !old) { continue; }
+            // aim at his chest (pos = his feet), as the player sees him
+            let ang = match pt_screen_dir([x.pos[0], x.pos[1] + 120.0, x.pos[2]], cw, ch, fold) {
+                Some((dx, dy)) if !old && (dx != 0.0 || dy != 0.0) => atan2(dx, dy) * 57.29578,
+                _ => sus_bearing(hero, x.pos),
+            };
+            *arr.add(1 + 3 * shown as usize) = x.tlo as i32; *arr.add(2 + 3 * shown as usize) = (ang * 10.0) as i32;
+            *arr.add(3 + 3 * shown as usize) = (x.s * 1000.0) as i32;
             let (sn, cs) = sincos(-ang / 57.29578);
             let pt = |px: f32, py: f32| (ccx + px * cs - py * sn, ccy + px * sn + py * cs);
             let k = if x.full { 1.0 } else { x.s.clamp(0.0, 1.0) };
@@ -185,7 +205,7 @@ pub(crate) unsafe fn sus_draw(g: &Gl, hdc: usize) {
             if shown >= 8 { break; }
         }
     }
-    *mdbg(6) = shown;
+    *mdbg(6) = shown; *arr = shown; *arr.add(31) = (pt_px_ratio(cw, ch) * 10000.0) as i32;
     (g.matrix_mode)(0x1700); (g.pop_matrix)();
     (g.matrix_mode)(0x1701); (g.pop_matrix)();
     (g.pop_attrib)();

@@ -10,7 +10,7 @@ back afterwards):
 3. rebound the stock way: click "Grade strength / CRT" (F8), press K -> the row says K; Ok -> the plugin's key is K
    (c47menu_native_keys, the "All mod keys" page c47menu_keys_page), c47menu.ini GradeStrengthKey=75 and Hitman.cfg
    has <Mapping Action="RRGradeStrength"> with K's scan code (37).
-4. the "Crouch key" row: a click -> Toggle (plugin, ini CrouchToggle=1), no key capture. Load default "WSAD" puts
+4. the "Crouch key" row: a click -> Toggle (plugin, ini CrouchToggle=1), no key capture. "IOI original" puts
    the mod's default back on the mod's rows (Grade strength F8); Cancel leaves the plugin on K.
 5. a new start with an ini without GradeStrengthKey: the plugin takes K from Hitman.cfg.
 `--stock` = the main checkout's c47menu.asi (expected FAIL before the merge).   exit 0 = pass
@@ -23,6 +23,7 @@ import headless, mem
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "NativeKeys", "0")]   # lib.rs:701 nk_init
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "native_keys_plugin")
 KEYS_SCREEN = (207, 250)
@@ -30,8 +31,8 @@ PREF = 0x0fcc0000
 VT_PAGE = 0x0feb5aac
 VT_WINDOWS = 0x0feb86e8
 SCROLL_TOP, SCROLL_BOTTOM = (436, 150), (436, 420)       # the list's scroll knob: drag it down to the end
-STOCK_ROWS = 23
-LOAD_WSAD = (350, 387)                                   # Load default "WSAD"
+STOCK_ROWS = 19                                          # 23 less Binoculars, ToggleMouseControl, ShowLaptop (Q54), ShowStatus (042)
+LOAD_IOI = (320, 387)                                    # Load default 2 = "IOI original" (was Load default "WSAD")
 u32 = ctypes.windll.user32
 
 def nk_labels():
@@ -41,6 +42,7 @@ def nk_labels():
 
 def key_name(vk):
     """The game's name for the key (system.dll: GetKeyNameTextA of the scan code; bit 8 = extended)."""
+    if vk == 4: return "Mouse 3", 0x166                         # the middle button (system.dll's own name; fast forward, 12-23)
     r = u32.MapVirtualKeyW(vk, 4)
     sc = (r & 0xff) | (0x100 if r >> 8 in (0xe0, 0xe1) else 0)
     buf = ctypes.create_unicode_buffer(64)
@@ -186,12 +188,12 @@ def main():
             print("crouch row: %r, capture armed %d, plugin %r, ini %s" % (t4, armed, rows4.get("RRCrouchMode"),
                   re.findall(r"CrouchToggle=\d+", inis)))
             ok4 = t4 == "Toggle" and armed == 0 and rows4.get("RRCrouchMode") == 1 and "CrouchToggle=1" in inis
-            # Load default "WSAD": the mod's rows get the mod's defaults too (Grade strength back to F8); Cancel keeps K
-            g.menu_click(*LOAD_WSAD); g.advance(0.5)
+            # IOI original: the mod's rows get the mod's defaults too (Grade strength back to F8: no IOI key); Cancel keeps K
+            g.menu_click(*LOAD_IOI); g.advance(0.5)
             t5 = page_rows(page, len(rows))[i][2]
             g.menu_click(*G.CANCEL); g.advance(1.0)
             _, rows5 = nk()
-            print("Load default WSAD: Grade strength row %r; after Cancel the plugin keeps %r" % (t5, rows5.get("RRGradeStrength")))
+            print("IOI original: Grade strength row %r; after Cancel the plugin keeps %r" % (t5, rows5.get("RRGradeStrength")))
             res["load default -> mod defaults, Cancel keeps"] = t5 == "F8" and rows5.get("RRGradeStrength") == 0x4b
         res["crouch hold / toggle row"] = ok4
         # 6. arrows / D-pad walk the key list (native_keys.rs nk_step; c47menu_nk_nav = target | moves << 16,

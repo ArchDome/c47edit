@@ -38,9 +38,14 @@ def main():
         os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copy2(src, dst)
         print("copied", rel)
     if "--no-build" in sys.argv: return
+    # build_mod imports c47_to_glb from "mind palace/tools" next to the MAIN checkout; a worktree under
+    # .claude/worktrees has no such sibling, so put the main checkout's one on PYTHONPATH (2026-12-21)
+    env = dict(os.environ)
+    mp = os.path.join(os.path.dirname(main_dir), "mind palace", "tools")
+    if os.path.isdir(mp): env["PYTHONPATH"] = os.pathsep.join(p for p in (mp, env.get("PYTHONPATH")) if p)
     for step in (["build_plugins.py"], ["build_mod.py"]):
         print("==", " ".join(step), flush=True)
-        r = subprocess.run([sys.executable] + step, cwd=HERE)
+        r = subprocess.run([sys.executable] + step, cwd=HERE, env=env)
         if r.returncode: sys.exit("%s failed" % step[0])
     print("worktree ready:", C47)
 

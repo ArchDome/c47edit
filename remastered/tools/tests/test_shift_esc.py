@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
+MUTATE = [("no_plugin", "c47menu")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)   # window.rs swallows Shift+Esc unconditionally: no ini key
 
 def main():
     stock = "--stock" in sys.argv

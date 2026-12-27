@@ -19,11 +19,15 @@ c47gfx (post.rs fog_follow) writes stock + FOG_SHIFT[chapter] x GradeStrength/10
      following minus without it grows: > FOG_D100 at 100 %, and at 200 % > 1.5 x the 100 % gain (the fog alone, the grade
      is the same in both shots). The grade itself: the mean change from the 0 % frame at 200 % is over 1.6x the one at
      100 % (the shader extrapolates mix(c, lut(c), k)); c47menu's F8 (c47menu_grade 2) steps 100 -> 200 and no further.
+  4. golden pictures (tools/re/golden.py): the first shot (grade 0 %) still shows the scene FOG_BOX was placed on - the
+     whole frame and FOG_BOX itself, so a moved camera / FOV fails here with a diff picture instead of a box on a trunk
+     (2026-12-21: the System.dll gate moved the frame and the old box quietly measured a near trunk) - and the 200 %
+     frame with the fog following looks like its blessed golden. Bless once per machine: this test with --bless.
 Shots: test-results/fog_grade/C4_1_grade{0,100,200}[_nofog].png.
 `--stock`: FogFollowsGrade=0 in the ini and the strength capped at 100 as before (expected FAIL).
 exit 0 = pass
 """
-import os, shutil, struct, sys
+import os, shutil, struct, sys, time
 import numpy as np
 from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -35,12 +39,19 @@ import rr_fog_colour as R
 from test_draw_distance import find_cam
 
 RUN_ALONE = False
+STOCK = "--stock" in sys.argv   # FogFollowsGrade=0 and the old 100 % cap; a const sabotage (expected FAIL). An ini
+                                # FogFollowsGrade=0 alone is no sabotage: the test sets the switch at run time (post_param 12)
+import golden
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 OUT = os.path.join(TOOLS, "test-results", "fog_grade")
 PLUG = os.path.join(OUT, "plugin")
 FRESH = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH")
 LEVEL = "C4_ColombianRainForest/C4_1.zip"
 GRADES = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "grades")
-FOG_BOX = (1060, 230, 1200, 400)     # x0, y0, x1, y1 in the 1280x720 frame: the deep forest right of the start spot
+FOG_BOX = (950, 150, 1070, 350)      # x0, y0, x1, y1 in the 1280x720 frame: the misty deep forest between the two trunks right of 47
+# (moved 2026-12-21, batch 4 audit: since the headless System.dll gate (376ec72) the start is deterministic and the frame
+#  differs - the old box (1060, 230, 1200, 400) now lies on a near trunk: +2 / +2, FAIL on PC and laptop; with the
+#  pre-gate headless.py it still gave +12 / +26. The new box: +10 / +17 at 100 / 200 %; the limits are unchanged)
 FOG_D100 = 2                         # median G - R gain from the fog following the grade at 100 % (shift +18 G-R in the fog colour)
 
 def load(p): return np.asarray(Image.open(p).convert("RGB")).astype(np.int16)
@@ -67,7 +78,7 @@ def shifted(k):
     return packed(tuple(max(0, min(255, int(st + sh * k / 100.0 + 0.5))) for st, sh in zip(R.JUNGLE_STOCK, R.JUNGLE_SHIFT)))
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     os.makedirs(PLUG, exist_ok=True)
     res = {"built levels carry the table's fog colours": static_check()}
     for n in ("c47menu.asi", "c47gfx.asi"): shutil.copy2(os.path.join(G.PLUGINS, n), os.path.join(PLUG, n))
@@ -92,6 +103,13 @@ def main():
         g.advance(1.0)
         cam = find_cam(g)
         call = lambda *a: g.plugin_call(gfx, a[0], a[1:])
+        # c47menu feeds the chapter from its worker thread on a REAL-time tick and a lockstep advance runs faster than
+        # that: wait (<= 3 s wall) until it arrived. Without this 3 of 7 runs on 2026-12-21 read chapter 0 (alone and
+        # under load) and the 0 % frame was the un-graded one (golden "scene": 61.7 % changed). Wall clock only, no
+        # frames: stepping while waiting moved the scene by a run-dependent number of frames (golden 20-39 % changed)
+        t_end = time.time() + 3.0
+        while call("c47gfx_post_count", 11) != 4 and time.time() < t_end:
+            time.sleep(0.05)
         lm, ch = call("c47gfx_post_count", 10), call("c47gfx_post_count", 11)
         print("  c47gfx chapter grade mode %d, chapter %d (c47menu feeds it)" % (lm, ch))
         res["c47menu fed chapter 4 to the grade"] = lm == 1 and ch == 4
@@ -110,6 +128,12 @@ def main():
                 # (the camera's +0x18e itself is no witness: between frames the engine has copied its stock colour back)
                 cols[(k, fol)] = (wrote if wrote != 0xffffffff else None, 0)
         x0, y0, x1, y1 = FOG_BOX
+        h, w = imgs[(0, 1)].shape[:2]
+        box = (x0 / w, y0 / h, x1 / w, y1 / h)
+        res["frame matches its golden (FOG_BOX still on the far fog)"] = all([
+            golden.check("fog_grade", "scene", imgs[(0, 1)]),
+            golden.check("fog_grade", "fog_box", imgs[(0, 1)], region=box, tile=20)])
+        res["200 % + fog follow matches its golden"] = bool(golden.check("fog_grade", "grade200", imgs[(200, 1)]))
         def gr(a):
             b = a[y0:y1, x0:x1].reshape(-1, 3); return float(np.median(b[:, 1] - b[:, 0]))
         ok_cols = True

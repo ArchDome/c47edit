@@ -23,6 +23,11 @@ import test_checkpoint as tc
 import test_saves as ts
 
 RUN_ALONE = True
+# mutate.py: SV_SKIP 16 = the load leaves the scene values out (saves.rs sv_place_living scene_restore, the RR_St*
+# stats, c47menu_sv_skip) -> red at "the load brings the stats back"; saves off = no F6 screen -> red at once. The
+# fix itself (the mission's db read over the pause menu, c47menu_sv_db_used) has no switch
+MUTATE = [("const", "SV_SKIP", 16), ("feature_off", "saves")]
+SV_SKIP = 0
 ASI = tc.ASI
 IDX = dict(k_guard=4, k_civ=5, k_target=6, time=11)
 
@@ -70,6 +75,7 @@ def main():
         print("after more play: kills %d, mission time %.1f s" % (kills(), secs()))
         checks["more play counted"] = kills() == 3 and secs() > t_save + 5
         loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
+        if SV_SKIP: call("c47menu_sv_skip", SV_SKIP)
         g.press("f6"); tc.run(g, 1.5); g.press("arrowdown"); tc.run(g, 0.4)
         g.take_log(); g.press("enter")
         seen = []
@@ -87,6 +93,7 @@ def main():
         checks["the load brings the stats back"] = k == k_save == 2 and t_save > 10 and t_save - 1 <= t <= t_save + 8
     finally:
         g.close()
+        shutil_rm(ts.SAVES, ignore_errors=True)       # the save in the shared test install's C47Saves (was left behind)
     for k, v in checks.items(): print("%-40s %s" % (k, "ok" if v else "FAIL"))
     ok = bool(checks) and all(checks.values()); print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)
 

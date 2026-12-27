@@ -9,7 +9,8 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, rr_intro_lines as I
 
-REL = os.path.join(C47, "build", "release")
+STOCK = "--stock" in sys.argv   # the clean install's levels (feature intro_lines off): expected FAIL
+REL = os.path.join(C47, "Hitman Codename 47 GOG FRESH") if STOCK else os.path.join(C47, "build", "release")
 LEVELS = {"C1_1": "C1_HongKong/C1_1.zip"}
 C41 = "C4_ColombianRainForest/C4_1.zip"; C41_LINE = "C4_1/Dialog/Hitman/1/1H"
 ok = True
@@ -45,17 +46,21 @@ def live_c41():
 
 DELAY = 8.0     # test copy: the line waits 8 s, not 2 (System.print only reaches the log once capture_log has run,
                 # and the level can be past 2 s by then: 2026-12-03 the engine's own "OneLiner:" entry was there, ours not)
+LINE_BY_S = 18.0  # the line must be in the log before this game time: DELAY + 10 s slack (pedestrians spawning late);
+                  # the run watches 25 s so a late line is seen and printed, not missed
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py: the clean C1_1 has no RRIntro (LINE_BY_S=8.0 only moved the pass line: batch 6 notes)
 def build(rel, p):
     import testcopy
     src = os.path.join(REL, rel); z = zipfile.ZipFile(src); base = I.TARGETS[os.path.basename(rel)[:4]][0]
     n = [m for m in z.namelist() if m.lower().endswith("/" + base)][0]; t = z.read(n).decode("latin-1")
+    if STOCK and "state RRIntro()" not in t: testcopy.make(src, p, scripts={}); return   # clean script: nothing to delay
     i = t.index("state RRIntro()"); j = t.index("sleep(2.0);", i)
     testcopy.make(src, p, scripts={n: (t[:j] + "sleep(%.1f);" % DELAY + t[j + len("sleep(2.0);"):]).encode("latin-1")})
 
 def live():
     for tag, rel in LEVELS.items():
         res = I.TARGETS[tag][1]; said = []; errs = []
-        path, crel = headless.cached_level(os.path.dirname(rel), lambda p, rel=rel: build(rel, p), key=("intro_lines", DELAY, rel),
+        path, crel = headless.cached_level(os.path.dirname(rel), lambda p, rel=rel: build(rel, p), key=("intro_lines", DELAY, rel, STOCK),
                                            depends=[os.path.join(REL, rel), os.path.join(TOOLS, "rr_intro_lines.py"), __file__])
         g = headless.Game(crel, cmds=["god 1"], text=True, lock=True)
         try:
@@ -71,7 +76,7 @@ def live():
             g.close()
             if os.path.exists(path): os.remove(path)
         print(tag, "line at", said)
-        check("%s: the line played once, on time" % tag, len(said) == 1 and said[0] < DELAY + 10.0, str(said))
+        check("%s: the line played once, on time" % tag, len(said) == 1 and said[0] < LINE_BY_S, "%s (limit %.1f s)" % (said, LINE_BY_S))
         check("%s: no script errors" % tag, alive and not errs, "; ".join(errs[:3]))
 
 if __name__ == "__main__":

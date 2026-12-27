@@ -28,8 +28,13 @@ FUNCTION = """	// R&R clone_orders: one in-world line by iRRActor (no dialog cam
 		float fRRT = Dialog.ShowText(sRRLine);
 		float fRRU = System.GetTime() + fRRT;
 		Com.SetSceneFloat("RR_SpeechUntil", fRRU);
+		Com.SetSceneInt("RR_SubOwner", iRefThis);
 		sleep(fRRT);
-		Dialog.RemoveText();
+		// the subtitle comes off only if it is still ours (RR_SubOwner, as rr_trespass / rr_free_speech; Antigravity 12-25)
+		if (Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+			Com.SetSceneInt("RR_SubOwner", 0);
+			Dialog.RemoveText();
+		}
 		sleep(0.3);
 	}
 

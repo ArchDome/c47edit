@@ -9,7 +9,7 @@ Muted, off-screen, 60 fps lockstep; no clicks or Esc. C1_2 started the real way,
   3. bullet time (F = the engine's SlowMotion, time scale 0.1) drains the bar; with 10 percent left it runs out
      and the time scale goes back to 1.0 by itself.
   4. F with an empty bar: no bullet time (the scale is back at 1.0 within a few frames).
-  5. a headshot kill (shot + hit through the real hit path, as test_badass_rating) refills Headshot=35 percent;
+  5. a headshot kill (shot + hit through the real hit path, as test_badass_rating) refills Headshot=70 percent (the build's ini; 35 before 12-23);
      F then gives bullet time again (0.1) - the engine's toggle still works after the meter ended it.
 `--stock`: no plugin -> expected FAIL.   exit 0 = pass
 """
@@ -23,6 +23,7 @@ import test_checkpoint as tc
 RUN_ALONE = True
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "slowmo_plugin")
+MUTATE = [("ini", "c47menu", "SlowMo", "Meter", "0")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 HEAD_CM = (172, 168, 176, 164, 180)
 headless.Game.KEYS.setdefault("f", (0x46, 0x21)); headless.Game.KEYS.setdefault("i", (0x49, 0x17))   # I = the laptop (camera.rs)
 
@@ -32,7 +33,7 @@ def make_plugin():
     src = os.path.join(headless.GAME, "scripts", "c47menu.ini")
     text = open(src, encoding="latin-1").read() if os.path.exists(src) else ""
     over = {"[Menu]": "Rating=1\nRatingScreen=1\nRatingCircle=1\nWaitAfterDeath=1\nLiveTimer=1\nLiveStats=1\nBulletTimeKey=70\n",
-            "[SlowMo]": "Meter=1\nStart=50\nSeconds=3\nKill=15\nHeadshot=35\nTakedown=30\nObjective=60\n"}
+            "[SlowMo]": "Meter=1\nStart=50\nSeconds=3\n"}   # the refill table: the build's own (owner 12-23: 2x)
     for sect, keys in over.items():                  # first occurrence wins in GetPrivateProfile*: put ours first
         text = text.replace(sect + "\n", sect + "\n" + keys, 1) if sect + "\n" in text else text + "\n" + sect + "\n" + keys
     open(os.path.join(PLUG, "c47menu.ini"), "w", encoding="latin-1").write(text)
@@ -49,7 +50,7 @@ def main():
     res = {}
     try:
         tc.to_mission(g); tc.run(g, 3.0)
-        call("c47menu_sv_set_difficulty", 1); tc.run(g, 1.0)
+        call("c47menu_sv_set_difficulty", 2); tc.run(g, 1.0)   # Professional: no passive refill (12-23) to blur the numbers
         tc.wait_limo(g)
         tc.run(g, 4.0)
         # 1. the time in the laptop
@@ -108,10 +109,10 @@ def main():
         tc.run(g, 1.5)
         print("after a headshot kill (%s): fill %.1f, refills %d -> %d, last +%.1f, hs kills %d"
               % (cs[0][0], fill(), r0, sm(0, 4), sm(0, 5) / 10.0, call("c47menu_badass_get", 5)))
-        res["headshot kill refills 35"] = abs(fill() - 35.0) < 1.0
+        res["headshot kill refills 70 (2x)"] = abs(fill() - 70.0) < 1.0
         # the kill was the rating's kill too: its own poll must not pay a second time
         tc.run(g, 2.0)
-        res["paid once"] = abs(fill() - 35.0) < 1.0
+        res["paid once"] = abs(fill() - 70.0) < 1.0
         g.press("f"); tc.run(g, 0.2)
         s2 = scale()
         print("F after the refill: scale %.2f" % s2)

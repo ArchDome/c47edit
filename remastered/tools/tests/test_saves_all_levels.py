@@ -25,6 +25,11 @@ import test_saves as ts
 import test_saves_alert as ta
 
 RUN_ALONE = True
+# mutate.py: saves off -> F5 / F9 take checkpoint.rs's old route (no *_99.sav, no saves.rs load counted) -> red at
+# "saved" / "load done" in every level (slow: each level waits out its F5 retries and wait_load's 240 s)
+MUTATE = [("feature_off", "saves")]
+# run_all: one job (and row, and 900 s timeout) per level - all 12 take ~20-45 min and only ever hit the timeout as one job
+RUN_ALL_SPLIT = [["--levels", "C0_1"], ["--levels", "C1_1"], ["--levels", "C1_2"], ["--levels", "C1_3"], ["--levels", "C1_4"], ["--levels", "C4_1"], ["--levels", "C4_2"], ["--levels", "C4_3"], ["--levels", "C3_1"], ["--levels", "C2_1"], ["--levels", "C2_2"], ["--levels", "C5_2"]]
 ASI = tc.ASI
 # the level list is in the game's mission order: Hong Kong, Colombia, Budapest, Rotterdam, the sanitarium
 LEVELS = ["C0_1", "C1_1", "C1_2", "C1_3", "C1_4", "C4_1", "C4_2", "C4_3", "C3_1", "C2_1", "C2_2", "C5_1", "C5_2"]
@@ -48,7 +53,7 @@ def to_level(g, row, laptop):
         else: g.press(s); g.advance(0.4)
     for k in ["arrowdown"] * (row + 1) + ["enter", "enter"]: g.press(k); g.advance(0.6)
     g.advance(4)
-    if laptop: g.press("esc")
+    if laptop: g.briefing_power()
     g.advance(10)
 
 def kill(g, t):
@@ -143,7 +148,7 @@ def one(level, row):
         if not checks["the right level"]: raise RuntimeError("not %s; scenes pushed: %s" % (level, [l[-30:] for l in sc[-3:]]))
         for i in range(6):                                # the briefing laptop still up (a menu pointer): power it
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            print("  a menu is still up %d s in: Esc" % (i * 5)); g.press("esc"); tc.run(g, 5.0)
+            print("  a menu is still up %d s in: Esc" % (i * 5)); g.briefing_power(); tc.run(g, 5.0)
         checks["in the mission (no menu up)"] = not (call("c47menu_sv_state") >> 1) & 1
         tc.run(g, 10.0)
         sh = shared_names(g)
@@ -151,10 +156,10 @@ def one(level, row):
         if "--names" in sys.argv: return None
         for i in range(60 if level == "C4_3" else 0):        # (only C4_3: an extra early save shifted C4_1's timeline and moved its bodies / walkers 2026-12-05) a level that opens with a long cut sequence / dialog refuses saves for a minute (C4_3): kill nobody before F5 works
             g.press("f5"); tc.run(g, 1.5)
-            if glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True): break
+            if ts.quick_saves(): break
             if i % 5 == 0: print("  F5 refused %d s in (message %d)" % (10 + i * 2, call("c47menu_sv_msg") & 0xff))
             tc.run(g, 0.5)
-        if level == "C4_3" and not glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True):
+        if level == "C4_3" and not ts.quick_saves():
             # known since 2026-12-04 (tasks/notes/saves-handoff.md "C4_3 explained"): the opening refuses saves as busy
             # (cut sequence / dialog, the owner's rule) for 2+ minutes and 47, standing still, is shot dead meanwhile
             # (keeping his health up does not help: still "Cannot save now" at 140 s) - nothing to load in a headless run
@@ -184,14 +189,14 @@ def one(level, row):
         print("  killed %s; after the save: %s" % (before, k3))
         # the save
         if "--shots" in sys.argv: g.shot(os.path.join(TOOLS, "test-results", "saves_all_%s_at_save.png" % level))
-        sv_files = lambda: glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)
+        sv_files = lambda: ts.quick_saves()
         sv_mt0 = max([os.path.getmtime(p) for p in sv_files()] or [0])   # the F5 before the kills already wrote _99.sav: wait for a NEWER file (this one holds the kills)
         for i in range(45):                               # a cut sequence / dialog refuses a save by design (C4_3 starts with one): retry
             g.press("f5"); tc.run(g, 1.5)
             if max([os.path.getmtime(p) for p in sv_files()] or [0]) > sv_mt0: break
             if i % 5 == 0: print("  F5 refused %d s in (message %d): trying again" % (i * 2, call("c47menu_sv_msg") & 0xff))
             tc.run(g, 0.5)
-        checks["saved"] = len(glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)) >= 1
+        checks["saved"] = len(ts.quick_saves()) >= 1
         save_pos = np.array(g.hero_pos())
         cs = tc.chars(g)
         at = {nm: (dead(g, t), ta.state(g, t), pos(g, t)) for nm, t in cs.items() if skeleton(g, t)}
@@ -205,10 +210,16 @@ def one(level, row):
         if k3: kill(g, cs[k3])
         tc.run(g, 2.0)
         # 47 walks off (a teleport put him off a ledge in C4_2 and the fall ended him before the load)
+        # short steps (2026-12-20: C2_2's start is a quay edge - one 2.5 s walk took 47 22 m off into the sea, dead,
+        # and the F9 that followed waited 240 s for a load that never came; in the 12-level run that hit the 900 s timeout)
+        moved = lambda: np.linalg.norm(np.array(g.hero_pos()) - save_pos)
         for k in ("forward", "back", "left", "right"):          # (a wall in front: another way)
-            g.hold(k, 2.5); tc.run(g, 0.5)
-            if np.linalg.norm(np.array(g.hero_pos()) - save_pos) > 100: break
-        print("  47's health after the move %d, %.0f cm from the save" % (hp_(), np.linalg.norm(np.array(g.hero_pos()) - save_pos)))
+            for _ in range(4):
+                p0 = np.array(g.hero_pos()); g.hold(k, 0.6); tc.run(g, 0.3)
+                if moved() > 100 or np.linalg.norm(np.array(g.hero_pos()) - p0) < 20: break
+            if moved() > 100: break
+        print("  47's health after the move %d, %.0f cm from the save" % (hp_(), moved()))
+        if hp_() <= 0: raise RuntimeError("47 died before the F9 (nothing to load into): fail now, not after 240 s")
         if "--shots" in sys.argv: call("c47menu_ck_no_curtain", 1)          # see the restart route
         loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
         hr = g.hero()
@@ -297,7 +308,11 @@ def one(level, row):
 
 def main():
     want = DEFAULT
-    if "--levels" in sys.argv: want = sys.argv[sys.argv.index("--levels") + 1].split(",")
+    if "--levels" in sys.argv:
+        want = sys.argv[sys.argv.index("--levels") + 1].split(",")
+        if os.environ.get("C47_SHIP_RUN"):             # a ship keeps its four levels: the split's other parts pass at once
+            skip = [lv for lv in want if lv not in DEFAULT]; want = [lv for lv in want if lv in DEFAULT]
+            if skip: print("ship run: %s not in the ship's levels %s - SKIP" % (",".join(skip), ",".join(DEFAULT)))
     if "--row" in sys.argv:
         lv, r = sys.argv[sys.argv.index("--row") + 1].split("="); ROW[lv] = int(r)
     print("C5_1 is left out (greyed out in the test profile's level list)" if "C5_1" not in want else "")

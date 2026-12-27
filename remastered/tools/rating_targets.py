@@ -39,11 +39,21 @@ WEIGHTS_INI = ("WeightCivilian=20\nWeightGuard=4\nWeightBody=3\nWeightWitness=2\
                "BadassSlips=1\n"
                "BadassMinKills=1\n")
 # The slow-mo meter (c47menu slowmo.rs; owner, playtest 022): off by default. Refills are percent of the bar.
-SLOWMO_INI = ("; [SlowMo] Meter=1: bullet time (F / Scroll Lock / pad Y) costs a bar, bottom left; a full bar lasts Seconds of\n"
-              ";   real time, an empty bar ends bullet time. Refills (percent of the bar): Kill = a gun kill that was not a\n"
-              ";   headshot, Headshot = a headshot kill, Takedown = any other kill or a sedated non-target, Objective = an\n"
-              ";   objective done. Start = the bar at a mission start. Needs [Menu] Rating=1. Read at each level load.\n"
-              "[SlowMo]\nMeter=0\nSeconds=3\nKill=15\nHeadshot=35\nTakedown=30\nObjective=60\nStart=100\n")
+SLOWMO_INI = ("; [SlowMo] Meter=1: bullet time (F / Scroll Lock / pad Y) costs a bar, bottom left, called Focus; a full bar lasts\n"
+              ";   Seconds of real time, an empty bar ends bullet time. Refills (percent of the bar, owner 12-23: twice the old\n"
+              ";   15/35/30/60): Kill = a gun kill that was not a headshot, Headshot = a headshot kill, Takedown = any other kill\n"
+              ";   or a sedated non-target, Objective = an objective done. Start = the bar at a mission start. Passive refill:\n"
+              ";   an empty bar fills on its own in RegenEasy / RegenNormal / RegenPro seconds of game time at that difficulty\n"
+              ";   (0 = none); it pauses while Focus is in use. Needs [Menu] Rating=1. Read at each level load.\n"
+              "[SlowMo]\nMeter=0\nSeconds=3\n"
+              "Kill=30\n"
+              "Headshot=70\n"
+              "Takedown=60\n"
+              "Objective=120\n"
+              "Start=100\n"
+              "RegenEasy=45\n"
+              "RegenNormal=150\n"
+              "RegenPro=0\n")
 
 def ini_text():
     t = SLOWMO_INI + ("; [Rating] NoRating: levels without a rating (no circle). [RatingTargets]: per level, the group-name prefixes of the\n"

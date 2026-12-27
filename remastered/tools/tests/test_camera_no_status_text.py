@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
+MUTATE = [("no_plugin", "c47menu")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
 headless.Game.KEYS.update({"f2": (0x71, 0x3C), "f3": (0x72, 0x3D), "v": (0x56, 0x2F)})
@@ -21,7 +22,7 @@ def main():
     ok = False
     try:
         g.advance(1.5)
-        if stock: print("FAIL"); sys.exit(1)
+        if stock or ASI not in g.plugin_handles: print("FAIL (no c47menu)"); sys.exit(1)
         k = g.p.modules()["kernel32.dll"] + headless.Game._k32["GetProcAddress"]
         cam = g.remote.call(k, (g.plugin_handles[ASI], g.remote.alloc(b"c47menu_cam\0")))
         def cams(): return (g.p.u32(cam), g.p.u32(cam + 8), g.p.u32(cam + 36) & 0xff)

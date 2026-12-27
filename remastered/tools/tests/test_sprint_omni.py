@@ -19,12 +19,15 @@ test_sprint_modifier: speed, direction from his facing (+90 = left), and the cli
 import math, os, struct, subprocess, sys
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
-sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
-import headless, test_crouch
+sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE); sys.path.append(TOOLS)
+import headless, test_crouch, rr_own_car
 
 PL = os.path.join(C47, "mod", "assets", "plugins")
 STOCK = "--stock" in sys.argv
 PLUGINS = ([] if STOCK else [os.path.join(PL, "c47turn.asi")]) + [os.path.join(PL, "c47menu.asi")]
+# tests/mutate.py: c47turn SprintModifier=0 (lib.rs:457: run_clips only runs with it) and RunRateFix=0 (lib.rs:1591: the
+# playtest 004 slot rate fix). SKIP (exit 0) without Contracts: prove it on a machine that has the Contracts install.
+MUTATE = [("ini", "c47turn", "Move", "SprintModifier", "0"), ("ini", "c47turn", "Move", "RunRateFix", "0")]
 WANT = {   # keys: (clip name, min speed, max speed, direction, tolerance)
     "back+run":         ("RR_Run_Backward", 300, 1e9, 180, 20),
     "back+left+run":    ("RR_Run_Back45_Left", 300, 1e9, 135, 25),
@@ -51,6 +54,11 @@ def main():
     try:
         g.advance(2); g.press("esc"); g.advance(1); h = g.hero()
         m0 = g.p.read(h + 0x8c4, 36); p_start = np.array(g.hero_pos())
+        # own_car_exit (12-26) parks 47's car by the kerb 3.9 m on from his start, across his strafe path: the strafes
+        # (both run to that side, one of them turned round) reached its end inside the window (150 cm/s, Std_Pose). So
+        # every run starts 3 m further back along that kerb (rr_own_car.KERB), the car 6.9 m away.
+        (ka, kb) = rr_own_car.KERB; ku = np.array([kb[0] - ka[0], 0.0, kb[1] - ka[1]]); ku /= np.linalg.norm(ku)
+        p_start = p_start - 300.0 * ku
         # 47 turned round (yaw + 180) for the back and left runs: at playtest 004's speeds (back ~350 cm/s) the street's
         # wall behind / left of his start was reached inside the measuring window
         r = struct.unpack("<9f", m0)

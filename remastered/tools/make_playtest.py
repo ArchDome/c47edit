@@ -12,12 +12,14 @@ python make_playtest.py new "<short title>" [--check]
      the mod README next to it; BUILD.txt = the git commit it was built from
   5. playtests/README.md = the index of every playtest (number, date, title, highlights, folder); shortcut
      C47/"Play latest playtest.lnk" + "Launch Hitman Codename 47.lnk" inside the folder
-  --check  afterwards boot every level headless from the new copy (re/smoke.py, ~1 min)
+  --check  afterwards boot every level headless from a COPY of the new playtest (re/smoke.py, ~1 min; the check
+           never writes into the playtest folder)
 python make_playtest.py quick "<short title>" [--preset <name>] [--check]
     the same playtest without a full ship: when the build inputs are unchanged since the last green ship
     (ship_state.json; notes / tests / presets don't count) its package is reused after a 15 s sanity check;
     otherwise ship.py --no-backup runs first (resumes build steps, only changed tests). --preset <name>
-    (tools/presets/playtest: suspicion[.stock|.forgiving|.harder], controller, graphics, saves; default none)
+    (tools/presets/playtest: suspicion[.stock|.forgiving|.harder], controller, graphics, saves; default: the
+    preset of the last playtest, from its playtest-preset.txt)
     installs with that preset's switches. Every playtest gets playtest-preset.txt + "Apply preset.bat": change
     the preset there and re-apply on the same build (playtest_preset.py), no rebuild.
 python make_playtest.py migrate   (one time: files the old "Hitman Codename 47 PLAYTEST" / "... PLAYTEST NEW" copies
@@ -45,7 +47,8 @@ def side_notes(num): return os.path.join(C47, "Playtest %03d - what to test.txt"
 KEEP = ("Hitman.sav", "Hitman.cfg", "c47_checkpoint.bin",   # player state that carries over
         os.path.join("scripts", "h47.ini"))                 # + the screen size picked in Options > Graphics (widescreen fix)
 KEEP_AS_YOURS = ("Hitman.ini",)                      # rewritten by the installer: the old one is kept as <name>.yours
-PLUGIN_INIS = ("c47menu.ini", "c47hud.ini", "c47turn.ini")
+PLUGIN_INIS = ("c47menu.ini", "c47hud.ini", "c47turn.ini", "c47gfx.ini")   # c47gfx.ini: Antigravity 12-25
+MUSIC_START = 90                                     # Hitman.cfg MusicVol a new playtest starts with when it would be 0 (Q29)
 PREV_BUILD = os.path.join(C47, "build", "playtest_inis")       # the plugin inis the last build installed
 OLD_COPIES = [("Hitman Codename 47 PLAYTEST", "Play PLAYTEST.lnk"), ("Hitman Codename 47 PLAYTEST NEW", "Play PLAYTEST NEW.lnk")]
 
@@ -149,9 +152,22 @@ def apply_bat(dest):
         "set C47_PRESET_PAUSE=1\n\"%s\" \"%s\" apply \"%%~dp0.\"\nif errorlevel 1 pause\n"
         % (sys.executable, os.path.join(HERE, "playtest_preset.py")))
 
+def last_preset():
+    """The preset the newest playtest uses (first line of its playtest-preset.txt), or "none". Playtest 041 was made
+    with the default "none" while 040 ran playtest023: the owner played without throwing, the live timer and the
+    suspicion bar (2026-12-22). So a new playtest keeps the last one's preset unless --preset says otherwise."""
+    prev = playtests()
+    if not prev: return "none"
+    try: name = open(os.path.join(prev[-1][1], "playtest-preset.txt"), encoding="utf-8").readline().strip()
+    except OSError: return "none"
+    return name or "none"
+
 def new(title, check, preset=None, note=""):
     import playtest_preset as PP
-    pr = preset or PP.load("none")
+    if preset is None:
+        name = last_preset(); print("preset: %s (the last playtest's; --preset to change)" % name, flush=True)
+        preset = PP.load(name)
+    pr = preset
     if not os.path.exists(EXE): sys.exit("no packaged installer - run ship.py / package_nexus.py first")
     prev = playtests()
     num = (prev[-1][0] + 1) if prev else 1
@@ -195,12 +211,14 @@ def new(title, check, preset=None, note=""):
         if m and int(m.group(1)) < 16:
             open(cfg, "w", encoding="latin-1", newline="").write(t.replace(m.group(0), 'NumBuffers="16"', 1))
             print("Hitman.cfg: NumBuffers %s -> 16 (the installer's sound_channels)" % m.group(1))
+    if music_on(cfg): print("Hitman.cfg: MusicVol 0 -> %d (a new playtest never starts with the music off)" % MUSIC_START)
     # the owner's own sound files never go into the packaged installer (DeathJingle: HitmanAudioTool Cool Sounds;
     # LoadScreen: load_theme, rendered from the game's Music/Main): build_mod puts them in build/release - copy them in
     for snd in ("DeathJingle.wav", "LoadScreen.wav"):
         sp = os.path.join(C47, "build", "release", "Sounds", snd)
         if os.path.exists(sp):
             os.makedirs(os.path.join(dest, "Sounds"), exist_ok=True); shutil.copy2(sp, os.path.join(dest, "Sounds", snd))
+    PP.own_sounds(dest, feats or open(os.path.join(PKG, "features.ini"), encoding="utf-8").read())     # fight_music
     ini_p = os.path.join(dest, "scripts", "c47menu.ini")        # playtest builds: the debug mode is ON (F12 snapshot, Ctrl+Shift+F12 overlay)
     if os.path.exists(ini_p):
         t = open(ini_p, "rb").read()
@@ -233,9 +251,8 @@ def new(title, check, preset=None, note=""):
     tex_cfg = pr["inis"].get("c47gfx.ini", {}).get("Render", {})
     if tex_cfg.get("TextureReplace") == "1":            # upscaled textures: scripts\<TextureFolder> in the game folder
         tdir = os.path.join(dest, "scripts", tex_cfg.get("TextureFolder", "textures"))
-        src = os.path.join(C47, "mod", "assets", "textures")
-        if not (os.path.isdir(tdir) and os.listdir(tdir)) and os.path.isdir(src) and os.listdir(src):
-            shutil.copytree(src, tdir, dirs_exist_ok=True)
+        # the packaged installer has no textures: the pack comes from here, with this playtest's own texture switches (fine_dirt, smooth_signs ...)
+        PP.own_textures(dest, pr, feats or open(os.path.join(PKG, "features.ini"), encoding="utf-8").read())
         n = sum(len(fs) for _, _, fs in os.walk(tdir)) if os.path.isdir(tdir) else 0
         pnote += ("\n  Upscaled textures: %d files in scripts\\%s." % (n, os.path.basename(tdir)) if n else
                   "\n  Upscaled textures: NONE in this playtest - mod/assets/textures is missing (tools/c47_textures.py fills it"
@@ -254,10 +271,36 @@ def new(title, check, preset=None, note=""):
     if saved_inis: print("  your edited plugin settings kept as scripts\\" + ", scripts\\".join(saved_inis))
     print("  start it with: %s (notes: %s)" % (os.path.basename(latest_lnk(num)), os.path.basename(side_notes(num))))
     if check:
-        env = dict(os.environ, C47_GAME=dest)
-        r = subprocess.run([sys.executable, os.path.join("re", "smoke.py"), "all", "--secs", "20", "--lock", "--jobs", "4"],
-                           cwd=HERE, env=env)
-        sys.exit(r.returncode)
+        sys.exit(check_copy(dest))
+
+def music_on(cfg):
+    """Playtest 041 started with the music off: it kept 040's Hitman.cfg, whose <Sound MusicVol="0"> the game wrote when
+    040 was quit on 12-19 11:11 (the owner muted the music back in playtest 022). Owner 12-22: music at 90% on start. A
+    carried MusicVol of 0 becomes MUSIC_START; any other value is the player's choice and stays. True when changed."""
+    if not os.path.exists(cfg): return False
+    t = open(cfg, encoding="latin-1", newline="").read()
+    m = re.search(r'(<Sound\b[^>]*\bMusicVol=")(\d+)(")', t)
+    if not m or int(m.group(2)) > 0: return False
+    open(cfg, "w", encoding="latin-1", newline="").write(t[:m.start()] + m.group(1) + str(MUSIC_START) + m.group(3) + t[m.end():])
+    return True
+
+def check_copy(dest, run=None, work=None):
+    """--check: boot every level headless (re/smoke.py), on a COPY of the new playtest. Run on the playtest itself, the
+    muted test games wrote into the owner's folder (Hitman.cfg, Hitman.sav, Feedback/startup_*.txt; Antigravity audit
+    12-22, Q29). The copy goes to build/playtest_check (J:) and is deleted afterwards. Returns smoke.py's exit code.
+    run: the function that runs smoke (a test passes a fake one)."""
+    work = work or os.path.join(C47, "build", "playtest_check")
+    shutil.rmtree(work, ignore_errors=True)
+    game = os.path.join(work, os.path.basename(dest))
+    print("check: copying the playtest to %s (the check never runs in your folder)..." % work, flush=True)
+    shutil.copytree(dest, game)
+    try:
+        cmd = [sys.executable, os.path.join("re", "smoke.py"), "all", "--secs", "20", "--lock", "--jobs", "4"]
+        env = dict(os.environ, C47_GAME=game)
+        if run: return run(cmd, game, env)
+        return subprocess.run(cmd, cwd=HERE, env=env).returncode
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 def migrate():
     """One time: move the old fixed-name copies into playtests/ (oldest first), with notes, and repoint shortcuts."""
@@ -339,6 +382,8 @@ def reuse_accepted(st, tree, known):
 def quick(title, preset, check, known=(), must=(), top=""):
     """A playtest without a full ship when the build inputs haven't changed since the last green ship."""
     import ship, playtest_preset as PP
+    if not preset:                                         # default: the last playtest's preset (last_preset)
+        preset = last_preset(); print("preset: %s (the last playtest's; --preset to change)" % preset, flush=True)
     pr = PP.load(preset)                                   # an unknown preset fails here, before anything runs
     tree = ship.tree_hash()
     st = {}
@@ -413,7 +458,7 @@ def main():
     if a[:1] == ["new"] and len(a) >= 2 and not a[1].startswith("--") and set(a[2:]) <= {"--check"}:
         return new(a[1], "--check" in a)
     if a[:1] == ["quick"] and len(a) >= 2 and not a[1].startswith("--"):
-        rest = a[2:]; opts = {"--preset": "none", "--known-fail": "", "--must-run": "", "--note": ""}
+        rest = a[2:]; opts = {"--preset": "", "--known-fail": "", "--must-run": "", "--note": ""}
         for o in opts:
             if o in rest:
                 i = rest.index(o)

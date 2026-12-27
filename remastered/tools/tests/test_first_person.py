@@ -15,6 +15,7 @@ import numpy as np
 
 def wrap(a): return (a + 180) % 360 - 180
 
+MUTATE = [("feature_off", "first_person"), ("no_plugin", "c47menu")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 OUT = os.path.join(TOOLS, "test-results", "fps")
 
@@ -50,7 +51,9 @@ def main():
         # view must point where he walks. The view is read from c47menu's exported c47menu_fpview block (the matrix
         # the camera set call gets: row 0 = forward) straight from memory, no remote call between inputs.
         yaw_ok = True; turned = (float("nan"),) * 2; walk_off = float("nan")
-        if not stock:
+        have = not stock and "c47menu.asi" in g.p.modules()       # (a missing plugin = a FAIL below, not a KeyError)
+        if not stock and not have: print("c47menu.asi is not loaded: no first person"); yaw_ok = False
+        if have:
             from pe_util import Bin
             b = Bin(ASI); va = g.p.modules()["c47menu.asi"] + b.exports["c47menu_fpview"] - b.base
             vyaw = lambda: (lambda v: math.degrees(math.atan2(v[2], v[0])))(struct.unpack("<16f", g.p.read(va, 64)))
@@ -70,7 +73,7 @@ def main():
             turned = (wrap(vyaw() - v0), wrap(g.hero_yaw() - h0))
         p0 = np.array(g.hero_pos()); g.hold("forward", 1.0); p1 = np.array(g.hero_pos())
         walked = float(np.linalg.norm(p1 - p0))
-        if not stock:
+        if have:
             walk_off = wrap(math.degrees(math.atan2(p1[2] - p0[2], p1[0] - p0[0])) - vyaw())
             yaw_ok = abs(turned[0]) > 30 and abs(turned[0] - turned[1]) < 3 and abs(walk_off) < 3
             for _ in range(10):                   # turn back, so the stock view below is judged in his walking frame
@@ -81,7 +84,7 @@ def main():
         print("start (classic) %s, after F2 in the console %s, shoulder %s, first %s, back %s; walked %.0f cm in first person"
               % (fmt(classic), fmt(console), fmt(shoulder), fmt(first), fmt(back), walked))
         print("first person: mouse control switched off -> %s 3 frames later; mouse +1000 px turned the view %+.1f deg, "
-              "47 %+.1f deg; walking %+.1f deg off the view" % ("on again" if not stock and mouse_ctl else "off",
+              "47 %+.1f deg; walking %+.1f deg off the view" % ("on again" if have and mouse_ctl else "off",
               turned[0], turned[1], walk_off))
         ok = (80 < shoulder[0] < 140 and 20 < shoulder[1] < 50 and 110 < shoulder[2] < 170 and abs(console[1]) < 15
               and classic[0] > 100 and abs(classic[1]) < 15 and 20 < back[1] < 50

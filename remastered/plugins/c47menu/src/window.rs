@@ -4,6 +4,39 @@ use crate::*;
 use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 
 pub(crate) static SHIFT_DOWN: AtomicUsize = AtomicUsize::new(0);
+/// [Menu] NoAltBeep (1 = on): Alt + a letter never reaches DefWindowProc's menu keys (sys_menu_msg).
+pub(crate) static NO_ALT_BEEP: AtomicUsize = AtomicUsize::new(1);
+/// For tests: [0] WM_SYSCHAR swallowed, [1] SC_KEYMENU (with a key) swallowed, [2] SC_KEYMENU passed on (to the game's
+/// proc -> DefWindowProc), [3] WM_SYSCHAR passed on, [4] SC_CLOSE passed on, [5] WM_SYSKEYDOWN Enter / F4 passed on
+#[no_mangle]
+pub static mut c47menu_sysmenu: [u32; 6] = [0; 6];
+
+/// Alt + a letter (Jump / bullet time sit on Left Alt; account 3 in the owner's 042 focus_log, 12:26:18 Alt+S): the
+/// message loop's TranslateMessage makes WM_SYSCHAR, DefWindowProc turns it into WM_SYSCOMMAND SC_KEYMENU with the key in
+/// lParam, and with no menu bar to match Windows beeps - the owner's "random sounds". Both are swallowed (front end
+/// too: the game has no menu anywhere); WM_SYSKEYDOWN goes on as before, so Alt+F4 (SC_CLOSE) and Alt+Enter work;
+/// Alt+Space (SC_KEYMENU ' ') still opens the window's system menu.
+unsafe fn sys_menu_msg(msg: u32, wp: usize, lp: isize) -> Option<isize> {
+    let d = core::ptr::addr_of_mut!(c47menu_sysmenu) as *mut u32;
+    let on = NO_ALT_BEEP.load(SeqCst) != 0;
+    match msg {
+        0x0106 => {                                                      // WM_SYSCHAR
+            if on && wp != 0x20 { *d.add(0) += 1; return Some(0); }
+            *d.add(3) += 1;
+        }
+        0x0112 => match wp & 0xfff0 {                                    // WM_SYSCOMMAND
+            0xf100 if lp != 0 && lp != 0x20 => {                         // SC_KEYMENU from a key (0 = F10 / Alt alone)
+                if on { *d.add(1) += 1; return Some(0); }
+                *d.add(2) += 1;
+            }
+            0xf060 => *d.add(4) += 1,                                    // SC_CLOSE (Alt+F4)
+            _ => {}
+        },
+        0x0104 if wp == 0x0d || wp == 0x73 => *d.add(5) += 1,            // Alt+Enter / Alt+F4 key-downs
+        _ => {}
+    }
+    None
+}
 
 /// A key message's VK with Shift / Ctrl / Alt told apart left and right (VK_LSHIFT 0xa0 .. VK_RMENU 0xa5): Alt comes
 /// as WM_SYSKEYDOWN with VK_MENU, the right one with the extended bit; right Shift has scan code 0x36.
@@ -15,6 +48,14 @@ pub(crate) fn norm_vk(wp: usize, lp: isize) -> usize {
         0x12 => if ext { 0xa5 } else { 0xa4 },
         _ => wp,
     }
+}
+
+/// A screen that takes the next key as a binding or as typed text is up: the Options pages (Mouse & Keyboard with
+/// the stock key capture and the mod's rows, Sound, Graphics), the save screen, the new-game screen. The mod's own hot
+/// keys (P readout, F7 / F8 grade, the typed cheats) leave their keys alone there (Antigravity 12-25: they were taken
+/// first, so P / F7 / F8 / any letter could not be bound).
+pub(crate) unsafe fn keys_screen_up() -> bool {
+    OP_SCREEN.load(SeqCst) != 0 || crate::saves::sv_up() || crate::newgame::ng_up()
 }
 
 /// A key message for a rebindable key: the key itself, or its left / right form (L Alt etc.: the options page stores
@@ -32,10 +73,12 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     if let Some(r) = crate::ammo_fill::af_msg(h, msg, wp, lp) { return r; }   // the shop's [FILL] (ammo_fill.rs)   // the shop's 2x box + its hand-over (dual_buy.rs)
     pt_focus(h, msg, wp, lp);                                   // focus diagnostics: Feedbackocus_log.txt (playtest.rs)
     dev_msg(msg, lp);                                           // last device: keyboard / mouse (pad_game.rs)
+    if let Some(r) = sys_menu_msg(msg, wp, lp) { return r; }    // Alt + a letter: no menu-key beep
     // playtest 006: Shift+Esc = the stock key table's "QuitLevel" (HitmanDlc 0xfee5068: VK_ESCAPE+VK_SHIFT) restarted the
     // level. Esc never reaches the game while Shift is held (QuickRestartKey, F11, restarts on purpose).
     if msg == 0x0100 || msg == 0x0104 || msg == 0x0201 { cs_press(); }                  // "Esc to skip" (skip_hint.rs)
     if (msg == 0x0100 && lp & crate::pad_game::PAD_TAG == 0) || msg == 0x0201 { PAD_USED.store(0, SeqCst); }   // keyboard / mouse again
+    if let Some(r) = crate::laptop::lsp_msg(msg, wp, lp) { return r; }   // briefing laptop: Space starts, Esc does nothing (laptop.rs LaptopSpace)
     if let Some(r) = caps_msg(h, msg, wp, lp) { return r; }              // Caps Lock = run (caps_run.rs)
     if crate::cheats::ch_msg(msg, wp, lp) { return 0; }                  // typed cheats: letters in the mission's laptop / menus (cheats.rs)
     if CONSOLE.load(SeqCst) == 0 {
@@ -48,15 +91,17 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     }
     if (msg == 0x0100 || msg == 0x0101) && wp == 0x1b && SHIFT_DOWN.load(SeqCst) != 0 { return 0; }
     if pt_msg(h, msg, wp, lp) { return 0; }
-    if msg == 0x0100 && lp & (1 << 30) == 0 && CONSOLE.load(SeqCst) == 0 && crate::modern::grade_key(wp) { return 0; }   // F7 / F8: colour grade (modern.rs)
-    if (msg == 0x0100 || msg == 0x0101) && wp != 0 && CONSOLE.load(SeqCst) == 0 && !module(b"c47gfx.asi").is_null()
+    if msg == 0x0100 && lp & (1 << 30) == 0 && CONSOLE.load(SeqCst) == 0 && !keys_screen_up() && crate::modern::grade_key(wp) { return 0; }   // F7 / F8: colour grade (modern.rs)
+    if (msg == 0x0100 || msg == 0x0101) && wp != 0 && CONSOLE.load(SeqCst) == 0 && !keys_screen_up() && !module(b"c47gfx.asi").is_null()
         && (wp == crate::modern::GRADE_KEY.load(SeqCst) || wp == crate::modern::GRADE_STR_KEY.load(SeqCst)) { return 0; }   // their repeats and key-ups                          // playtest debug keys: F12 snapshot, Ctrl+Shift+F12 overlay (playtest.rs)
+    if crate::perf::po_key(msg, wp, lp) { return 0; }          // P: performance readout (perf.rs)
+    if crate::draw_dist::dd_key(msg, wp, lp) { return 0; }     // [ and ]: draw distance (draw_dist.rs)
     if sv_key(h, msg, wp, lp) { return 0; }                     // the save / load screen (saves.rs)
     if let Some(r) = dh_msg(h, msg, wp, lp) { return r; }       // mission failed: waiting for Accept (death.rs)
     if let Some(r) = op_msg(h, msg, wp, lp) { return r; }       // Options screens: the mod's rows (options.rs)
     if let Some(r) = ng_msg(h, msg, wp, lp) { return r; }       // new-game screen: Tab / click = Permadeath (newgame.rs)
     if (msg == 0x020B || msg == 0x020C) && mouse_turn(h, msg, wp) { return 1; }   // Mouse 4 / 5 turn (mouse_turn.rs)
-    if msg == 0x0008 || (msg == 0x001C && wp == 0) { mouse_turn_release(h); hc_reset(); tank_release(); }
+    if msg == 0x0008 || (msg == 0x001C && wp == 0) { mouse_turn_release(h); hc_reset(); tank_release(); crate::throw_any::ta_focus_lost(); crate::coin::co_focus_lost(); }
     // checkpoint keys (F5 save / F9 load) - in a mission only (no menu pointer, laptop down, console closed)
     if msg == 0x0100 && lp & (1 << 30) == 0 && CONSOLE.load(SeqCst) == 0 {
         let (sk, lk) = (CK_SAVE_KEY.load(SeqCst), CK_LOAD_KEY.load(SeqCst));
@@ -94,7 +139,9 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     if (msg == 0x0100 || msg == 0x0101) && CONSOLE.load(SeqCst) == 1 {
         return (CALL_PROC.unwrap())(OLD_PROC.load(SeqCst), h, msg, wp, lp);
     }
+    if let Some(r) = crate::keyhole::kh_msg(h, msg, wp, lp) { return r; }   // keyhole peek: key, mouse look, exit (keyhole.rs)
     if let Some(r) = ca_msg(h, msg, lp) { return r; }          // cinematic mode with a free cursor (cursor_aim.rs)
+    if let Some(r) = crate::jump::jp_msg(msg, wp, lp) { return r; }   // Jump key (jump.rs)
     if let Some(r) = keys_msg(h, msg, wp, lp) { return r; }        // B drag / F bullet time (keys.rs)
     if msg == 0x0200 && FP_ON.load(SeqCst) == 2 {          // mouse move in first person: let the game take it,
         let before = fp_mouse_before();                    // (turn speed: camera.rs)
@@ -121,15 +168,16 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
                         RS_HWND.store(h, SeqCst); RS_AT.store(now.wrapping_add(2500) as usize, SeqCst);
                         RS_UNTIL.store(now.wrapping_add(60_000) as usize, SeqCst); RS_STATE.store(1, SeqCst);
                     }
-                } else { RS_ARMED.store(now as usize | 1, SeqCst); toast(TOAST_RS_ARM); }
+                } else { RS_ARMED.store(now.max(1) as usize, SeqCst); toast(TOAST_RS_ARM); }
             }
             return 0;
         }
     }
-    if msg == 0x0100 && lp & (1 << 30) == 0 && FP_READY.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0
+    if msg == 0x0100 && lp & (1 << 30) == 0 && CONSOLE.load(SeqCst) == 0
         && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } && !laptop_up() && (cam_key(h, wp) || hud_key(wp)) { return 0; }   // camera.rs, hud_hide.rs (F4)
     // the camera keys' repeats and key-ups (F1 is also the stock laptop key: none of it may reach the game)
-    if (msg == 0x0100 || msg == 0x0101) && FP_READY.load(SeqCst) == 1 && CONSOLE.load(SeqCst) == 0 && lp & PAD_TAG == 0
+    // (CameraHooks=0: the camera keys are 0, F4 and I stay ours)
+    if (msg == 0x0100 || msg == 0x0101) && CONSOLE.load(SeqCst) == 0 && lp & PAD_TAG == 0
         && (msg == 0x0101 || lp & (1 << 30) != 0)
         && [FP_KEY.load(SeqCst), CAM_MODE_KEY.load(SeqCst), CAM_DIST_KEY.load(SeqCst), SHOULDER_KEY.load(SeqCst), INV_KEY.load(SeqCst), CAM_FREE_KEY.load(SeqCst), HUD_KEY.load(SeqCst)].contains(&wp)
         && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } && !laptop_up() { return 0; }
@@ -147,7 +195,13 @@ pub(crate) unsafe extern "system" fn menu_proc(h: usize, msg: u32, wp: usize, lp
     }
     if FF_ON.load(SeqCst) == 1 {                                     // fast forward key (held)
         if msg == 0x0008 || (msg == 0x001C && wp == 0) { ff_set(false); }   // WM_KILLFOCUS / deactivated
-        let ffk = FF_KEY.load(SeqCst);                               // Left Alt (0xa4) by default (playtest 006)
+        let ffk = FF_KEY.load(SeqCst);                               // the middle mouse button (4) by default (12-23; was Left Alt)
+        if ffk == 0x04 && (msg == 0x0207 || msg == 0x0208) && CONSOLE.load(SeqCst) == 0 {   // WM_MBUTTONDOWN / UP
+            let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
+            if msg == 0x0208 { ff_set(false); return 0; }
+            if menu || laptop_up() { ff_set(false); } else { ff_set(true); }
+            return 0;
+        }
         if matches!(msg, 0x0100 | 0x0101 | 0x0104 | 0x0105) && (wp == ffk || norm_vk(wp, lp) == ffk) && CONSOLE.load(SeqCst) == 0 {
             if msg == 0x0101 || msg == 0x0105 { ff_set(false); return 0; }   // (an Alt key-up never opens the window menu)
             let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };

@@ -25,6 +25,8 @@ NEW_WAIT = "\t\tSleep(5.0);\n\t\tSystem.print(\"RRCS start\");\n\t\tSwitchState(
 OLD_END = "\t\tbFree = true;\n"
 NEW_END = "\t\tbFree = true;\n\t\tSystem.print(\"RRCS end\");\n"
 PLUGINS = [os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", n) for n in ("c47hud.asi", "c47turn.asi", "c47menu.asi")]
+STOCK = "--stock" in sys.argv   # MustFinish forced back to 1 on the test copy (works on a build with the switch on)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 ESC_AT = float(sys.argv[sys.argv.index("--esc") + 1]) if "--esc" in sys.argv else 4.0
 
 def build(p, stock):
@@ -45,7 +47,7 @@ def build(p, stock):
     testcopy.make(tmp, p, drop=("",), scripts={MEMBER: t.encode("latin-1")}); os.remove(tmp)
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     path, rel = headless.cached_level("C1_HongKong", lambda p: build(p, stock), key=("skip_smith_cutscene", stock, NEW_WAIT, NEW_END),
         depends=[os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), os.path.join(TOOLS, "rr_skip_cutscene.py")])
     ok = False

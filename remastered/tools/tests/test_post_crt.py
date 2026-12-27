@@ -26,6 +26,8 @@ import gfx_common as G
 RUN_ALONE = True
 OUT = os.path.join(TOOLS, "test-results", "post_crt")
 PLUG = os.path.join(OUT, "plugin")
+STOCK = "--stock" in sys.argv   # c47gfx loaded, the CRT presets never switched on: expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (audit batch 9; the ini says CRT=0, the test switches it at run time)
 
 
 def period_strength(v, lo, hi):
@@ -37,7 +39,7 @@ def period_strength(v, lo, hi):
 
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     res = sys.argv[sys.argv.index("--res") + 1] if "--res" in sys.argv else "640x480"
     os.makedirs(PLUG, exist_ok=True)
     gfx = os.path.join(PLUG, "c47gfx.asi"); shutil.copy2(os.path.join(G.PLUGINS, "c47gfx.asi"), gfx)

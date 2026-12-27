@@ -26,6 +26,8 @@ import numpy as np
 import c47spk as S, c47_transplant as TP
 import test_pistol_slides as P
 
+STOCK = "--stock" in sys.argv   # the static check on a private C1_4 made as before the fix; a const sabotage (expected FAIL)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 OUT = os.path.join(TOOLS, "test-results", "female_guard_slide")
 RUNS = 2
 LOBBY = "AsianBodyguardF_sf_strg_Lobby2"
@@ -126,7 +128,7 @@ def live_run(n):
 
 def main():
     import headless
-    stock = "--stock" in sys.argv
+    stock = STOCK
     z = os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")
     if stock:
         path, _ = headless.private_level("C1_HongKong")

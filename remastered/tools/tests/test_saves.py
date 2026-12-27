@@ -24,9 +24,31 @@ from PIL import Image
 import test_checkpoint as tc                      # chars, run, move, to_mission (same real route)
 
 RUN_ALONE = True      # real menu route + wall-clock plugin logic
+# mutate.py: saves off ([Saves] Enabled=0, saves.rs:146: sv_key / sv_tick return at once) -> F6 opens nothing -> red at
+# "screen opens" / "save written" (the plugin stays loaded: every call() works)
+MUTATE = [("feature_off", "saves")]
 ASI = tc.ASI
 headless.Game.KEYS["f6"] = (0x75, 0x40)
 SAVES = os.path.join(headless.GAME, "C47Saves")
+
+def save_files(ext="sav"):
+    """The profile folders' save files (recursive), without the save browser's archive\\, loads\\ and Scenarios\\ (12-23)."""
+    skip = ("archive", "loads", "scenarios")
+    return [f for f in glob.glob(os.path.join(SAVES, "**", "*." + ext), recursive=True)
+            if not any(p.lower() in skip for p in os.path.relpath(f, SAVES).split(os.sep)[:-1])]
+
+def quick_saves(ext="sav"):
+    """The F5 quicksave files: the old fixed slot 99, or (Q51, 12-23: every F5 a NEW save) any player slot whose Head.used
+    has the quick tag (bit 16). `ext` "sav" / "bmp" / "*" (both)."""
+    out = []
+    for f in glob.glob(os.path.join(SAVES, "**", "m*_[0-9][0-9].sav"), recursive=True):
+        slot = int(f[-6:-4])
+        if slot == 0: continue
+        if slot != 99:
+            b = open(f, "rb").read(20)
+            if len(b) < 20 or not struct.unpack("<5I", b)[4] & 0x10000: continue
+        out += [f] if ext == "sav" else [f[:-3] + "bmp"] if ext == "bmp" else glob.glob(f[:-3] + "*")
+    return out
 
 def main():
     stock = "--stock" in sys.argv
@@ -124,7 +146,7 @@ def main():
             g.press("f6"); tc.run(g, 1.2); g.press("enter"); tc.run(g, 0.8)
             made += 1; g.press("esc"); tc.run(g, 0.8)
         st = call("c47menu_sv_state")
-        nsav = len(glob.glob(os.path.join(SAVES, "**", "*.sav"), recursive=True))
+        nsav = len(save_files())
         print("Normal after %d more saves: used %d, can save %d, %d save files" % (made, (st >> 4) & 0xff, (st >> 3) & 1, nsav))
         checks["normal limit 5"] = (st >> 4) & 0xff == 5 and (st >> 3) & 1 == 0 and nsav == 5
         call("c47menu_sv_set_difficulty", 2)

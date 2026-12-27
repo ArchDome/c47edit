@@ -52,7 +52,7 @@ unsafe fn rows(nv: &Nav, out: &mut [(f32, f32); 16]) -> usize {
 /// Read progress.ini again (at most once a second).
 unsafe fn refresh(now: u32) {
     if READ_AT != 0 && now.wrapping_sub(READ_AT) < 1000 { return; }
-    READ_AT = now | 1;
+    READ_AT = now.max(1);
     let e = &mut *core::ptr::addr_of_mut!(EARNED);
     for (i, tag) in ROWS.iter().enumerate() {
         let mut sect = Buf::new(); sect.s(tag);
@@ -66,10 +66,15 @@ unsafe fn refresh(now: u32) {
     }
 }
 
+static MK_CF: AtomicUsize = AtomicUsize::new(0);   // CUI_FRAMES at the last mk_draw
 /// Overlay (SwapBuffers): the markers while the level list is up and a profile is picked.
 pub(crate) unsafe fn mk_draw(g: &Gl, hdc: usize) {
     if PF_ON.load(SeqCst) == 0 || pf_current_name()[0] == 0 { return; }
     let nv = match &NAV { Some(n) => n, None => return };
+    // a3-frame: mission frames being drawn (items.rs CUI_FRAMES moved since the last call) = no level list: no row scan
+    // of the whole object table each frame in a mission
+    let cf = CUI_FRAMES.load(SeqCst);
+    if MK_CF.swap(cf, SeqCst) != cf { return; }
     let mut rw = [(0f32, 0f32); 16];
     let n = rows(nv, &mut rw);
     *dbg(1) = n as u32;

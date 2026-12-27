@@ -20,6 +20,9 @@ import headless
 from gfx_common import GFX
 
 RUN_ALONE = "timing"                             # wall-clock rates
+# mutate.py: [Window] RunInBackground=0 (c47gfx focus.rs:306, read before install_system patches the frame wait) -> no
+# frame runs while unfocused -> red (0 frames/s). no_plugin c47gfx: the same (step(3) times out before any plugin_call)
+MUTATE = [("ini", "c47gfx", "Window", "RunInBackground", "0"), ("no_plugin", "c47gfx")]
 k32 = ctypes.windll.kernel32
 
 def cpu(h):

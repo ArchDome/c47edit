@@ -27,6 +27,7 @@ import rr_jungle_radio as J
 
 TAGS = [a for a in sys.argv[1:] if re.match(r"^C4_[123]$", a)] or ["C4_1"]
 STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 6 notes: tasks/notes/test-audit-antigravity.md)
 GIF = "--gif" in sys.argv
 SOUND = "--sound" in sys.argv
 VERBOSE = "--verbose" in sys.argv
@@ -124,7 +125,7 @@ def live(tag):
     try:
         os.makedirs(PLUG, exist_ok=True)
         shutil.copy2(ASI, os.path.join(PLUG, "c47menu.asi"))
-        with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write(HUNT + ("" if STOCK else ini.replace("[Radio]\n", "[Radio]\nLevel=%s\n" % tag, 1)))
+        with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write(HUNT + "Level=%s\n" % tag + ("" if STOCK else ini.replace("[Radio]\n", "[Radio]\nLevel=%s\n" % tag, 1)))
         asi = os.path.join(PLUG, "c47menu.asi")
         g = headless.Game(rel.replace("\\", "/"), cmds=["god 1"], lock=True, timeout=240, plugins=[asi], sound=SOUND)
         def radio():

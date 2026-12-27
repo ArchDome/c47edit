@@ -23,7 +23,9 @@ import c47spk as S
 import c47_smooth_head as SH
 
 RUN_ALONE = False
-OUT = os.path.join(TOOLS, "test-results", "smooth_head_ingame")
+STOCK = "--stock" in sys.argv            # module switch for tests/mutate.py: level 1 without the restore groups (the first, broken build)
+MUTATE = [("const", "STOCK", True)]
+OUT =os.path.join(TOOLS, "test-results", "smooth_head_ingame")
 BOX = (0.35, 0.45, 0.65, 0.85)          # x0, y0, x1, y1 as fractions of the picture: 47's head in the third-person view (C1_1 start, 640x480)
 MIN_RATIO = 0.85                         # the broken build scored 0.65-0.73 in every picture, a working one ~1.0
 
@@ -98,7 +100,7 @@ def run_face(name, edit):
             except PermissionError: time.sleep(1)
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     os.makedirs(OUT, exist_ok=True)
     variants = [("control", lambda lv: 0)]
     if stock: variants.append(("level1_norestore", lambda lv: len(SH.apply(lv, levels=1, restore=False))))

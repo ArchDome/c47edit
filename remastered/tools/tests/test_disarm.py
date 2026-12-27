@@ -43,6 +43,7 @@ PLUG = os.path.join(TOOLS, "test-results", "disarm_plugins")
 LEVEL = sys.argv[sys.argv.index("--level") + 1] if "--level" in sys.argv else "C1_2"
 POST = sys.argv[sys.argv.index("--post") + 1] if "--post" in sys.argv else "RedDragonMember#door0"
 DIST = 600
+MUTATE = [("ini", "c47menu", "Disarm", "Enabled", "0")]   # = --stock: RR_DisarmOn never set (disarm.rs)
 
 def build_level(before=False):
     def build(p):

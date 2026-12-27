@@ -1,14 +1,14 @@
 """Automated headless test: free camera during the fibre-wire strangle (c47turn Garrote section, c47turn.ini
 [Garrote] FreeCamera=1).
 
-The real kill of test_garrote_real (C1_4, 47 right behind the stairs guard, Fibre wire picked from the item menu, fire
+The real kill of garrote_setup.py (C1_4, 47 right behind the stairs guard, Fibre wire picked from the item menu, fire
 held 4 s and released -> the strangle starts ~5 frames later and runs ~120 frames). Two lockstep runs, identical but
 for the mouse: run B posts +60 px mouse X every 2nd frame from 10 to 90 frames into the strangle (2400 px; 47's own
 mouse turn would be 0.032 deg/px = 77 deg). Lockstep makes both runs frame-exact, so the difference between them is
 what the mouse did. The final camera view (what the camera set call 0xfce7eb1 got) is copied every frame by a
 test-only stub at 0xfce7eb7.
 Pass = camera yaw differs by > 40 deg between the runs at the end of the mouse moves while 47's facing differs by
-< 1 deg, the strangle still runs its full length and ends in the drag (RRDRAGGING 1), and afterwards (c47turn.ini
+< 1 deg, the strangle still runs its full length and ends in the drag (RRDRAGGING 1, garrote_setup's test-only drag), and afterwards (c47turn.ini
 [Camera] FreeLook=1, the default since playtest 004) the camera STAYS where the mouse left it (1.5 s after the
 strangle within 3 deg of run B's frame 90) and 47 turns to face that way (at the last frame his turn B - A is within
 3 deg of the camera's). Before FreeLook the camera swung back behind 47. Stock: the mouse does nothing during the
@@ -19,9 +19,13 @@ import math, os, struct, sys, shutil, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
-import test_garrote_real as T
+import garrote_setup as T
 
 PL = os.path.join(C47, "mod", "assets", "plugins")
+# tests/mutate.py: each must FAIL - c47turn not loaded (no free camera at all); FreeLook off (the camera swings back,
+# 47 doesn't turn). Not [Garrote] FreeCamera=0: with FreeLook on (the default) garrote_cam never uses that path (free
+# look already turns the camera, camera::following()), so it still passes - checked 2026-12-21.
+MUTATE = [("no_plugin", "c47turn"), ("ini", "c47turn", "Camera", "FreeLook", "0")]
 PB = 0x0fcc0000
 CAM_SITE = 0x0fce7eb7                     # lea ecx,[ebp-0x1c0] - just after the camera set call
 CAM_ORIG = bytes([0x8d, 0x8d, 0x40, 0xfe, 0xff, 0xff])

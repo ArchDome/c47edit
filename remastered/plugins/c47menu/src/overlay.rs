@@ -66,9 +66,9 @@ pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
     if let Some(t) = dh_text() { return Some(t); }                  // mission failed: waiting (death.rs)
     if let Some(t) = cs_text() { return Some(t); }                  // a cutscene plays and a key was pressed (skip_hint.rs)
     let id = TOAST.load(SeqCst);
-    if id == 0 { return None; }
+    if id == 0 { return crate::laptop::lsp_hint(); }                  // the briefing laptop: "Space: start the mission" (laptop.rs)
     if let Some(t) = TICKS {
-        if t().wrapping_sub(TOAST_UNTIL.load(SeqCst) as u32) < 0x8000_0000 { TOAST.store(0, SeqCst); return None; }
+        if t().wrapping_sub(TOAST_UNTIL.load(SeqCst) as u32) < 0x8000_0000 { TOAST.store(0, SeqCst); return crate::laptop::lsp_hint(); }
     }
     match id { TOAST_RS_ARM if pad_name_for(C_RESTART).is_some() => Some(press_text_for(3, C_RESTART, b"\0", b"Press ", b" again to restart the mission")),
                TOAST_RS_ARM => Some(match RS_KEY.load(SeqCst) { 0x7a => &b"Press F11 again to restart the mission\0"[..], 0x79 => b"Press F10 again to restart the mission\0",
@@ -80,15 +80,16 @@ pub(crate) unsafe fn ov_text() -> Option<&'static [u8]> {
                44 => Some(b"Alarm: lockdown - the guards see through disguises quickly\0"),
                45 => Some(b"The alert has died down\0"),
                46 => Some(b"Your disguise is blown - this outfit is known now\0"),
-               47 => Some(b"A patrol guard missed his round - the guards are on edge\0"),
+               crate::coin::TOAST_NO_COIN => Some(b"You have no coin\0"),
                crate::cheats::TOAST_CHEAT => Some(&*core::ptr::addr_of!(crate::cheats::CH_TEXT)),   // cheats.rs
                crate::modern::TOAST_GRADE => Some(&*core::ptr::addr_of!(crate::modern::GRADE_TEXT)),   // F7 / F8 (modern.rs)
+               crate::draw_dist::TOAST_DD => Some(&*core::ptr::addr_of!(crate::draw_dist::DD_TEXT)),   // [ and ] (draw_dist.rs)
                _ => None }
 }
 
 pub(crate) unsafe fn ov_draw(g: &Gl, hdc: usize, text: &[u8]) {
     if text.contains(&b'|') { ov_draw_prompt(g, hdc, text); return; }
-    if cs_is(text) {                                                  // "Esc to skip": small, bottom left (playtest 007)
+    if cs_is(text) || crate::laptop::lsp_is(text) {                   // "Esc to skip" (playtest 007), "Space: start the mission": small, bottom left
         let mut r = [0i32; 4];
         let w = (g.win_from_dc)(hdc);
         if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 64 || r[3] < 48 { return; }
@@ -188,9 +189,12 @@ pub(crate) unsafe fn ov_draw_pos(g: &Gl, hdc: usize, text: &[u8], x: Option<f32>
 }
 
 pub(crate) unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
+    crate::perf::po_frame();                                        // frame timing first, before our own work (perf.rs)
     sd_frame();                                                     // syringe sleep: finishing hits (sedative.rs)
     kn_frame();                                                     // knife throws (knives.rs)
     da_frame();                                                     // disarm by shooting: drops / pickups (disarm.rs)
+    crate::wall_blood::wb_frame();                                  // blood on the wall behind a man who is shot (wall_blood.rs)
+    crate::first_person::rc_yaw_frame();                            // first-person recoil's sideways part
     fh_frame();                                                     // 47's hands: two-handed holster, always-aim (fp_hands.rs)
     co_frame();                                                     // coin throws / landings (coin.rs)
     hu_frame();                                                     // hunting AI: a guard lost 47 -> call the others (hunt.rs)
@@ -199,10 +203,13 @@ pub(crate) unsafe extern "system" fn ov_swap(hdc: usize) -> i32 {
     sg_frame();                                                     // guards secure loose guns (secure_gun.rs)
     ta_frame();                                                     // hold-G throws of any item (throw_any.rs)
     crate::elevator::el_frame();                                    // a dragged body rides the elevator (elevator.rs)
+    crate::bomb_save::bs_frame();                                   // C2_2: the bomb armed again after a load (bomb_save.rs)
     dh_frame();                                                     // shorter death camera (death.rs DeathCamSecs)
     hud_frame();                                                    // HUD auto-hide: game thread, mission frames only (hud_hide.rs)
+    ca_tick();                                                      // cinematic cursor shown / hidden: the window's own thread (cursor_aim.rs)
+    crate::save_state::ss_frame();                                  // scene bools mirrored, C4_3's plane (save_state.rs)
     if let Some(t) = TICKS { tt_frame(t()); }                       // training tips: seen list + input device (training_tips.rs)
-    if let Some(g) = &GL { pt_swap(g, hdc); if !(ls_draw(g, hdc) || ck_curtain(g, hdc)) { sv_swap(g, hdc); sq_draw(g, hdc); sus_draw(g, hdc); ww_draw(g, hdc); ww_arrows(g, hdc); pf_frame(); crate::cheats::ch_frame(); nt_frame(); al_frame(); lp_frame(); fm_draw(g, hdc); rt_draw(g, hdc); crate::markers::mk_draw(g, hdc); crate::radio::rd_draw(g, hdc); map_pad_draw(g, hdc); sw_draw(g, hdc); air_draw(g, hdc); ng_draw(g, hdc); op_draw(g, hdc); crate::bino_dist::bd_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } pt_draw(g, hdc); } }   // checkpoint.rs curtain hides the rest
+    if let Some(g) = &GL { pt_swap(g, hdc); if !(ls_draw(g, hdc) || ck_curtain(g, hdc)) { sv_swap(g, hdc); crate::saves_menu::sm_frame(); crate::keyhole::kh_draw(g, hdc); sq_draw(g, hdc); sus_draw(g, hdc); ww_draw(g, hdc); ww_arrows(g, hdc); pf_frame(); crate::cheats::ch_frame(); nt_frame(); al_frame(); lp_frame(); fm_draw(g, hdc); rt_draw(g, hdc); crate::death::go_draw(g, hdc); crate::markers::mk_draw(g, hdc); crate::radio::rd_draw(g, hdc); map_pad_draw(g, hdc); sw_draw(g, hdc); air_draw(g, hdc); ng_draw(g, hdc); op_draw(g, hdc); crate::bino_dist::bd_draw(g, hdc); if let Some(t) = ov_text() { ov_draw(g, hdc, t); } pt_grab(g, hdc, false); pt_draw(g, hdc); crate::perf::po_draw(g, hdc); } else { pt_grab(g, hdc, true); } }   // checkpoint.rs curtain hides the rest; pt_grab: F12 snapshots get the HUD (playtest.rs)
     crate::modern::crt_frame();                                     // c47gfx: the CRT over the HUD + these overlays (CrtOnHud)
     let real: FnSwap = core::mem::transmute(OV_REAL);
     real(hdc)
@@ -279,11 +286,9 @@ pub(crate) unsafe fn af_install(vprot: FnVirtualProtect) -> bool {
     let p = slot as *mut usize;
     if p.read() == af_tex as usize { return true; }
     AF_REAL = p.read();
-    let mut old = 0u32;
-    if vprot(p as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
-    p.write(af_tex as usize);
-    vprot(p as *mut u8, 4, old, &mut old);
-    true
+    // startup-death-1224: can't fault if the loader / another patcher takes the page back (vprot.rs write_nofault)
+    let _ = vprot;
+    crate::vprot::write_slot(p, af_tex as usize)
 }
 
 /// Once RenderOpenGL.dll is loaded: resolve the GL / GDI functions and redirect its SwapBuffers import.
@@ -320,9 +325,8 @@ pub(crate) unsafe fn ov_install(vprot: FnVirtualProtect) -> bool {
     let p = slot as *mut usize;
     OV_REAL = p.read();
     if OV_REAL == ov_swap as usize { return true; }
-    let mut old = 0u32;
-    if vprot(p as *mut u8, 4, 0x04, &mut old) == 0 { GL = None; return false; }
-    p.write(ov_swap as usize);
-    vprot(p as *mut u8, 4, old, &mut old);
+    // startup-death-1224: can't fault if the loader / another patcher takes the page back (vprot.rs write_nofault)
+    let _ = vprot;
+    if !crate::vprot::write_slot(p, ov_swap as usize) { GL = None; return false; }
     true
 }

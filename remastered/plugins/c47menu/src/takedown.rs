@@ -58,7 +58,7 @@ const CLEAVER: [(&[u8], &[u8], u32); 1] = [(b"RR_Cleaver_Behind\0", b"\0", 89)];
 pub(crate) static TD_ON: AtomicUsize = AtomicUsize::new(0);
 static TD_KNIFE: AtomicUsize = AtomicUsize::new(0);         // [Takedowns] Knife=1: knife / cleaver too (victim stock)
 static TD_DBG: AtomicUsize = AtomicUsize::new(0);           // tests: swaps | victim swaps << 8 | victim misses << 16 | no clip << 24
-static TD_PEND_AT: AtomicUsize = AtomicUsize::new(0);       // GetTickCount of the swapped strike | 1
+static TD_PEND_AT: AtomicUsize = AtomicUsize::new(0);       // GetTickCount of the swapped strike (min 1; 0 = none)
 static mut TD_PEND_DIE: &[u8] = b"\0";
 static mut TD_ORIG_STRIKE: usize = 0;
 static mut TD_ORIG_KNIFE: usize = 0;
@@ -137,7 +137,7 @@ unsafe fn with_takedown(this: usize, item: usize, kind: usize, orig: usize) {
     ((this + slot) as *mut u32).write_unaligned(clip);
     set_unlock(site, (set[i].2 as f32 - UNLOCK_EARLY).max(1.0));
     TD_PEND_DIE = set[i].1;
-    if let Some(t) = TICKS { TD_PEND_AT.store(t() as usize | 1, SeqCst); }
+    if let Some(t) = TICKS { TD_PEND_AT.store(t().max(1) as usize, SeqCst); }
     call(this, item);
     ((this + slot) as *mut u32).write_unaligned(saved);
     if *(addr(site.0) as *const u8) == 0x68 { set_unlock(site, f32::from_bits(site.1)); }
@@ -150,6 +150,8 @@ unsafe extern "thiscall" fn td_strike(this: usize, item: usize) {
     with_takedown(this, item, kind, TD_ORIG_STRIKE);
 }
 unsafe extern "thiscall" fn td_knife(this: usize, item: usize) { with_takedown(this, item, 2, TD_ORIG_KNIFE); }
+/// knife_aim.rs: is the knife slot this module's wrapper (it chains to it)?
+pub(crate) fn td_knife_hooked(p: usize) -> bool { p == td_knife as usize }
 
 /// The victim's death clip: the matching RR_Die_ clip right after a swapped strike, if the victim has it.
 unsafe extern "thiscall" fn td_chooser(this: usize, a: usize, b: usize, c: usize) -> usize {

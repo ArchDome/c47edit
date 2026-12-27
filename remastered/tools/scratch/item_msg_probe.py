@@ -31,10 +31,9 @@ def inv(g):
     h = g.hero(); lst = g.remote.alloc(bytes(1024)); rb = g.p.modules()["hitmandlc.dlc"] - 0x0fcc0000
     g.remote.call(0x0fe7e8f0 + rb, (), this=lst)
     g.remote.call(tc._vf(g, h, 0x268), (tc._msg(g, "MSG_GETINVENTORYLIST"), lst, 0), this=h)
-    d = g.p.u32(lst + 4); out = []
-    if not d: return out
-    for i in range(g.p.u32(d + 8)):
-        w = g.obj(g.p.u32(d + 12 + 4 * i))
+    out = []
+    for r in tc.list_refs(g, lst):
+        w = g.obj(r)
         m = g.p.u32(w + 0x70) if w else 0
         out.append((w, g.p.cstr(g.p.u32(m + 0x34), 48) if m else "?"))
     return out

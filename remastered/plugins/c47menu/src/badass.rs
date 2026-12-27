@@ -28,14 +28,16 @@ const RESOLVE: usize = 0x0fdf_3380;                          // ref -> object (f
 const TLO_MSG: usize = 0x0fdf_34d0;                          // the track-link object's message handler: thiscall(tlo, id, block), ret 8
 const SLOT_ZONE: usize = 0x6c0;
 const ZONE_HEAD: u32 = 6;
-const KILL_MS: u32 = 3000;                                   // a death this soon after 47's last hit on him = his kill
+// a death this soon after 47's last hit on him = his kill. Game time (a3-fix2): the Esc menu or the laptop between the
+// hit and the death no longer used up the window (it was GetTickCount ms), and slow-mo no longer shortens it
+const KILL_S: f32 = 3.0;
 
 pub(crate) static mut BA_SLIPS: i32 = 1;                     // [Rating] BadassSlips
 pub(crate) static mut BA_MIN_KILLS: i32 = 1;                 // [Rating] BadassMinKills
 
 #[derive(Clone, Copy)]
-struct Rec { tlo: usize, at: u32, head: bool, id: u32 }
-const NO_REC: Rec = Rec { tlo: 0, at: 0, head: false, id: 0 };
+struct Rec { tlo: usize, at: f32, head: bool, id: u32 }
+const NO_REC: Rec = Rec { tlo: 0, at: 0.0, head: false, id: 0 };
 static mut RECS: [Rec; 16] = [NO_REC; 16];                   // 47's latest gun hit on each person (until he dies or 3 s)
 static mut SHOT_ID: u32 = 0;                                 // shots (frames) seen in this mission copy
 static mut HIT_ID: u32 = u32::MAX;                           // the shot the last counted hit belonged to
@@ -52,11 +54,12 @@ pub(crate) fn ba_play_seen() -> i32 { unsafe { PLAY_SEEN } }                    
 
 /// Test export: [0] builder calls seen, [1] 47's gun hits on the living, [2] the last hit's zone, [3] 47's gun hits on
 /// bodies (dead / asleep: not hits), [4] health drops counted, [5] headshot kills, [6] hit records expired without a
-/// death, [7] frames with play time, [8] shots (frames) this copy, [9] frames the live timer / stats box was drawn.
+/// death, [7] frames with play time, [8] shots (frames) this copy, [9] frames the live timer / stats box was drawn;
+/// frames not played because of: [10] no mission UI frame since the last look, [11] a load / restart, [12] the laptop,
+/// [13] the pause hub (one frame can count in several).
 #[no_mangle]
 pub static mut c47menu_badass: [i32; 16] = [0; 16];
 unsafe fn d(i: usize) -> *mut i32 { (core::ptr::addr_of_mut!(c47menu_badass) as *mut i32).add(i) }
-unsafe fn now_ms() -> u32 { match TICKS { Some(t) => t(), None => 0 } }
 unsafe fn add(nv: &Nav, name: &[u8], v: i32) { if v != 0 { set_scene_int(nv, name, scene_int(nv, name) + v); } }
 
 /// [Rating] keys, read with the level's other rating settings (rating.rs load_level).
@@ -68,6 +71,7 @@ pub(crate) unsafe fn ba_settings(get: &mut dyn FnMut(&[u8]) -> Option<i32>) {
 /// rating.rs: a new 47 (new mission / a load): forget this copy's per-frame state (the counters are scene ints).
 pub(crate) unsafe fn ba_reset() {
     RECS = [NO_REC; 16]; SHOT_ID = 0; HIT_ID = u32::MAX; LAST_HP = -1; LAST_AR = -1; LAST_NOW = -1.0; PEND_S = 0.0;
+    PLAY_SEEN = 0;                                           // a fresh mission: the live timer must not show the last run's time (a3-hunt)
 }
 
 /// sedative.rs sd_hit, before the builder runs: one hit on track-link `tlo` with the ProjectileHit block `blk`.
@@ -100,11 +104,11 @@ pub(crate) unsafe fn ba_hit(tlo: usize, blk: usize) {
     // the shot it belongs to: shots of this frame are counted at the frame's end (rating.rs rt_draw)
     let id = if rt_shots_pending() { SHOT_ID + 1 } else { SHOT_ID };
     if id != HIT_ID { HIT_ID = id; add(nv, b"RR_StHits\0", 1); }
-    let t = now_ms();
+    let t = sus_now(nv);
     let recs = &mut *core::ptr::addr_of_mut!(RECS);
     let i = recs.iter().position(|r| r.tlo == tlo)
         .or_else(|| recs.iter().position(|r| r.tlo == 0))
-        .unwrap_or_else(|| { let mut o = 0; for k in 1..16 { if recs[k].at.wrapping_sub(recs[o].at) as i32 > 0 { } else { o = k; } } o });
+        .unwrap_or_else(|| { let mut o = 0; for k in 1..16 { if recs[k].at > recs[o].at { } else { o = k; } } o });
     let dup_head = recs[i].tlo == tlo && recs[i].id == id && recs[i].head;
     if head && !dup_head { add(nv, b"RR_StHeads\0", 1); }
     recs[i] = Rec { tlo, at: t, head: head || dup_head, id };
@@ -113,7 +117,7 @@ pub(crate) unsafe fn ba_hit(tlo: usize, blk: usize) {
 /// rating.rs rt_draw, every frame of a rated mission: shots, kills, hits taken, play time.
 pub(crate) unsafe fn ba_frame(nv: &Nav, hero: usize, shot: bool) {
     if shot { SHOT_ID += 1; *d(8) = SHOT_ID as i32; }
-    let t = now_ms();
+    let t = sus_now(nv);
     let loading = CK_PHASE.load(SeqCst) != 0 || RS_STATE.load(SeqCst) != 0;
     // kills: the people 47 hit last
     for r in (*core::ptr::addr_of_mut!(RECS)).iter_mut() {
@@ -124,7 +128,7 @@ pub(crate) unsafe fn ba_frame(nv: &Nav, hero: usize, shot: bool) {
             if !asleep { GUN_KILLS += 1; }
             if r.head && !asleep { add(nv, b"RR_StHsKill\0", 1); *d(5) += 1; }
             r.tlo = 0;
-        } else if t.wrapping_sub(r.at) > KILL_MS { r.tlo = 0; *d(6) += 1; }
+        } else if !(t >= r.at && t - r.at <= KILL_S) { r.tlo = 0; *d(6) += 1; }   // also a clock that went back (a load)
     }
     // hits taken (not while a save is put back: checkpoint.rs writes the saved health then)
     if ok(hero, 0x3030) && !loading {
@@ -138,8 +142,11 @@ pub(crate) unsafe fn ba_frame(nv: &Nav, hero: usize, shot: bool) {
     // play time: the mission's own frames (its UI ran since the last look), no laptop, no pause menu, no load
     let now = sus_now(nv);
     let f = CUI_FRAMES.load(SeqCst);
-    let playing = f != LAST_CUI && !loading && !laptop_up() && !pd_hub_up();
+    let (no_ui, lap, hub) = (f == LAST_CUI, laptop_up(), pd_hub_up());
+    let playing = !no_ui && !loading && !lap && !hub;
     LAST_CUI = f;
+    // why a frame did not play (tests, Q21: the slow-mo meter only counts played frames)
+    if no_ui { *d(10) += 1; } if loading { *d(11) += 1; } if lap { *d(12) += 1; } if hub { *d(13) += 1; }
     if LAST_NOW >= 0.0 && playing {
         let dt = now - LAST_NOW;
         if dt > 0.0 && dt < 0.5 { PEND_S += dt; *d(7) += 1; }

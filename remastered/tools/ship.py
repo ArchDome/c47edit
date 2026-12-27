@@ -26,7 +26,7 @@ sys.path.insert(0, HERE)
 import shipstatus
 STATE = os.path.join(HERE, "test-results", "ship_state.json")
 # steps that are only worth skipping on resume: the rest (backups) always run
-RESUMABLE = ("lint", "plugins", "build", "sanity", "test", "package", "install-check")
+RESUMABLE = ("lint", "plugins", "launcher", "build", "sanity", "test", "package", "install-check")
 
 def step(name, cmd):
     t = time.time()
@@ -120,14 +120,24 @@ def save_state(tree, done):
     except OSError: pass
 
 LOCK = os.path.join(HERE, "test-results", "ship.lock")     # scheduled_backup.py skips while this exists
+BACKUP_LOCK = os.path.join(HERE, "test-results", "backup.lock")   # held by scheduled_backup.py while it backs up
+BACKUP_WAIT_S = 30 * 60      # a scheduled backup (local snapshot + push) takes minutes; longer means it hangs
+BACKUP_POLL_S = 5
 
 def main():
-    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
-    open(LOCK, "w").write(str(os.getpid()))
-    try: run()
+    # atomic: a second ship (or one started while this one runs) refuses instead of overwriting the lock (Q11);
+    # a lock whose holder pid is gone is taken over (shiplock.py)
+    import shiplock
+    if not shiplock.acquire(LOCK):
+        sys.exit("ship: another ship is running (pid %s holds %s)" % (shiplock.live_pid(LOCK), LOCK))
+    try:
+        # a scheduled backup that started before this lock existed may still be pushing: let it finish first
+        if not shiplock.wait_free(BACKUP_LOCK, BACKUP_WAIT_S, poll=BACKUP_POLL_S,
+                                  on_wait=lambda pid: print("ship: waiting for the scheduled backup (pid %s)" % pid, flush=True)):
+            sys.exit("ship: the scheduled backup (pid %s) still holds %s after %d s" % (shiplock.live_pid(BACKUP_LOCK), BACKUP_LOCK, BACKUP_WAIT_S))
+        run()
     finally:
-        try: os.remove(LOCK)
-        except OSError: pass
+        shiplock.release(LOCK)
 
 def run():
     bad = unmerged()
@@ -140,6 +150,7 @@ def run():
     # merge of session branches the old DLLs were shipped and tested (2026-11-30: 10 "failures" from stale builds)
     plan = [("lint", [py, "lint_plugins.py", "--quiet"]),          # 2 s, static: array sizes, duplicate ids, bare percents, NULs, markers
             ("plugins", [py, "build_plugins.py"]),
+            ("launcher", [py, "build_launcher.py"]),               # before build_mod: it ships this exe as Setup.exe (seconds when unchanged)
             ("build", [py, "build_mod.py"]),
             # 15 s: C1_4 with every plugin under the crash catcher - a plugin faulting every frame fails here, not
             # 2 hours into a crawling suite (2026-12-02: rating.rs)

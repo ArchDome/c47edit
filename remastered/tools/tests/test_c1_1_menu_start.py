@@ -33,7 +33,7 @@ def main():
         checks["the C1_1 scene was pushed"] = any(l.endswith("\\c1_1") for l in sc)
         for i in range(6):                                # the briefing laptop still up (a menu pointer): power it
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            g.press("esc"); tc.run(g, 5.0)
+            g.briefing_power(); tc.run(g, 5.0)
         checks["in the mission (no menu up)"] = not (call("c47menu_sv_state") >> 1) & 1
         p0 = np.array(g.hero_pos(), dtype=float)
         tc.run(g, 30.0)

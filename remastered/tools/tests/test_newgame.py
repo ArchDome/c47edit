@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = True      # real menu route
+MUTATE = [("ini", "c47menu", "Menu", "NewGameRules", "0"), ("ini", "c47menu", "Menu", "DifficultyFromProfile", "0")]   # lib.rs:697 / 694
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 DIR = os.path.join(TOOLS, "test-results", "newgame_plugin")
 headless.Game.KEYS.setdefault("tab", (0x09, 0x0F))
@@ -90,7 +91,7 @@ def mission_part(stock):
             if s.startswith("w"): g.advance(float(s[1:]))
             else: g.press(s); g.advance(0.4)
         for k in ("arrowdown", "arrowdown", "arrowdown", "enter", "enter"): g.press(k); g.advance(0.6)
-        g.advance(4); g.press("esc"); g.advance(10)
+        g.advance(4); g.briefing_power(); g.advance(10)
         d = g.plugin_call(asi, "c47menu_difficulty"); sv = g.plugin_call(asi, "c47menu_sv_state")
         synced, diff, svd = d & 0xff, (d >> 8) & 0xff, (sv >> 12) & 0xf
         print("C1_2: missions synced %d, profile difficulty %d, saves use %d" % (synced, diff, svd))

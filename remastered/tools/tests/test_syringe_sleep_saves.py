@@ -12,7 +12,10 @@ original back afterwards. c47menu copied with its own ini: [Syringe] Enabled=1 T
 5. after the load: he is asleep again - body down (+0x76e), counted sedated (c47menu_syringe), no RRDEADSTATE since
    the load; 47 takes a gun from the item bar and SHOOTS him: the bullet's own hit (ProjectileHit from 47 with the
    gun and a ray-hit record at the body, see gun_hit) -> RRSEDKILL, RRDEADSTATE, no longer sedated, and the rating
-   counts one kill more. --aim: try an aimed shot first. 8 checks.
+   counts one kill more. --aim: try an aimed shot first.
+6. the load keeps the syringe uses left (bughunt-combat.md #1: the load's new CUI refilled them, "2 per mission"
+   became "2 per load"): uses left after the load == at the save (1 of 2). [Syringe] KeepOnLoad=0 (the old refill)
+   -> FAIL. 9 checks.
 """
 import glob, math, os, re, shutil, struct, sys, time, zipfile
 import numpy as np
@@ -25,7 +28,12 @@ import test_checkpoint as tc
 import test_saves as ts
 import test_saves_ragdoll as rgt
 
-RUN_ALONE = True
+RUN_ALONE = True        # also: patches the TEST install's C5_1.zip in place and empties C47Saves (both put back / cleared at the end)
+# tests/mutate.py: TargetPolicy=1 (stock death: no sleeper to save) and [Saves] Enabled=0 (no F6 save screen). The
+# core - a loaded sleeper put back in RRSedated (checkpoint.rs sleeper_state) - has no ini switch. KeepOnLoad=0: the
+# load refills the syringe (combat-fix).
+MUTATE = [("ini", "c47menu", "Syringe", "TargetPolicy", "1"), ("ini", "c47menu", "Saves", "Enabled", "0"),
+          ("ini", "c47menu", "Syringe", "KeepOnLoad", "0")]
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "syringe_saves_plugins")
 REL = "C5_Sanitarium/C5_1.zip"
@@ -107,7 +115,7 @@ def main():
             buf = g.remote.alloc(bytes(1024)); nb = call("c47menu_shown_buttons", buf, 1024) or 0
             return "%d %s" % (nb, g.p.read(buf, 1024).split(b"\0")[0].decode("latin-1")[:300])
         print("briefing laptop buttons:", buttons())
-        g.press("esc"); g.advance(8.0)                                                  # the laptop's power button
+        g.briefing_power(); g.advance(8.0)                                              # the laptop's power button
         g.press("esc"); g.advance(3.0)                                                  # the intro cutscene
         for c in ("god 1", "invisible 1", "giveall"): g.cmd(c); g.advance(0.3)
         call("c47menu_sv_set_difficulty", 0)
@@ -203,6 +211,8 @@ def main():
         print("restart: power re-presses %d, went in with no \"restart?\" box %d, cutscene skip presses %d" % ((call("c47menu_ck_repower") or 0) & 0xffff, (call("c47menu_ck_repower") or 0) >> 16, call("c47menu_ck_cutskip") or 0))
         g.shot(os.path.join(OUT, "syringe_saves_loaded.png"))
         res["asleep after the load"] = down and (s2 >> 8) & 0xff == 1 and not any("RRDEADSTATE" in l for l in logs[n_before:])
+        print("syringe uses left: at the save %d, after the load %d (of 2)" % (s1 & 0xff, s2 & 0xff))
+        res["the load keeps the syringe uses left (no refill)"] = victim is not None and s1 & 0xff == 1 and s2 & 0xff == 1
         try: print("after the load: in hand %s, ck_held %s, inventory %s" % (Q.in_hand(g, g.hero()), call("c47menu_ck_held"),
                                                                             [nm for _, nm, _ in tc.inventory(g)]))
         except Exception as e: print("after the load: inventory read failed", e)
@@ -278,7 +288,7 @@ def main():
         shutil.copy2(bak, lvl); os.remove(bak)
         shutil.rmtree(ts.SAVES, ignore_errors=True)
     print(res)
-    ok = all(res.values()) and len(res) == 8
+    ok = all(res.values()) and len(res) == 9
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

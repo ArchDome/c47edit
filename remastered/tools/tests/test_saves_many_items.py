@@ -18,6 +18,10 @@ import test_saves_all_levels as al
 from item_msg_probe import inv
 import test_quick_items as Q
 RUN_ALONE = True
+# mutate.py: SV_SKIP 128 = the load does not give 47's items back (checkpoint.rs ck_items, c47menu_sv_skip) -> red at
+# "nothing missing"
+MUTATE = [("const", "SV_SKIP", 128)]
+SV_SKIP = 0
 ASI = tc.ASI
 lvl = "C1_4"
 GIVE = ["CloseCombatChineseSword", "BombCarIgnition", "Binoculars", "GunBeretta92_Silenced", "CloseCombatPianoWire",
@@ -32,7 +36,7 @@ try:
     al.to_level(g, al.ROW[lvl], True); call("c47menu_sv_set_difficulty", 0)
     for i in range(6):
         if not (call("c47menu_sv_state") >> 1) & 1: break
-        g.press("esc"); tc.run(g, 5.0)
+        g.briefing_power(); tc.run(g, 5.0)
     tc.run(g, 2.0)
     for it in GIVE:                                       # what "giveall" gives (picked-up order: the knife last)
         try: tc.give(g, it); tc.run(g, 0.2)
@@ -51,6 +55,7 @@ try:
     g.hold("back", 2.0); tc.run(g, 0.5)
     for _ in range(3):
         if (call("c47menu_sv_state") >> 1) & 1: g.press("esc"); tc.run(g, 2.0)
+    if SV_SKIP: call("c47menu_sv_skip", SV_SKIP)
     loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
     g.press("f9"); tc.run(g, 1.0)
     loaded = al.wait_load(g, call, loads0, lvl, True, [0]); print("load done:", loaded)
@@ -70,3 +75,4 @@ try:
     ok = all(checks.values()); print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)
 finally:
     g.close()
+    shutil.rmtree(ts.SAVES, ignore_errors=True)        # the quicksave in the shared test install's C47Saves (was left behind)

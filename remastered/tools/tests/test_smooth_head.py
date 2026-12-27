@@ -5,14 +5,22 @@ the point count stays under the 4096 deform buffer (level 2 keeps 64 spare), the
 run does nothing. `--stock` = apply nothing (expected FAIL). `--levels N` runs one level only.
 Headless screenshots (4 sides, stock vs smoothed) are queued: tasks/notes/model-fidelity-tool.md, "Tests to run".
 """
-import os, sys, tempfile, zipfile
+import os, shutil, sys, tempfile, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.normpath(os.path.join(HERE, ".."))
 sys.path.insert(0, TOOLS)
 import c47spk as S, c47skin as K, c47_smooth_head as H
 
+STOCK = "--stock" in sys.argv          # module switch for tests/mutate.py (const STOCK True = apply nothing)
+MUTATE = [("const", "STOCK", True)]
+
 def run(levels, stock, limbs=False):
-    tmp = tempfile.mkdtemp(prefix="c47_head_")
+    out_dir = os.path.join(TOOLS, "test-results"); os.makedirs(out_dir, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix="c47_head_", dir=out_dir)     # was the C: temp folder, never removed (lesson 20)
+    try: return _run(tmp, levels, stock, limbs)
+    finally: shutil.rmtree(tmp, ignore_errors=True)
+
+def _run(tmp, levels, stock, limbs):
     nlev = nmesh = nnew = 0; bad = []; worst_pts = 0
     for z in K.levels(K.FRESH):
         if "Cutscenes" in z or "_Laptop" in z or "_Pre" in z: continue
@@ -40,7 +48,7 @@ def run(levels, stock, limbs=False):
     return nlev >= 10 and nmesh >= nlev and not bad
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     lv = [int(sys.argv[sys.argv.index("--levels") + 1])] if "--levels" in sys.argv else [1, 2]
     ok = all([run(l, stock, lb) for lb in (False, True) for l in lv])
     print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)

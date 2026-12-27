@@ -17,6 +17,7 @@ import headless
 import test_checkpoint as tc
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "PointerStart", "0")]   # tests/mutate.py (lib.rs MS_ON; audit batch 9)
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "pointer_start_plugin")
 PREF = 0x0fcc0000

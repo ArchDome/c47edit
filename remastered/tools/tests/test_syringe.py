@@ -20,6 +20,9 @@ sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.pa
 import headless, testcopy, c47spk as S
 
 RUN_ALONE = True
+# tests/mutate.py: sedative.rs:427 [Syringe] Enabled=0 (sd_init returns: no hooks, c47menu_syringe bit 31 clear). Its
+# --stock (main's c47menu, "no syringe module") is no fix-off any more once the feature is merged to main.
+MUTATE = [("ini", "c47menu", "Syringe", "Enabled", "0")]
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "syringe_plugins")
 SRC_ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")

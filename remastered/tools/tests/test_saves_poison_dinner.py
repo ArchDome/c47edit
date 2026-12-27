@@ -29,6 +29,11 @@ import test_saves_alert as ta
 import test_saves_c1_4 as t14
 
 RUN_ALONE = True
+# mutate.py: SV_SKIP 2 = the load leaves the characters' states + members out (saves.rs sv_place_living,
+# c47menu_sv_skip) -> red at "every character in his saved state"; saves off = F5 / F9 take the old checkpoint route
+# (no _99.sav, no saves.rs load counted) -> red at "saved" / "load done"
+MUTATE = [("const", "SV_SKIP", 2), ("feature_off", "saves")]
+SV_SKIP = 4096 if "--pathreq" in sys.argv else 0       # --pathreq: as before 12-25, the walk asked for before the load carries Tzun off his chair
 LVL = os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")
 ORIG = os.path.join(TOOLS, "test-results", "c1_4_original.zip")
 COPY = os.path.join(TOOLS, "test-results", "c1_4_soup.zip")
@@ -111,12 +116,13 @@ def main():
         print("%d characters, %d standing still (seated / on post)" % (len(at), len(still)))
         if not baseline:
             g.press("f5"); tc.run(g, 1.5)
-            checks["saved"] = len(glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)) >= 1
+            checks["saved"] = len(ts.quick_saves()) >= 1
             save_pos = np.array(g.hero_pos()); at = snapshot(g); soup_at = soup(g)
             for k in ("back", "left"):                         # 47 walks off
                 g.hold(k, 2.5); tc.run(g, 0.5)
             print("47 walked %.0f cm off" % np.linalg.norm(np.array(g.hero_pos()) - save_pos))
             loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
+            if SV_SKIP: call("c47menu_sv_skip", SV_SKIP)
             g.take_log(); g.press("f9")
             checks["load done"] = t14.wait_load(g, call, loads0, "F9")
             checks["game alive after the load"] = g.alive()
@@ -159,6 +165,9 @@ def main():
             print("  the largest offsets:", sorted(((round(d), n) for n, d in moved.items()), reverse=True)[:4])
             print("standing still at the save: %d, more than 1 m off after the load: %s" % (len(moved), far))
             checks["seated / posted characters in their places"] = not far
+            tc.run(g, 3.0); z = snapshot(g)["ZunTheBodyguard"][1]; off = float(np.linalg.norm(z - at["ZunTheBodyguard"][1]))
+            print("Tzun %.0f cm from his chair 3 s later" % off)                # sliding: 95 cm/s (12-25)
+            checks["Tzun stays on his chair"] = off < 60
             checks["Lee Hong and Tzun seated"] = all((now.get(n, ("",))[0] or "").endswith("SittingIdle") for n in SEATED)
             ev.clear(); errs.clear(); actor.clear()
         # serve: 47 into Tzun's check zone (the level's CheckInsideBoxes/BoxPoisonZun, by the table): its enter event

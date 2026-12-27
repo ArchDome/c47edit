@@ -36,6 +36,8 @@ RUN_ALONE = False
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 SPOT = (-446.4, -6.0, -77.8)                       # playtest 016 snapshots 004-008 (C1_4, first person)
 MODERN = 1 | 8 | 0x20 | 0x100
+AO = 16                                            # the AO bit the test switches on (c47gfx_post_set)
+MUTATE = [("const", "AO", 0)]   # tests/mutate.py (audit batch 9): AO never drawn. The band fix itself has no switch
 
 def banding(a):
     l = lum(a); h, w = l.shape
@@ -66,12 +68,12 @@ def main():
         def shot(name, mask):
             call("c47gfx_post_set", mask)
             p = os.path.join(OUT, "aobands_" + name + ".png"); g.shot(p); s[name] = load(p)
-        shot("off", 0); shot("ao", 16); ao_ran = call("c47gfx_post_count", 5); shot("aobuf", 0x50); shot("off2", 0)
+        shot("off", 0); shot("ao", AO); ao_ran = call("c47gfx_post_count", 5); shot("aobuf", AO | 0x40); shot("off2", 0)
         reported = call("c47gfx_post_count", 13)
         call("c47gfx_post_menu", 1)
-        f0 = call("c47gfx_post_count", 1); shot("menu", MODERN | 16 | 4); f1 = call("c47gfx_post_count", 1)
+        f0 = call("c47gfx_post_count", 1); shot("menu", MODERN | AO | 4); f1 = call("c47gfx_post_count", 1)
         call("c47gfx_post_menu", 0)
-        shot("level", MODERN | 16 | 4); f2 = call("c47gfx_post_count", 1)
+        shot("level", MODERN | AO | 4); f2 = call("c47gfx_post_count", 1)
         call("c47gfx_post_set", 0)
         st = {"flags": call("c47gfx_post"), "pre_hud": call("c47gfx_post_count", 2), "fbo": call("c47gfx_post_count", 4)}
         base = float(np.abs(s["off"] - s["off2"]).mean())

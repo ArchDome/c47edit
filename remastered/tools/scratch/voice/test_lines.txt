@@ -1,0 +1,10 @@
+[1_restaurant]
+Good evening, 47. Chiu Dai Park went exactly as planned, and the Blue Lotus are terrified. They are sending a man to Lee Hong's restaurant tonight, to apologise. He has three bodyguards and an armoured car. See that he never makes it home. It should look like Lee Hong's answer. The money is already in your account.
+[2_clean]
+No bodies. No witnesses. Not one bullet on the floor. If I hadn't sent you there myself, 47, I would say nothing had happened at all.
+[3_messy]
+I have the morning paper in front of me, 47. They have drawn you rather well. The client is not amused, and neither am I.
+[4_spotted]
+47, the police are on their way. I suggest you are not there when they arrive.
+[5_home]
+Welcome home, 47. Get some rest. The next one is waiting on your laptop.

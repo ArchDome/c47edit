@@ -4,9 +4,11 @@ import os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..")))
 import c47skin as K
+STOCK = "--stock" in sys.argv   # a deliberately wrong rewrite (writes nothing)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 
 def main():
-    if "--stock" in sys.argv:
+    if STOCK:
         K.Skin.to_bytes = lambda self: b""            # a tool that writes nothing: must fail
     bad = tot = 0
     import zipfile, c47spk as S

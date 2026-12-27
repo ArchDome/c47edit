@@ -19,6 +19,8 @@ nothing after G's first press and the gun after the second.
 import os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(os.path.dirname(HERE), "re"))
 import headless
+from test_quick_items import to_row
+MUTATE = [("ini", "c47turn", "Garrote", "NoActionBreak", "0")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = "timing"  # timing-sensitive under the full suite's load (2026-11-30): runs after the parallel batch
 os.environ["C47_CRASHLOG"] = "0"   # with the crash-catching debugger attached c47turn's counters stay 0 (2026-11-30, cause open: HEADLESS.md)
 import test_garrote_camera as C
@@ -50,7 +52,7 @@ def gun_pickup(stock):
     try:
         g.advance(1.0); hero = g.hero()
         st = lambda: g.p.u32(hero + 0x3034)
-        for _ in range(3): g.press("pagedown"); g.step(3)          # the Beretta (as in scratch/pick_trace.py)
+        to_row(g, "GunBeretta92Silenced")     # by name: the 3rd row became the syringe (8d61930e, 2026-12-23)
         r = headless.wintypes.RECT(); u32.GetClientRect(g.hwnd, headless.ctypes.byref(r))
         centre = ((r.bottom // 2) << 16) | (r.right // 2)
         u32.PostMessageW(g.hwnd, 0x0201, 1, centre); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, centre)

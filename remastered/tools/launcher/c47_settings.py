@@ -32,6 +32,12 @@ GAME = [("c47menu.ini", "Menu", "FirstPerson", "First-person camera (F1)"),
         ("c47menu.ini", "Controller", "Enabled", "Controller in menus"),
         ("c47menu.ini", "Controller", "Gameplay", "Controller in missions"),
         ("c47menu.ini", "Saves", "Enabled", "Saving during missions")]
+# Headphones (HRTF) box (owner 12-23, Q56): OpenAL Soft's alsoft.ini next to hitman.exe (installed with the eax_reverb
+# switch's DSOAL, which plays every game sound). Ticked: these lines in [general]; unticked: removed again (the shipped
+# file has them commented out, so OpenAL Soft's own defaults apply). Old 'hrtf = on' is deprecated in this build.
+# channels = stereo: OpenAL Soft otherwise opens the device in Windows' mix format, and a 7.1 / virtual-surround headset
+# (the owner's: 8 channels) never gets HRTF - stereo-mode only applies to stereo output (OpenAL Soft log, Q56).
+HRTF = (("channels", "stereo"), ("stereo-mode", "headphones"), ("stereo-encoding", "hrtf"))
 HUD_SCALES = ["auto", "1", "1.25", "1.5", "2"]
 MODES = ["Fullscreen", "Borderless window", "Window"]
 RENDERERS = [("RenderOpenGL.dll", "OpenGL (needed for the mod's graphics effects)"), ("RenderD3D.dll", "Direct3D")]
@@ -77,6 +83,17 @@ class KvIni:
                 while lines and lines[-1] == "": lines.pop()
                 lines += ["[%s]" % sec]; last = len(lines) - 1; lines.append("")
         lines.insert(last + 1, "%s=%s" % (key, value)); self.text = nl.join(lines); return True
+    def remove(self, sec, key):
+        """Drop every active key= line of the section (comments stay)."""
+        if self.text is None: return False
+        nl = _nl(self.text); out = []; cur = None; hit = False
+        for line in self.text.split(nl):
+            s = line.strip()
+            if s.startswith("[") and "]" in s: cur = s[1:s.index("]")].strip().lower()
+            elif cur == sec.lower() and "=" in s and not s.startswith((";", "#", "//")) and s.split("=", 1)[0].strip().lower() == key.lower():
+                hit = True; continue
+            out.append(line)
+        self.text = nl.join(out); return hit
     def save(self):
         if self.text is not None: _write(self.path, self.text)
 
@@ -115,8 +132,18 @@ class Settings:
         self.gfx = KvIni(os.path.join(sc, "c47gfx.ini")); self.hud = KvIni(os.path.join(sc, "c47hud.ini"))
         self.h47 = KvIni(os.path.join(sc, "h47.ini"))        # third-party widescreen fix, if the player has it
         self.inis = {"c47menu.ini": KvIni(os.path.join(sc, "c47menu.ini"))}
+        self.alsoft = KvIni(os.path.join(game, "alsoft.ini"))   # OpenAL Soft (DSOAL); None text = not installed
     def files(self):
-        return [self.ini, self.gfx, self.hud, self.h47] + list(self.inis.values())
+        return [self.ini, self.gfx, self.hud, self.h47, self.alsoft] + list(self.inis.values())
+    def hrtf(self):
+        """None = no alsoft.ini (no DSOAL: the box is greyed out); else whether headphones HRTF is on."""
+        if self.alsoft.text is None: return None
+        return all((self.alsoft.get("general", k) or "").lower() == v for k, v in HRTF)
+    def set_hrtf(self, on):
+        if self.alsoft.text is None: return
+        for k, v in HRTF:
+            if on: self.alsoft.set("general", k, v)
+            else: self.alsoft.remove("general", k)
     # resolution: with the widescreen fix its h47.ini holds the real size and Hitman.ini a stock 4:3 mode
     # (c47rr_install.first_launch_resolution: a wide Resolution in Hitman.ini failed the next start)
     def widescreen(self): return self.h47.get("MAIN", "Width") is not None
@@ -153,7 +180,7 @@ def backup(game, why):
     d = os.path.join(game, BACKUPS, datetime.datetime.now().strftime("%Y-%m-%d %H%M%S") + " " + why)
     n = 1; base = d
     while os.path.exists(d): n += 1; d = "%s (%d)" % (base, n)
-    for rel in ["Hitman.ini", "Hitman.cfg"] + [os.path.join("scripts", f) for f in
+    for rel in ["Hitman.ini", "Hitman.cfg", "alsoft.ini"] + [os.path.join("scripts", f) for f in
                 ("c47gfx.ini", "c47hud.ini", "c47menu.ini", "c47turn.ini", "h47.ini")]:
         src = os.path.join(game, rel)
         if os.path.exists(src):
@@ -171,6 +198,13 @@ def restore(game, d):
         for f in fs:
             p = os.path.join(dp, f); shutil.copy2(p, os.path.join(game, os.path.relpath(p, d)))
 
+def write_post_boxes(gfx, boxes):
+    """[Post] key -> ticked (0/1) from the Graphics tab. Only a box whose on / off differs from the file is written, so a
+    key with more than one 'on' value keeps it: CRT 2 / 3 (Arcade, Old TV, set in game with Ctrl+F8) is not saved as 1."""
+    for key, ticked in boxes.items():
+        old = gfx.get("Post", key)
+        if old is not None and (old.strip() not in ("", "0")) != bool(ticked): gfx.set("Post", key, 1 if ticked else 0)
+
 def safe_defaults(game):
     """Back up, then: window, 800x600, 32-bit colour, the mod's OpenGL renderer (Direct3D if it is missing), every
     post effect off, HUD scale auto. Controls, sound, saves and gameplay switches are left alone. Returns
@@ -186,7 +220,7 @@ def safe_defaults(game):
     note("Colour depth", s.ini.get("ColorDepth"), 32); s.ini.set("ColorDepth", "32")
     if s.gfx.text is not None:
         note("Graphics look", s.gfx.get("Post", "Preset"), 0); s.gfx.set("Post", "Preset", 0)
-        for key, label in POST:
+        for key, label in POST + [("FocusLook", "Focus look")]:    # FocusLook needs the OpenGL 2 path too
             if s.gfx.get("Post", key) is not None:
                 note(label, s.gfx.get("Post", key), 0); s.gfx.set("Post", key, 0)
     if s.hud.text is not None:
@@ -318,7 +352,10 @@ def window(game, selftest=False):
         v = s.inis[fn].get(sec, key)
         game_vars[(fn, sec, key)] = tk.IntVar(value=1 if v not in (None, "", "0") else 0)
         ttk.Checkbutton(gm, text=label, variable=game_vars[(fn, sec, key)], state="normal" if v is not None else "disabled").grid(row=i, column=0, sticky="w", pady=2)
-    ttk.Label(gm, text="Every other switch is in the game's Options menu and in the scripts\\*.ini files.", foreground="#555").grid(row=len(GAME), column=0, sticky="w", pady=(8, 0))
+    hv = s.hrtf(); hrtf = tk.IntVar(value=1 if hv else 0)
+    ttk.Checkbutton(gm, text="Headphones (HRTF 3D sound: hear above, behind and in front; turn the headset's own surround off)", variable=hrtf,
+                    state="normal" if hv is not None else "disabled").grid(row=len(GAME), column=0, sticky="w", pady=2)
+    ttk.Label(gm, text="Every other switch is in the game's Options menu and in the scripts\\*.ini files.", foreground="#555").grid(row=len(GAME) + 1, column=0, sticky="w", pady=(8, 0))
     status = tk.StringVar(value="Settings of " + game)
     def collect():
         m = re.match(r"(\d+)x(\d+)", res.get()); s.set_resolution(int(m.group(1)), int(m.group(2)))
@@ -328,14 +365,22 @@ def window(game, selftest=False):
         if s.hud.text is not None: s.hud.set("HUD", "Scale", hudv.get().strip() or "auto")
         if s.gfx.text is not None:
             s.gfx.set("Post", "Preset", {n: k for k, n in PRESETS}.get(pre.get(), "0"))
-            for key, var in post.items():
-                if s.gfx.get("Post", key) is not None: s.gfx.set("Post", key, var.get())
+            write_post_boxes(s.gfx, {key: var.get() for key, var in post.items()})
         for (fn, sec, key), var in game_vars.items():
             if s.inis[fn].get(sec, key) is not None: s.inis[fn].set(sec, key, var.get())
+        cur = s.hrtf()   # live, not hv from when the window opened: tick, Save, untick, Save must remove the lines again
+        if cur is not None and bool(hrtf.get()) != cur: s.set_hrtf(bool(hrtf.get()))   # box as the file: file as it was
     def save():
-        backup(game, "before save"); collect(); s.save(); status.set("Saved.")
+        try:
+            backup(game, "before save"); collect(); s.save()
+        except OSError as e:                               # Program Files without admin rights, a read-only file ...
+            status.set("Not saved.")
+            messagebox.showerror("C47 Settings", "The settings could not be saved:\n%s\n\nIf the game is in 'Program Files',"
+                                 " right-click Setup.exe and pick 'Run as administrator'." % e)
+            return False
+        status.set("Saved."); return True
     def play():
-        save()
+        if not save() and not messagebox.askyesno("C47 Settings", "Start the game with the settings it had before?"): return
         exe = next((os.path.join(game, n) for n in os.listdir(game) if n.lower() == "hitman.exe"), None)
         if not exe: messagebox.showerror("C47 Settings", "hitman.exe was not found in " + game); return
         subprocess.Popen([exe], cwd=game); root.destroy()
@@ -360,7 +405,8 @@ def window(game, selftest=False):
         root.update()
         print("window ok; art %s; resolution %dx%d; mode %s; renderer %s; post %d; game %d" % (
             "from " + art_src if art_src else "missing", s.resolution()[0], s.resolution()[1], s.mode(), s.renderer(),
-            sum(v.get() for v in post.values()), sum(v.get() for v in game_vars.values())))
+            sum(v.get() for v in post.values()), sum(v.get() for v in game_vars.values())) +
+            "; headphones %s" % {None: "n/a", True: "on", False: "off"}[s.hrtf()])
         root.destroy(); return
     root.mainloop()
 
@@ -373,7 +419,9 @@ def main(argv):
         elif a in ("--reset", "--selftest"): mode = a[2:]
         else: return 2                                   # unknown argument: refused
     if sys.stdout is None:                                 # the windowed exe has no console: --reset / --selftest report here
-        try: sys.stdout = open(os.path.join(game, "C47Settings.log"), "w", encoding="utf-8")
+        try:                                               # (the window itself prints nothing: no file left in the game folder)
+            if mode == "window": raise OSError
+            sys.stdout = open(os.path.join(game, "C47Settings.log"), "w", encoding="utf-8")
         except OSError: sys.stdout = open(os.devnull, "w")
     if not os.path.exists(os.path.join(game, "Hitman.ini")):
         msg = "Hitman.ini was not found in %s. Put this program in the game folder." % game

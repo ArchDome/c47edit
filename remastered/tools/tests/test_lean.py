@@ -17,6 +17,7 @@ from pe_util import Bin
 
 RUN_ALONE = False
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
+MUTATE = [("ini", "c47menu", "Menu", "Lean", "0"), ("ini", "c47menu", "Menu", "LeanWallCheck", "0")]   # tests/mutate.py: lean.rs:49 / :55 (batch 6 notes)
 
 def plugin_dir(lean):
     root = os.path.join(TOOLS, "test-results", "lean"); d = os.path.join(root, "scripts"); os.makedirs(d, exist_ok=True)

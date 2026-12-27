@@ -186,7 +186,9 @@ def measure(s, t0, L, T):
         v = [(f[I[k]][0] - f[I["Bip01"]][0]) * fx + (f[I[k]][2] - f[I["Bip01"]][2]) * fz for f in fr]
         return max(v) - min(v)
     bob = max(f[I["Bip01"]][1] for f in fr) - min(f[I["Bip01"]][1] for f in fr)
-    hh = sum(f[I["Bip01"]][1] for f in fr) / len(fr) - min(min(f[I["LToe"]][1], f[I["RToe"]][1], f[I["LFoot"]][1], f[I["RFoot"]][1]) for f in fr)
+    # hips over THAT frame's lowest toe / foot, averaged: world heights, so a kerb step inside the cycle (the floor
+    # 20 cm lower half way) made crouch_r / crouch_dl read 9-12 cm "too high" against the cycle's single lowest toe (2026-12-21)
+    hh = sum(f[I["Bip01"]][1] - min(f[I["LToe"]][1], f[I["RToe"]][1], f[I["LFoot"]][1], f[I["RFoot"]][1]) for f in fr) / len(fr)
     # slide: the lower foot joint (ankle) of each step, its horizontal speed in the world
     slide = []
     dt = T / n

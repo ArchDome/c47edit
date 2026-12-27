@@ -134,7 +134,7 @@ pub(crate) unsafe fn ar_mission_done(nv: &Nav) {
     let h = sus_hero_ptr(nv);
     let grp = crate::checkpoint::items_group(nv);
     if h == 0 || grp == 0 { return; }
-    let mut ws = [0usize; 64];
+    let mut ws = [0usize; crate::checkpoint::INV_MAX];
     let n = crate::checkpoint::inventory(nv, h, &mut ws);
     let mut new = 0usize;
     let mut line = Buf::new(); let mut shown = 0usize;
@@ -162,11 +162,14 @@ pub(crate) unsafe fn ar_mission_done(nv: &Nav) {
     AR_DBG.store((AR_DBG.load(SeqCst) & !0xff00) | (new.min(255) << 8), SeqCst);
 }
 
-/// rating.rs rt_panel: "Unlocked: ..." under the profile line when this mission unlocked weapons.
-pub(crate) unsafe fn ar_panel(g: &Gl, hdc: usize, _cw: f32, ch: f32) {
+/// rating.rs rt_panel: how many lines ar_panel will draw (0 or 1).
+pub(crate) unsafe fn ar_lines() -> usize { (AR_ON.load(SeqCst) != 0 && (*core::ptr::addr_of!(AR_LINE))[0] != 0) as usize }
+/// rating.rs rt_panel: "Unlocked: ..." under the profile lines when this mission unlocked weapons.
+pub(crate) unsafe fn ar_panel(g: &Gl, hdc: usize, ch: f32, e: &crate::rating::end_rows::EndRows, k: &mut usize) {
+    if ar_lines() == 0 { return; }
     let l = &*core::ptr::addr_of!(AR_LINE);
-    if AR_ON.load(SeqCst) == 0 || l[0] == 0 { return; }
-    ov_draw_pos(g, hdc, l, None, Some(ch * 0.835), (0.98, 0.85, 0.35), 0.85);     // 2 names: wider than the window = not drawn
+    crate::sa_font::sf_draw(g, hdc, l, None, ch * e.foot(*k), (0.98, 0.85, 0.35), 0.85, crate::sa_font::SHADOW | crate::sa_font::TIGHT);     // 2 names: wider than the window = not drawn
+    *k += 1;
 }
 /// Tests: the last "Unlocked: ..." line into buf[..160].
 #[no_mangle]
@@ -179,7 +182,7 @@ pub unsafe extern "system" fn c47menu_armory_line(buf: *mut u8) -> usize {
 }
 
 // ---------------------------------------------------------------- the shop
-unsafe fn store_str(nv: &Nav, key: &[u8], out: &mut [u8]) -> usize {
+pub(crate) unsafe fn store_str(nv: &Nav, key: &[u8], out: &mut [u8]) -> usize {
     out[0] = 0;
     let mgr = crate::checkpoint::msg_mgr(nv);
     if mgr == 0 { return 0; }

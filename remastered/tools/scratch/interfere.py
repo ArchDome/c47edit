@@ -1,4 +1,4 @@
-"""Scratch: one piece of test_garrote_real's input, to see which one breaks another game's laptop clicks.
+"""Scratch: one piece of the fibre-wire tests' input (tests/garrote_setup.py), to see which one breaks another game's laptop clicks.
 python scratch/interfere.py idle|menu|hold|keys"""
 import os, sys, shutil
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)

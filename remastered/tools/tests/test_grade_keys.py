@@ -17,6 +17,7 @@ import headless
 import gfx_common as G
 from PIL import Image
 
+MUTATE = [("ini", "c47menu", "Menu", "GradeToggleKey", "0"), ("ini", "c47gfx", "Post", "ColorGrade", "0")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True
 OUT = os.path.join(TOOLS, "test-results", "grade_keys")
 PLUG = os.path.join(OUT, "plugin")

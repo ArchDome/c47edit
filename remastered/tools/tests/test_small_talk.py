@@ -9,13 +9,17 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 REL = os.path.join("C1_HongKong", "C1_2.zip")
+STOCK = "--stock" in sys.argv   # 47 placed in the clean install's C1_2 (guard_small_talk is a level-script feature)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 
 def main():
     args = [REL.replace("\\", "/"), "RedDragonMember#door0", "--dist", "350", "--dx", "0", "--dz", "-1"]
     tool = os.path.join(TOOLS, "re", "place_near_post.py")
+    src = os.path.join(C47, "Hitman Codename 47 GOG FRESH", REL) if STOCK else os.path.join(headless.GAME, REL)
+    if STOCK: args += ["--src", src]
     path, rel = headless.cached_level("C1_HongKong", lambda p: subprocess.run(
         [sys.executable, tool] + args + ["--out", p], check=True, capture_output=True), key=("small_talk", args),
-        depends=[os.path.join(headless.GAME, REL), tool, os.path.join(TOOLS, "c47spk.py")])
+        depends=[src, tool, os.path.join(TOOLS, "c47spk.py")])
     said = []; ok = False
     try:
         g = headless.Game(rel, cmds=["god 1"], lock=True)        # lockstep: repeatable

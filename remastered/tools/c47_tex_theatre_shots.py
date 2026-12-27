@@ -19,16 +19,32 @@ def shoot_late(*a, **k):
     return ns["shoot"](*a, **k)
 
 def main():
-    """Spot = the biggest face group of Wall_56 in C5_1 (c47_tex_context.locate), 47 about 3.5 m from it; the stand that gave a picture for the first
-    variant is reused for the others. (A direct teleport to the snapshot's hero position gave only the level's iron-gate intro view.)"""
+    """47 at the snapshot-009 hero position after the opening gate cutscene has played out (game time 75 s, as in the snapshot), facing each of
+    4 candidate directions derived from the snapshot yaw (154.3 deg; the engine's yaw convention is not known, so all are shot in one boot).
+    One boot per variant; writes shot_<variant>_<k>.png (k = 0..3)."""
+    import math, shutil, headless, c47_tex_context as X
+    from gfx_common import GFX, start_early, SCRIPTS
+    from PIL import Image
     variants = (sys.argv[1] if len(sys.argv) > 1 else "stock,old,new").split(",")
-    info = X.locate("C5_1", "Wall_56"); print("spot", info, flush=True)
-    only = None
+    yaw = math.radians(154.3); s, c = math.sin(yaw), math.cos(yaw)
+    dirs = [(s, c), (-s, -c), (c, s), (-c, -s)]
+    ini = os.path.join(SCRIPTS, "c47gfx.ini")
     for v in variants:
-        ini = os.path.join(SCRIPTS, "c47gfx.ini")
-        def edit(base, v=v):
-            if v == "stock": return base.replace("TextureReplace=1", "TextureReplace=0")
-            return base.replace("TextureFolder=textures", "TextureFolder=" + os.path.join(BW, v))
-        out = os.path.join(BW, "spot_%s.png" % v)
-        only = shoot_late("C5_1", info, out, edit=edit, stock=(v == "stock"), only=only); print(v, "stand", only, flush=True)
+        bak = ini + ".shot_bak"; shutil.copy2(ini, bak)
+        try:
+            base = open(os.path.join(HERE, "presets", "graphics.ini"), newline="").read().replace("\r\n", "\n")
+            base = base.replace("TextureReplace=1", "TextureReplace=0") if v == "stock" else base.replace("TextureFolder=textures", "TextureFolder=" + os.path.join(BW, v))
+            with open(ini, "w", newline="") as f: f.write(base.replace("\n", "\r\n"))
+            g = start_early("%s/C5_1.zip" % X.DIRS["C5"], GFX, v == "stock", lock=True, cmds=["god 1", "invisible 1"], timeout=240, res="1280x720")
+            try:
+                g.step(30); g.advance(float(os.environ.get("C47_INTRO_S", "75")))
+                for k, d in enumerate(dirs):
+                    for _ in range(2): X.hero_place(g, POS, d); g.advance(0.6)
+                    a = g.sysinterface() + 0xa75; old = g.p.read(a, 4); g.p.write(a, bytes(4)); g.step(2)
+                    try: g.shot(os.path.join(BW, "shot_%s_%d.png" % (v, k)))
+                    finally: g.p.write(a, old)
+                    print(v, k, "done", flush=True)
+            finally: g.close()
+        finally:
+            shutil.copy2(bak, ini); os.remove(bak)
 if __name__ == "__main__": main()

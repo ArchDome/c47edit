@@ -5,8 +5,8 @@ Own c47menu.ini: [Profiles] Enabled=1 PickAtStart=0, [Menu] DualBuy=1 ShopSilver
 (argv level, default C1_4, where the owner saw it):
   1. no SA / BA markers on the shop page: c47menu_markers[5] (frames the shop page was seen) > 0 and no marker frame
      drawn while it is up ([0] unchanged), before and after the list scrolls (PageDown),
-  2. the "2x" boxes exist and none overlaps an engine text (c47menu_dual_layout: overlaps 0 per box), before and
-     after the scroll; each box stays on its checkbox's line (box y - checkbox y the same before / after).
+  2. the "[2x]" boxes exist and none overlaps another text of the page (test_shop_dual.clashes, from
+     c47menu_shop_rects), before and after the scroll; each stays on its row's line. Every screen shape: test_shop_dual.
 Screens: test-results/shop_fixes_top.png, shop_fixes_scrolled.png.  exit 0 = pass
 """
 import os, shutil, sys, struct
@@ -22,6 +22,7 @@ LEVEL = next((a for a in sys.argv[1:] if a.startswith("C")), "C1_4")   # the own
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "shop_fixes_plugin")
 ASI = os.environ.get("C47_SUS_ASI") or tc.ASI
+MUTATE = [("ini", "c47menu", "Menu", "DualBuy", "0")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)   # set-up only: the marker / overlap fixes have no switch
 
 def main():
     os.makedirs(PLUG, exist_ok=True)
@@ -42,9 +43,9 @@ def main():
                           (g.plugin_handles[asi], g.remote.alloc(b"c47menu_markers\0")))
         return struct.unpack("<8I", g.p.read(k, 32))
     def layout():
-        buf = g.remote.alloc(bytes(32))
-        n = call("c47menu_dual_layout", buf)
-        return [((v >> 8) & 0xff, ((v >> 16) & 0xff) - 128) for v in struct.unpack("<8I", g.p.read(buf, 32))[:min(n, 8)]]
+        import test_shop_dual as SD
+        rs = SD.rects(g, asi); bad = SD.clashes(rs)
+        return [(sum(1 for a, b in bad if r in (a, b)), 0 if SD.count_of(rs, r) else 1) for r in rs if r["kind"] == 3]
     try:
         tc.run(g, 1.0)
         pick()
@@ -65,12 +66,12 @@ def main():
         print("level %s: boxes moved with their rows %d -> %d" % (LEVEL, mv0, mv1))
         g.shot(os.path.join(OUT, "shop_fixes_scrolled.png"))
         print("markers top %r\nmarkers scrolled %r" % (m0, m1))
-        print("2x boxes top (overlaps, dy) %r\n2x boxes scrolled %r" % (l0, l1))
+        print("2x boxes top (overlaps, 1 = off its line) %r\n2x boxes scrolled %r" % (l0, l1))
         checks["shop page seen, no markers drawn"] = m0[5] > 0 and m1[5] > m0[5] and m1[0] == m0[0]
         checks["2x boxes found"] = len(l0) >= 2
         checks["2x boxes overlap no text (top)"] = bool(l0) and all(o == 0 for o, _ in l0)
         checks["2x boxes overlap no text (scrolled)"] = all(o == 0 for o, _ in l1)
-        checks["2x boxes stay on their rows"] = len(l0) == len(l1) and all(a[1] == b[1] for a, b in zip(l0, l1))
+        checks["2x boxes stay on their rows"] = all(d == 0 for _, d in l0 + l1)
     finally:
         g.close()
         if os.path.isdir(pdir): shutil.rmtree(pdir)

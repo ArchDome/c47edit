@@ -27,9 +27,11 @@ use core::panic::PanicInfo;
 #[path = "../../common/build_map.rs"] mod build_map;          // per-build address shifts (GOG / Steam), generated
 pub(crate) use build_map::rb;
 #[path = "../../common/reloc.rs"] mod reloc;                // wait until HitmanDlc is relocated (real ASI loader)
+#[path = "../../common/vprot.rs"] mod vprot;                // patching that can't crash at start-up (Q28)
 mod camera;
 mod sidestep;
 mod feet;
+mod crouch_legs;
 
 #[panic_handler]
 fn panic(_: &PanicInfo) -> ! { loop {} }
@@ -129,6 +131,16 @@ const SLOT_LEN: usize = 0xa4;
 static mut INSTALL_DELAY: u32 = 0;                   // c47turn.ini [Turn] InstallDelayMs (tests: patch order against c47menu)
 static mut HEAD_ON: bool = false;
 static mut INI: [u8; 300] = [0; 300];
+/// The path of c47menu.ini in our own folder (both plugins sit in scripts\).
+unsafe fn menu_ini() -> [u8; 320] {
+    let mut out = [0u8; 320];
+    let p = core::ptr::addr_of!(INI) as *const u8;
+    let (mut n, mut cut) = (0usize, 0usize);
+    while n < 299 && *p.add(n) != 0 { out[n] = *p.add(n); n += 1; if out[n - 1] == b'\\' { cut = n; } }
+    for i in cut..n { out[i] = 0; }
+    for (i, c) in b"c47menu.ini\0".iter().enumerate() { out[cut + i] = *c; }
+    out
+}
 
 // ---------------------------------------------------------------- 47's clips by name (R&R clips ported from Contracts)
 // An animation slot's first dword is the clip handle = the address of the clip's record in 47's set (0x8c bytes each:
@@ -182,12 +194,14 @@ const SLOT_SNEAK: [usize; 4] = [0x2711, 0x27b5, 0x2859, 0x28fd];
 struct Clips { hero: usize, key: u32, std: u32, sneak_amb: u32, sneak_turn: [u32; 2], run_back: u32, run_back45: [u32; 2],
                run_strafe: [u32; 2], orig_back: u32, orig_side: [u32; 2],
                walk_fwd45: [u32; 2], walk_back: u32, walk_back45: [u32; 2], walk_strafe: [u32; 2], orig_walk: [u32; 4],
-               crouch: [u32; 7], crouch_strafe: [u32; 2], sneak: [u32; 8], orig_sneak: [u32; 4], side_step: [u32; 2], strafe_mir: u32, sneak_mir: u32 }
+               crouch: [u32; 7], crouch_strafe: [u32; 2], sneak: [u32; 8], orig_sneak: [u32; 4], side_step: [u32; 2], strafe_mir: u32, sneak_mir: u32, wr_shift: u32 }
 static mut CLIPS: Clips = Clips { hero: 0, key: 0, std: 0, sneak_amb: 0, sneak_turn: [0; 2], run_back: 0, run_back45: [0; 2],
                                   run_strafe: [0; 2], orig_back: 0, orig_side: [0; 2],
                                   walk_fwd45: [0; 2], walk_back: 0, walk_back45: [0; 2], walk_strafe: [0; 2], orig_walk: [0; 4],
-                                  crouch: [0; 7], crouch_strafe: [0; 2], sneak: [0; 8], orig_sneak: [0; 4], side_step: [0; 2], strafe_mir: 0, sneak_mir: 0 };
+                                  crouch: [0; 7], crouch_strafe: [0; 2], sneak: [0; 8], orig_sneak: [0; 4], side_step: [0; 2], strafe_mir: 0, sneak_mir: 0, wr_shift: 0 };
 static mut STD_SWAP: bool = true;                     // [Turn] StayDown
+// [Turn] StayDownSlot (test switch, missing = 1; 0 = the old whole-slot copy, tests/mutate.py): see head_fix (Q42)
+static mut STD_SANE: bool = true;
 static mut STD_SAVE: [u8; SLOT_LEN] = [0; SLOT_LEN];  // 47's real Std_Pose slot (copied at the clip lookup)
 /// Stock slots saved at the clip lookup, in SWAP_SLOTS order: run-back, run-strafe L / R, walk fwd / back / L / R,
 /// sneak fwd / back / L / R.
@@ -206,6 +220,66 @@ static mut SLOT_RECALC: bool = true;                  // [Move] SlotRecalc: the 
 pub static mut SLOT_RECALCS: u32 = 0;
 static mut WALK_DIRS: bool = true;                    // [Move] WalkDirections (Contracts' 8-direction walk + crouch)
 static mut SNEAK_HC: bool = true;                     // [Move] ContractsSneak (Space's sneak = Contracts' 8-direction sneak)
+/// Clip source per movement slot (pace fix, owner 2026-12-20: "use a default C47 animation where appropriate ... so long
+/// as it matches the speeds"): 0 = C47's stock clip, 1 = Contracts' (RR_*), 2 = Contracts' opposite side mirrored (only
+/// where a mirror is ported: strafe right, sneak forward-right), 3 = C47's own clip started on the other foot (strafe right). [Move] StrafeLeftClip / StrafeRightClip and
+/// SneakFwdClip, SneakBackClip, SneakLeftClip, SneakRightClip, SneakFwdLeftClip, SneakFwdRightClip, SneakBackLeftClip,
+/// SneakBackRightClip (sneak order = Clips.sneak). Missing keys keep the older switches (StrafeRight / SneakFwdRight).
+static mut WALK_SRC: [u32; 2] = [1, 2];
+static mut SNEAK_SRC: [u32; 8] = [1, 1, 1, 1, 1, 2, 1, 1];
+/// Clip pace, percent of +0x1c (the slot's root motion per clip frame: ground speed, and the legs follow it, as
+/// SideStepSpeed / CrouchSpeed). C47's engine plays every slot at ~31 clip frames a second (walk-compare.md 6); Contracts
+/// plays its sneak / strafe / crouch clips at the file's own 25, so 100 = the mod's old pace (+15..50 % over Contracts)
+/// and 81 ~ 25 / 31 = Contracts' in-game speed. [Move] SneakPace: Contracts' sneak clips in the sneak slots (C47's stock
+/// sneak keeps its own pace). [Move] StrafeLeftPace / StrafeRightPace: whatever clip the walk side slot plays.
+static mut STRAFE_PACE: [u32; 2] = [100; 2];
+static mut SNEAK_PACE: u32 = 100;
+/// The minigun walk (owner 12-23, before 042: "we've broken the minigun walk cycle with our new walking animations. It's
+/// important when we're carrying the minigun that we have to move slowly"). Stock C47 has no minigun walk clip for 47:
+/// with RifleMiniGun in hand the engine plays his normal walk slots at ~0.7 (Walk_Forward 108 cm/s and 2.7 steps a
+/// second against 155 / 4.0 unarmed; Run_Backward back-pedal 123; Walk_Left 83, Walk_Right 76; running blocked; measured
+/// tools/tests/test_minigun_walk.py --stock, C2_2). The 8-direction walk (walk_clips) put Contracts' back walk and
+/// diagonals and the shifted / paced strafe right in those slots, so the heavy walk looked like the normal one.
+/// [Move] HeavyWalk=1: while the minigun is in hand the straight walk slots keep C47's own clips at their stock data
+/// (no StrafeRightPace); 0 = the 8-direction clips as for any weapon (the 041 behaviour).
+/// [Move] HeavyDiagonal=1: W+A / W+D / S+A / S+D keep the diagonal walks (hips into the step; the engine's heavy pace
+/// slows them like the rest; stock slid Walk_Forward sideways), 0 = stock's diagonal (Walk_Forward / back-pedal).
+static mut HEAVY_WALK: bool = true;
+static mut HEAVY_DIAG: bool = true;
+static mut HEAVY_NOW: bool = false;                   // set by walk_clips each step: swap_slot skips StrafeRightPace
+/// Tests: [0] frames (walk_clips calls) with the minigun in hand seen, [1] 1 = in hand at the last one
+#[no_mangle]
+pub static mut c47turn_heavy: [u32; 2] = [0; 2];
+const VT_WEAPON_GROUP: usize = 0x0fec827c;            // ZITEMGROUPWEAPON (c47menu firemode.rs)
+const ITEM_GROUP_REF: usize = 0xb9;                   // item -> its weapon group's object ref (item vfunc 0x464 = 0xfdac8d0)
+/// The minigun in 47's hand - the engine's own heavy check (HitmanDlc 0x0fda27c0: the right-hand item's weapon group
+/// name == "RifleMiniGun", for the minigun aim pose). Hand item: hero vfunc 0x78c() (0 = none; c47menu disarm.rs /
+/// dual_reload.rs); its group: the object of ref item+0xb9 in ZSysMem's table (what item vfunc 0x464 returns; read, not
+/// called, so a prop or key in hand never runs a vfunc it lacks: firemode.rs's route), vtable checked; name at +0x34.
+unsafe fn heavy_in_hand(hero: usize) -> bool {
+    if GC_DLC == 0 || !readable(hero, 0x10) { return false; }
+    if SYSMEM_VAR == 0 { SYSMEM_VAR = export(module(b"globals.dll"), b"?g_pSysMem@@3PAVZSysMem@@A"); }
+    if SYSMEM_VAR == 0 { return false; }
+    let vt = rd32(hero as *const u8) as usize;
+    if !readable(vt + 0x78c, 4) { return false; }
+    let hand: extern "thiscall" fn(usize) -> usize = core::mem::transmute(rd32((vt + 0x78c) as *const u8));
+    let item = hand(hero);
+    if !readable(item, ITEM_GROUP_REF + 4) { return false; }
+    let r = rd32((item + ITEM_GROUP_REF) as *const u8) as usize;
+    let sm = rd32(SYSMEM_VAR as *const u8) as usize;
+    if r == 0 || !readable(sm, 0x11) { return false; }
+    let (gen, tab, i) = (rd32((sm + 0x9) as *const u8) as usize, rd32((sm + 0xd) as *const u8) as usize, r & 0x3ffff);
+    if !readable(gen, 0x40000 * 4) || !readable(tab, 0x40000 * 4) || rd32((gen + 4 * i) as *const u8) as usize != r >> 18 { return false; }
+    let grp = rd32((tab + 4 * i) as *const u8) as usize;
+    if !readable(grp, 0x38) || rd32(grp as *const u8) as usize != rb(VT_WEAPON_GROUP, PREF_BASE, GC_DLC) { return false; }
+    let name = rd32((grp + 0x34) as *const u8) as usize;
+    if !readable(name, 13) { return false; }
+    let want = b"rifleminigun";
+    for (i, &c) in want.iter().enumerate() {
+        if (*((name + i) as *const u8)).to_ascii_lowercase() != c { return false; }
+    }
+    true
+}
 
 fn sqrt(x: f32) -> f32 {                              // Newton on f32 (no libm in no_std)
     let mut y = if x > 1.0 { x * 0.5 } else { 1.0 };
@@ -216,7 +290,7 @@ fn sqrt(x: f32) -> f32 {                              // Newton on f32 (no libm 
 /// [3] turn-slot writes while sneaking, [4] run-slot switches, [5] last +0x1a41 handle written, [6] Std_Pose slot swaps,
 /// [7] clips found, bits: 0-6 walk (fwd45 L / R, back, back45 L / R, strafe L / R), 8-14 crouch (ambient, fwd, back,
 /// fwd45 L / R, back45 L / R), 16-23 Contracts sneak (fwd, back, L, R, fwd45 L / R, back45 L / R), 24-25 side-step L / R,
-/// 26 the mirrored strafe right (RR_Walk_Strafe_Right_Mir).
+/// 26 the mirrored strafe right (RR_Walk_Strafe_Right_Mir), 28 C47's Walk_Right started on the other foot (RR_Walk_Right_Shift).
 #[no_mangle]
 pub static mut c47turn_clips: [u32; 8] = [0; 8];
 
@@ -230,6 +304,10 @@ unsafe fn clips(hero: usize) -> &'static Clips {
     if c.hero == hero && c.key == key { return c; }
     if s == 0 || std == 0 || key == 0 { return c; }               // not set up yet: try again next frame
     c.hero = hero; c.key = key; c.std = std; c.sneak_amb = s;
+    // a new set-up has stock sneak slots: forget the crouch fix-ups of the last one (a crouch handle at the same address
+    // in the new set-up was skipped, playing on the stock sneak data until Ctrl was let go; bughunt-c47turn #2)
+    CROUCH_FIXED = [0; 4];
+    crouch_legs::reset();
     let save = core::ptr::addr_of_mut!(STD_SAVE) as *mut u8;
     for i in 0..SLOT_LEN { *save.add(i) = *((hero + SLOT_STD + i) as *const u8); }
     let rs = core::ptr::addr_of_mut!(RUN_SAVE) as *mut u8;
@@ -254,6 +332,7 @@ unsafe fn clips(hero: usize) -> &'static Clips {
     c.side_step = [find_clip(s as usize, b"RR_SideStep_Left\0"), find_clip(s as usize, b"RR_SideStep_Right\0")];
     c.strafe_mir = find_clip(s as usize, b"RR_Walk_Strafe_Right_Mir\0");
     c.sneak_mir = find_clip(s as usize, b"RR_Sneak_Fwd45_Right_Mir\0");     // the sneak forward-left mirrored (as strafe_mir)
+    c.wr_shift = find_clip(s as usize, b"RR_Walk_Right_Shift\0");          // C47's Walk_Right, loop started 23 frames on (anm_crouch_port OWN_SHIFTED)
     for k in 0..4 { c.orig_walk[k] = rd32((hero + SWAP_SLOTS[3 + k]) as *const u8); }
     for k in 0..4 { c.orig_sneak[k] = rd32((hero + SLOT_SNEAK[k]) as *const u8); }
     // crouch: [0] ambient (crouch.rs puts it in +0x1001: "crouching"), [1] forward, [2] back, [3..5) fwd45 L / R,
@@ -277,7 +356,8 @@ unsafe fn clips(hero: usize) -> &'static Clips {
         | c.crouch.iter().enumerate().fold(0, |a, (i, &h)| a | ((h != 0) as u32) << (8 + i))
         | c.sneak.iter().enumerate().fold(0, |a, (i, &h)| a | ((h != 0) as u32) << (16 + i))
         | c.side_step.iter().enumerate().fold(0, |a, (i, &h)| a | ((h != 0) as u32) << (24 + i))
-        | ((c.strafe_mir != 0) as u32) << 26 | ((c.sneak_mir != 0) as u32) << 27;
+        | ((c.strafe_mir != 0) as u32) << 26 | ((c.sneak_mir != 0) as u32) << 27
+        | ((c.wr_shift != 0) as u32) << 28;
     c
 }
 
@@ -286,7 +366,13 @@ unsafe fn clips(hero: usize) -> &'static Clips {
 /// else 47's own Sneak_Ambient pose) - turning on the spot used to pop him up into the standing pose (playtest 003).
 /// A handle that is neither ours nor the standing pose belongs to someone else (c47menu crouch.rs puts its crouch
 /// turns there while Ctrl is held) and is left alone - this copy used to overwrite crouch's turns at once.
+static mut STUB_MEM: usize = 0;                              // build(): the steady stub's data block (FROZEN at +0)
+static mut STUB_GEN: u32 = 0;
 unsafe extern "C" fn head_fix(hero: usize) {
+    // a3-fix2: a new 47 (or a load) must not inherit the old one's frozen feet-box centre: FROZEN back to 0, so the
+    // stub takes this 47's own values the next time he stands still
+    let g = hero_gen(hero);
+    if g != STUB_GEN { STUB_GEN = g; if STUB_MEM != 0 { *(STUB_MEM as *mut u8) = 0; } }
     let std = (hero + SLOT_STD) as *const u8;
     if rd32(std) == 0 { return; }                                 // not set up yet
     let c = clips(hero);
@@ -295,20 +381,44 @@ unsafe extern "C" fn head_fix(hero: usize) {
     // +0xae1 - 47 popped up while sneaking / crouching (playtest 003; screenshots scratch/mv_turn_probe.py). While the
     // sneak bit is set that slot plays the current sneak / crouch idle (+0x1001: Sneak_Ambient, or RR_Crouch_Ambient
     // while c47menu's crouch key is held); the real Std_Pose handle goes back as soon as he stops sneaking.
-    // (the whole 0xa4-byte slot: writing only the handle there changed nothing on screen, 2026-11-30 screenshots)
+    // Q42 (2026-12-22): the sneak idle slot +0x1001 holds only its clip handle - the set-up never runs its step analysis
+    // (hero vfunc 0x80c) on it, so the other 0xa0 bytes are whatever the heap held (raw dumps, scratch q42_slots /
+    // q42_botslide: C1_3 straight from DefaultScene 7e-304 / frames 0x00ff0000; started through the menus and laptop,
+    // texture-like bytes = step lengths 1e101 / 1e168). That never mattered for an idle he stands in, but Std_Pose is also
+    // the slot a run-stop slide plays (velocity still ~19 cm a frame for ~15 frames): the position step 0xfde3120 scales
+    // the move vector to the slot's step length (+0x34 / +0x3c) and the old whole-slot copy fed it the garbage -
+    // Space while the slide ran (the C1_3 bot let go of W + run and pressed Space in the same frame) made 47's x / z NaN on
+    // the 2nd frame (y kept, then he fell through the world), or with small garbage stopped the slide dead. Now the Std_Pose
+    // slot keeps its own, analysed data (STD_SAVE) and only its handle becomes the sneak / crouch idle's, as the turn slots
+    // below get it while sneaking. (2026-11-30 notes said writing only the handle "changed nothing on screen" and the whole
+    // slot was copied; Q42 measured the handle + STD_SAVE way: +0x945 plays Sneak_Ambient through a reload as before and the
+    // pose read by test_crouch_turn is the same number for number - tasks/notes/q42-sneak-nan.md.)
     if c.hero == hero && STD_SWAP {
-        let src = if sneaking { (hero + SLOT_SNEAK_AMB) as *const u8 } else { core::ptr::addr_of!(STD_SAVE) as *const u8 };
         let d = (hero + SLOT_STD) as *mut u8;
-        let mut same = true;
-        for i in 0..12 { if *d.add(i) != *src.add(i) { same = false; break; } }
-        if !same && rd32(src) != 0 {
-            for i in 0..SLOT_LEN { *d.add(i) = *src.add(i); }
-            let dbg = core::ptr::addr_of_mut!(c47turn_clips) as *mut u32; *dbg.add(6) = (*dbg.add(6)).wrapping_add(1);
+        let save = core::ptr::addr_of!(STD_SAVE) as *const u8;
+        let idle = rd32((hero + SLOT_SNEAK_AMB) as *const u8);
+        if sneaking && STD_SANE {
+            let mut same = rd32(d) == idle;
+            for i in 4..12 { if *d.add(i) != *save.add(i) { same = false; break; } }
+            if !same && idle != 0 {
+                for i in 0..SLOT_LEN { *d.add(i) = *save.add(i); }
+                (d as *mut u32).write_unaligned(idle);
+                let dbg = core::ptr::addr_of_mut!(c47turn_clips) as *mut u32; *dbg.add(6) = (*dbg.add(6)).wrapping_add(1);
+            }
+        } else {
+            let src = if sneaking { (hero + SLOT_SNEAK_AMB) as *const u8 } else { save };
+            let mut same = true;
+            for i in 0..12 { if *d.add(i) != *src.add(i) { same = false; break; } }
+            if !same && rd32(src) != 0 {
+                for i in 0..SLOT_LEN { *d.add(i) = *src.add(i); }
+                let dbg = core::ptr::addr_of_mut!(c47turn_clips) as *mut u32; *dbg.add(6) = (*dbg.add(6)).wrapping_add(1);
+            }
         }
     }
     let std = if c.hero == hero && STD_SWAP { core::ptr::addr_of!(STD_SAVE) as *const u8 } else { std };   // the real one
     // SteadyHead=0 (owner 020: "strange for 47 to turn on a dime" - the standing pose spun round with no steps): standing
     // he plays his own turn clips again (TURN_SAVE); the sneak turns below still apply.
+    let steady = HEAD_ON || camera::fp_look_down(hero);                // looking down in first person: no turn clip (camera.rs)
     for (k, t) in SLOT_TURN.into_iter().enumerate() {
         let d = (hero + t) as *mut u8;
         let h = rd32(d);
@@ -323,13 +433,14 @@ unsafe extern "C" fn head_fix(hero: usize) {
             let dbg = core::ptr::addr_of_mut!(c47turn_clips) as *mut u32; *dbg.add(3) = (*dbg.add(3)).wrapping_add(1);
             continue;
         }
-        if !HEAD_ON {
+        if !steady {
             if c.hero == hero && !own && (h == c.std || h == c.sneak_amb || h == c.sneak_turn[0] || h == c.sneak_turn[1]) {
                 let ts = (core::ptr::addr_of!(TURN_SAVE) as *const u8).add(k * SLOT_LEN);
                 for i in 0..SLOT_LEN { *d.add(i) = *ts.add(i); }
             }
             continue;
         }
+        if !HEAD_ON && !own && h != c.std && h != c.sneak_amb && h != c.sneak_turn[0] && h != c.sneak_turn[1] { continue; }   // crouch's (Ctrl)
         let mut same = true;
         for i in 0..12 { if *d.add(i) != *std.add(i) { same = false; break; } }
         if !same { for i in 0..SLOT_LEN { *d.add(i) = *std.add(i); } }
@@ -347,6 +458,7 @@ unsafe extern "C" fn head_fix(hero: usize) {
 /// orig: (the 9 original bytes) ; jmp BACK
 unsafe fn build(mem: *mut u8, dlc: usize) -> usize {
     let frozen = mem as usize; let fx = frozen + 4; let fz = frozen + 8;
+    STUB_MEM = frozen;
     let code_at = frozen + 16;
     let mut c = Code { b: [0; 384], n: 0 };
     c.put(&[0x8b, 0x06, 0x3d]); c.u32(rb(HERO_VTABLE, PREF_BASE, dlc));
@@ -485,6 +597,27 @@ unsafe fn drag_key(hero: usize) {
     *d.add(1) = (*d.add(1)).wrapping_add(1);
 }
 
+/// A character's world x, z: vfunc 0x190(&matrix, &pos) as c47menu's sedative::world_spot reads it; his group's +8 is
+/// his spot inside its PARENT group (C1_4's men under CenterRoom, ~22 m off; Antigravity 12-25), only the fallback.
+unsafe fn world_xz(p: usize) -> Option<(f32, f32)> {
+    let good = |x: f32, z: f32| x.is_finite() && z.is_finite() && x.abs() < 1.0e7 && z.abs() < 1.0e7;
+    let vt = rd32(p as *const u8) as usize;
+    if readable(vt + 0x190, 4) {
+        let f = rd32((vt + 0x190) as *const u8) as usize;
+        if f >= 0x10000 {
+            let (mut m, mut q) = ([0u8; 52], [0f32; 4]);
+            let get: unsafe extern "thiscall" fn(usize, *mut u8, *mut f32) = core::mem::transmute(f);
+            get(p, m.as_mut_ptr(), q.as_mut_ptr());
+            if good(q[0], q[2]) { return Some((q[0], q[2])); }
+        }
+    }
+    let g = rd32((p + 0x44) as *const u8) as usize;
+    if !readable(g + 8, 12) { return None; }
+    let gp = (g + 8) as *const f32;
+    let (x, z) = (gp.read_unaligned(), gp.add(2).read_unaligned());
+    if good(x, z) { Some((x, z)) } else { None }
+}
+
 /// The nearest dead scripted character within DRAG_REACH (0 = none) and its distance.
 unsafe fn nearest_body(hero: usize) -> (usize, f32) {
     if SYSMEM_VAR == 0 { SYSMEM_VAR = export(module(b"globals.dll"), b"?g_pSysMem@@3PAVZSysMem@@A"); }
@@ -512,12 +645,11 @@ unsafe fn nearest_body(hero: usize) -> (usize, f32) {
             rb = base; re = base + size;
             if p + 0x780 > re { continue; }
         }
-        if rd32(p as *const u8) as usize != vt || rd32((p + 0x76e) as *const u8) != 1 { continue; }
+        // the dead flag is ONE byte (c47menu reads it so; the old 32-bit read missed a body whose next bytes were set)
+        if rd32(p as *const u8) as usize != vt || *((p + 0x76e) as *const u8) != 1 { continue; }
         seen += 1;
-        let g = rd32((p + 0x44) as *const u8) as usize;
-        if !readable(g + 8, 12) { continue; }
-        let gp = (g + 8) as *const f32;
-        let (dx, dz) = (gp.read_unaligned() - hx, gp.add(2).read_unaligned() - hz);
+        let (bx, bz) = match world_xz(p) { Some(v) => v, None => continue };
+        let (dx, dz) = (bx - hx, bz - hz);
         let dist = sqrt(dx * dx + dz * dz);
         if dist < best_d { best = p; best_d = dist; }
     }
@@ -534,8 +666,21 @@ unsafe fn swap_slot(hero: usize, k: usize, h: u32) {
     let off = SWAP_SLOTS[k];
     if h == 0 { return; }
     let p = (hero + off) as *mut u8;
-    if rd32(p) == h { return; }
     let save = (core::ptr::addr_of!(RUN_SAVE) as *const u8).add(k * SLOT_LEN);
+    if rd32(p) == h {
+        // the minigun in hand wants the stock slot as it was: a stock side clip paced in place (below) gets its data back
+        if HEAVY_NOW && h == rd32(save)
+            && ((p as usize + 0x1c) as *const f64).read_unaligned() != ((save as usize + 0x1c) as *const f64).read_unaligned() {
+            for i in 0..SLOT_LEN { *p.add(i) = *save.add(i); }
+            return;
+        }
+        // the stock clip was never swapped out (it sits there from the level load): pace it once (StrafeLeftPace / Right)
+        if (k == 5 || k == 6) && STRAFE_PACE[k - 5] != 100 && !HEAVY_NOW && h == rd32(save)
+            && ((p as usize + 0x1c) as *const f64).read_unaligned() == ((save as usize + 0x1c) as *const f64).read_unaligned() {
+            let d = (p as usize + 0x1c) as *mut f64; d.write_unaligned(d.read_unaligned() * STRAFE_PACE[k - 5] as f64 / 100.0);
+        }
+        return;
+    }
     for i in 0..SLOT_LEN { *p.add(i) = *save.add(i); }
     if h != rd32(save) && readable(h as usize, 0x84) {
         let r = h as usize;
@@ -577,6 +722,15 @@ unsafe fn swap_slot(hero: usize, k: usize, h: u32) {
         if (k == 5 || k == 6) && SIDE_SPEED != 100 && CLIPS.side_step.contains(&h) {
             let d = (p as usize + 0x1c) as *mut f64; d.write_unaligned(d.read_unaligned() * SIDE_SPEED as f64 / 100.0);
         }
+        // [Move] SneakPace: Contracts' sneak at Contracts' pace (after the recalc, which rewrites +0x1c)
+        if k >= 7 && SNEAK_PACE != 100 {
+            let d = (p as usize + 0x1c) as *mut f64; d.write_unaligned(d.read_unaligned() * SNEAK_PACE as f64 / 100.0);
+        }
+    }
+    // [Move] StrafeLeftPace / StrafeRightPace: the walk side slots at the pace asked for, whichever clip plays there
+    // (C47's Walk_Left / Walk_Right included: stock 135 / 114 cm/s in game, Contracts 129) - not the side-step
+    if (k == 5 || k == 6) && STRAFE_PACE[k - 5] != 100 && !HEAVY_NOW && !CLIPS.side_step.contains(&h) {
+        let d = (p as usize + 0x1c) as *mut f64; d.write_unaligned(d.read_unaligned() * STRAFE_PACE[k - 5] as f64 / 100.0);
     }
     let dbg = core::ptr::addr_of_mut!(c47turn_clips) as *mut u32;
     *dbg.add(4) = (*dbg.add(4)).wrapping_add(1);
@@ -617,25 +771,40 @@ unsafe fn walk_clips(hero: usize, st: u32) {
     if !WALK_DIRS { sneak_clips(hero, c, st); return; }
     let walk = st & 2 == 0 && st & 0x20_0000 == 0;
     let (l, r) = (st & 8 != 0, st & 0x10 != 0);
+    // the minigun in hand: C47's own straight walks (HeavyWalk), diagonals as HeavyDiagonal says
+    let heavy = HEAVY_WALK && heavy_in_hand(hero);
+    let hd = core::ptr::addr_of_mut!(c47turn_heavy) as *mut u32;
+    if heavy { *hd = (*hd).wrapping_add(1); }
+    *hd.add(1) = heavy as u32;
+    HEAVY_NOW = heavy;
+    let diag = !heavy || HEAVY_DIAG;
     let pick = |h: u32, stock: u32| if h != 0 { h } else { stock };
     let fwd = if !walk || st & 1 == 0 { c.orig_walk[0] }
-        else if l { pick(c.walk_fwd45[0], c.orig_walk[0]) }
-        else if r { pick(c.walk_fwd45[1], c.orig_walk[0]) }
+        else if l && diag { pick(c.walk_fwd45[0], c.orig_walk[0]) }
+        else if r && diag { pick(c.walk_fwd45[1], c.orig_walk[0]) }
         else { c.orig_walk[0] };
     swap_slot(hero, 3, fwd);
     let back = if !walk || st & 4 == 0 { c.orig_walk[1] }
-        else if l { pick(c.walk_back45[0], c.orig_walk[1]) }
-        else if r { pick(c.walk_back45[1], c.orig_walk[1]) }
+        else if l && diag { pick(c.walk_back45[0], c.orig_walk[1]) }
+        else if r && diag { pick(c.walk_back45[1], c.orig_walk[1]) }
+        else if heavy { c.orig_walk[1] }
         else { pick(c.walk_back, c.orig_walk[1]) };
     swap_slot(hero, 4, back);
     // A / D alone: Contracts' strafe left; strafe right = that one mirrored (owner 023: "the strafe left animation is
     // already looking pretty good. So when it comes to strafe right, use that as a baseline"; tools/anm_mirror.py,
     // [Move] StrafeRight=1; 0 = Contracts' own strafe right). [Move] SideStep=1: the generated side-step both ways
     // (owner 022 "a little hop with both legs"; tools/anm_sidestep.py + sidestep.rs) - off by default since 023.
+    // [Move] StrafeLeftClip / StrafeRightClip (WALK_SRC): 0 = C47's Walk_Left / Walk_Right, 1 = Contracts', 2 = mirror,
+    // 3 (right only) = C47's own Walk_Right started on the other foot (RR_Walk_Right_Shift): the stock one is Walk_Left
+    // mirrored frame for frame, so the engine's step analysis holds its leading foot ~15 frames late and the clip drags
+    // it back at ~2x the ground speed meanwhile, whatever the pace (test_walk_feet strafe_r, the same with no plugins)
     let side = |k: usize| if SIDE_STEP && c.side_step[k] != 0 { c.side_step[k] }
-        else if k == 1 && STRAFE_MIRROR && c.strafe_mir != 0 { c.strafe_mir }
+        else if WALK_SRC[k] == 0 { c.orig_walk[2 + k] }
+        else if k == 1 && WALK_SRC[k] == 3 { if c.wr_shift != 0 { c.wr_shift } else { c.orig_walk[3] } }
+        else if k == 1 && WALK_SRC[k] == 2 && c.strafe_mir != 0 { c.strafe_mir }
         else { pick(c.walk_strafe[k], c.orig_walk[2 + k]) };
-    for k in 0..2 { swap_slot(hero, 5 + k, if walk { side(k) } else { c.orig_walk[2 + k] }); }
+    for k in 0..2 { swap_slot(hero, 5 + k, if walk && !heavy { side(k) } else { c.orig_walk[2 + k] }); }
+    HEAVY_NOW = false;
     sneak_clips(hero, c, st);
 }
 
@@ -656,6 +825,7 @@ static mut CROUCH_SPEED: u32 = 100;                     // [Move] CrouchSpeed: p
 static mut CROUCH_STEPS: bool = false;                 // [Move] CrouchSteps (default 0 = off, experimental): scale the slot's step lengths with the crouch clip (legs at the clip's rate; fewer pops, more planted-toe slide)
 static mut CROUCH_PASS: bool = false;                  // [Move] CrouchStepPass (test switch): engine step analysis on crouch slots
 static mut CROUCH_FIXED: [u32; 4] = [0; 4];              // crouch clip each sneak slot was last fixed up for (0 = none)
+static mut CROUCH_REL_SWAP: bool = true;                // [Move] CrouchReleaseSwap (test switch, missing = 1; 0 = the old release, tests/mutate.py)
 
 /// Crouch slot data (owner 020 item 4: "harsh loop reset", "diagonals point one foot down"). c47menu crouch.rs (and the
 /// crouch diagonals above) put only an RR_Crouch_* HANDLE in the sneak slots; the slot kept the stock sneak clip's
@@ -701,9 +871,16 @@ unsafe fn crouch_slots(hero: usize, c: &Clips) {
             CROUCH_FIXED[k] = h;
             SLOT_RECALCS = SLOT_RECALCS.wrapping_add(1);
         } else if !crouch && CROUCH_FIXED[k] != 0 {
+            // Ctrl let go: the slot still holds the crouch clip's frames, root motion and +0x1c under whatever handle
+            // crouch.rs put back (CrouchSlotData=0: the handle only). The stock image always comes back, then the clip
+            // now in the slot is swapped in with its own data. Restoring only when the stock handle came back left a
+            // Space sneak (Contracts' RR_Sneak_Forward, whose handle swap_slot found already in place and skipped)
+            // on the crouch's data: ~37 instead of ~133 cm/s, the crouch's loop length (bughunt-c47turn #1).
             let save = (core::ptr::addr_of!(RUN_SAVE) as *const u8).add((7 + k) * SLOT_LEN);
-            if h == rd32(save) { for i in 0..SLOT_LEN { *p.add(i) = *save.add(i); } }
+            let stock = rd32(save);
+            if h == stock || (CROUCH_REL_SWAP && h != 0) { for i in 0..SLOT_LEN { *p.add(i) = *save.add(i); } }
             CROUCH_FIXED[k] = 0;
+            if CROUCH_REL_SWAP && h != 0 && h != stock { swap_slot(hero, 7 + k, h); }
         }
     }
 }
@@ -726,14 +903,17 @@ unsafe fn sneak_pick(hero: usize, c: &Clips, st: u32) {
     }
     let sneak = SNEAK_HC && st & SNEAK_BIT != 0 && st & 0x20_0000 == 0;
     let sn = &c.sneak;
-    let pick = |on: bool, h: u32, stock: u32| if on && h != 0 { h } else { stock };
-    // W+D: Contracts' W+A sneak mirrored (owner 023, as the strafe: [Move] SneakFwdRight=1; 0 = Contracts' own W+D)
-    let fr = if SNEAK_MIRROR && c.sneak_mir != 0 { c.sneak_mir } else { sn[5] };
-    let fwd = if f && l { pick(sneak, sn[4], c.orig_sneak[0]) } else if f && r { pick(sneak, fr, c.orig_sneak[0]) }
-              else { pick(sneak, sn[0], c.orig_sneak[0]) };
-    let back = if b && l { pick(sneak, sn[6], c.orig_sneak[1]) } else if b && r { pick(sneak, sn[7], c.orig_sneak[1]) }
-               else { pick(sneak, sn[1], c.orig_sneak[1]) };
-    for (k, h) in [fwd, back, pick(sneak, sn[2], c.orig_sneak[2]), pick(sneak, sn[3], c.orig_sneak[3])].into_iter().enumerate() {
+    // [Move] Sneak*Clip (SNEAK_SRC, Clips.sneak order): 0 = C47's stock sneak for that slot, 1 = Contracts', 2 = mirror
+    // (W+D only: Contracts' W+A sneak mirrored, owner 023 - the older [Move] SneakFwdRight=1)
+    let pick = |i: usize, stock: u32| {
+        let h = if SNEAK_SRC[i] == 2 && i == 5 && c.sneak_mir != 0 { c.sneak_mir } else { sn[i] };
+        if sneak && SNEAK_SRC[i] != 0 && h != 0 { h } else { stock }
+    };
+    let fwd = if f && l { pick(4, c.orig_sneak[0]) } else if f && r { pick(5, c.orig_sneak[0]) }
+              else { pick(0, c.orig_sneak[0]) };
+    let back = if b && l { pick(6, c.orig_sneak[1]) } else if b && r { pick(7, c.orig_sneak[1]) }
+               else { pick(1, c.orig_sneak[1]) };
+    for (k, h) in [fwd, back, pick(2, c.orig_sneak[2]), pick(3, c.orig_sneak[3])].into_iter().enumerate() {
         swap_slot(hero, 7 + k, h);
     }
 }
@@ -792,13 +972,11 @@ fn reloc5(orig: &[u8; 5], dlc: usize) -> [u8; 5] {
 
 /// jmp site -> stub, the rest of the overwritten bytes NOPs (rel32 + NOPs first, the opcode last).
 unsafe fn put_jmp(site: *mut u8, len: usize, stub: usize, vprot: FnVirtualProtect, fic: usize) -> bool {
-    let mut old = 0u32;
-    if vprot(site, len, 0x40, &mut old) == 0 { return false; }
+    // startup-death-1224: through vprot::write_nofault (the plain write after VirtualProtect faulted in 4 menu starts of 57)
+    let _ = vprot;
     let rel = (stub as i32 - (site as usize + 5) as i32).to_le_bytes();
-    for i in 5..len { *site.add(i) = 0x90; }
-    for i in 0..4 { *site.add(1 + i) = rel[i]; }
-    *site = 0xe9;
-    vprot(site, len, old, &mut old);
+    let mut b = [0x90u8; 16]; b[0] = 0xe9; b[1..5].copy_from_slice(&rel);
+    if len > 16 || !vprot::write_nofault(site, &b[..len]) { return false; }
     if fic != 0 { let f: FnFlushIC = core::mem::transmute(fic); f(-1, site, len); }
     true
 }
@@ -845,6 +1023,23 @@ static mut CL_STATE: i32 = 0;
 pub static mut c47turn_disguise: [u32; 8] = [0; 8];
 static mut CL_T0: f64 = 0.0;                                   // game time the change started
 static mut CL_LEN: f64 = 9.52;                                  // Change_Clothes length (s): 238 frames at 25 fps
+
+/// a3-fix2: which copy of 47 this is. Bumped when the player object changes or the game clock goes back (a load or a
+/// restart starts the level's clock again and can put the new 47 at the old address). Game thread only; state that
+/// belongs to one 47 (the steady-turn freeze, the held feet) keeps the generation it was made in and drops itself
+/// when it differs.
+static mut HG_HERO: usize = 0;
+static mut HG_T: f64 = -1.0;
+static mut HG_GEN: u32 = 0;
+pub(crate) unsafe fn hero_gen(hero: usize) -> u32 {
+    let t = game_time();
+    if hero != HG_HERO || (t > 0.0 && t + 0.5 < HG_T) { HG_HERO = hero; HG_GEN = HG_GEN.wrapping_add(1); }
+    if t > 0.0 { HG_T = t; }                                  // 0 = the clock could not be read: no signal
+    HG_GEN
+}
+/// Tests (a3-clock): hero_gen's generation now (bumped on a new 47 / a clock drop; read-only).
+#[no_mangle]
+pub extern "system" fn c47turn_hero_gen() -> u32 { unsafe { HG_GEN } }
 
 pub(crate) unsafe fn game_time() -> f64 {
     if GC_DLC == 0 { return 0.0; }
@@ -954,12 +1149,9 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
         && CL_THUNK.iter().enumerate().all(|(k, &(s, _))| put_jmp(at(s), 8, s_thunk[k], vprot, fic));
     if !ok { return; }
     for (k, &s) in CL_START.iter().enumerate() {
-        let p = at(s); let mut old = 0u32;
-        if vprot(p, 5, 0x40, &mut old) == 0 { return; }
+        let p = at(s);
         let r = rel(p as usize + 5, s_start[k]);
-        for i in 0..4 { *p.add(1 + i) = r[i]; }
-        *p = 0xe8;
-        vprot(p, 5, old, &mut old);
+        if !vprot::write_nofault(p, &[0xe8, r[0], r[1], r[2], r[3]]) { return; }
         if fic != 0 { let f: FnFlushIC = core::mem::transmute(fic); f(-1, p, 5); }
     }
     CL_STATE = 1;
@@ -968,7 +1160,7 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
 // ---------------------------------------------------------------- Garrote: free camera + no action break-out
 // The strangle (HitmanDlc 0xfde7db0) sets bit 0x8000000 in 47's state word [hero+0x3034], plays the strangle animation
 // (slot +0x2e25 / +0x2e21) and registers an animation callback (frame 40 / 100: 0xfdb2800(.., 0xfdf2250)) that ends
-// it (0xfde7d70 clears the bit). Measured stock (scratch/wire_probe.py, the real kill of test_garrote_real): the bit is
+// it (0xfde7d70 clears the bit). Measured stock (scratch/wire_probe.py, the real kill of tests/garrote_setup.py): the bit is
 // set for ~120 frames after the fire button is released; mouse X does nothing meanwhile (camera and 47 identical with
 // and without 300 px/10 frames), the camera just follows the animated body.
 // FreeCamera: the follow camera (MouseConCam update 0xfce6f20) builds its whole orbit from 47's matrix (vfunc 0x190 at
@@ -990,8 +1182,8 @@ unsafe fn disguise_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualP
 // PlayThrough (playtest 004: "mid-strangle you could pick up the victim's pistol and skip the rest"): the strangle
 // registers its end callback (0xfdf2250 -> 0xfde7d70 clears the bit) at clip frame 100 of "Carrot" (slot +0x2e21,
 // clip frames 110..255 = 145 frames at 25 fps; scratch/mv_clip_info.py), so the last 45 frames (1.8 s) play with 47
-// free: any action, pickup or move replaces them. The drag set-up of the earlier tests hid it (garrote_drag starts the
-// drag right there; it is off for players). The other two variants alike: Carrot_Dummy (+0x2e1d, 115 frames, callback
+// free: any action, pickup or move replaces them. The drag set-up of the earlier tests hid it (the auto-drag, removed
+// 2026-12-20, started the drag right there). The other two variants alike: Carrot_Dummy (+0x2e1d, 115 frames, callback
 // 80, 0xfde7d33) and Poison (+0x2e25, 64 frames, callback 40, 0xfde817b). Each `push <frame>` becomes a jump to
 // `push dword [END_k] ; jmp next`, END_k = the clip's last frame - 2 (read from 47's slot when his clips are looked
 // up; the original frame until then). Nothing else changes: the bit just lasts to the clip's end, so NoActionBreak's
@@ -1056,20 +1248,8 @@ pub static mut c47turn_garrote: [u32; 8] = [0; 8];
 #[no_mangle]
 pub static mut c47turn_cam_test: [u32; 3] = [0; 3];
 
-fn wrap_pi(mut a: f32) -> f32 {
-    const TAU: f32 = 6.283_185_3;
-    while a > 3.141_592_7 { a -= TAU; }
-    while a < -3.141_592_7 { a += TAU; }
-    a
-}
-
-fn sin_cos(a: f32) -> (f32, f32) {                       // |a| <= pi: series on a/4, then two double-angle steps
-    let x = a * 0.25; let x2 = x * x;
-    let mut s = x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0)));
-    let mut c = 1.0 - x2 / 2.0 * (1.0 - x2 / 12.0 * (1.0 - x2 / 30.0));
-    for _ in 0..2 { let (s2, c2) = (2.0 * s * c, c * c - s * s); s = s2; c = c2; }
-    (s, c)
-}
+#[path = "angle.rs"] mod angle;                         // wrap_pi / sin_cos, pure (unit-tested: tools/tests/test_plugin_units.py)
+use angle::{sin_cos, wrap_pi};
 
 /// Game thread, every follow-camera update, right after it read its target's matrix into [ebp-0x14c].
 unsafe extern "C" fn garrote_cam(target: usize, ebp: usize, _edi: usize, esi: usize) {   // + pushad's edi, esi
@@ -1359,13 +1539,8 @@ unsafe fn head_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProte
     let v = (site as usize + 8) as i32 - (at + 4) as i32;
     c.b[c.n - 4..c.n].copy_from_slice(&v.to_le_bytes());
     for i in 0..c.n { *mem.add(i) = c.b[i]; }
-    let mut old = 0u32;
-    if vprot(site, 8, 0x40, &mut old) == 0 { return; }
     let rel = (mem as i32 - (site as usize + 5) as i32).to_le_bytes();
-    for i in 5..8 { *site.add(i) = 0x90; }
-    for i in 0..4 { *site.add(1 + i) = rel[i]; }
-    *site = 0xe9;
-    vprot(site, 8, old, &mut old);
+    if !vprot::write_nofault(site, &[0xe9, rel[0], rel[1], rel[2], rel[3], 0x90, 0x90, 0x90]) { return; }
     if fic != 0 { let f: FnFlushIC = core::mem::transmute(fic); f(-1, site, 8); }
     (*core::ptr::addr_of_mut!(camera::c47turn_head))[2] = 1;
 }
@@ -1471,17 +1646,13 @@ unsafe fn ragdoll_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualPr
     // the counts x256 first, then the jumps in
     if !put_jmp(at(RD_DT_SITE), 5, dbase, vprot, fic) { return; }
     {
-        let p = at(RD_CALL); let mut old = 0u32;
-        if vprot(p, 5, 0x40, &mut old) == 0 { return; }
-        ((p as usize + 1) as *mut i32).write_unaligned(wbase as i32 - (p as usize + 5) as i32);
-        vprot(p, 5, old, &mut old);
+        let p = at(RD_CALL);
+        if !vprot::write_nofault(p.add(1), &(wbase as i32 - (p as usize + 5) as i32).to_le_bytes()) { return; }
         if fic != 0 { let f: FnFlushIC = core::mem::transmute(fic); f(-1, p, 5); }
     }
     for &s in RD_SETS.iter() {
-        let p = at(s).add(3); let mut old = 0u32;
-        if vprot(p, 4, 0x40, &mut old) == 0 { return; }
-        (p as *mut u32).write_unaligned(1000 * RD_K);
-        vprot(p, 4, old, &mut old);
+        let p = at(s).add(3);
+        if !vprot::write_nofault(p, &(1000 * RD_K).to_le_bytes()) { return; }
     }
     if put_jmp(at(RD_TAIL), 9, base, vprot, fic) { *dbg = 1; }
 }
@@ -1522,14 +1693,12 @@ unsafe fn decal_install(vprot: FnVirtualProtect, fic: usize) {
     let secs = if DC_SECS < 5.0 { 5.0 } else { DC_SECS };
     *v = secs; *v.add(1) = secs + 10.0; *v.add(2) = 0.1;
     for &(s, _, k) in DC_SITES.iter() {
-        let p = at(s); let mut old = 0u32;
-        if vprot(p, 4, 0x40, &mut old) == 0 { return; }
-        (p as *mut u32).write_unaligned(v.add(k) as u32);
-        vprot(p, 4, old, &mut old);
+        let p = at(s);
+        if !vprot::write_nofault(p, &(v.add(k) as u32).to_le_bytes()) { return; }
         if fic != 0 { let f: FnFlushIC = core::mem::transmute(fic); f(-1, p, 4); }
     }
-    let p = at(DC_CAP); let mut old = 0u32;
-    if vprot(p, 1, 0x40, &mut old) != 0 { *p = 0x7f; vprot(p, 1, old, &mut old); }
+    let p = at(DC_CAP);
+    vprot::write_nofault(p, &[0x7f]);
     *d = 1; *d.add(1) = secs as u32; *d.add(2) = (secs + 10.0) as u32; *d.add(3) = *p as u32;
 }
 
@@ -1545,16 +1714,30 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         INSTALL_DELAY = f(b"Turn\0".as_ptr(), b"InstallDelayMs\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8);
         HEAD_ON = f(b"Turn\0".as_ptr(), b"SteadyHead\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0;
         STD_SWAP = f(b"Turn\0".as_ptr(), b"StayDown\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        STD_SANE = f(b"Turn\0".as_ptr(), b"StayDownSlot\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         SPRINT_MOD = f(b"Move\0".as_ptr(), b"SprintModifier\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         RUN_RATE_FIX = f(b"Move\0".as_ptr(), b"RunRateFix\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         WALK_DIRS = f(b"Move\0".as_ptr(), b"WalkDirections\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        HEAVY_WALK = f(b"Move\0".as_ptr(), b"HeavyWalk\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        HEAVY_DIAG = f(b"Move\0".as_ptr(), b"HeavyDiagonal\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         SLOT_RECALC = f(b"Move\0".as_ptr(), b"SlotRecalc\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         SIDE_STEP = f(b"Move\0".as_ptr(), b"SideStep\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0;
         STRAFE_MIRROR = f(b"Move\0".as_ptr(), b"StrafeRight\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) == 1;
         SNEAK_MIRROR = f(b"Move\0".as_ptr(), b"SneakFwdRight\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) == 1;
+        WALK_SRC = [f(b"Move\0".as_ptr(), b"StrafeLeftClip\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8).min(1),
+                    f(b"Move\0".as_ptr(), b"StrafeRightClip\0".as_ptr(), if STRAFE_MIRROR { 2 } else { 1 }, core::ptr::addr_of!(INI) as *const u8).min(3)];
+        for (i, key) in [&b"SneakFwdClip\0"[..], b"SneakBackClip\0", b"SneakLeftClip\0", b"SneakRightClip\0", b"SneakFwdLeftClip\0",
+                         b"SneakFwdRightClip\0", b"SneakBackLeftClip\0", b"SneakBackRightClip\0"].iter().enumerate() {
+            let d = if i == 5 && SNEAK_MIRROR { 2 } else { 1 };
+            SNEAK_SRC[i] = f(b"Move\0".as_ptr(), key.as_ptr(), d, core::ptr::addr_of!(INI) as *const u8).min(if i == 5 { 2 } else { 1 });
+        }
+        STRAFE_PACE = [f(b"Move\0".as_ptr(), b"StrafeLeftPace\0".as_ptr(), 100, core::ptr::addr_of!(INI) as *const u8).clamp(30, 250),
+                       f(b"Move\0".as_ptr(), b"StrafeRightPace\0".as_ptr(), 100, core::ptr::addr_of!(INI) as *const u8).clamp(30, 250)];
+        SNEAK_PACE = f(b"Move\0".as_ptr(), b"SneakPace\0".as_ptr(), 100, core::ptr::addr_of!(INI) as *const u8).clamp(30, 250);
         SIDE_SPEED = f(b"Move\0".as_ptr(), b"SideStepSpeed\0".as_ptr(), 110, core::ptr::addr_of!(INI) as *const u8).clamp(50, 200);
         CROUCH_PASS = f(b"Move\0".as_ptr(), b"CrouchStepPass\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0;
         CROUCH_DATA = f(b"Move\0".as_ptr(), b"CrouchClipData\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        CROUCH_REL_SWAP = f(b"Move\0".as_ptr(), b"CrouchReleaseSwap\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         CROUCH_STEPS = f(b"Move\0".as_ptr(), b"CrouchSteps\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0;
         CROUCH_SPEED = f(b"Move\0".as_ptr(), b"CrouchSpeed\0".as_ptr(), 100, core::ptr::addr_of!(INI) as *const u8).clamp(30, 250);
         SNEAK_HC = f(b"Move\0".as_ptr(), b"ContractsSneak\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
@@ -1570,22 +1753,37 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
         camera::REL_MOVE = f(b"Camera\0".as_ptr(), b"UnlockedMove\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         camera::REL_DPS = f(b"Camera\0".as_ptr(), b"UnlockedTurnSpeed\0".as_ptr(), 360, core::ptr::addr_of!(INI) as *const u8).clamp(60, 2000) as f32;
         camera::FREE_LOOK = f(b"Camera\0".as_ptr(), b"FreeLook\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        camera::FOLLOW_LIVE = f(b"Camera\0".as_ptr(), b"FollowLive\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         camera::HEAD_FOLLOW = f(b"Camera\0".as_ptr(), b"HeadFollow\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        camera::HEAD_PITCH = f(b"Camera\0".as_ptr(), b"HeadPitch\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        camera::PITCH_UP = (f(b"Camera\0".as_ptr(), b"HeadPitchUp\0".as_ptr(), 30, core::ptr::addr_of!(INI) as *const u8) as f32).max(0.0).min(60.0);
+        camera::LOOK_DOWN_BODY = f(b"Camera\0".as_ptr(), b"LookDownBody\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        camera::PITCH_DOWN = (f(b"Camera\0".as_ptr(), b"HeadPitchDown\0".as_ptr(), 40, core::ptr::addr_of!(INI) as *const u8) as f32).max(0.0).min(60.0);
         camera::PICKUP_HEAD = f(b"Camera\0".as_ptr(), b"PickupHeadFollow\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0;
         camera::SNEAK_LOOK = f(b"Move\0".as_ptr(), b"SneakLookAhead\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
-        camera::HEAD_DEG = f(b"Camera\0".as_ptr(), b"HeadFollowAngle\0".as_ptr(), 40, core::ptr::addr_of!(INI) as *const u8) as f32;
-        camera::BODY_DPS = f(b"Camera\0".as_ptr(), b"BodyTurnSpeed\0".as_ptr(), 120, core::ptr::addr_of!(INI) as *const u8) as f32;
+        camera::HEAD_DEG = (f(b"Camera\0".as_ptr(), b"HeadFollowAngle\0".as_ptr(), 40, core::ptr::addr_of!(INI) as *const u8) as i32).clamp(0, 180) as f32;
+        camera::BODY_DPS = (f(b"Camera\0".as_ptr(), b"BodyTurnSpeed\0".as_ptr(), 120, core::ptr::addr_of!(INI) as *const u8) as i32).clamp(10, 2000) as f32;   // a3-ini: a negative value read as 4e9
         camera::NECK_DEG = (f(b"Camera\0".as_ptr(), b"HeadNeckLimit\0".as_ptr(), 60, core::ptr::addr_of!(INI) as *const u8) as f32).max(10.0).min(85.0);
+        // c47menu.ini [Menu] CameraHooks=0 (the ini beside ours; no file = 1): the stock camera, so no follow-camera hook here
+        // either (GC_SITE: the fibre-wire camera, the unlocked orbit, free look; HeadFollow lives off free look)
+        if f(b"Menu\0".as_ptr(), b"CameraHooks\0".as_ptr(), 1, menu_ini().as_ptr()) == 0 {
+            GC_ON = false; camera::ORB_ON = false; camera::FREE_LOOK = false;
+        }
         feet::ON = f(b"Move\0".as_ptr(), b"FootStance\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0;
         feet::DEBUG_FLOORS = f(b"Move\0".as_ptr(), b"FootStanceDebug\0".as_ptr(), 0, core::ptr::addr_of!(INI) as *const u8) != 0;
+        crouch_legs::ON = f(b"Move\0".as_ptr(), b"CrouchLegs\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        crouch_legs::SNEAK_ON = f(b"Move\0".as_ptr(), b"SneakLegs\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        crouch_legs::PHASE_ON = f(b"Move\0".as_ptr(), b"CrouchLegPhase\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
+        crouch_legs::KEEP_CLIP = f(b"Move\0".as_ptr(), b"CrouchKeepClip\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
         RD_ON = f(b"Physics\0".as_ptr(), b"RagdollTime\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
-        let ds = f(b"Physics\0".as_ptr(), b"DecalSeconds\0".as_ptr(), 300, core::ptr::addr_of!(INI) as *const u8);
+        let ds = (f(b"Physics\0".as_ptr(), b"DecalSeconds\0".as_ptr(), 300, core::ptr::addr_of!(INI) as *const u8) as i32).clamp(0, 86400);   // negative: off (it was 4e9 s)
         DC_ON = ds != 0; DC_SECS = ds as f64;
         RD_INTERP = f(b"Physics\0".as_ptr(), b"RagdollSmooth\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0;
     }
     VQ = export(k, b"VirtualQuery");
     let valloc: FnVirtualAlloc = core::mem::transmute(va);
-    let vprot: FnVirtualProtect = core::mem::transmute(vp);
+    vprot::init(vp, export(k, b"WriteProcessMemory"), export(k, b"GetEnvironmentVariableA"), sl, export(k, b"VirtualQuery"));   // Q28
+    let vprot: FnVirtualProtect = vprot::vp_fn();          // never re-protects a page another plugin is writing
     // HitmanDlc loads after the ASI plugins: wait for it (up to ~2 minutes)
     let mut dlc = core::ptr::null();
     for _ in 0..120_000 { dlc = module(b"hitmandlc.dlc"); if !dlc.is_null() { break; } sleep(1); }
@@ -1601,19 +1799,15 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     if camera::HEAD_FOLLOW || camera::PICKUP_HEAD || camera::SNEAK_LOOK || SIDE_STEP { head_install(dlc, valloc, vprot, fic); }
     if DC_ON { decal_install(vprot, fic); }
     if feet::ON { feet::install(dlc, vprot); }
+    if crouch_legs::ON || crouch_legs::SNEAK_ON { crouch_legs::install(dlc, vprot); }
     let site = (rb(SITE, PREF_BASE, dlc)) as *mut u8;
     for i in 0..ORIG.len() { if *site.add(i) != ORIG[i] { STATE = -1; return 1; } }
     let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
     if mem.is_null() { return 1; }
     let stub = build(mem, dlc);
-    let mut old = 0u32;
-    if vprot(site, ORIG.len(), 0x40, &mut old) == 0 { return 1; }
     let rel = (stub as i32 - (site as usize + 5) as i32).to_le_bytes();
-    // write the 4 trailing NOPs and the rel32 first, the jmp opcode last, so the site is never half a jump
-    for i in 5..9 { *site.add(i) = 0x90; }
-    for i in 0..4 { *site.add(1 + i) = rel[i]; }
-    *site = 0xe9;
-    vprot(site, ORIG.len(), old, &mut old);
+    // the 4 trailing NOPs and the rel32 first, the jmp opcode last, so the site is never half a jump (write_nofault)
+    if !vprot::write_nofault(site, &[0xe9, rel[0], rel[1], rel[2], rel[3], 0x90, 0x90, 0x90, 0x90]) { return 1; }
     if fic != 0 { let f: FnFlushIC = core::mem::transmute(fic); f(-1, site, ORIG.len()); }
     STATE = 1;
     0

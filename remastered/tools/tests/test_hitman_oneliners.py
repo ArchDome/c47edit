@@ -13,8 +13,10 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, pscr, c47spk as S
 
-REL = os.path.join(C47, "build", "release")
-LVL = os.path.join(REL, "C1_HongKong", "C1_4.zip")
+STOCK = "--stock" in sys.argv   # the static part reads the clean install's levels (feature off): expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
+REL = os.path.join(C47, "Hitman Codename 47 GOG FRESH") if STOCK else os.path.join(C47, "build", "release")
+LVL = os.path.join(C47, "build", "release", "C1_HongKong", "C1_4.zip")
 ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print("%-4s %s %s" % ("ok" if cond else "FAIL", name, extra))

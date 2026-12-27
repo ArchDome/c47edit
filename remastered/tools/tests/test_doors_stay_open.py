@@ -21,6 +21,7 @@ ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.
 VTS = (0x0feb0320, 0x0feb0370, 0x0feb0450)
 LEVELS = {"C1_4": "C1_HongKong/C1_4.zip", "C1_2": "C1_HongKong/C1_2.zip"}
 WAIT = 40.0
+MUTATE = [("ini", "c47menu", "Menu", "DoorsStayOpen", "0")]   # lib.rs on(): a [Menu] key, not [Doors]
 
 def doors(g):
     p = g.p; rb = p.modules()["hitmandlc.dlc"] - 0x0fcc0000

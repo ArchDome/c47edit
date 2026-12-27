@@ -23,6 +23,8 @@
 #![allow(unused_imports)]
 use crate::*;
 use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
+#[path = "scene_ref.rs"] mod scene_ref;                     // which scene ints hold an object, by name (unit-tested; tools/tests/test_scene_refs.py)
+#[path = "sv_pure.rs"] pub(crate) mod sv_pure;                         // pure helpers (unit-tested: tools/tests/test_plugin_units.py)
 
 pub(crate) const WM_SV: u32 = 0x8000 + 0x0c49;          // WM_APP + x: wParam 0x100|slot load, 2 place living, 3 autosave, 4 open
 const MAGIC: u32 = 0x5653_3734;                           // "47SV"
@@ -35,6 +37,30 @@ const TW: usize = 384;                                     // thumbnails (was 16
 const TH: usize = 216;
 const NORMAL_SAVES: usize = 5;
 const ROWS: usize = 8;                                    // rows shown at once
+const QUICK_TAG: u32 = 0x1_0000;                           // Head.used: made by F5 (Q51); the save count is the low 16 bits
+const LIST_MAX: usize = 200;                               // rows of the all-missions list (main menu, Q52)
+static SV_QUICK_NEW: AtomicUsize = AtomicUsize::new(1);    // [Saves] QuickNewSlot: F5 = a new save every time (0: the old slot 99)
+static SV_SAVE_QUICK: AtomicUsize = AtomicUsize::new(0);   // the save being written is F5's
+static SV_ALL: AtomicUsize = AtomicUsize::new(0);          // the screen lists every mission's saves (main menu, Q52)
+static SV_LOAD_ONLY: AtomicUsize = AtomicUsize::new(0);    // the screen offers loads only (the game-over screen, Q50)
+static SV_MENU_DIFF: AtomicUsize = AtomicUsize::new(0);    // a main-menu load: the save's difficulty + 1, set when it is done
+static mut LIST_MI: [u8; LIST_MAX] = [0xff; LIST_MAX];     // all-missions list: each row's mission (saves_menu MISSIONS, 0xff unknown)
+// The save browser (owner 12-23): the all-missions list as a tree, Mission -> Playthrough -> Save. ALL holds every
+// save (newest first); tree_view picks the rows of the level shown into LIST (one row per mission / playthrough:
+// its newest save, LIST_GN = how many saves it holds).
+static mut LIST_RUN: [u32; LIST_MAX] = [0; LIST_MAX];      // each row's playthrough (saves_menu run id, 0 = older saves)
+static mut LIST_GN: [u16; LIST_MAX] = [0; LIST_MAX];
+static mut ALL: [Head; LIST_MAX] = [HEAD0; LIST_MAX];
+static mut ALL_MI: [u8; LIST_MAX] = [0xff; LIST_MAX];
+static mut ALL_RUN: [u32; LIST_MAX] = [0; LIST_MAX];
+static mut ALL_N: usize = 0;
+static SV_TREE: AtomicUsize = AtomicUsize::new(0);           // the level shown: 0 missions, 1 playthroughs, 2 saves
+static SV_TREE_M: AtomicUsize = AtomicUsize::new(0);         // the mission opened (MISSIONS index, 0xff unknown)
+static SV_TREE_R: AtomicUsize = AtomicUsize::new(0);         // the playthrough opened
+static SV_DISK_MB: AtomicUsize = AtomicUsize::new(0);        // the saves' disk use when the browser opened (MB)
+static SV_BROWSER: AtomicUsize = AtomicUsize::new(1);        // [Saves] Browser: 1 the tree, 0 one flat list (as in Q52)
+static mut SV_MOUSE: (i32, i32, u32) = (-1, -1, 0);        // the pointer over the screen (client x, y; tick of its last move)
+static mut ROW_GEO: [f32; 6] = [0.0; 6];                   // the drawn rows: x0, x1, first row's y (GL, up), row height, client height, rows drawn
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -53,7 +79,7 @@ static mut SV_LIVE: [Live; MAX_LIVE] = [const { Live { name: [0; 48], pos: [0.0;
 static mut SV_HEAD: Head = HEAD0;
 static mut SV_ITEMS: [WItem; MAX_WITEMS] = [const { WItem { tmpl: [0; 48], parent: [0; 48], local: [0.0; 3], world: [0.0; 3] } }; MAX_WITEMS];
 static mut SV_SCENE: [SceneVal; MAX_SCENE] = [const { SceneVal { name: [0; 48], kind: 0, val: 0 } }; MAX_SCENE];
-static mut SV_DOORS: [Door; MAX_DOORS] = [const { Door { name: [0; 48], pos: [0.0; 3], status: 0, locked: 0 } }; MAX_DOORS];
+static mut SV_DOORS: [Door; ALL_DOORS] = [const { Door { name: [0; 48], pos: [0.0; 3], status: 0, locked: 0 } }; ALL_DOORS];   // the first MAX_DOORS = the file's old block
 static mut SHOT: [u8; TW * TH * 3] = [0; TW * TH * 3];      // last mission frame, RGB, bottom row first (GL order)
 static mut VIEW: [u8; TW * TH * 3] = [0; TW * TH * 3];      // the selected save's thumbnail
 static mut BMP: [u8; 54 + TW * TH * 3] = [0; 54 + TW * TH * 3];
@@ -64,8 +90,17 @@ static mut ROW: [u8; BAND * 4 * 8192] = [0; BAND * 4 * 8192];   // BGRA rows
 // mission, so a periodic shot could land on the first frames of the Esc menu. Periodic shots go to SHOT_NEW and become
 // the thumbnail (SHOT) only if the next periodic check (ThumbEveryMs later) still finds the mission with no menu.
 static mut SHOT_NEW: [u8; TW * TH * 3] = [0; TW * TH * 3];
+// The periodic shot is split over frames (2026-12-20, perf-c4-1.md: one 12 ms frame every 2 s at 165 Hz, the box filter
+// over the whole frame in one go): the frame is read once into FRAME (one glReadPixels, a consistent snapshot), then
+// FIL_PER thumbnail rows are filtered per SwapBuffers until all TH are done.
+const FRAME_MAX: usize = 4 * 2560 * 1440;
+static mut FRAME: [u8; FRAME_MAX] = [0; FRAME_MAX];        // BGRA, bottom row first
+static mut FRAME_W: usize = 0;
+static mut FRAME_H: usize = 0;
+static mut FIL_ROW: usize = TH;                              // next thumbnail row to filter (TH = idle)
+const FIL_PER: usize = 24;
 static SV_PENDING: AtomicUsize = AtomicUsize::new(0);
-static mut LIST: [Head; MAX_SLOTS] = [HEAD0; MAX_SLOTS];
+static mut LIST: [Head; LIST_MAX] = [HEAD0; LIST_MAX];
 static mut LIST_N: usize = 0;
 
 // settings (worker, once)
@@ -88,6 +123,11 @@ static SV_MSG: AtomicUsize = AtomicUsize::new(0);
 static SV_MSG_UNTIL: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static SV_PEND: AtomicUsize = AtomicUsize::new(0);         // slot + 1: load once the pause menu has closed
 static SV_PEND_AT: AtomicUsize = AtomicUsize::new(0);
+/// A save picked in the screen over the pause menu: the Escs sv_tick may still press to close that menu (0 = none: an F9's
+/// load only waits). The input lock runs from SV_PEND on and swallowed the player's own Esc: the menu stayed, and 8 s later
+/// "That save could not be loaded", every time (playtest 045; test_saves_menu_load).
+static SV_MENU_OFF: AtomicUsize = AtomicUsize::new(0);
+static SV_MENU_OFF_AT: AtomicUsize = AtomicUsize::new(0);           // the tick from which the next one may go
 static SV_RUN_SINCE: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static SV_LOADING: AtomicUsize = AtomicUsize::new(0);      // 1 restart asked, 2 checkpoint replay running, 3 living due
 static SV_LOAD_AT: AtomicUsize = AtomicUsize::new(0);
@@ -104,8 +144,31 @@ pub(crate) fn sv_hwnd() -> usize { SV_HWND.load(SeqCst) }
 static SV_DBG: AtomicUsize = AtomicUsize::new(0);          // saves | loads << 8 | living placed << 16 | refused << 24
 static SV_ERR: AtomicUsize = AtomicUsize::new(0);          // why the last load failed (tests)
 static SV_DEFER: AtomicUsize = AtomicUsize::new(0);        // WM_SV 2 put off in a row (hero_ids_ok)
+static SV_LOAD_DEAD_ON: AtomicUsize = AtomicUsize::new(1);   // [Saves] LoadWhenDead
+static SV_LOAD_DEAD: AtomicUsize = AtomicUsize::new(0);
+/// Tests: loads asked for with 47 alive that started with him dead (the death route, sv_message).
+#[no_mangle]
+pub extern "system" fn c47menu_sv_load_dead() -> usize { SV_LOAD_DEAD.load(SeqCst) }
 #[no_mangle]
 pub extern "system" fn c47menu_sv_err() -> usize { SV_ERR.load(SeqCst) }
+/// Tests: a load's items check is still to come (whatever SaveAfterItems says).
+#[no_mangle]
+pub extern "system" fn c47menu_sv_items_due() -> usize { (SV_ITEMS_AT.load(SeqCst) != 0 || SV_ITEMS_RUN.load(SeqCst) != 0) as usize }
+/// Tests (test_saves_key_words): a load whose restart never begins, its wait over in 0.3 s.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_stuck() -> usize {
+    CK_END.store(0, SeqCst); SV_LOAD_AT.store(now().wrapping_add(300) as usize, SeqCst); SV_LOADING.store(1, SeqCst); 1
+}
+static SV_LOAD_FAILS: AtomicUsize = AtomicUsize::new(0);  // loads that started and then failed (any SV_ERR 7..10)
+static SV_LS_AT: AtomicUsize = AtomicUsize::new(0);       // the curtain first seen up (| 1; 0 = down)
+static SV_LS_CAPPED: AtomicUsize = AtomicUsize::new(0);   // curtains taken down by LS_CAP_MS
+const LS_CAP_MS: u32 = RS_BUDGET_MS + 60_000 + 30_000;
+/// Tests: loads that failed after they started (replay gave up / stalled / budget) | curtains ended by their cap << 16.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_load_fails() -> usize { SV_LOAD_FAILS.load(SeqCst) & 0xffff | (SV_LS_CAPPED.load(SeqCst) & 0xffff) << 16 }
+/// [Saves] LoadDoneCheck (finding 1) / LoadOwnMap (finding 2): default 1; 0 = as before (the MUTATE switches).
+static SV_DONE_CHECK: AtomicUsize = AtomicUsize::new(1);
+static SV_OWN_MAP: AtomicUsize = AtomicUsize::new(1);
 static SV_SHOTS: AtomicUsize = AtomicUsize::new(0);
 static SV_FRAMES: AtomicUsize = AtomicUsize::new(0);       // frames the screen was drawn on
 
@@ -121,7 +184,7 @@ pub extern "system" fn c47menu_sv_menu_esc() -> usize { SV_MENU_ESCS.load(SeqCst
 #[no_mangle]
 pub extern "system" fn c47menu_sv_state() -> usize {
     SV_UP.load(SeqCst) | (unsafe { match &NAV { Some(nv) => pointer(nv).is_some(), None => false } } as usize) << 1 | (can_save() as usize) << 3 | (SV_USED.load(SeqCst) & 0xff) << 4 | (SV_DIFF.load(SeqCst) & 0xf) << 12
-        | unsafe { LIST_N & 0xff } << 16 | (SV_LOADING.load(SeqCst) & 0xf) << 28
+        | unsafe { LIST_N & 0xff } << 16 | (tree_level() & 3) << 24 | (SV_LOAD_ONLY.load(SeqCst) & 1) << 26 | (SV_ALL.load(SeqCst) & 1) << 27 | (SV_LOADING.load(SeqCst) & 0xf) << 28
 }
 /// Tests: thumbnails grabbed | screen frames drawn << 16.
 #[no_mangle]
@@ -129,6 +192,8 @@ pub extern "system" fn c47menu_sv_shots() -> usize { SV_SHOTS.load(SeqCst) & 0xf
 /// The difficulty screen (and tests): 0 Easy, 1 Normal, 2 Professional. Returns the previous one.
 #[no_mangle]
 pub extern "system" fn c47menu_sv_set_difficulty(d: usize) -> usize { SV_DIFF.swap(d.min(2), SeqCst) }
+/// The difficulty, a plain load (respawn.rs rp_difficulty_now: slowmo.rs reads it every frame).
+pub(crate) fn sv_difficulty() -> usize { SV_DIFF.load(SeqCst) }
 
 /// Worker, once (needs NAV + the restart route): [Saves] in c47menu.ini.
 pub(crate) unsafe fn sv_init(gpi: FnGetPrivateProfileIntA) {
@@ -144,15 +209,84 @@ pub(crate) unsafe fn sv_init(gpi: FnGetPrivateProfileIntA) {
     SV_TIME_ON.store((int(b"TimeRebase\0", 1) != 0) as usize, SeqCst);
     SV_EXACT.store((int(b"ExactStates\0", 1) != 0) as usize, SeqCst);
     SV_INTS.store((int(b"IntMembers\0", 1) != 0) as usize, SeqCst);
+    SV_RESUME.store((int(b"PatrolResume\0", 1) != 0) as usize, SeqCst);
+    SV_BROWSER.store((int(b"Browser\0", 1) != 0) as usize, SeqCst);       // the save browser's tree (0: one flat list)
+    SV_QUICK_NEW.store((int(b"QuickNewSlot\0", 1) != 0) as usize, SeqCst);   // Q51 (0 = F5 overwrites one quicksave, as before)
+    SV_DONE_CHECK.store((int(b"LoadDoneCheck\0", 1) != 0) as usize, SeqCst);
+    SV_ITEMS_WAIT.store((int(b"SaveAfterItems\0", 1) != 0) as usize, SeqCst);   // items_due (0 = MUTATE)
+    crate::menu::PTR_LOOK.store((int(b"WorkerPointerLook\0", 1) != 0) as usize, SeqCst);   // menu.rs pointer_real_worker (0 = MUTATE)
+    crate::checkpoint::INV_IDS_ON.store((int(b"InventoryIds\0", 1) != 0) as usize, SeqCst);   // checkpoint.rs inventory_read (0 = MUTATE)
+    crate::save_keys::KW_ON.store((int(b"KeyWords\0", 1) != 0) as usize, SeqCst);   // save_keys.rs (0 = MUTATE)
+    SV_LOAD_DEAD_ON.store((int(b"LoadWhenDead\0", 1) != 0) as usize, SeqCst);
+    SV_SHORT_FIX.store((int(b"SkipCutFiles\0", 1) != 0) as usize, SeqCst);
+    SV_WI_VERIFY_ON.store((int(b"ItemsVerify\0", 1) != 0) as usize, SeqCst);
+    crate::playtest::PT_REBASE_ON.store((int(b"LogRebase\0", 1) != 0) as usize, SeqCst);   // playtest.rs pt_rebase
+    crate::checkpoint::CK_S2_CAP.store(int(b"ReplayCapMs\0", 30_000).clamp(0, 600_000) as usize, SeqCst);
+    SV_OWN_MAP.store((int(b"LoadOwnMap\0", 1) != 0) as usize, SeqCst);
     CK_AUTO_BRIEF.store((int(b"AutoBriefing\0", 1) != 0) as usize, SeqCst);
     crate::restart::QL_ON.store((int(b"QuitLevelRestart\0", 1) != 0) as usize, SeqCst);   // restart.rs: the game's Shift+Esc restart
     crate::load_lock::LK_ON.store((int(b"InputLock\0", 1) != 0) as usize, SeqCst);   // load_lock.rs
+    crate::load_lock::LK_BRIDGE_SIGNED.store((int(b"LockBridgeFix\0", 1) != 0) as usize, SeqCst);   // load_lock.rs Q20 (0 = MUTATE)
+    crate::load_lock::LK_UNLOCK_G.store((int(b"UnlockOnGameThread\0", 1) != 0) as usize, SeqCst);   // load_lock.rs Q38 (0 = MUTATE)
+    SV_LIVE_DOORS.store((int(b"LiveDoors\0", 1) != 0) as usize, SeqCst);
+    SV_ALL_DOORS.store((int(b"AllDoors\0", 1) != 0) as usize, SeqCst);   // every door, told apart by its path (0 = MUTATE)
+    crate::load_lock::LK_QUEUE_FIX.store((int(b"UnlockSwallowQueue\0", 1) != 0) as usize, SeqCst);   // load_lock.rs Q58 (0 = MUTATE)
+    SV_WW_ON.store((int(b"WalkerWatch\0", 1) != 0) as usize, SeqCst);   // the walker watch after a load (Q26; 0 = MUTATE)
+    SV_MS_ON.store((int(b"MissionState\0", 1) != 0) as usize, SeqCst);   // objectives + LevelControl fields (Q45; 0 = MUTATE)
+    TW_FIX.store((int(b"TickWrapFix\0", 1) != 0) as usize, SeqCst);       // el(): signed elapsed time (0 = MUTATE)
     RG_ON.store((int(b"SavesRagdollPose\0", 1) != 0) as usize, SeqCst);   // ragdoll_pose.rs (on by default since saves-solid)
     SV_ON.store(1, SeqCst);
 }
 
 fn now() -> u32 { unsafe { match TICKS { Some(t) => t(), None => 0 } } }
 fn due(at: usize, t: u32) -> bool { t.wrapping_sub(at as u32) < 0x8000_0000 }
+
+// Elapsed ms since a stamp stored as `GetTickCount() | 1` (0 = none). On an even tick the stamp is now + 1, and the
+// worker (Sleep 10) often reads the same tick again (GetTickCount moves in 15.6 ms steps; the game's renderer raises the
+// timer resolution, so about 1 tick in 3 repeats): an unsigned now - at is then 0xFFFF_FFFF, every "waited N ms" test
+// passes at once (the curtain cap dropped the curtain ~10 ms into a load; the briefing / repower / Options Esc went
+// twice; the replay could hit its 30 s cap at once). Signed and clamped at 0, as the Q5 fade fix (loadscreen.rs).
+// TW_NEG counts the negative readings per site (c47menu_tick_wrap); ini [Saves] TickWrapFix=0 = the old unsigned
+// read (MUTATE). Sites: 0 fall still, 1 curtain idle, 2 curtain cap, 3 run-again wait, 4 confirm (saves.rs);
+// 5 load curtain, 6 hp probe, 7 replay cap, 8 repower, 9 briefing, 10 Options Esc, 11 47 steady (checkpoint.rs);
+// 12 own click recognised (game thread), 13 input-lock cap (load_lock.rs: the lock dropped for one tick as it began).
+pub(crate) static TW_FIX: AtomicUsize = AtomicUsize::new(1);
+static TW_NEG: [AtomicUsize; 14] = [const { AtomicUsize::new(0) }; 14];
+#[inline]
+pub(crate) fn el(now: u32, at: u32, site: usize) -> u32 {
+    let d = now.wrapping_sub(at);
+    if (d as i32) < 0 {
+        TW_NEG[site % 14].fetch_add(1, SeqCst);
+        if TW_FIX.load(SeqCst) != 0 { return 0; }
+    }
+    d
+}
+// Tests (test_saves_tick_wrap): the headless game's hidden window gets no raised timer resolution, so its worker
+// reads the same GetTickCount twice ~1 tick in 100 (a player's ~1 in 3) and a run of loads rarely meets the wrap.
+// c47menu_tw_coarse(1) swaps the plugin's clock (TICKS, every c47menu wall-clock read) for GetTickCount stepped in
+// 128 ms: one clock for all stamps and reads, and every `| 1` stamp is read again within its step. 0 = back; returns
+// whether it was on.
+static TW_REAL: AtomicUsize = AtomicUsize::new(0);
+extern "system" fn tw_coarse_ticks() -> u32 {
+    let f = TW_REAL.load(SeqCst);
+    if f == 0 { return 0; }
+    let f: FnGetTickCount = unsafe { core::mem::transmute(f) };
+    unsafe { f() & !127 }
+}
+#[no_mangle]
+pub extern "system" fn c47menu_tw_coarse(v: usize) -> usize {
+    unsafe {
+        let on = TW_REAL.load(SeqCst) != 0;
+        if v != 0 && !on {
+            if let Some(t) = TICKS { TW_REAL.store(t as usize, SeqCst); TICKS = Some(tw_coarse_ticks); }
+        } else if v == 0 && on {
+            TICKS = Some(core::mem::transmute(TW_REAL.load(SeqCst))); TW_REAL.store(0, SeqCst);
+        }
+        on as usize
+    }
+}
+#[no_mangle]
+pub extern "system" fn c47menu_tick_wrap(k: usize) -> usize { if k < 14 { TW_NEG[k].load(SeqCst) } else { TW_FIX.load(SeqCst) } }
 fn can_save() -> bool {
     match SV_DIFF.load(SeqCst) { 0 => true, 1 => SV_USED.load(SeqCst) < NORMAL_SAVES, _ => false }
 }
@@ -160,10 +294,31 @@ const MSG_SAVED: usize = 1; const MSG_FULL: usize = 2; const MSG_NONE_LEFT: usiz
 const MSG_LOADING: usize = 5; const MSG_AGAIN_OW: usize = 6; const MSG_AGAIN_DEL: usize = 7; const MSG_DELETED: usize = 8;
 const MSG_FAILED: usize = 9; const MSG_AUTO: usize = 10; const MSG_LOADED: usize = 11;
 const MSG_QUICK: usize = 12; const MSG_NO_QUICK: usize = 13; const MSG_RESPAWN: usize = 14; const MSG_NOT_NOW: usize = 15;
-const MSG_FALLING: usize = 16; const MSG_LOAD_NOT_YET: usize = 17; const MSG_ELEVATOR: usize = 18;
+const MSG_FALLING: usize = 16; const MSG_LOAD_NOT_YET: usize = 17; const MSG_ELEVATOR: usize = 18; const MSG_UNKNOWN: usize = 19;
+const MSG_NOT_SAVED: usize = 20;
+// save_keys.rs (KeyWords): every F5 / F9 / F6 that does nothing says why
+const MSG_LAPTOP: usize = 21; const MSG_MENU: usize = 22; const MSG_LATE_SAVE: usize = 23; const MSG_LATE_LOAD: usize = 24;
+const MSG_START_SAVE: usize = 30; const MSG_START_LOAD: usize = 31; const MSG_START_FIRST: usize = 32; const MSG_LAPTOP_LOAD: usize = 33; const MSG_MENU_LOAD: usize = 34;
+const MSG_PLAIN_SAVE: usize = 35; const MSG_PLAIN_LOAD: usize = 36;
+const MSG_NOT_SAVED_MENU: usize = 25; const MSG_LOAD_STUCK: usize = 26; const MSG_WON: usize = 27; const MSG_LAPTOP_F6: usize = 28;
+const MSG_BUSY: usize = 29;
+fn kw() -> bool { crate::save_keys::KW_ON.load(SeqCst) != 0 }
+pub(crate) fn sv_now() -> u32 { now() }
+/// The end of a load runs on the game thread (its last word is say(MSG_LOADED)): a line said by the worker in the middle of it
+/// was wiped before anyone saw it (save_keys.rs; game test 12-26, 3 of 4).
+pub(crate) static SV_PLACING: AtomicUsize = AtomicUsize::new(0);
+pub(crate) fn sv_hwnd_note(h: usize) { if h != 0 { SV_HWND.store(h, SeqCst); } }
+pub(crate) fn sv_say_late(key: usize) { say_long(if key == crate::save_keys::SAVE { MSG_LATE_SAVE } else { MSG_LATE_LOAD }); }
+/// A line is on the screen now.
+pub(crate) fn sv_msg_showing(t: u32) -> bool {
+    let id = SV_MSG.load(SeqCst);
+    id != 0 && msg_text(id)[0] != 0 && !due(SV_MSG_UNTIL.load(SeqCst), t)
+}
 // MSG_LOADING / MSG_LOADED have no text (owner, 2026-12-15: "hide the text that displays save loaded and loading"):
 // they are still set, so tests can read "a load started / is done" through c47menu_sv_msg, but nothing is drawn.
 fn say(id: usize) { SV_MSG.store(id, SeqCst); SV_MSG_UNTIL.store(now().wrapping_add(2000) as usize, SeqCst); }
+/// A load that failed under the curtain: the curtain comes down 300 ms later, so the line stays up longer.
+fn say_long(id: usize) { SV_MSG.store(id, SeqCst); SV_MSG_UNTIL.store(now().wrapping_add(5000) as usize, SeqCst); }
 /// Tests: the last message shown (MSG_*) | times a key F5 / F9 was refused while busy << 8.
 #[no_mangle]
 pub extern "system" fn c47menu_sv_msg() -> usize { SV_MSG.load(SeqCst) & 0xff | (SV_KEY_BUSY.load(SeqCst) & 0xffff) << 8 }
@@ -175,10 +330,23 @@ fn msg_text(id: usize) -> &'static [u8] {
         MSG_AGAIN_OW => b"Press again to overwrite this save\0",
         MSG_AGAIN_DEL => b"Press again to delete this save\0", MSG_DELETED => b"Save deleted\0",
         MSG_FAILED => b"That save could not be loaded\0", MSG_AUTO => b"Autosaved\0",
-        MSG_QUICK => b"Quicksaved\0", MSG_NO_QUICK => b"No quicksave in this mission\0", MSG_RESPAWN => b"Respawning\0",
+        MSG_QUICK => b"Quicksaved\0", MSG_NO_QUICK => b"No save to load in this mission\0", MSG_RESPAWN => b"Respawning\0",
+        MSG_LADDER => b"Not saved - climb off the ladder first\0",
         MSG_NOT_NOW => b"Cannot save now\0", MSG_FALLING => b"Can't save while falling - try again on solid ground\0",
         MSG_LOAD_NOT_YET => b"Can't load yet - try again in a moment\0",
         MSG_ELEVATOR => b"Can't save while the elevator is moving\0",
+        MSG_NOT_SAVED => b"Could not save\0",
+        MSG_LAPTOP => b"Close the laptop to save\0", MSG_MENU => b"Close the menu to save\0",
+        MSG_LAPTOP_LOAD => b"Close the laptop to load\0", MSG_MENU_LOAD => b"Close the menu to load\0",
+        // the briefing (a restart ends there too): waiting does not help, the mission has to be started
+        MSG_START_SAVE => b"Start the mission first, then save\0", MSG_START_LOAD => b"Start the mission first, then load\0",
+        MSG_PLAIN_SAVE => b"Not saved\0", MSG_PLAIN_LOAD => b"Not loaded\0",
+        MSG_START_FIRST => b"Start the mission first\0",
+        MSG_LAPTOP_F6 => b"Close the laptop first\0", MSG_BUSY => b"Not yet - the game is still loading\0",
+        MSG_LATE_SAVE => b"Not saved - the game was still loading\0", MSG_LATE_LOAD => b"Not loaded - the game was still loading\0",
+        MSG_NOT_SAVED_MENU => b"Not saved - a menu opened first\0", MSG_LOAD_STUCK => b"That save could not be loaded - try again\0",
+        MSG_WON => b"Mission complete - no saving or loading here\0",
+        MSG_UNKNOWN => b"Unknown mission - load this save from inside its mission\0",
         _ => b"\0",                                                 // MSG_LOADING, MSG_LOADED: nothing drawn
     }
 }
@@ -225,6 +393,9 @@ unsafe fn sv_path(out: &mut [u8; 300], level: u32, slot: usize, ext: &[u8], mk: 
     k
 }
 
+/// A path in this profile's save folder (saves_menu.rs: F12 takes the newest save along). false = none.
+pub(crate) unsafe fn sv_any_path(out: &mut [u8; 300]) -> bool { sv_path(out, 0, 0, b"sav", false) != 0 }
+
 /// Write (or read) the parts in order; a read stops at the first part the file can't fill.
 unsafe fn file_io(path: &[u8; 300], write: bool, parts: &[(*mut u8, usize)]) -> bool {
     let (cf, rw, ch) = (k32(b"CreateFileA"), k32(if write { &b"WriteFile"[..] } else { &b"ReadFile"[..] }), k32(b"CloseHandle"));
@@ -237,6 +408,52 @@ unsafe fn file_io(path: &[u8; 300], write: bool, parts: &[(*mut u8, usize)]) -> 
     for &(p, n) in parts {
         let mut done = 0u32;
         if rw(hf, p, n as u32, &mut done, 0) == 0 || done as usize != n { good = false; break; }
+    }
+    ch(hf);
+    good
+}
+
+/// Read `n` bytes at offset `off` of the file.
+unsafe fn file_at(path: &[u8; 300], off: usize, p: *mut u8, n: usize) -> bool {
+    let (cf, rf, sp, ch) = (k32(b"CreateFileA"), k32(b"ReadFile"), k32(b"SetFilePointer"), k32(b"CloseHandle"));
+    if cf == 0 || rf == 0 || sp == 0 || ch == 0 { return false; }
+    let cf: FnCreateFileA = core::mem::transmute(cf); let rf: FnRWFile = core::mem::transmute(rf);
+    let sp: unsafe extern "system" fn(isize, i32, *mut i32, u32) -> u32 = core::mem::transmute(sp);
+    let ch: FnHandle = core::mem::transmute(ch);
+    let hf = cf(path.as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
+    if hf == -1 { return false; }
+    let mut done = 0u32;
+    let good = sp(hf, off as i32, core::ptr::null_mut(), 0) as usize == off && rf(hf, p, n as u32, &mut done, 0) != 0 && done as usize == n;
+    ch(hf);
+    good
+}
+
+/// The part of the file every load needs whole (sv_load_from's first read: a shorter file fails there, SV_ERR 4).
+const BASE_SIZE: usize = core::mem::size_of::<Head>() + core::mem::size_of::<Ck>() + core::mem::size_of::<[Live; MAX_LIVE]>()
+    + core::mem::size_of::<[Door; MAX_DOORS]>() + core::mem::size_of::<[WItem; MAX_WITEMS]>() + core::mem::size_of::<[SceneVal; MAX_SCENE]>();
+static SV_SHORT_FIX: AtomicUsize = AtomicUsize::new(1);            // [Saves] SkipCutFiles (0 = MUTATE: listed by the head alone)
+static SV_SHORT: AtomicUsize = AtomicUsize::new(0);
+/// Tests: files with a head but too short to load that a list left out (all lists so far).
+#[no_mangle]
+pub extern "system" fn c47menu_sv_short() -> usize { SV_SHORT.load(SeqCst) }
+/// The head of the save file at `path`, for the lists (F6, F9's newest, the respawn's, the browser). A file cut off
+/// before BASE_SIZE (a write that stopped: disk full, the game ended mid-save) has a good head and never loads: listed, it
+/// was F9's and the respawn's "newest save" for good - "That save could not be loaded" / the plain mission-failed end,
+/// with older good saves right behind it. Such a file is no save: false.
+unsafe fn head_read(path: &[u8; 300], h: &mut Head) -> bool {
+    let (cf, rf, gs, ch) = (k32(b"CreateFileA"), k32(b"ReadFile"), k32(b"GetFileSize"), k32(b"CloseHandle"));
+    if cf == 0 || rf == 0 || gs == 0 || ch == 0 { return false; }
+    let cf: FnCreateFileA = core::mem::transmute(cf); let rf: FnRWFile = core::mem::transmute(rf);
+    let gs: unsafe extern "system" fn(isize, *mut u32) -> u32 = core::mem::transmute(gs);
+    let ch: FnHandle = core::mem::transmute(ch);
+    let hf = cf(path.as_ptr(), 0x8000_0000, 1, 0, 3, 0x80, 0);
+    if hf == -1 { return false; }
+    let mut done = 0u32;
+    let n = core::mem::size_of::<Head>();
+    let mut good = rf(hf, h as *mut Head as *mut u8, n as u32, &mut done, 0) != 0 && done as usize == n;
+    if good && SV_SHORT_FIX.load(SeqCst) != 0 {
+        let size = gs(hf, core::ptr::null_mut());                  // (0xffffffff = failed: not counted as short)
+        if size != u32::MAX && (size as usize) < BASE_SIZE && h.magic == MAGIC { SV_SHORT.fetch_add(1, SeqCst); good = false; }
     }
     ch(hf);
     good
@@ -259,7 +476,7 @@ unsafe fn sv_list(level: u32) {
     for slot in 0..MAX_SLOTS {
         if sv_path(&mut path, level, slot, b"sav", false) == 0 { break; }
         let mut h = HEAD0;
-        if !file_io(&path, false, &[(&mut h as *mut Head as *mut u8, core::mem::size_of::<Head>())]) { continue; }
+        if !head_read(&path, &mut h) { continue; }
         if !head_ok(&h, level) || h.diff != diff || h.slot as usize != slot { continue; }
         list[n] = h; n += 1;
     }
@@ -290,7 +507,7 @@ unsafe fn slot_head(level: u32, slot: usize) -> Option<Head> {
     let mut path = [0u8; 300];
     if sv_path(&mut path, level, slot, b"sav", false) == 0 { return None; }
     let mut h = HEAD0;
-    if !file_io(&path, false, &[(&mut h as *mut Head as *mut u8, core::mem::size_of::<Head>())]) { return None; }
+    if !head_read(&path, &mut h) { return None; }
     if head_ok(&h, level) && h.diff == SV_DIFF.load(SeqCst) as u32 && h.slot as usize == slot { Some(h) } else { None }
 }
 
@@ -328,18 +545,36 @@ static SV_BLOCKED: AtomicUsize = AtomicUsize::new(0);              // saves refu
 static SV_BLOCK_NOW: AtomicUsize = AtomicUsize::new(0);            // the last sv_save was refused as busy
 #[no_mangle]
 pub extern "system" fn c47menu_sv_blocked() -> usize { SV_BLOCKED.load(SeqCst) }
-pub(crate) unsafe fn scene_busy(nv: &Nav) -> bool {
+/// Tests (test_saves_while_waiting): the autosave falls due now - the worker posts it on its next pass if the usual
+/// conditions hold (Easy, a 47, nothing up, no load). Returns 1.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_autosave_now() -> usize { SV_AUTO_AT.store(now() as usize, SeqCst); 1 }
+pub(crate) unsafe fn scene_busy(nv: &Nav) -> bool { scene_busy_who(nv) != 0 }
+/// The first living character whose script state keeps saves off (sv_pure::busy_state), 0 = none.
+unsafe fn scene_busy_who(nv: &Nav) -> usize {
     let vt = rl(nv, VT_TLO);
-    let mut busy = false;
+    let mut busy = 0usize;
     for_objects(nv, &mut |t| {
-        if busy || u32at(t) != vt || !ok(t, 0x900) || *((t + 0x76e) as *const u8) != 0 { return; }
-        if let Some(s) = script_state(t) {
-            let has = |p: &[u8]| s.windows(p.len()).any(|w| w == p);
-            if has(b".WaitOnDialog") || has(b".WaitForDialog") { return; }          // C5_1's patients idle there for the whole mission: a passive wait, not a scene
-            if has(b"Dialog") || has(b"CutSeq") || has(b"Cutscene") || has(b"CutScene") || has(b"sLeaveCar") { busy = true; }   // sLeaveCar: C1_2 passengers wait for the arrival sequence; a load there never ends it
-        }
+        if busy != 0 || u32at(t) != vt || !ok(t, 0x900) || *((t + 0x76e) as *const u8) != 0 { return; }
+        if let Some(s) = script_state(t) { if sv_pure::busy_state(s) { busy = t; } }
     });
     busy
+}
+/// Tests: who keeps saves off now: "<name> <script state>" into `out` (128 bytes, NUL-terminated); returns him, 0 = nobody.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_busy_who(out: *mut [u8; 128]) -> usize {
+    unsafe {
+        let Some(nv) = (*core::ptr::addr_of!(NAV)).as_ref() else { return 0 };
+        let t = scene_busy_who(nv);
+        if t == 0 || !ok(out as usize, 128) { return 0; }
+        let o = &mut *out; *o = [0; 128];
+        let mut k = 0usize;
+        let nm = group_name(t);
+        if ok(nm, 1) { for i in 0..47 { let c = *((nm + i) as *const u8); if c == 0 { break; } o[k] = c; k += 1; } }
+        o[k] = b' '; k += 1;
+        if let Some(st) = script_state(t) { for &c in st.iter() { if k >= 127 { break; } o[k] = c; k += 1; } }
+        t
+    }
 }
 // Owner 2026-12-09 ("edge cases a quick in-game action resolves: refuse the save and say why"): no save while 47 is
 // falling. A save mid-fall over a pit put him back in the air on every load / respawn - dead each time (soak bug C's
@@ -386,14 +621,29 @@ unsafe fn sv_fall_tick(nv: &Nav, wall: u32) {
     }
     if SV_FALLING.load(SeqCst) != 0 {
         let prev = r[(FALL_N + 126) % 128].1;                        // the sample before this one
-        if (prev - y).abs() > 5.0 || FALL_STILL_AT == 0 { FALL_STILL_AT = t | 1; }
-        else if t.wrapping_sub(FALL_STILL_AT) >= 200 { SV_FALLING.store(0, SeqCst); FALL_STILL_AT = 0; }
+        if (prev - y).abs() > 5.0 || FALL_STILL_AT == 0 { FALL_STILL_AT = t.max(1); }
+        else if el(t, FALL_STILL_AT, 0) >= 200 { SV_FALLING.store(0, SeqCst); FALL_STILL_AT = 0; }
         if t.wrapping_sub(FALL_FAST_AT) >= 1500 { SV_FALLING.store(0, SeqCst); FALL_STILL_AT = 0; }
     }
 }
+// On a ladder his +0x8e8 (what a save keeps) lies 52 cm ahead of him, in the wall behind the rungs: the load put him into
+// the brickwork, where no key moved him (test_saves_ladder.py; Lei Ling's yard ladder, 10 of 10; coordinator 12-26). So no save there,
+// like while falling: F5 and the save screen say why, the autosave tries again every second.
+// The state is first_person.rs' (fp3_state): [hero+0x2efe] = the ladder guide he holds, from the grab to the step off;
+// bit 0x400 of [hero+0x3034] = climbing its steep part.
+const MSG_LADDER: usize = 40;                                      // (21..36 are save-key-words')
+const BLOCK_LADDER: usize = 5;                                     // SV_BLOCK_NOW
+static SV_LADDERS: AtomicUsize = AtomicUsize::new(0);              // saves refused for it (tests)
+unsafe fn on_ladder(h: usize) -> bool { h != 0 && ok(h, 0x3038) && (u32at(h + 0x2efe) != 0 || u32at(h + 0x3034) & 0x400 != 0) }
+/// Tests: 47 on a ladder now (1) | saves refused for it << 8.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_ladder() -> usize {
+    unsafe { (match &NAV { Some(nv) => on_ladder(hero(nv)) as usize, None => 0 }) | (SV_LADDERS.load(SeqCst) & 0xffff) << 8 }
+}
 /// The message for a refused save: why, if known.
+const BLOCK_WRITE: usize = 4;                                      // SV_BLOCK_NOW: the file could not be written / put in its slot
 fn block_msg(other: usize) -> usize {
-    match SV_BLOCK_NOW.load(SeqCst) { 0 => other, 2 => MSG_FALLING, 3 => MSG_ELEVATOR, _ => MSG_NOT_NOW }
+    match SV_BLOCK_NOW.load(SeqCst) { 0 => other, 2 => MSG_FALLING, 3 => MSG_ELEVATOR, BLOCK_LADDER => MSG_LADDER, BLOCK_WRITE => MSG_NOT_SAVED, _ => MSG_NOT_NOW }
 }
 unsafe fn sv_save(slot: usize) -> bool {
     let nv = match &NAV { Some(n) => n, None => return false };
@@ -401,6 +651,11 @@ unsafe fn sv_save(slot: usize) -> bool {
     let db = SV_DB.load(SeqCst);
     let h = hero(nv);
     let over = db != 0 && h != 0 && h == SV_DB_HERO.load(SeqCst) && pointer(nv).is_some() && scene_db(nv) != db;
+    // a menu over a mission that was never seen in play (Esc in its first moment): the save would hold no items and the
+    // menu's scene values - not now
+    if !over && h != 0 && pointer(nv).is_some() && crate::checkpoint::items_group(nv) == 0 {
+        SV_BLOCK_NOW.store(1, SeqCst); SV_BLOCKED.fetch_add(1, SeqCst); return false;
+    }
     if over { SV_DB_OVR.store(db, SeqCst); SV_DB_USED.fetch_add(1, SeqCst); }
     let r = sv_save_now(nv, slot);
     SV_DB_OVR.store(0, SeqCst);
@@ -408,12 +663,20 @@ unsafe fn sv_save(slot: usize) -> bool {
 }
 unsafe fn sv_save_now(nv: &Nav, slot: usize) -> bool {
     SV_BLOCK_NOW.store(0, SeqCst);
+    if kw() && items_due() { SV_BLOCK_NOW.store(1, SeqCst); SV_BLOCKED.fetch_add(1, SeqCst); return false; }   // (F5 waits for it: this is the save screen's)
     if SV_FALLING.load(SeqCst) != 0 { SV_BLOCK_NOW.store(2, SeqCst); SV_FALLS.fetch_add(1, SeqCst); return false; }
     // elevator.rs (feature elevator_body_ride): no save while a car moves - a body or character saved mid-shaft is
     // restored in the shaft, the car at its stop
     if crate::elevator::el_moving() { SV_BLOCK_NOW.store(3, SeqCst); crate::elevator::el_refused(); return false; }
-    if scene_busy(nv) { SV_BLOCK_NOW.store(1, SeqCst); SV_BLOCKED.fetch_add(1, SeqCst); return false; }
+    if on_ladder(hero(nv)) { SV_BLOCK_NOW.store(BLOCK_LADDER, SeqCst); SV_LADDERS.fetch_add(1, SeqCst); return false; }
+    // second wind's window: a save would hold 47 at 1 health with the window gone after the load
+    if dh_leaving() || scene_busy(nv) || crate::second_wind::sw_open() { SV_BLOCK_NOW.store(1, SeqCst); SV_BLOCKED.fetch_add(1, SeqCst); return false; }
     let ck = &mut *core::ptr::addr_of_mut!(SV_CK);
+    // between a restart's scenes 47's message ids are not this table's (checkpoint.rs inventory_read): not now, nothing written
+    let hr = hero(nv);
+    if hr != 0 && ok(hr, 0x3030) && crate::checkpoint::items_group(nv) != 0 && crate::checkpoint::inventory_refused(nv, hr) {
+        SV_BLOCK_NOW.store(1, SeqCst); SV_BLOCKED.fetch_add(1, SeqCst); return false;
+    }
     if !ck_capture(nv, ck) { SV_DBG.fetch_add(1 << 24, SeqCst); return false; }
     rg_capture(nv);                                               // ragdoll_pose.rs: resting bodies' particles (off: none)
     let live = &mut *core::ptr::addr_of_mut!(SV_LIVE);
@@ -432,6 +695,7 @@ unsafe fn sv_save_now(nv: &Nav, slot: usize) -> bool {
         let mut m = [0u8; 52]; let mut q = [0f32; 4];
         let get: unsafe extern "thiscall" fn(usize, *mut u8, *mut f32) = core::mem::transmute(u32at(u32at(t) + 0x190));
         get(t, m.as_mut_ptr(), q.as_mut_ptr());
+        crate::footstep_turn::ft_saved(t, m.as_mut_ptr());      // turning to a footstep: the way he faced before it
         l.mtx.copy_from_slice(&m[..36]); l.pos.copy_from_slice(&q[..3]);
         let mf = |i: usize| f32::from_le_bytes([m[4 * i], m[4 * i + 1], m[4 * i + 2], m[4 * i + 3]]);
         if l.pos.iter().any(|v| !v.is_finite()) || (0..9).any(|i| !mf(i).is_finite()) { return; }   // never place at NaN
@@ -446,15 +710,17 @@ unsafe fn sv_save_now(nv: &Nav, slot: usize) -> bool {
     let used = if slot == 0 { SV_USED.load(SeqCst) } else { SV_USED.load(SeqCst) + 1 };
     let h = &mut *core::ptr::addr_of_mut!(SV_HEAD);
     *h = HEAD0;
-    h.magic = MAGIC; h.ver = VERSION; h.level = level; h.diff = SV_DIFF.load(SeqCst) as u32; h.used = used as u32;
+    h.magic = MAGIC; h.ver = VERSION; h.level = level; h.diff = SV_DIFF.load(SeqCst) as u32;
+    h.used = used as u32 | if SV_SAVE_QUICK.load(SeqCst) != 0 { QUICK_TAG } else { 0 };   // Q51: listed as a quicksave
     h.slot = slot as u32; h.ck_size = core::mem::size_of::<Ck>() as u32;
     h.live_size = core::mem::size_of::<[Live; MAX_LIVE]>() as u32; h.nl = nl as u32;
     let doors = &mut *core::ptr::addr_of_mut!(SV_DOORS);
-    h.spare[0] = door_capture(nv, doors) as u32; h.spare[1] = core::mem::size_of::<[Door; MAX_DOORS]>() as u32;
+    let nd = door_capture(nv, doors);
+    h.spare[0] = nd.min(MAX_DOORS) as u32; h.spare[1] = core::mem::size_of::<[Door; MAX_DOORS]>() as u32;
     let witems = &mut *core::ptr::addr_of_mut!(SV_ITEMS);
     h.spare[2] = witems_capture(nv, witems) as u32; h.spare[3] = core::mem::size_of::<[WItem; MAX_WITEMS]>() as u32;
     let scene = &mut *core::ptr::addr_of_mut!(SV_SCENE);
-    h.spare[4] = scene_capture(nv, scene) as u32;
+    h.spare[4] = ms_capture_with_scene(nv, scene) as u32;
     let tail = &mut *core::ptr::addr_of_mut!(SV_TAIL);
     *tail = Tail { time: script_time(), nmem: nl as u32, mem_size: core::mem::size_of::<Mem>() as u32, spare: [0; 8] };
     let extra = &mut *core::ptr::addr_of_mut!(SV_EXTRA);
@@ -465,20 +731,49 @@ unsafe fn sv_save_now(nv: &Nav, slot: usize) -> bool {
     let rgs = &mut *core::ptr::addr_of_mut!(RG_SAVE);
     let with_rg = rgs.n != 0;
     if with_rg { tail.spare[3] = RG_MAGIC; tail.spare[4] = rg_size() as u32; }   // the poses follow Extra
+    // every door's path and the doors past the old block: last in the file
+    let (np, more) = if SV_ALL_DOORS.load(SeqCst) != 0 { tail.spare[6] = DR_MAGIC; tail.spare[7] = nd as u32; (nd, nd.saturating_sub(MAX_DOORS)) } else { (0, 0) };
     let mems = &mut *core::ptr::addr_of_mut!(SV_MEM);
     let lt = k32(b"GetLocalTime");
     if lt != 0 { let lt: FnLocalTime = core::mem::transmute(lt); lt(&mut h.time); }
     let mut path = [0u8; 300];
     if sv_path(&mut path, level, slot, b"sav", true) == 0 { return false; }
-    let written = file_io(&path, true, &[(h as *mut Head as *mut u8, core::mem::size_of::<Head>()),
+    // written under a temporary name and given the slot's name only when it is whole: a write that stops half way (disk
+    // full, the game ended) left a file with a good head under the slot's name - listed, picked as the newest, never
+    // loadable - and the save it replaced was already moved away. [Saves] SkipCutFiles=0 = straight into the slot (MUTATE).
+    // The older save of the slot stays there until the rename replaces it in one step (archive\ gets a copy first): when the
+    // rename fails (antivirus, an indexer holding the file) the slot still has it, and the player is told.
+    let mut tmp = [0u8; 300];
+    let safe = SV_SHORT_FIX.load(SeqCst) != 0 && sv_path(&mut tmp, level, slot, b"tmp", false) != 0;
+    if !safe { crate::saves_menu::sm_archive(&path); tmp = path; }   // an older save in this slot (autosave, overwrite) -> archive\
+    let written = file_io(&tmp, true, &[(h as *mut Head as *mut u8, core::mem::size_of::<Head>()),
         (ck as *mut Ck as *mut u8, core::mem::size_of::<Ck>()), (live.as_mut_ptr() as *mut u8, core::mem::size_of::<[Live; MAX_LIVE]>()),
         (doors.as_mut_ptr() as *mut u8, core::mem::size_of::<[Door; MAX_DOORS]>()),
         (witems.as_mut_ptr() as *mut u8, core::mem::size_of::<[WItem; MAX_WITEMS]>()),
         (scene.as_mut_ptr() as *mut u8, core::mem::size_of::<[SceneVal; MAX_SCENE]>()),
         (tail as *mut Tail as *mut u8, core::mem::size_of::<Tail>()), (mems.as_mut_ptr() as *mut u8, core::mem::size_of::<[Mem; MAX_LIVE]>()),
         (extra as *mut Extra as *mut u8, core::mem::size_of::<Extra>()),
-        (rgs as *mut Poses as *mut u8, if with_rg { rg_size() } else { 0 })]);
-    if !written { return false; }
+        (rgs as *mut Poses as *mut u8, if with_rg { rg_size() } else { 0 }),
+        (core::ptr::addr_of_mut!(SV_DOOR_PATH) as *mut u8, 4 * np),
+        (doors.as_mut_ptr().add(MAX_DOORS) as *mut u8, more * core::mem::size_of::<Door>())]);
+    if safe {
+        let (mv, del) = (k32(b"MoveFileExA"), k32(b"DeleteFileA"));
+        let moved = written && mv != 0 && {
+            crate::saves_menu::sm_archive_copy(&path);            // an older save in this slot (autosave, overwrite): a copy -> archive\
+            let mv: unsafe extern "system" fn(*const u8, *const u8, u32) -> i32 = core::mem::transmute(mv);
+            SV_SKIP.load(SeqCst) & 8192 == 0 &&                     // tests: this rename fails (test_saves_rename_fail)
+            mv(tmp.as_ptr(), path.as_ptr(), 1 | 8) != 0             // REPLACE_EXISTING | WRITE_THROUGH
+        };
+        if del != 0 {
+            let del: FnDel = core::mem::transmute(del);
+            if !moved { del(tmp.as_ptr()); }
+            // the replaced save's picture and sidecar (copied to archive\): never beside the new save, should its own fail
+            else { for ext in [&b"bmp"[..], b"json"] { if sv_path(&mut tmp, level, slot, ext, false) != 0 { del(tmp.as_ptr()); } } }
+        }
+        if !moved { SV_BLOCK_NOW.store(BLOCK_WRITE, SeqCst); return false; }
+    }
+    if !written { SV_BLOCK_NOW.store(BLOCK_WRITE, SeqCst); return false; }
+    crate::saves_menu::sm_note_level(nv, level, &path, h.slot, h.used, h.diff);   // levels.ini (mission, playthrough) + the sidecar .json
     if sv_path(&mut path, level, slot, b"bmp", false) != 0 { bmp_write(&path); }
     SV_USED.store(used, SeqCst);
     SV_DBG.fetch_add(1, SeqCst);
@@ -488,9 +783,14 @@ unsafe fn sv_save_now(nv: &Nav, slot: usize) -> bool {
 /// Read `slot` of this mission and start loading it (the checkpoint route). true = started.
 unsafe fn sv_load(hwnd: usize, slot: usize) -> bool { sv_load_as(hwnd, slot, false) }
 /// `dead`: 47 is already dead (a respawn from the death screen) - the restart starts without ending him again.
-unsafe fn sv_load_as(hwnd: usize, slot: usize, dead: bool) -> bool {
-    let nv = match &NAV { Some(n) => n, None => return false };
-    let level = level_print(nv) as u32;
+unsafe fn sv_load_as(hwnd: usize, slot: usize, dead: bool) -> bool { match &NAV { Some(nv) => sv_load_in(level_print(nv) as u32, hwnd, slot, dead), None => false } }
+/// sv_load_as for a given level print (Q50: from the death laptop the mission is popped - SV_DEATH_LEVEL is its print).
+unsafe fn sv_load_in(level: u32, hwnd: usize, slot: usize, dead: bool) -> bool { sv_load_from(hwnd, level, slot, dead as usize) }
+/// Read save `slot` of mission fingerprint `level` and start loading it. `how`: 0 in its mission, 1 47 dead there (a
+/// respawn), 2 + MISSIONS index = from the main menu (checkpoint.rs ck_menu_start: the menus into that mission first).
+unsafe fn sv_load_from(hwnd: usize, level: u32, slot: usize, how: usize) -> bool {
+    let dead = how == 1;
+    SV_MENU_DIFF.store(0, SeqCst);
     let mut path = [0u8; 300];
     if sv_path(&mut path, level, slot, b"sav", false) == 0 { SV_ERR.store(2, SeqCst); return false; }
     let h = &mut *core::ptr::addr_of_mut!(SV_HEAD);
@@ -548,14 +848,35 @@ unsafe fn sv_load_as(hwnd: usize, slot: usize, dead: bool) -> bool {
             (extra as *mut Extra as *mut u8, core::mem::size_of::<Extra>()), (rgl as *mut Poses as *mut u8, rg_size())]);
         if okr && rgl.n as usize <= MAX_DEAD { RG_PENDING.store(1, SeqCst); } else { rgl.n = 0; }
     }
+    // the doors' paths and the doors past the 128th, after everything else (poses of another size are skipped); a file
+    // without them, or with a block that does not read: spare[6] 0 = the old block alone (sv_place_living)
+    if tail.spare[6] == DR_MAGIC {
+        let nd = tail.spare[7] as usize; let more = nd.saturating_sub(MAX_DOORS);
+        let off = core::mem::size_of::<Head>() + core::mem::size_of::<Ck>() + core::mem::size_of::<[Live; MAX_LIVE]>()
+            + core::mem::size_of::<[Door; MAX_DOORS]>() + core::mem::size_of::<[WItem; MAX_WITEMS]>() + core::mem::size_of::<[SceneVal; MAX_SCENE]>()
+            + core::mem::size_of::<Tail>() + core::mem::size_of::<[Mem; MAX_LIVE]>()
+            + tail.spare[1] as usize + if tail.spare[3] == RG_MAGIC { tail.spare[4] as usize } else { 0 };
+        if nd > ALL_DOORS || h.spare[0] as usize != nd.min(MAX_DOORS) || !file_at(&path, off, core::ptr::addr_of_mut!(SV_DOOR_PATH) as *mut u8, 4 * nd)
+            || !file_at(&path, off + 4 * nd, doors.as_mut_ptr().add(MAX_DOORS) as *mut u8, more * core::mem::size_of::<Door>()) { tail.spare[6] = 0; }
+    }
     if !ck.valid || ck.n > MAX_DEAD || (ck.ni != usize::MAX && ck.ni > MAX_ITEMS) { SV_ERR.store(5, SeqCst); return false; }
     // the slot becomes the in-memory checkpoint (a later respawn goes back here); c47_checkpoint.bin is not touched
     core::ptr::copy_nonoverlapping(ck as *const Ck, core::ptr::addr_of_mut!(CK), 1);
     CK_LEVEL.store(level as usize, SeqCst);
-    SV_LOAD_USED.store(h.used as usize, SeqCst);
+    SV_LOAD_USED.store((h.used & 0xffff) as usize, SeqCst);
+    // a previous load's later steps (pw_restore +2.5 s, the items check, patrol kicks, pw_sweep, the diff report) still
+    // due would run after THIS load with that load's characters - or, if this one fails, on the fresh level's (freed
+    // memory): they belong to the load that set them
+    for a in [&SV_PW_AT, &SV_PW2_AT, &SV_ITEMS_AT, &SV_PK_AT, &SV_DIFF_AT, &SV_WW_AT] { a.store(0, SeqCst); }
+    CK_END.store(0, SeqCst);                                      // (before SV_LOADING 1: sv_tick must not see the last load's end)
+    SV_DEFER.store(0, SeqCst);                                    // this load's deferrals count from 0 (a failed one's stayed)
     SV_LOADING.store(1, SeqCst); SV_LOAD_AT.store(now().wrapping_add(15_000) as usize, SeqCst);
     LC_OLD.store(LC_PTR.load(SeqCst), SeqCst); LC_FRESH.store(0, SeqCst);
-    if !(if !dead && crate::checkpoint::ck_soft_ok() { crate::checkpoint::ck_soft_start(hwnd) } else { ck_start(hwnd, !dead) }) { SV_LOADING.store(0, SeqCst); SV_ERR.store(6 | (RS_STATE.load(SeqCst) << 4), SeqCst); return false; }
+    MS_OLD.store(lc_any(), SeqCst); MS_PEND_N.store(0, SeqCst); MS_AT.store(0, SeqCst);
+    if !(if how >= 2 { crate::checkpoint::ck_menu_start(hwnd, how - 1) }
+         else if !dead && crate::checkpoint::ck_soft_ok() { crate::checkpoint::ck_soft_start(hwnd) } else { ck_start(hwnd, !dead) }) { SV_LOADING.store(0, SeqCst); SV_ERR.store(6 | (RS_STATE.load(SeqCst) << 4), SeqCst); return false; }
+    if !dh_failed_held() { dh_forget(); }                         // a won end held, or its scene: gone with this load (a failed one runs after this)
+    crate::saves_menu::sm_loaded(&path);                          // the game goes on in this save's playthrough
     ls_show();                                                    // loadscreen.rs: the curtain until the restore is done (sv_tick)
     true
 }
@@ -571,11 +892,66 @@ pub(crate) static SV_NOSKEL: AtomicUsize = AtomicUsize::new(0);
 #[no_mangle]
 pub extern "system" fn c47menu_sv_noskel() -> usize { SV_NOSKEL.load(SeqCst) }
 /// Tests (bisecting a load): steps sv_place_living / the replay leave out - 1 place the living, 2 their states +
-/// members, 4 doors, 8 world items, 16 scene values, 32 the replay's 47 place + kills + items, 64 ammo + bodies,
-/// 128 47's items only, 256 47's placement only.
+/// members, 4 doors, 8 world items, 16 scene values, 32 the replay's 47 place, health, outfit and items (the re-kill
+/// of the saved dead in step 1 always runs), 64 ammo + bodies (step 2), 128 47's items only, 256 47's placement only.
+/// Not steps left out but failures forced (test_saves_load_fail): 512 step 2 put off for ever (as when 47's scene
+/// never comes back), 1024 the replay gives up in phase 2 instead of posting step 1, 2048 a main-menu load's route
+/// clicks the level-list row below the save's (checkpoint.rs ck_menu_start; test_saves_main_menu_load_guard).
+/// 4096 remove_path leaves an unanswered path request standing (test_saves_poison_dinner --pathreq).
 pub(crate) static SV_SKIP: AtomicUsize = AtomicUsize::new(0);
 #[no_mangle]
 pub extern "system" fn c47menu_sv_skip(mask: usize) -> usize { SV_SKIP.swap(mask, SeqCst) }
+/// Saved living entry -> the character it is in this copy of the level (`cur[j]`, 0 = none), one character each.
+/// A level may give several characters one group name. C5_1 has three "Madman - C112 - 1" (two Maddog patients and a
+/// CellGuy) and two "Madman - C112 - 1#0", plus a scriptless "CIA_Agent_Madman" double at (0, 0, 0). The placement
+/// used to take the FIRST saved entry of a character's name, so every one of them went to that one's spot with its
+/// state and members: after a load all three C112 patients stood on one spot, the basement CellGuy among them, 55 m
+/// from where he was saved (soak 2026-12-21 C5_1 step 24; tools/scratch/c51_living_probe.py, the k-th of a name).
+/// Object-table order does not always survive a load either (that probe: the CellGuy was the 3rd "Madman - C112 - 1"
+/// at the save, the 2nd after the load), so the order alone is not an identity. Now, in rounds: a living character
+/// of the same name AND script class (the saved state's "Class." prefix: CellGuy vs Maddog), then a living one of
+/// the name, then any of the name (members' references still need a target); within a round the table's order.
+static SV_SHARED_LIVE: AtomicUsize = AtomicUsize::new(0);
+/// Tests: saved living entries whose name another saved entry shares | of them matched by script class << 8 |
+/// saved entries given no character << 16 (the last load).
+#[no_mangle]
+pub extern "system" fn c47menu_sv_shared_live() -> usize { SV_SHARED_LIVE.load(SeqCst) }
+fn state_class(s: &[u8]) -> &[u8] {
+    let n = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+    let s = &s[..n];
+    match s.iter().position(|&c| c == b'.') { Some(k) => &s[..k], None => &[] }
+}
+unsafe fn live_map(nv: &Nav, live: &[Live; MAX_LIVE], nl: usize, cur: &mut [usize; MAX_LIVE]) {
+    for j in 0..MAX_LIVE { cur[j] = 0; }
+    let list = crate::checkpoint::chars_list(nv);
+    let mut taken = [false; crate::checkpoint::MAX_CHARS];
+    let (mut shared, mut by_class, mut none) = (0usize, 0usize, 0usize);
+    for round in 0..3 {
+        for j in 0..nl {
+            if cur[j] != 0 { continue; }
+            let want = state_class(&live[j].state);
+            if round == 0 && want.is_empty() { continue; }
+            for (x, &t) in list.iter().enumerate() {
+                if taken[x] || !same_name(group_name(t), &live[j].name) { continue; }
+                let alive = *((t + 0x76e) as *const u8) == 0;
+                if round < 2 && !alive { continue; }
+                if round == 0 && !matches!(script_state(t), Some(s) if state_class(s) == want) { continue; }
+                cur[j] = t; taken[x] = true;
+                break;
+            }
+        }
+    }
+    for j in 0..nl {
+        if (0..nl).any(|k| k != j && live[k].name == live[j].name) {
+            shared += 1;
+            let t = cur[j];
+            if t != 0 && !state_class(&live[j].state).is_empty()
+                && matches!(script_state(t), Some(s) if state_class(s) == state_class(&live[j].state)) { by_class += 1; }
+        }
+        if cur[j] == 0 { none += 1; }
+    }
+    SV_SHARED_LIVE.store(shared.min(0xff) | by_class.min(0xff) << 8 | none.min(0xff) << 16, SeqCst);
+}
 unsafe fn sv_place_living() {
     let nv = match &NAV { Some(n) => n, None => return };
     let h = &*core::ptr::addr_of!(SV_HEAD);
@@ -593,12 +969,11 @@ unsafe fn sv_place_living() {
     (*core::ptr::addr_of_mut!(PW_WHY)).iter_mut().for_each(|e| *e = 0);
     (*core::ptr::addr_of_mut!(PW_VERD)).iter_mut().for_each(|e| *e = 0);
     let cur = &mut *core::ptr::addr_of_mut!(SV_CAP_TLO);
-    for j in 0..nl { cur[j] = 0; }
-    for_objects(nv, &mut |t| {
-        if u32at(t) != vt || !ok(t, 0x900) { return; }
-        let nm = group_name(t);
-        if let Some(j) = (0..nl).find(|&j| cur[j] == 0 && same_name(nm, &live[j].name)) { cur[j] = t; }
-    });
+    live_map(nv, live, nl, cur);
+    // the load's own copy of its mapping (finding 2): a save in the next ~10 s rewrites SV_CAP_TLO / SV_HEAD.nl / SV_CK
+    // with ITS capture, and pw_restore / pw_sweep / the items check would apply this load's entries to those characters
+    (*core::ptr::addr_of_mut!(PW_TLO)).copy_from_slice(&cur[..]); PW_NL.store(nl, SeqCst);
+    SV_LOAD_HELD.store(tail.spare[5] as usize, SeqCst);
     if tail.time >= 0.0 && SV_TIME_ON.load(SeqCst) != 0 && time_hook() { SV_TOFS = tail.time - engine_time(); }   // the scripts' clock as at the save
     extra_restore(&*core::ptr::addr_of!(SV_EXTRA));
     // the sedated names are back now: a sleeper the replay already laid in SleepForEver goes to RRSedated (checkpoint.rs)
@@ -606,15 +981,16 @@ unsafe fn sv_place_living() {
         if u32at(t) == vt && ok(t, 0x900) && *((t + 0x76e) as *const u8) != 0 { crate::checkpoint::sleeper_state(t); }
     });
     lc_restore(tail.spare[2]);
-    for_objects(nv, &mut |t| {
-        if u32at(t) != vt || !ok(t, 0x900) || *((t + 0x76e) as *const u8) != 0 { return; }
-        let nm = group_name(t);
-        if let Some(i) = (0..nl).find(|&i| same_name(nm, &live[i].name)) {
-            if !has_skeleton(t) { SV_NOSKEL.fetch_add(1, SeqCst); return; }
+    for i in 0..nl {
+        // the character live_map gave this saved entry (one each: names can be shared, see live_map)
+        let t = cur[i];
+        if t == 0 || u32at(t) != vt || !ok(t, 0x900) || *((t + 0x76e) as *const u8) != 0 { continue; }
+        {
+            if !has_skeleton(t) { SV_NOSKEL.fetch_add(1, SeqCst); continue; }
             if i < MAX_LIVE { (*core::ptr::addr_of_mut!(PW_DELTA))[i] = d3(&own_pos(t), &live[i].pos); }   // how far the load moves him: a post's guard stays (sweep: not a walker)
             pw_fresh(t, i);                                   // the walk the fresh level's script waits on, before the placement cancels it
             if sk & 1 == 0 { place(t, &live[i].mtx, &live[i].pos); } placed += 1;
-            if sk & 2 != 0 { return; }
+            if sk & 2 != 0 { continue; }
             // members back (floats, refs to characters), then the alertness mapped as before (restore_state);
             // ini ExactStates (default on): the exact saved state instead, with the members it runs on
             let mem = i < tail.nmem as usize && SV_MEM_ON.load(SeqCst) != 0 && mem_restore(t, &mems[i]);
@@ -622,13 +998,19 @@ unsafe fn sv_place_living() {
             // (over MEM_MAX then), so she got the old alert-only mapping = nothing, and the Madam / Lei chain started
             // over. Now the exact state (through the entry-replay guard) whatever the members did.
             if !mem { SV_MEM_FAIL.fetch_add(1, SeqCst); }
-            let done = if SV_EXACT.load(SeqCst) != 0 { exact_state(t, &guard_state(&live[i].state)) } else { restore_state(t, &live[i].state) };
+            let done = if SV_EXACT.load(SeqCst) != 0 { exact_state(t, &guard_state(&live[i].state), mem) } else { restore_state(t, &live[i].state) };
             if done { SV_STATES.fetch_add(1, SeqCst); }
         }
-    });
-    if sk & 4 == 0 { door_restore(nv, &*core::ptr::addr_of!(SV_DOORS), (h.spare[0] as usize).min(MAX_DOORS)); }
+    }
+    if sk & 4 == 0 {
+        // a save of before 12-24 has 128 doors at most and no paths: matched against the level's first 128, as it always was
+        let paths = tail.spare[6] == DR_MAGIC;
+        door_restore(nv, &*core::ptr::addr_of!(SV_DOORS), if paths { (tail.spare[7] as usize).min(ALL_DOORS) } else { (h.spare[0] as usize).min(MAX_DOORS) }, paths);
+    }
     if sk & 8 == 0 { witems_restore(nv, &*core::ptr::addr_of!(SV_ITEMS), (h.spare[2] as usize).min(MAX_WITEMS)); }
     if sk & 16 == 0 { scene_restore(nv, &*core::ptr::addr_of!(SV_SCENE), (h.spare[4] as usize).min(MAX_SCENE)); }
+    if SV_MS_ON.load(SeqCst) != 0 { ms_restore(nv, &*core::ptr::addr_of!(SV_SCENE), (h.spare[4] as usize).min(MAX_SCENE)); }
+    crate::save_state::ss_after_load();                           // scene bools, C4_1's idol cutscene (save_state.rs)
     let used = SV_USED.load(SeqCst).max(SV_LOAD_USED.load(SeqCst));
     SV_USED.store(used, SeqCst);
     SV_DBG.store((SV_DBG.load(SeqCst) & !(0xff << 16)) + (1 << 8) | (placed.min(255) << 16), SeqCst);
@@ -636,10 +1018,12 @@ unsafe fn sv_place_living() {
 }
 
 // ---------------------------------------------------------------- the screen
-unsafe fn rows() -> usize { (can_save() as usize) + LIST_N }
+/// 1 = the "+ New save" row is shown (in a mission; not in the main menu's or the game-over screen's list).
+unsafe fn new_row() -> usize { (SV_ALL.load(SeqCst) == 0 && SV_LOAD_ONLY.load(SeqCst) == 0 && can_save()) as usize }
+unsafe fn rows() -> usize { new_row() + LIST_N }
 /// The save behind row `r` (None = the "New save" row).
 unsafe fn row_save(r: usize) -> Option<Head> {
-    let cs = can_save() as usize;
+    let cs = new_row();
     if r < cs { None } else { let i = r - cs; if i < LIST_N { Some((*core::ptr::addr_of!(LIST))[i]) } else { None } }
 }
 unsafe fn select(r: usize) {
@@ -648,7 +1032,8 @@ unsafe fn select(r: usize) {
     SV_SEL.store(r, SeqCst); SV_OP.store(0, SeqCst); SV_CONFIRM.store(0, SeqCst);
     let top = SV_TOP.load(SeqCst);
     if r < top { SV_TOP.store(r, SeqCst); } else if r >= top + ROWS { SV_TOP.store(r + 1 - ROWS, SeqCst); }
-    match row_save(r) { Some(h) => bmp_read(h.level, h.slot as usize), None => {
+    match row_save(r) { Some(h) if h.slot >= 100 => { (*core::ptr::addr_of_mut!(VIEW)).fill(24); }
+                        Some(h) => bmp_read(h.level, h.slot as usize), None => {
         let v = &mut *core::ptr::addr_of_mut!(VIEW);
         if SV_SHOT_OK.load(SeqCst) != 0 { v.copy_from_slice(&*core::ptr::addr_of!(SHOT)); } else { v.fill(24); }
     } }
@@ -691,16 +1076,11 @@ unsafe fn gaks_install() {
     let sys = module(b"system.dll");
     if sys.is_null() { return; }
     let slot = iat_slot(sys, b"user32.dll", b"GetAsyncKeyState");
-    let vp = k32(b"VirtualProtect");
-    if slot == 0 || vp == 0 { return; }
-    let vp: FnVirtualProtect = core::mem::transmute(vp);
+    if slot == 0 { return; }
     let p = slot as *mut usize;
     if p.read() == sv_gaks as usize { return; }
-    let mut old = 0u32;
-    if vp(p as *mut u8, 4, 0x04, &mut old) == 0 { return; }
     GAKS_REAL = p.read();
-    p.write(sv_gaks as usize);
-    vp(p as *mut u8, 4, old, &mut old);
+    if !crate::vprot::write_slot(p, sv_gaks as usize) { GAKS_REAL = 0; }   // can't fault (vprot.rs)
 }
 // While the screen is up the game is frozen with the engine's time scale (ZSysInterface +0x398d, the float
 // FastForward uses; 1.0 = normal): a tiny step, not 0 (frame code divides by the step). Opening the game's own pause
@@ -746,6 +1126,7 @@ pub(crate) unsafe fn sv_menu_open() -> bool {
 
 unsafe fn open_screen() {
     let nv = match &NAV { Some(n) => n, None => return };
+    SV_ALL.store(0, SeqCst); SV_LOAD_ONLY.store(0, SeqCst);
     gaks_install();
     freeze(true);
     sv_list(level_print(nv) as u32);
@@ -753,6 +1134,197 @@ unsafe fn open_screen() {
     select(0);
     SV_HELD.store(0, SeqCst);
     SV_UP.store(1, SeqCst);
+}
+/// The main menu's "Load game" (saves_menu.rs, Q52; game thread): the screen over the main menu with every mission's
+/// saves of this profile, all difficulties, newest first; loads (and deletes) only.
+pub(crate) unsafe fn sv_open_all() {
+    if SV_ON.load(SeqCst) == 0 || SV_UP.load(SeqCst) != 0 || SV_LOADING.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0 || RS_STATE.load(SeqCst) != 0 { return; }
+    gaks_install();
+    SV_ALL.store(1, SeqCst); SV_LOAD_ONLY.store(0, SeqCst);
+    crate::profiles::pf_menu_open();                         // no profile picked yet: the last one's saves
+    SV_TREE.store(0, SeqCst);
+    SV_DISK_MB.store(crate::saves_menu::sm_disk_mb() as usize, SeqCst);
+    sv_list_all();
+    SV_TOP.store(0, SeqCst); select(0); SV_HELD.store(0, SeqCst); SV_MOUSE = (-1, -1, 0);
+    SV_UP.store(1, SeqCst);
+}
+/// The game-over screen's "Load save" (death.rs, Q50; game thread): 47 dead with the failed end held - the screen with
+/// this mission's saves, loads only (without Q50's SV_DEATH_LEVEL: a load counts as a respawn). true = opened.
+pub(crate) unsafe fn sv_open_load_list(h: usize) -> bool {
+    if SV_ON.load(SeqCst) == 0 || SV_UP.load(SeqCst) != 0 || !dh_failed_held() || respawns_left() == 0 { return false; }
+    if SV_LOADING.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0 || RS_STATE.load(SeqCst) != 0 { return false; }
+    let nv = match &NAV { Some(n) => n, None => return false };
+    SV_HWND.store(h, SeqCst);
+    gaks_install();
+    SV_ALL.store(0, SeqCst); SV_LOAD_ONLY.store(1, SeqCst);
+    sv_list(level_print(nv) as u32);
+    SV_TOP.store(0, SeqCst); select(0); SV_HELD.store(0, SeqCst); SV_MOUSE = (-1, -1, 0);
+    SV_UP.store(1, SeqCst);
+    true
+}
+/// The list again after a delete (the screen's own mode).
+unsafe fn relist(nv: &Nav) {
+    if SV_ALL.load(SeqCst) != 0 {
+        sv_list_all();
+        while LIST_N == 0 && matches!(tree_level(), 1 | 2) { SV_TREE.store(tree_level() - 1, SeqCst); tree_view(); }
+    } else if SV_LOAD_ONLY.load(SeqCst) != 0 { sv_list(level_print(nv) as u32); }
+    else { sv_list(level_print(nv) as u32); }
+}
+/// The newest save of this mission and difficulty (F5, the screen or the autosave: F9's pick, Q51), or the old
+/// quicksave slot with QuickNewSlot=0.
+unsafe fn newest_slot(level: u32) -> Option<usize> {
+    if SV_QUICK_NEW.load(SeqCst) == 0 { return slot_head(level, QUICK).map(|_| QUICK); }
+    sv_list(level);
+    if LIST_N > 0 { Some((*core::ptr::addr_of!(LIST))[0].slot as usize) } else { None }
+}
+/// Main menu (Q52): load `hd` of mission `mi` - the game's menus into that mission (checkpoint.rs menu route), then the
+/// save as any load; its difficulty when it is done. false = not started (the message says why).
+unsafe fn sv_menu_load(h: usize, hd: &Head, mi: u8) -> bool {
+    if mi as usize >= crate::saves_menu::MISSIONS.len() { say_long(MSG_UNKNOWN); return false; }
+    SV_HWND.store(h, SeqCst);
+    if !sv_load_from(h, hd.level, hd.slot as usize, 2 + mi as usize) { say_long(MSG_FAILED); return false; }
+    // only once the load is on its way (a refused one leaves the profile as it was); sv_load_from(how >= 2) only arms
+    // the menu route (checkpoint.rs ck_menu_start), so the mission has not started yet
+    // (the old values back if the load fails later: sv_menu_undo)
+    SV_MENU_OLD.store(SV_DIFF.load(SeqCst) | (SV_USED.load(SeqCst) & 0xff) << 8 | (SV_RESP_USED.load(SeqCst) & 0xff) << 16, SeqCst);
+    SV_USED.store(0, SeqCst); SV_RESP_USED.store(0, SeqCst);       // a fresh run of that mission (not the last one played)
+    c47menu_sv_set_difficulty(hd.diff as usize);
+    SV_MENU_DIFF.store(hd.diff as usize + 1, SeqCst);
+    ls_show();
+    say(MSG_LOADING);
+    true
+}
+/// A scenario (saves_menu.rs) from the main menu: copied into a free slot of its mission, then loaded as any save.
+unsafe fn sv_scenario_load(h: usize, i: usize, hd: &Head) -> bool {
+    let m = crate::saves_menu::sm_scenario(i).1;
+    if m as usize >= crate::saves_menu::MISSIONS.len() { say_long(MSG_UNKNOWN); return false; }
+    let Some(slot) = free_slot(hd.level) else { say_long(MSG_FULL); return false };
+    let mut dst = [0u8; 300];
+    if sv_path(&mut dst, hd.level, slot, b"sav", true) == 0 || !crate::saves_menu::sm_scenario_install(i, &dst, hd.level, slot as u32) {
+        say_long(MSG_FAILED); return false;
+    }
+    let mut h2 = *hd; h2.slot = slot as u32;
+    sv_menu_load(h, &h2, m)
+}
+/// sv_menu_load's difficulty and counters before it set the save's (difficulty | used << 8 | respawns used << 16).
+static SV_MENU_OLD: AtomicUsize = AtomicUsize::new(0);
+/// A main-menu load failed (worker, sv_tick): the difficulty and counters as they were before it (review 12-23).
+/// Nothing for other loads (SV_MENU_DIFF is set only by sv_menu_load, cleared by every load's start and by the done).
+fn sv_menu_undo() {
+    if SV_MENU_DIFF.swap(0, SeqCst) == 0 { return; }
+    let o = SV_MENU_OLD.load(SeqCst);
+    SV_DIFF.store(o & 0xff, SeqCst); SV_USED.store(o >> 8 & 0xff, SeqCst); SV_RESP_USED.store(o >> 16 & 0xff, SeqCst);
+}
+/// Every save of this profile's folder, all missions and difficulties, into LIST newest first (+ LIST_MI).
+unsafe fn sv_list_all() {
+    let list = &mut *core::ptr::addr_of_mut!(ALL);
+    let mi = &mut *core::ptr::addr_of_mut!(ALL_MI);
+    let run = &mut *core::ptr::addr_of_mut!(ALL_RUN);
+    let mut n = 0usize;
+    let mut base = [0u8; 300];
+    if sv_path(&mut base, 0, 0, b"sav", false) == 0 { ALL_N = 0; LIST_N = 0; return; }
+    let hexv = |s: &[u8]| -> Option<u32> {
+        let mut v = 0u32;
+        for &c in s { v = v << 4 | match c { b'0'..=b'9' => c - b'0', b'a'..=b'f' => c - b'a' + 10, b'A'..=b'F' => c - b'A' + 10, _ => return None } as u32; }
+        Some(v)
+    };
+    crate::saves_menu::sm_each_file(&base, b"m*_*.sav\0", &mut |name: &[u8]| {
+        // m<8 hex>_<2 digits>.sav (sv_path): 16 characters
+        if n >= LIST_MAX || name.len() != 16 || (name[0] | 0x20) != b'm' || name[9] != b'_' { return; }
+        let Some(level) = hexv(&name[1..9]) else { return };
+        if !name[10].is_ascii_digit() || !name[11].is_ascii_digit() { return; }
+        let slot = ((name[10] - b'0') * 10 + (name[11] - b'0')) as usize;
+        let mut path = [0u8; 300];
+        if sv_path(&mut path, level, slot, b"sav", false) == 0 { return; }
+        let mut h = HEAD0;
+        if !head_read(&path, &mut h) || !head_ok(&h, level) || h.slot as usize != slot { return; }
+        list[n] = h; mi[n] = crate::saves_menu::sm_mission_of(level, &path).map_or(0xff, |m| m as u8);
+        run[n] = crate::saves_menu::sm_run_of(&path); n += 1;
+    });
+    // C47Saves\Scenarios (any profile): the tree's own row only. The flat list (Browser=0) has no scenario branch in
+    // sv_action: Enter went to sv_menu_load ("Unknown mission"), Delete said "Deleted" and removed nothing (review)
+    if SV_BROWSER.load(SeqCst) != 0 { crate::saves_menu::sm_scenarios(&mut |i: usize, sp: &[u8; 300]| {
+        if n >= LIST_MAX { return; }
+        let mut h = HEAD0;
+        if !head_read(sp, &mut h) || !head_ok(&h, h.level) { return; }
+        h.slot = 100 + i as u32;                                  // not a slot of this profile (no picture by slot)
+        list[n] = h; mi[n] = crate::saves_menu::SCN_MI; run[n] = i as u32; n += 1;
+    }); }
+    for i in 1..n {                                              // insertion sort, newest first
+        let mut j = i;
+        while j > 0 && time_key(&list[j - 1]) < time_key(&list[j]) { list.swap(j - 1, j); mi.swap(j - 1, j); run.swap(j - 1, j); j -= 1; }
+    }
+    ALL_N = n;
+    tree_view();
+}
+/// The browser level shown: 0 missions, 1 playthroughs, 2 saves; 3 = the flat list ([Saves] Browser=0).
+fn tree_level() -> usize { if SV_BROWSER.load(SeqCst) == 0 { 3 } else { SV_TREE.load(SeqCst).min(2) } }
+/// ALL -> LIST: the rows of the level shown (newest first; a mission / playthrough row = its newest save).
+unsafe fn tree_view() {
+    let (all, ami, arun) = (&*core::ptr::addr_of!(ALL), &*core::ptr::addr_of!(ALL_MI), &*core::ptr::addr_of!(ALL_RUN));
+    let list = &mut *core::ptr::addr_of_mut!(LIST);
+    let (mi, run, gn) = (&mut *core::ptr::addr_of_mut!(LIST_MI), &mut *core::ptr::addr_of_mut!(LIST_RUN), &mut *core::ptr::addr_of_mut!(LIST_GN));
+    let (lv, m, r) = (tree_level(), SV_TREE_M.load(SeqCst) as u8, SV_TREE_R.load(SeqCst) as u32);
+    let mut n = 0usize;
+    for i in 0..ALL_N {
+        match lv {
+            0 => { if let Some(k) = (0..n).find(|&k| mi[k] == ami[i]) { gn[k] += 1; continue; } }
+            1 => { if ami[i] != m { continue; } if let Some(k) = (0..n).find(|&k| run[k] == arun[i]) { gn[k] += 1; continue; } }
+            2 => { if ami[i] != m || arun[i] != r { continue; } }
+            _ => {}
+        }
+        list[n] = all[i]; mi[n] = ami[i]; run[n] = arun[i]; gn[n] = 1; n += 1;
+    }
+    LIST_N = n;
+}
+/// Back in the browser: one level up, the row we came from picked. false = at the top (the screen closes).
+unsafe fn tree_up() -> bool {
+    let lv = tree_level();
+    if SV_ALL.load(SeqCst) == 0 || lv == 0 || lv == 3 { return false; }
+    SV_TREE.store(lv - 1, SeqCst); tree_view();
+    let (mi, run) = (&*core::ptr::addr_of!(LIST_MI), &*core::ptr::addr_of!(LIST_RUN));
+    let back = if lv == 2 { (0..LIST_N).find(|&k| run[k] == SV_TREE_R.load(SeqCst) as u32) }
+               else { (0..LIST_N).find(|&k| mi[k] as usize == SV_TREE_M.load(SeqCst)) };
+    SV_TOP.store(0, SeqCst); select(back.unwrap_or(0));
+    true
+}
+fn time_key(h: &Head) -> u64 {
+    let t = &h.time;
+    ((t[0] as u64) << 40) | ((t[1] as u64) << 36) | ((t[3] as u64) << 31) | ((t[4] as u64) << 26) | ((t[5] as u64) << 20)
+        | ((t[6] as u64) << 14) | (t[7] as u64 & 0x3fff)
+}
+/// The screen's row under client point (x, y) (the rows as drawn last), if any.
+unsafe fn row_at(x: i32, y: i32) -> Option<usize> {
+    let g = &*core::ptr::addr_of!(ROW_GEO);
+    if g[3] <= 0.0 { return None; }
+    let (fx, fy) = (x as f32, g[4] - y as f32);                  // GL y goes up
+    if fx < g[0] || fx > g[1] { return None; }
+    for k in 0..g[5] as usize {
+        let yr = g[2] - k as f32 * g[3];
+        if fy >= yr - g[3] * 0.35 && fy < yr + g[3] * 0.65 { return Some(SV_TOP.load(SeqCst) + k); }
+    }
+    None
+}
+/// Mouse over the screen in its menu modes (main menu, game over; Q52): hover picks a row, a left click does it, a right
+/// click is Back, the wheel scrolls. Clicks never reach the menu underneath. Some(eaten) for a mouse message.
+unsafe fn sv_mouse(h: usize, msg: u32, wp: usize, lp: isize) -> Option<bool> {
+    if SV_ALL.load(SeqCst) == 0 && SV_LOAD_ONLY.load(SeqCst) == 0 { return None; }
+    let (x, y) = ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
+    match msg {
+        0x0200 => {                                                // move: the game's pointer moves too (it is hidden under the screen; ours is drawn)
+            SV_MOUSE = (x, y, now());
+            if let Some(r) = row_at(x, y) { if r < rows() && r != SV_SEL.load(SeqCst) { select(r); } }
+            Some(false)
+        }
+        0x0201 | 0x0203 | 0x0204 | 0x0206 => Some(true),
+        0x0202 => {
+            if let Some(r) = row_at(x, y) { if r < rows() { if r != SV_SEL.load(SeqCst) { select(r); } sv_action(h, Action::Accept, false); } }
+            Some(true)
+        }
+        0x0205 => { sv_action(h, Action::Back, false); Some(true) }
+        0x020A => { let d = (wp >> 16) as u16 as i16; sv_action(h, if d > 0 { Action::Up } else { Action::Down }, false); Some(true) }
+        _ => None,
+    }
 }
 unsafe fn close_screen() {
     // every screen key counts as held: the game sees none of them until each is up again (a key the screen
@@ -772,15 +1344,15 @@ pub(crate) unsafe fn sv_action(h: usize, a: Action, repeat: bool) -> bool {
         Action::PagePrev => { select(sel.saturating_sub(ROWS)); }
         Action::PageNext => { select(sel + ROWS); }
         Action::Left | Action::Right => {
-            if row_save(sel).is_some() {
-                let ow = can_save() && row_save(sel).map_or(false, |hd| hd.slot != 0 && hd.slot as usize != QUICK);
-                let ops: &[usize] = if ow { &[0, 1, 2] } else { &[0, 2] };
+            if row_save(sel).is_some() && !(SV_ALL.load(SeqCst) != 0 && tree_level() < 2) {
+                let ow = new_row() == 1 && row_save(sel).map_or(false, |hd| hd.slot != 0 && hd.slot as usize != QUICK);
+                let ops: &[usize] = if SV_LOAD_ONLY.load(SeqCst) != 0 { &[0] } else if ow { &[0, 1, 2] } else { &[0, 2] };
                 let cur = ops.iter().position(|&o| o == SV_OP.load(SeqCst)).unwrap_or(0);
                 let next = if a == Action::Right { (cur + 1) % ops.len() } else { (cur + ops.len() - 1) % ops.len() };
                 SV_OP.store(ops[next], SeqCst); SV_CONFIRM.store(0, SeqCst);
             }
         }
-        Action::Back | Action::Menu => { if !repeat { close_screen(); } }
+        Action::Back | Action::Menu => { if !repeat && !tree_up() { close_screen(); } }
         Action::Accept => {
             if repeat { return true; }
             let nv = match &NAV { Some(n) => n, None => return true };
@@ -797,15 +1369,40 @@ pub(crate) unsafe fn sv_action(h: usize, a: Action, repeat: bool) -> bool {
                 }
                 Some(hd) => {
                     let op = SV_OP.load(SeqCst);
+                    if op == 0 && SV_ALL.load(SeqCst) != 0 && tree_level() < 2 {      // the browser: open the mission / playthrough
+                        let k = sel - new_row();
+                        if tree_level() == 1 && SV_TREE_M.load(SeqCst) == crate::saves_menu::SCN_MI as usize {
+                            if sv_scenario_load(h, (*core::ptr::addr_of!(LIST_RUN))[k] as usize, &hd) { close_screen(); }
+                            return true;
+                        }
+                        if tree_level() == 0 { SV_TREE_M.store((*core::ptr::addr_of!(LIST_MI))[k] as usize, SeqCst); }
+                        else { SV_TREE_R.store((*core::ptr::addr_of!(LIST_RUN))[k] as usize, SeqCst); }
+                        SV_TREE.store(tree_level() + 1, SeqCst); tree_view();
+                        SV_TOP.store(0, SeqCst); select(0);
+                        return true;
+                    }
+                    if op == 0 && SV_ALL.load(SeqCst) != 0 {
+                        let mi = (*core::ptr::addr_of!(LIST_MI))[sel - new_row()];
+                        if sv_menu_load(h, &hd, mi) { close_screen(); } 
+                        return true;
+                    }
+                    if op == 0 && SV_LOAD_ONLY.load(SeqCst) != 0 {
+                        close_screen();
+                        SV_DEATH_SLOT.store(hd.slot as usize + 1, SeqCst); SV_DEATH_FOR.store(DH_HELD.load(SeqCst), SeqCst);
+                        if !sv_respawn(h) { say(MSG_FAILED); }
+                        return true;
+                    }
                     if op == 0 {
                         close_screen();
-                        SV_PEND.store(hd.slot as usize + 1, SeqCst); SV_PEND_AT.store(now() as usize, SeqCst);
+                        SV_MENU_OFF_AT.store(now() as usize, SeqCst);
+                        SV_MENU_OFF.store(if pointer(nv).is_some() { 4 } else { 0 }, SeqCst);   // (a page of the menu, the menu: one each)
+                        SV_PEND_AT.store(now() as usize, SeqCst); SV_PEND.store(hd.slot as usize + 1, SeqCst);   // (the stamp first: the worker reads both)
                         SV_HWND.store(h, SeqCst);
                         say(MSG_LOADING);
                         return true;
                     }
                     let c = SV_CONFIRM.load(SeqCst);
-                    if c == 0 || now().wrapping_sub(c as u32) > 3000 {
+                    if c == 0 || el(now(), c as u32, 4) > 3000 {
                         SV_CONFIRM.store(now() as usize | 1, SeqCst); say(if op == 1 { MSG_AGAIN_OW } else { MSG_AGAIN_DEL });
                         return true;
                     }
@@ -814,16 +1411,12 @@ pub(crate) unsafe fn sv_action(h: usize, a: Action, repeat: bool) -> bool {
                         if hd.slot != 0 && hd.slot as usize != QUICK && can_save() && sv_save(hd.slot as usize) { say(MSG_SAVED); }
                         else { say(block_msg(MSG_NONE_LEFT)); }
                     } else {
+                        // a delete keeps the files in archive\ (owner 12-23: saves are permanent debug records)
                         let mut path = [0u8; 300];
-                        let del = k32(b"DeleteFileA");
-                        if del != 0 {
-                            let del: FnDel = core::mem::transmute(del);
-                            if sv_path(&mut path, hd.level, hd.slot as usize, b"sav", false) != 0 { del(path.as_ptr()); }
-                            if sv_path(&mut path, hd.level, hd.slot as usize, b"bmp", false) != 0 { del(path.as_ptr()); }
-                        }
+                        if sv_path(&mut path, hd.level, hd.slot as usize, b"sav", false) != 0 { crate::saves_menu::sm_archive(&path); }
                         say(MSG_DELETED);
                     }
-                    sv_list(level_print(nv) as u32); select(sel);
+                    relist(nv); select(sel);
                 }
             }
         }
@@ -832,16 +1425,34 @@ pub(crate) unsafe fn sv_action(h: usize, a: Action, repeat: bool) -> bool {
 }
 pub(crate) unsafe fn sv_end_action(_h: usize, _a: Action) -> bool { SV_UP.load(SeqCst) != 0 }
 
+static SV_WON_KEYS: AtomicUsize = AtomicUsize::new(0);           // tests: save / load keys pressed over MISSION COMPLETE
+#[no_mangle]
+pub extern "system" fn c47menu_sv_won_keys() -> usize { SV_WON_KEYS.load(SeqCst) }
+/// F5 / F9 while the laptop or a menu is up: what has to be done first.
+unsafe fn up_msg(save: bool) -> usize {
+    // (laptop_up() is "drawn in the last 0.4 s": its buttons tell too, on a slow PC)
+    let lap = laptop_up() || match &NAV { Some(nv) => crate::restart::laptop_buttons(nv), None => false };
+    match (lap, save) {
+        (true, _) if crate::laptop::lsp_unasked() => if save { MSG_START_SAVE } else { MSG_START_LOAD },
+        (true, true) => MSG_LAPTOP, (true, false) => MSG_LAPTOP_LOAD,
+        // a pointer, but no button on the screen: no menu to be seen, so none to close
+        (false, _) if !match &NAV { Some(nv) => crate::restart::any_button(nv), None => false } => if save { MSG_PLAIN_SAVE } else { MSG_PLAIN_LOAD },
+        (false, true) => MSG_MENU, (false, false) => MSG_MENU_LOAD,
+    }
+}
 /// Window hook, early (game thread): the screen key, and every key while the screen is up. true = eaten.
 pub(crate) unsafe fn sv_key(h: usize, msg: u32, wp: usize, lp: isize) -> bool {
     if SV_HWND.load(SeqCst) == 0 && h != 0 { SV_HWND.store(h, SeqCst); }          // the game window (scene baseline posts)
     if SV_ON.load(SeqCst) == 0 || CONSOLE.load(SeqCst) != 0 { return false; }
+    if SV_UP.load(SeqCst) != 0 && (0x0200..=0x020A).contains(&msg) { if let Some(r) = sv_mouse(h, msg, wp, lp) { return r; } }
     let down = msg == 0x0100 || msg == 0x0104;
     let up = msg == 0x0101 || msg == 0x0105;
     if !down && !up { return false; }
     if up && SV_EAT_UP.load(SeqCst) == wp && wp != 0 { SV_EAT_UP.store(0, SeqCst); return true; }
     let key = SV_KEY.load(SeqCst);
     let repeat = lp & (1 << 30) != 0;
+    // one of our keys, by the player (not the restart's own Enter / Esc): a remembered F5 / F9 is off
+    if down && !repeat && !crate::load_lock::lk_ours_now(msg, wp) { crate::save_keys::kw_other(wp); }
     if SV_UP.load(SeqCst) != 0 {
         if down && wp == key { if !repeat { close_screen(); SV_EAT_UP.store(wp, SeqCst); } return true; }
         let a = match wp { 0x26 => Some(Action::Up), 0x28 => Some(Action::Down), 0x25 => Some(Action::Left),
@@ -852,8 +1463,11 @@ pub(crate) unsafe fn sv_key(h: usize, msg: u32, wp: usize, lp: isize) -> bool {
     }
     // dead, the failed end held (death.rs): Backspace, or the pad's Drop button (its tap posts G, PAD_TAG) = give up
     // (the game's own "mission failed")
-    if down && !repeat && (wp == 0x08 || (wp == 0x47 && lp & PAD_TAG != 0)) && DH_HELD.load(SeqCst) != 0 && respawns_left() > 0
+    if down && !repeat && (wp == 0x08 || (wp == 0x47 && lp & PAD_TAG != 0)) && dh_failed_held() && respawns_left() > 0
         && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } { dh_release(); return true; }
+    // MISSION COMPLETE is up: the mission is over, nothing to save or load in it (a menu over it gets the key as before)
+    if down && wp != 0 && (wp == key || wp == CK_SAVE_KEY.load(SeqCst) || wp == CK_LOAD_KEY.load(SeqCst)) && dh_won()
+        && match &NAV { Some(nv) => pointer(nv).is_none(), None => false } { SV_WON_KEYS.fetch_add(1, SeqCst); if kw() && lp & (1 << 30) == 0 { say(MSG_WON); } return true; }
     // F5 / F9 (CheckpointSaveKey / CheckpointLoadKey): this system's quicksave slot - same file format, the full
     // restore; the old checkpoint-by-replay (checkpoint.rs ck_save / c47_checkpoint.bin) only runs with saves off
     let (qs, ql) = (CK_SAVE_KEY.load(SeqCst), CK_LOAD_KEY.load(SeqCst));
@@ -863,11 +1477,16 @@ pub(crate) unsafe fn sv_key(h: usize, msg: u32, wp: usize, lp: isize) -> bool {
         if pointer(nv).is_some() || laptop_up() {
             // F9 over the briefing laptop or a menu in the mission: the key still goes to it, but say why no load
             // (owner 2026-12-09) - not over the front-end menus (no 47 yet: nothing to load into)
-            if wp == ql && !repeat && (laptop_up() || SV_HERO.load(SeqCst) != 0) { say(MSG_LOAD_NOT_YET); }
+            if wp == ql && !repeat && (laptop_up() || SV_HERO.load(SeqCst) != 0) && !(kw() && crate::window::keys_screen_up()) { say(if kw() { up_msg(false) } else { MSG_LOAD_NOT_YET }); }
+            // F5 there: the same, with the reason that counts (not while a key is being bound)
+            if kw() && wp == qs && !repeat && (laptop_up() || SV_HERO.load(SeqCst) != 0) && !crate::window::keys_screen_up() {
+                say(if SV_DIFF.load(SeqCst) == 2 { MSG_PRO } else if !can_save() { MSG_NONE_LEFT } else { up_msg(true) });
+            }
             SV_F5.store(2, SeqCst); return false;
         }
         if repeat { return true; }
-        if CK_PHASE.load(SeqCst) != 0 || RS_STATE.load(SeqCst) != 0 || SV_LOADING.load(SeqCst) != 0 || SV_PEND.load(SeqCst) != 0 { SV_KEY_BUSY.fetch_add(1, SeqCst); SV_F5.store(3, SeqCst); return true; }
+        if CK_PHASE.load(SeqCst) != 0 || RS_STATE.load(SeqCst) != 0 || SV_LOADING.load(SeqCst) != 0 || SV_PEND.load(SeqCst) != 0 { SV_KEY_BUSY.fetch_add(1, SeqCst); SV_F5.store(3, SeqCst);
+            crate::save_keys::kw_note(if wp == qs { crate::save_keys::SAVE } else { crate::save_keys::LOAD }); return true; }
         let hr = hero(nv);
         if hr == 0 || !ok(hr, 0x3030) || ((hr + 0x3024) as *const i32).read_unaligned() <= 0 {   // dead: no F5 / F9
             let f = if hr == 0 { 4 } else if !ok(hr, 0x3030) { 14 } else { 24 };
@@ -875,20 +1494,16 @@ pub(crate) unsafe fn sv_key(h: usize, msg: u32, wp: usize, lp: isize) -> bool {
             SV_F5.store(f, SeqCst); return true;
         }
         SV_HWND.store(h, SeqCst);
-        if wp == qs {
-            if SV_DIFF.load(SeqCst) == 2 { say(MSG_PRO); }             // Professional: no saves, F5 does nothing
-            else if !can_save() { say(MSG_NONE_LEFT); }                // a quicksave counts against Normal's 5
-            else { SV_F5.store(5, SeqCst); SV_SHOT_NOW.store(3, SeqCst); }                     // thumbnail first (sv_swap), then WM_SV 7
-        } else if slot_head(level_print(nv) as u32, QUICK).is_some() {
-            SV_PEND.store(QUICK + 1, SeqCst); SV_PEND_AT.store(now() as usize, SeqCst); say(MSG_LOADING);
-            SV_F9_N.fetch_add(1 | (crate::load_lock::lk_locked() as usize) << 8 | ((lp as usize >> 16 & 0xff) << 16), SeqCst);   // tests
-        } else { say(MSG_NO_QUICK); }
+        quick_key(nv, wp == qs, lp);
         return true;
     }
     if !down || wp != key || key == 0 { return false; }
     if repeat { return true; }
     let nv = match &NAV { Some(n) => n, None => return false };
-    if laptop_up() || CK_PHASE.load(SeqCst) != 0 || RS_STATE.load(SeqCst) != 0 || SV_LOADING.load(SeqCst) != 0 { return true; }
+    if laptop_up() || CK_PHASE.load(SeqCst) != 0 || RS_STATE.load(SeqCst) != 0 || SV_LOADING.load(SeqCst) != 0 {
+        if kw() { say(if !laptop_up() { MSG_BUSY } else if crate::laptop::lsp_unasked() { MSG_START_FIRST } else { MSG_LAPTOP_F6 }); }
+        return true;
+    }
     if SV_DIFF.load(SeqCst) == 2 { say(MSG_PRO); return true; }
     let hr = hero(nv);
     if hr == 0 || !ok(hr, 0x3030) || ((hr + 0x3024) as *const i32).read_unaligned() <= 0 { return true; }
@@ -898,11 +1513,34 @@ pub(crate) unsafe fn sv_key(h: usize, msg: u32, wp: usize, lp: isize) -> bool {
     true
 }
 
+/// Game thread: carry out an F5 (`save`) / F9: a living 47 in the mission, nothing up, nothing running.
+unsafe fn quick_key(nv: &Nav, save: bool, lp: isize) {
+    crate::save_keys::kw_done(save);
+    if save {
+        if SV_DIFF.load(SeqCst) == 2 { say(MSG_PRO); }             // Professional: no saves, F5 does nothing
+        else if !can_save() { say(MSG_NONE_LEFT); }                // a quicksave counts against Normal's 5
+        else if kw() && items_due() { SV_F5.store(8, SeqCst); crate::save_keys::kw_note(crate::save_keys::SAVE); }   // carried out after the load's items check
+        else { SV_F5.store(5, SeqCst); SV_SHOT_NOW.store(3, SeqCst); }                     // thumbnail first (sv_swap), then WM_SV 7
+    } else if let Some(slot) = newest_slot(level_print(nv) as u32) {
+        SV_MENU_OFF.store(0, SeqCst);
+        SV_PEND_AT.store(now() as usize, SeqCst); SV_PEND.store(slot + 1, SeqCst); say(MSG_LOADING);   // (the stamp first: the worker reads both)
+        SV_F9_N.fetch_add(1 | (crate::load_lock::lk_locked() as usize) << 8 | ((lp as usize >> 16 & 0xff) << 16), SeqCst);   // tests
+    } else { say(MSG_NO_QUICK); }
+}
+
 /// Game thread: WM_SV.
 pub(crate) unsafe fn sv_message(h: usize, wp: usize) {
     if wp & 0x100 != 0 {
         SV_ERR.store(0x80, SeqCst);
-        if !sv_load(h, wp & 0xff) { say(MSG_FAILED); }
+        // 47 died between the key and now (the worker hands the load over 0.6 s or more after F9 / the screen's Load;
+        // nightly 12-24, messy C1_4 step 22: under fire, dead in that gap). The restart's own kill then refused
+        // (already dead), and the answer was "That save could not be loaded", sv_err 6, the death screen left to the
+        // player. A dead 47 = the respawn's route (the death screen pressed through), no respawn counted.
+        // Not where a death leads nowhere (the soft load's level). ini [Saves] LoadWhenDead=0 = as before (MUTATE).
+        let dead = SV_LOAD_DEAD_ON.load(SeqCst) != 0 && !crate::checkpoint::ck_soft_ok() && match &NAV {
+            Some(nv) => { let hr = hero(nv); hr != 0 && ok(hr, 0x3030) && ((hr + 0x3024) as *const i32).read_unaligned() <= 0 }, None => false };
+        if !sv_load_as(h, wp & 0xff, dead) { say(MSG_FAILED); }
+        else if dead { SV_LOAD_DEAD.fetch_add(1, SeqCst); dh_release(); }   // a failed end already held: it runs now (as sv_respawn)
         crate::load_lock::lk_bridge(false);                          // SV_LOADING (or the failure) took over
     } else if wp == 2 {
         // its item messages to 47 only in 47's own scene (checkpoint.rs hero_ids_ok): else the worker posts this
@@ -922,49 +1560,106 @@ pub(crate) unsafe fn sv_message(h: usize, wp: usize) {
                 crate::restart::rs_press(h, 0x1b, 0x01);
             }
             if n < 60 { SV_LOADING.store(3, SeqCst); SV_LOAD_AT.store(now().wrapping_add(400) as usize, SeqCst); }
-            else { SV_LOADING.store(0, SeqCst); SV_ERR.store(9, SeqCst); say(MSG_FAILED); }
+            // (the count back to 0: else the next load that needs one deferral failed at once)
+            else { SV_DEFER.store(0, SeqCst); SV_LOADING.store(0, SeqCst); SV_ERR.store(9, SeqCst); SV_LOAD_FAILS.fetch_add(1, SeqCst); say_long(MSG_FAILED); }
             return;
         }
         SV_DEFER.store(0, SeqCst); SV_MENU_ESC.store(0, SeqCst);
-        SV_LOADING.store(0, SeqCst); sv_place_living();
+        SV_PLACING.store(1, SeqCst); SV_LOADING.store(0, SeqCst); sv_place_living(); SV_PLACING.store(0, SeqCst);
+        if let Some(nv) = &NAV { crate::save_keys::KW_HERE.store(level_print(nv), SeqCst); }   // the mission a remembered F5 / F9 belongs to
+        crate::playtest::pt_rebase();                             // the session log: the restored states are no events
+        crate::saves_menu::sm_load_done();                        // the scene 2 s from now -> loads\ (save browser)
+        // every finished load (in the mission, main menu, scenario): the Easy autosave a full interval from now - else the
+        // deadline armed at the mission's first 47 (long past after a menu load) fired right after the load (12-23)
+        SV_AUTO_AT.store(now().wrapping_add(SV_AUTO_MS.load(SeqCst) as u32) as usize, SeqCst);
+        // a main-menu load (Q52): the save's difficulty from now on (the mission's start set the profile's)
+        let md = SV_MENU_DIFF.swap(0, SeqCst);
+        if md != 0 { crate::respawn::rp_set_difficulty(md - 1); }
         SV_DIFF_AT.store(now().wrapping_add(8_000) as usize | 1, SeqCst);       // the load-diff report 8 s later
         SV_PW_AT.store(now().wrapping_add(2_500) as usize | 1, SeqCst);
+        SV_ITEMS_SINCE.store(now() as usize | 1, SeqCst); SV_ITEMS_RUN.store(0, SeqCst);
         SV_ITEMS_AT.store(now().wrapping_add(1_500) as usize | 1, SeqCst);                   // 47's inventory checked once more (a race with the world drop)
-        SV_HELD_TRY.store(0, SeqCst);
+        SV_HELD_TRY.store(0, SeqCst); SV_WI_TRY.store(0, SeqCst);
+        WI_PICK_N.store(0, SeqCst);                               // from here on a pickup is the player's own (sv_note_pick)
         PK_ROUND.store(0, SeqCst); PK_N = 0; SV_PK_AT.store(now().wrapping_add(2_500) as usize | 1, SeqCst);
     } else if wp == 3 {
         let nv = match &NAV { Some(n) => n, None => return };
         if SV_UP.load(SeqCst) == 0 && pointer(nv).is_none() && !laptop_up() {
             if sv_save(0) { say(MSG_AUTO); }
-            else if matches!(SV_BLOCK_NOW.load(SeqCst), 2 | 3) { SV_AUTO_AT.store(now().wrapping_add(1_000) as usize, SeqCst); }   // falling / a car moving: again in a second
+            else if SV_BLOCK_NOW.load(SeqCst) == BLOCK_WRITE { say(MSG_NOT_SAVED); }
+            else if matches!(SV_BLOCK_NOW.load(SeqCst), 2 | 3 | BLOCK_LADDER) { SV_AUTO_AT.store(now().wrapping_add(1_000) as usize, SeqCst); }   // falling / a car moving / on a ladder: again in a second
         }
     } else if wp == 4 {
         let _ = h;
         open_screen();
     } else if wp == 6 {
         scene_baseline();
+        // a fresh mission start: levels.ini learns this mission's fingerprint (saves from before levels.ini, or from a
+        // build whose fingerprint was another, get their name once their mission is played)
+        if let Some(nv) = &NAV { let level = level_print(nv) as u32; crate::save_keys::KW_HERE.store(level as usize, SeqCst); let mut path = [0u8; 300];
+            if level != 0 && sv_path(&mut path, level, 0, b"sav", true) != 0 { crate::saves_menu::sm_note_mission(nv, level, &path); } }
     } else if wp == 8 {
         load_diff_report();
+    } else if wp == 13 {
+        walker_watch();
+    } else if wp == 14 {
+        ms_lc_write();
     } else if wp == 12 {
         pw_sweep();
     } else if wp == 11 {
         pw_restore();
     } else if wp == 10 {
         // after a load's item steps (47's start items removed by message, world items dropped / picked): the inventory is the saved one again
-        if let Some(nv) = &NAV { let h = hero(nv); let ck = &*core::ptr::addr_of!(SV_CK); if h != 0 && ok(h, 0x3030) && ck.valid { crate::checkpoint::ck_items_trim(nv, h, ck); crate::checkpoint::held_restore(nv, h, ck, (*core::ptr::addr_of!(SV_TAIL)).spare[5]); } }
+        // (the load's own copies: CK = the loaded save's 47 since sv_load_as, SV_LOAD_HELD; SV_CK / SV_TAIL are a later save's)
+        let own = SV_OWN_MAP.load(SeqCst) != 0;
+        let (ck, held) = if own { (&*core::ptr::addr_of!(CK), SV_LOAD_HELD.load(SeqCst) as u32) } else { (&*core::ptr::addr_of!(SV_CK), (*core::ptr::addr_of!(SV_TAIL)).spare[5]) };
+        // first: the saved loose items are all there (witems_verify) - 47's surplus is what a lost drop left with him
+        if let Some(nv) = &NAV { if ck.valid {
+            let hd = &*core::ptr::addr_of!(SV_HEAD);
+            if witems_verify(nv, ck, &*core::ptr::addr_of!(SV_ITEMS), (hd.spare[2] as usize).min(MAX_WITEMS)) && SV_WI_TRY.fetch_add(1, SeqCst) < 6 {
+                SV_ITEMS_AT.store(now().wrapping_add(500) as usize | 1, SeqCst); SV_ITEMS_RUN.store(0, SeqCst);
+                return;
+            }
+        } }
+        if let Some(nv) = &NAV { let h = hero(nv); if h != 0 && ok(h, 0x3030) && ck.valid { crate::checkpoint::ck_items_trim(nv, h, ck); crate::checkpoint::held_restore(nv, h, ck, held); } }
         // the saved held item not in the inventory yet (test_saves_held under a busy machine: the fibre wire came
         // back after this check, 47 stayed empty-handed): look again every second, 8 times
         if crate::checkpoint::held_result() == 4 && SV_HELD_TRY.fetch_add(1, SeqCst) < 8 {
             SV_ITEMS_AT.store(now().wrapping_add(1_000) as usize | 1, SeqCst);
         }
+        SV_ITEMS_RUN.store(0, SeqCst);
     } else if wp == 9 {
         patrol_kick();
     } else if wp == 7 {                                              // F5, the thumbnail taken
         SV_F5.store(6, SeqCst);
         let nv = match &NAV { Some(n) => n, None => return };
         if SV_UP.load(SeqCst) == 0 && pointer(nv).is_none() && !laptop_up() && can_save() {
-            if sv_save(QUICK) { say(MSG_QUICK); } else { say(block_msg(MSG_FAILED)); }
+            // Q51 (owner 12-22): every F5 is a NEW save in the first free slot - nothing is overwritten; all 98 used =
+            // "slots full" (delete one in the F6 screen). QuickNewSlot=0: the old one quicksave slot.
+            let slot = if SV_QUICK_NEW.load(SeqCst) != 0 { free_slot(level_print(nv) as u32) } else { Some(QUICK) };
+            match slot {
+                None => { say(MSG_FULL); SV_F5.store(7, SeqCst); }
+                Some(s) => {
+                    SV_SAVE_QUICK.store(1, SeqCst);
+                    let ok = sv_save(s);
+                    SV_SAVE_QUICK.store(0, SeqCst);
+                    if ok { say(MSG_QUICK); } else { say(block_msg(if kw() { MSG_NOT_SAVED } else { MSG_FAILED })); }
+                }
+            }
         }
+        // a menu / the laptop came up between the key and its picture: nothing was written - nobody may trust a save
+        // that is not there
+        else if kw() { say_long(if can_save() { MSG_NOT_SAVED_MENU } else { MSG_NONE_LEFT }); }
+    } else if wp == 15 {                                             // a remembered F5 / F9 (save_keys.rs): the game is free
+        let nv = match &NAV { Some(n) => n, None => return };
+        let hr = hero(nv);
+        let alive = if hr == 0 || !ok(hr, 0x3030) { None } else { Some(((hr + 0x3024) as *const i32).read_unaligned() > 0) };
+        let key = crate::save_keys::kw_take(if alive == Some(true) { level_print(nv) } else { 0 }, alive);
+        if key == 0 { return; }
+        let save = key == crate::save_keys::SAVE;
+        if SV_UP.load(SeqCst) != 0 || pointer(nv).is_some() || laptop_up() { say(if save { MSG_NOT_SAVED_MENU } else { up_msg(false) }); return; }
+        SV_HWND.store(h, SeqCst);
+        quick_key(nv, save, 0);
     }
 }
 
@@ -996,13 +1691,14 @@ fn respawns_left() -> usize {
 
 /// SwapBuffers (game thread): once per held failed end, find the newest save and make the death screen's line.
 unsafe fn death_prepare() {
-    let held = DH_HELD.load(SeqCst);
+    let held = if dh_failed_held() { DH_HELD.load(SeqCst) } else { 0 };   // not the end of a won mission
     if held == 0 { SV_DEATH_FOR.store(0, SeqCst); return; }
     if SV_DEATH_FOR.swap(held, SeqCst) == held { return; }
     let nv = match &NAV { Some(n) => n, None => return };
-    sv_list(level_print(nv) as u32);                             // newest first; the screen isn't up while dead
+    let level = level_print(nv);
+    sv_list(level as u32);                                       // newest first; the screen isn't up while dead
     let slot = if LIST_N > 0 { (*core::ptr::addr_of!(LIST))[0].slot as usize + 1 } else { 0 };
-    SV_DEATH_SLOT.store(slot, SeqCst);
+    SV_DEATH_SLOT.store(slot, SeqCst); SV_DEATH_LEVEL.store(level, SeqCst);
     // playtest 006: big outlined lines (overlay.rs ov_draw_prompt, '|' = next line); keys, then the controller's buttons
     let left = respawns_left();
     for pad in [false, true] {
@@ -1041,7 +1737,7 @@ pub(crate) unsafe fn sv_death_text() -> Option<&'static [u8]> {
 
 /// Input while dead with the failed end held (screen down). true = used.
 unsafe fn death_action(h: usize, a: Action, repeat: bool) -> bool {
-    if repeat || SV_ON.load(SeqCst) == 0 || DH_HELD.load(SeqCst) == 0 || respawns_left() == 0 { return false; }
+    if repeat || SV_ON.load(SeqCst) == 0 || !dh_failed_held() || respawns_left() == 0 { return false; }
     if match &NAV { Some(nv) => pointer(nv).is_some(), None => true } { return false; }
     match a {
         Action::Back => { dh_release(); true }
@@ -1058,7 +1754,7 @@ unsafe fn death_action(h: usize, a: Action, repeat: bool) -> bool {
 /// at 20:24) and the curtain with its theme stayed over the laptop's own music. No save (or one that fails to start)
 /// now = the plain end, no curtain, nothing loaded.
 unsafe fn sv_respawn(h: usize) -> bool {
-    if SV_DEATH_FOR.load(SeqCst) != DH_HELD.load(SeqCst) || RS_STATE.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0 { return false; }
+    if !dh_failed_held() || SV_DEATH_FOR.load(SeqCst) != DH_HELD.load(SeqCst) || RS_STATE.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0 { return false; }
     let slot = SV_DEATH_SLOT.load(SeqCst);
     if slot == 0 { SV_NO_SAVE_ENDS.fetch_add(1, SeqCst); return false; }
     SV_HWND.store(h, SeqCst);
@@ -1083,35 +1779,78 @@ pub(crate) unsafe fn sv_tick(t: u32) {
         let idle = SV_LOADING.load(SeqCst) == 0 && CK_PHASE.load(SeqCst) == 0 && RS_STATE.load(SeqCst) == 0 && SV_PEND.load(SeqCst) == 0;
         let at = SV_LS_IDLE.load(SeqCst);
         if !idle { SV_LS_IDLE.store(0, SeqCst); }
-        else if at == 0 { SV_LS_IDLE.store(t as usize | 1, SeqCst); }
-        else if t.wrapping_sub(at as u32) >= 300 { SV_LS_IDLE.store(0, SeqCst); ls_hide(); }
-    }
+        else if at == 0 { SV_LS_IDLE.store((t as usize).max(1), SeqCst); }
+        else if el(t, at as u32, 1) >= 300 { SV_LS_IDLE.store(0, SeqCst); ls_hide(); }
+        // the last net (finding 3): whatever still runs, the curtain is not up for longer than the load's own budget
+        // (SV_LOADING 2: RS_BUDGET_MS + 60 s, which ends the replay too) plus a margin
+        let up = SV_LS_AT.load(SeqCst);
+        if up == 0 { SV_LS_AT.store((t as usize).max(1), SeqCst); }
+        else if el(t, up as u32, 2) > LS_CAP_MS { SV_LS_IDLE.store(0, SeqCst); SV_LS_CAPPED.fetch_add(1, SeqCst); ls_hide(); }
+    } else { SV_LS_AT.store(0, SeqCst); }
     let nv = match &NAV { Some(n) => n, None => return };
     let post = match nv.post { Some(p) => p, None => return };
     sv_fall_tick(nv, t);
     let hw = SV_HWND.load(SeqCst);
+    crate::save_keys::kw_tick(t, hw);
     let pend = SV_PEND.load(SeqCst);
     if pend != 0 && hw != 0 {
         // the mission runs again (time back to normal) for a moment before 47 is ended for the restart
-        if !menu_up_worker(t) && !laptop_up() {
+        if !crate::menu::pointer_real_worker(t) && !laptop_up() {
             let since = SV_RUN_SINCE.load(SeqCst);
-            if since == 0 { SV_RUN_SINCE.store(t as usize | 1, SeqCst); }
-            else if t.wrapping_sub(since as u32) >= 600 {
+            if since == 0 { SV_RUN_SINCE.store((t as usize).max(1), SeqCst); }
+            else if el(t, since as u32, 3) >= 600 {
                 crate::load_lock::lk_bridge(true);                       // the input lock spans the hand-over to the game thread
                 SV_PEND.store(0, SeqCst); SV_RUN_SINCE.store(0, SeqCst); post(hw, WM_SV, 0x100 | (pend - 1), 0);
             }
-        } else { SV_RUN_SINCE.store(0, SeqCst); }
-        if SV_PEND.load(SeqCst) != 0 && t.wrapping_sub(SV_PEND_AT.load(SeqCst) as u32) > 8000 {
+        } else {
+            SV_RUN_SINCE.store(0, SeqCst);
+            // the plugin's own Esc passes the lock (restart.rs rs_press); again only if a menu is still up long after the last
+            // one: an Esc in the mission would open the pause menu
+            let left = SV_MENU_OFF.load(SeqCst);
+            if left != 0 && !laptop_up() && due(SV_MENU_OFF_AT.load(SeqCst), t) {
+                SV_MENU_OFF.store(left - 1, SeqCst); SV_MENU_OFF_AT.store(t.wrapping_add(1_500) as usize, SeqCst);
+                crate::restart::rs_press(hw, 0x1b, 0x01);
+            }
+        }
+        // (signed: the game thread stamps SV_PEND_AT after this pass read its t - sv_pure.rs)
+        if SV_PEND.load(SeqCst) != 0 && sv_pure::waited_over(t, SV_PEND_AT.load(SeqCst) as u32, 8000) {
             SV_PEND.store(0, SeqCst); SV_ERR.store(1, SeqCst); say(MSG_FAILED);
         }
     }
     match SV_LOADING.load(SeqCst) {
-        1 => { if CK_PHASE.load(SeqCst) != 0 { SV_LOADING.store(2, SeqCst); SV_LOAD_AT.store(t.wrapping_add(RS_BUDGET_MS + 60_000) as usize, SeqCst); }
-               else if due(SV_LOAD_AT.load(SeqCst), t) { SV_LOADING.store(0, SeqCst); } }
-        2 => { if CK_PHASE.load(SeqCst) == 0 { SV_LOADING.store(3, SeqCst); SV_LOAD_AT.store(t.wrapping_add(400) as usize, SeqCst); }
-               else if due(SV_LOAD_AT.load(SeqCst), t) { SV_LOADING.store(0, SeqCst); SV_ERR.store(7, SeqCst); } }
+        1 => { if CK_PHASE.load(SeqCst) != 0 || CK_END.load(SeqCst) != 0 { SV_LOADING.store(2, SeqCst); SV_LOAD_AT.store(t.wrapping_add(RS_BUDGET_MS + 60_000) as usize, SeqCst); }
+               else if due(SV_LOAD_AT.load(SeqCst), t) {
+                   SV_LOADING.store(0, SeqCst);
+                   if kw() { SV_ERR.store(11, SeqCst); SV_LOAD_FAILS.fetch_add(1, SeqCst); say_long(MSG_LOAD_STUCK); }   // the restart never began
+               } }
+        // finding 1: CK_PHASE 0 is also every give-up of the replay; the living / doors / items / scene values are
+        // restored only after a finished step 2 (CK_END 1). Else the load failed: the fresh mission stays as it is,
+        // the curtain comes down, F5 / F9 work again. ([Saves] LoadDoneCheck=0: as before - the MUTATE switch.)
+        2 => { if CK_PHASE.load(SeqCst) == 0 {
+                   let end = CK_END.load(SeqCst);
+                   if end == crate::checkpoint::CK_END_LEVEL {
+                       // (first: also with LoadDoneCheck=0, no restore into another mission) a main-menu load reached
+                       // another mission than it went for. Its fingerprint the save's = levels.ini named the wrong
+                       // mission: forgotten (unknown until the mission is played again); else the route went wrong
+                       SV_LOADING.store(0, SeqCst); SV_ERR.store(10 | end << 8, SeqCst); SV_LOAD_FAILS.fetch_add(1, SeqCst);
+                       sv_menu_undo();
+                       if crate::checkpoint::CK_NAME_WRONG.swap(0, SeqCst) != 0 {
+                           let level = CK_LEVEL.load(SeqCst) as u32;
+                           let mut path = [0u8; 300];
+                           if sv_path(&mut path, level, 0, b"sav", false) != 0 { crate::saves_menu::sm_forget_level(level, &path); }
+                       }
+                       say_long(MSG_UNKNOWN);
+                   }
+                   else if end == CK_END_DONE || SV_DONE_CHECK.load(SeqCst) == 0 { SV_LOADING.store(3, SeqCst); SV_LOAD_AT.store(t.wrapping_add(400) as usize, SeqCst); }
+                   else { SV_LOADING.store(0, SeqCst); SV_ERR.store(10 | end << 8, SeqCst); SV_LOAD_FAILS.fetch_add(1, SeqCst); sv_menu_undo(); say_long(MSG_FAILED); }
+               }
+               else if due(SV_LOAD_AT.load(SeqCst), t) {
+                   // the whole load's budget: the replay is ended too (it held the curtain, F5 / F9 and the lock)
+                   crate::checkpoint::ck_abort();
+                   SV_LOADING.store(0, SeqCst); SV_ERR.store(7, SeqCst); SV_LOAD_FAILS.fetch_add(1, SeqCst); sv_menu_undo(); say_long(MSG_FAILED);
+               } }
         3 => { if due(SV_LOAD_AT.load(SeqCst), t) && hw != 0 { SV_LOADING.store(4, SeqCst); SV_LOAD_AT.store(t.wrapping_add(5_000) as usize, SeqCst); post(hw, WM_SV, 2, 0); } }
-        4 => { if due(SV_LOAD_AT.load(SeqCst), t) { SV_LOADING.store(0, SeqCst); SV_ERR.store(8, SeqCst); } }
+        4 => { if due(SV_LOAD_AT.load(SeqCst), t) { SV_LOADING.store(0, SeqCst); SV_ERR.store(8, SeqCst); SV_LOAD_FAILS.fetch_add(1, SeqCst); sv_menu_undo(); say_long(MSG_FAILED); } }
         _ => {}
     }
     // a new 47 that no load / respawn made = the mission started fresh: the save count starts again
@@ -1130,7 +1869,7 @@ pub(crate) unsafe fn sv_tick(t: u32) {
         if h != SV_HERO.swap(h, SeqCst) && h != 0 {
             let keep = SV_KEEP.swap(0, SeqCst) != 0;                 // a respawn's 47 (its load or restart)
             if SV_LOADING.load(SeqCst) == 0 && CK_PHASE.load(SeqCst) == 0 && SV_PEND.load(SeqCst) == 0 {
-                if !keep { SV_USED.store(0, SeqCst); SV_RESP_USED.store(0, SeqCst); }
+                if !keep { SV_USED.store(0, SeqCst); SV_RESP_USED.store(0, SeqCst); crate::saves_menu::sm_run_new(); }   // a new playthrough (save browser)
                 time_reset();                                        // a fresh copy of the level: its own clock
                 SV_AUTO_AT.store(t.wrapping_add(SV_AUTO_MS.load(SeqCst) as u32) as usize, SeqCst);
             }
@@ -1148,9 +1887,17 @@ pub(crate) unsafe fn sv_tick(t: u32) {
     if pb != 0 && due(pb, t) && hw != 0 && SV_LOADING.load(SeqCst) == 0 && CK_PHASE.load(SeqCst) == 0 && RS_STATE.load(SeqCst) == 0 {
         SV_PW2_AT.store(0, SeqCst); post(hw, WM_SV, 12, 0);
     }
+    let ma = MS_AT.load(SeqCst);
+    if ma != 0 && due(ma, t) && hw != 0 && SV_LOADING.load(SeqCst) == 0 && CK_PHASE.load(SeqCst) == 0 && RS_STATE.load(SeqCst) == 0 {
+        MS_AT.store(0, SeqCst); post(hw, WM_SV, 14, 0);
+    }
+    let wa = SV_WW_AT.load(SeqCst);
+    if wa != 0 && due(wa, t) && hw != 0 && SV_LOADING.load(SeqCst) == 0 && CK_PHASE.load(SeqCst) == 0 && RS_STATE.load(SeqCst) == 0 {
+        SV_WW_AT.store(0, SeqCst); post(hw, WM_SV, 13, 0);
+    }
     let ia = SV_ITEMS_AT.load(SeqCst);
     if ia != 0 && due(ia, t) && hw != 0 && SV_LOADING.load(SeqCst) == 0 && CK_PHASE.load(SeqCst) == 0 && RS_STATE.load(SeqCst) == 0 {
-        SV_ITEMS_AT.store(0, SeqCst); post(hw, WM_SV, 10, 0);
+        SV_ITEMS_RUN.store(1, SeqCst); SV_ITEMS_AT.store(0, SeqCst); post(hw, WM_SV, 10, 0);
     }
     let pk = SV_PK_AT.load(SeqCst);
     if pk != 0 && due(pk, t) && hw != 0 && SV_LOADING.load(SeqCst) == 0 && CK_PHASE.load(SeqCst) == 0 && RS_STATE.load(SeqCst) == 0 {
@@ -1163,7 +1910,7 @@ pub(crate) unsafe fn sv_tick(t: u32) {
     let am = SV_AUTO_MS.load(SeqCst);
     if SV_DIFF.load(SeqCst) == 0 && am != 0 && hw != 0 && SV_HERO.load(SeqCst) != 0 && due(SV_AUTO_AT.load(SeqCst), t)
         && SV_UP.load(SeqCst) == 0 && SV_LOADING.load(SeqCst) == 0 && CK_PHASE.load(SeqCst) == 0 && RS_STATE.load(SeqCst) == 0
-        && !laptop_up() && !menu_up_worker(t) {
+        && !laptop_up() && !crate::menu::pointer_real_worker(t) {
         SV_AUTO_AT.store(t.wrapping_add(am as u32) as usize, SeqCst);
         post(hw, WM_SV, 3, 0);
     }
@@ -1261,6 +2008,53 @@ unsafe fn shoot(g: &Gl, x: &Gx, cw: i32, ch: i32, pending: bool) {
     SV_SHOTS.fetch_add(1, SeqCst);
 }
 
+/// Start a periodic shot: read the back buffer once into FRAME; the filter then runs in slices (filter_slice).
+/// false = the frame does not fit (very large window): the caller does the one-go shoot().
+unsafe fn shoot_start(g: &Gl, x: &Gx, cw: i32, ch: i32) -> bool {
+    let (w, h) = (cw.min(8192) as usize, ch as usize);
+    if w * h * 4 > FRAME_MAX { return false; }
+    (g.push_cattrib)(1);
+    for (p, v) in [(0x0d05u32, 1i32), (0x0d02, 0), (0x0d03, 0), (0x0d04, 0)] { (g.pixel_store)(p, v); }
+    (g.push_attrib)(0x20);
+    (x.read_buf)(0x0405);
+    (x.read)(0, 0, w as i32, h as i32, 0x80e1, 0x1401, core::ptr::addr_of_mut!(FRAME) as *mut u8);
+    (g.pop_attrib)();
+    (g.pop_cattrib)();
+    FRAME_W = w; FRAME_H = h; FIL_ROW = 0;
+    SV_PENDING.store(0, SeqCst);
+    true
+}
+
+/// The next FIL_PER thumbnail rows of the periodic shot (same box filter as shoot()); the last slice publishes it.
+unsafe fn filter_slice() {
+    if FIL_ROW >= TH { return; }
+    let (wu, ch) = (FRAME_W, FRAME_H as i32);
+    let src = &*core::ptr::addr_of!(FRAME);
+    let s = &mut *core::ptr::addr_of_mut!(SHOT_NEW);
+    let end = (FIL_ROW + FIL_PER).min(TH);
+    for ty in FIL_ROW..end {
+        let (y0, y1) = ((ty as i32 * ch) / TH as i32, (((ty + 1) as i32 * ch) / TH as i32).max((ty as i32 * ch) / TH as i32 + 1));
+        let span = (y1 - y0) as usize;
+        let k = span.min(ROWS_MAX);
+        let sy = (y0 + ((span - k) / 2) as i32) as usize;
+        for tx in 0..TW {
+            let (x0, x1) = (tx * wu / TW, ((tx + 1) * wu / TW).max(tx * wu / TW + 1));
+            let cspan = x1 - x0; let kc = cspan.min(4);
+            let mut acc = [0u32; 3]; let mut n = 0u32;
+            for r in 0..k {
+                for c in 0..kc {
+                    let o = 4 * ((sy + r) * wu + x0 + (2 * c + 1) * cspan / (2 * kc));
+                    acc[0] += src[o + 2] as u32; acc[1] += src[o + 1] as u32; acc[2] += src[o] as u32; n += 1;
+                }
+            }
+            let d = 3 * (ty * TW + tx);
+            for i in 0..3 { s[d + i] = ((acc[i] + n / 2) / n.max(1)) as u8; }
+        }
+    }
+    FIL_ROW = end;
+    if end >= TH { SV_PENDING.store(1, SeqCst); }
+}
+
 unsafe fn font(g: &Gl, hdc: usize, fh: i32) -> bool {
     let ctx = (g.get_ctx)();
     if ctx == 0 { return false; }
@@ -1299,6 +2093,12 @@ unsafe fn text(g: &Gl, x: f32, y: f32, t: &Txt, c: (f32, f32, f32)) {
     (g.color)(0.0, 0.0, 0.0, 1.0); (g.raster)(x + 1.0, y - 1.0); (g.call_lists)(t.n as i32, 0x1401, t.b.as_ptr());
     (g.color)(c.0, c.1, c.2, 1.0); (g.raster)(x, y); (g.call_lists)(t.n as i32, 0x1401, t.b.as_ptr());
 }
+/// A playthrough's label: its start "12-23 03:10", or "Older saves" (saves from before the browser).
+fn run_txt(t: &mut Txt, run: u32) {
+    if run == 0 { t.s(b"Older saves"); return; }
+    let w = crate::saves_menu::run_time(run);
+    t.num(w[1] as usize, 2).s(b"-").num(w[2] as usize, 2).s(b" ").num(w[3] as usize, 2).s(b":").num(w[4] as usize, 2);
+}
 fn time_txt(t: &mut Txt, tm: &[u16; 8]) {
     t.num(tm[0] as usize, 4).s(b"-").num(tm[1] as usize, 2).s(b"-").num(tm[3] as usize, 2).s(b"  ")
         .num(tm[4] as usize, 2).s(b":").num(tm[5] as usize, 2);
@@ -1325,29 +2125,74 @@ unsafe fn draw_screen(g: &Gl, x: &Gx, hdc: usize, cw: i32, ch: i32) {
     let white = (0.92, 0.92, 0.88); let grey = (0.6, 0.6, 0.58); let red = (0.95, 0.35, 0.3);
     let diff = SV_DIFF.load(SeqCst);
     let mut tt = Txt::new();
-    tt.s(b"SAVE / LOAD    ");
+    tt.s(if SV_ALL.load(SeqCst) != 0 || SV_LOAD_ONLY.load(SeqCst) != 0 { &b"LOAD GAME    "[..] } else { b"SAVE / LOAD    " });
+    if SV_ALL.load(SeqCst) != 0 {
+        let m = SV_TREE_M.load(SeqCst);
+        let code = if m < crate::saves_menu::MISSIONS.len() { crate::saves_menu::MISSIONS[m].0 }
+                   else if m == crate::saves_menu::SCN_MI as usize { &b"Scenarios"[..] } else { &b"????"[..] };
+        match tree_level() {
+            0 => { tt.s(b"pick a mission"); let mb = SV_DISK_MB.load(SeqCst); if mb >= 200 { tt.s(b"   (saves: ").num(mb, 1).s(b" MB)"); } }
+            1 if m == crate::saves_menu::SCN_MI as usize => { tt.s(b"Scenarios: saves set up to test something"); }
+            1 => { tt.s(code).s(b": pick a playthrough"); }
+            2 => { tt.s(code).s(b"  "); run_txt(&mut tt, SV_TREE_R.load(SeqCst) as u32); }
+            _ => { tt.s(b"every mission, newest first"); }
+        }
+    } else {
     match diff {
         0 => { tt.s(b"Easy: unlimited saves + autosave"); }
         1 => { let left = NORMAL_SAVES.saturating_sub(SV_USED.load(SeqCst)); tt.s(b"Normal: ").num(left, 1).s(b" of 5 saves left in this mission"); }
         _ => { tt.s(b"Professional: no saves"); }
+    }
     }
     text(g, l + lh * 0.6, t - lh * 1.1, &tt, white);
     let n = rows();
     let (sel, top, op) = (SV_SEL.load(SeqCst), SV_TOP.load(SeqCst), SV_OP.load(SeqCst));
     let lx = l + lh * 0.6; let rx = w * 0.56;
     let mut y = t - lh * 2.6;
-    if n == 0 { let mut e = Txt::new(); e.s(b"No saves in this mission yet"); text(g, lx, y, &e, grey); }
+    if n == 0 { let mut e = Txt::new(); e.s(if SV_ALL.load(SeqCst) != 0 { &b"No saves yet"[..] } else { b"No saves in this mission yet" }); text(g, lx, y, &e, grey); }
+    *core::ptr::addr_of_mut!(ROW_GEO) = [lx - lh * 0.3, rx - lh * 0.4, y, lh, hh, ((top + ROWS).min(n) - top.min(n)) as f32];
     for r in top..(top + ROWS).min(n) {
         if r == sel { (g.color)(0.55, 0.08, 0.08, 0.6); (x.rect)(lx - lh * 0.3, y - lh * 0.35, rx - lh * 0.4, y + lh * 0.75); }
         let mut tx = Txt::new();
         match row_save(r) {
             None => { tx.s(b"+ New save"); }
             Some(hd) => {
+                let k = r - new_row();
+                let gn = (*core::ptr::addr_of!(LIST_GN))[k] as usize;
+                let lv = if SV_ALL.load(SeqCst) != 0 { tree_level() } else { 3 };
+                let scn = (*core::ptr::addr_of!(LIST_MI))[k] == crate::saves_menu::SCN_MI;
+                if lv == 0 && scn { tx.s(b"Scenarios  ").num(gn, 1); }
+                else if lv == 1 && scn {                         // a scenario: its question (all of it under the picture)
+                    let q = crate::saves_menu::sm_scenario((*core::ptr::addr_of!(LIST_RUN))[k] as usize).0;
+                    tx.s(&q[..q.len().min(26)]); if q.len() > 26 { tx.s(b".."); }
+                } else if lv == 0 {                              // the browser's mission row: code, saves, newest
+                    let mi = (*core::ptr::addr_of!(LIST_MI))[k] as usize;
+                    tx.s(if mi < crate::saves_menu::MISSIONS.len() { crate::saves_menu::MISSIONS[mi].0 } else { &b"????"[..] })
+                      .s(b"  ").num(gn, 2).s(if gn == 1 { &b" save   "[..] } else { b" saves  " })
+                      .num(hd.time[1] as usize, 2).s(b"-").num(hd.time[3] as usize, 2);
+                } else if lv == 1 {                              // a playthrough row: its start, difficulty, saves
+                    run_txt(&mut tx, (*core::ptr::addr_of!(LIST_RUN))[k]);
+                    tx.s(b"  ").s(match hd.diff { 0 => &b"Easy"[..], 1 => b"Norm", _ => b"Pro" }).s(b"  ").num(gn, 1);
+                } else {
+                if SV_ALL.load(SeqCst) != 0 {                    // the main menu: the mission first (its title under the picture)
+                    let mi = (*core::ptr::addr_of!(LIST_MI))[r - new_row()] as usize;
+                    tx.s(if mi < crate::saves_menu::MISSIONS.len() { crate::saves_menu::MISSIONS[mi].0 } else { &b"????"[..] }).s(b"  ");
+                }
+                if SV_ALL.load(SeqCst) != 0 {                    // short: the row must fit left of the picture at 640x480
+                    if hd.slot == 0 { tx.s(b"Auto  "); } else if hd.slot as usize == QUICK || hd.used & QUICK_TAG != 0 { tx.s(b"Quick "); }
+                    else { tx.s(b"Save  "); }
+                    if hd.slot != 0 { tx.num(hd.slot as usize, 2); } else { tx.s(b"  "); }
+                    tx.s(b"  ").num(hd.time[1] as usize, 2).s(b"-").num(hd.time[3] as usize, 2).s(b" ")
+                        .num(hd.time[4] as usize, 2).s(b":").num(hd.time[5] as usize, 2);
+                } else {
                 if hd.slot == 0 { tx.s(b"Autosave   "); } else if hd.slot as usize == QUICK { tx.s(b"Quicksave   "); }
+                else if hd.used & QUICK_TAG != 0 { tx.s(b"Quicksave ").num(hd.slot as usize, 2).s(b"   "); }
                 else { tx.s(b"Save ").num(hd.slot as usize, 2).s(b"   "); }
                 time_txt(&mut tx, &hd.time);
-                if r == sel {
-                    tx.s(match op { 0 => &b"     < Load >"[..], 1 => b"     < Overwrite >", _ => b"     < Delete >" });
+                }
+                }
+                if r == sel && !(op == 0 && (SV_ALL.load(SeqCst) != 0 || SV_LOAD_ONLY.load(SeqCst) != 0)) {
+                    tx.s(match op { 0 => &b"   < Load >"[..], 1 => b"   < Overwrite >", _ => b"   < Delete >" });
                 }
             }
         }
@@ -1388,12 +2233,39 @@ unsafe fn draw_screen(g: &Gl, x: &Gx, hdc: usize, cw: i32, ch: i32) {
             (x.zoom)(1.0, 1.0);
         }
     }
+    // the picked save's mission and difficulty under the picture (the main menu's list)
+    if SV_ALL.load(SeqCst) != 0 { if let Some(hd) = row_save(sel) {
+        let mi = (*core::ptr::addr_of!(LIST_MI))[sel - new_row()] as usize;
+        let scn = mi == crate::saves_menu::SCN_MI as usize;
+        let q = if scn && tree_level() == 1 { crate::saves_menu::sm_scenario((*core::ptr::addr_of!(LIST_RUN))[sel - new_row()] as usize).0 } else { &b""[..] };
+        let t = if !q.is_empty() { q } else if scn { &b"Saves set up to test something"[..] }
+                else if mi < crate::saves_menu::MISSIONS.len() { crate::saves_menu::MISSIONS[mi].1 } else { &b"Unknown mission"[..] };
+        // long titles on two lines, split at the last space before 26 characters (the picture's width at 640x480)
+        let cut = if t.len() <= 26 { t.len() } else { (1..26).rev().find(|&i| t[i] == b' ').unwrap_or(t.len()) };
+        let mut a = Txt::new(); a.s(&t[..cut]); text(g, rx, py - lh * 2.2, &a, white);
+        let mut dy = 3.2;
+        if cut < t.len() { let mut a2 = Txt::new(); a2.s(&t[cut + 1..]); text(g, rx, py - lh * 3.2, &a2, white); dy = 4.2; }
+        let mut d = Txt::new(); d.s(match hd.diff { 0 => &b"Easy"[..], 1 => b"Normal", _ => b"Professional" }).s(b"   "); time_txt(&mut d, &hd.time);
+        text(g, rx, py - lh * dy, &d, grey);
+    } }
     let mut hint = Txt::new();
-    hint.s(b"Up/Down pick   Left/Right: load, overwrite, delete   Enter: do it   Esc: back");
+    if SV_ALL.load(SeqCst) != 0 && tree_level() < 2 { hint.s(b"Up/Down, mouse: pick   Enter, click: open   Esc: back"); }
+    // load-only (the death / game-over list) has no delete (its ops are load only): no "Right: delete" there
+    else if SV_LOAD_ONLY.load(SeqCst) != 0 { hint.s(b"Up/Down, mouse: pick   Enter, click: load   Esc: back"); }
+    else if SV_ALL.load(SeqCst) != 0 { hint.s(b"Up/Down, mouse: pick   Enter, click: load   Right: delete   Esc: back"); }
+    else { hint.s(b"Up/Down pick   Left/Right: load, overwrite, delete   Enter: do it   Esc: back"); }
     text(g, lx, b + lh * 0.6, &hint, grey);
     let id = SV_MSG.load(SeqCst);
     if id != 0 && msg_text(id)[0] != 0 && !due(SV_MSG_UNTIL.load(SeqCst), now()) {
         let mut m = Txt::new(); m.s(msg_text(id)); text(g, rx, py - lh * 1.2, &m, red);
+    }
+    // our pointer (the game's is under the screen) in the menu modes, while the mouse is in use
+    let ms = *core::ptr::addr_of!(SV_MOUSE);
+    if (SV_ALL.load(SeqCst) != 0 || SV_LOAD_ONLY.load(SeqCst) != 0) && ms.0 >= 0 && now().wrapping_sub(ms.2) < 5000 {
+        let (mx, my) = (ms.0 as f32, hh - ms.1 as f32);
+        let s = (fh as f32 * 0.9).max(10.0);
+        (g.color)(0.0, 0.0, 0.0, 1.0); (x.rect)(mx - 1.0, my - s - 1.0, mx + s * 0.45 + 1.0, my + 1.0);
+        (g.color)(0.95, 0.95, 0.92, 1.0); (x.rect)(mx, my - s, mx + s * 0.45, my);
     }
     (g.matrix_mode)(0x1700); (g.pop_matrix)();
     (g.matrix_mode)(0x1701); (g.pop_matrix)();
@@ -1413,6 +2285,8 @@ pub(crate) unsafe fn sv_swap(g: &Gl, hdc: usize) {
     if w == 0 || (g.client_rect)(w, &mut rc) == 0 || rc[2] < 64 || rc[3] < 48 { return; }
     let t = now();
     let want = SV_SHOT_NOW.load(SeqCst);
+    if want != 0 || SV_UP.load(SeqCst) != 0 { FIL_ROW = TH; }       // a wanted shot / the screen: drop a half-filtered periodic one
+    else { filter_slice(); }
     if want != 0 {
         shoot(g, x, rc[2], rc[3], false);
         SV_SHOT_AT.store(t as usize, SeqCst); SV_SHOT_NOW.store(0, SeqCst);
@@ -1426,7 +2300,7 @@ pub(crate) unsafe fn sv_swap(g: &Gl, hdc: usize) {
                 *core::ptr::addr_of_mut!(SHOT) = *core::ptr::addr_of!(SHOT_NEW);
                 SV_SHOT_OK.store(1, SeqCst); SV_SHOTS.fetch_add(1, SeqCst);
             }
-            shoot(g, x, rc[2], rc[3], true);
+            if !shoot_start(g, x, rc[2], rc[3]) { shoot(g, x, rc[2], rc[3], true); }
         } else { SV_PENDING.store(0, SeqCst); }                     // a menu came up: that shot may show it
     }
     if SV_UP.load(SeqCst) != 0 { draw_screen(g, x, hdc, rc[2], rc[3]); return; }
@@ -1539,24 +2413,34 @@ fn guard_state(saved: &[u8; 64]) -> [u8; 64] {
     if let Some(dot) = s.iter().rposition(|&c| c == b'.') {
         let (class, st) = (&s[..dot], &s[dot + 1..]);
         let has = |k: &[u8]| class.windows(k.len()).any(|w| w == k);
+        // (each new name's length is checked before it is written: a class name of 50+ characters ran past the 64 bytes,
+        // a panic = the game frozen in the load; too long = the saved state stays. test_saves_guard_state)
         let mut v = [0u8; 64];
-        if has(b"PatrolOfficer") && (st == b"Patrol" || st == b"WaitForFollower" || st == b"Search") {
-            let to = b"Initialization"; v[..dot + 1].copy_from_slice(&s[..dot + 1]); v[dot + 1..dot + 1 + to.len()].copy_from_slice(to);
-            if dot + 1 + to.len() < 64 { put(&v[..dot + 1 + to.len()]); return out; }
+        let to = b"Initialization";
+        if has(b"PatrolOfficer") && (st == b"Patrol" || st == b"WaitForFollower" || st == b"Search") && dot + 1 + to.len() < 64 {
+            v[..dot + 1].copy_from_slice(&s[..dot + 1]); v[dot + 1..dot + 1 + to.len()].copy_from_slice(to);
+            put(&v[..dot + 1 + to.len()]); return out;
         }
-        if (has(b"PatrolSoldier") || has(b"PlaneSoldier")) && (st == b"WalkToWayPoint" || st == b"WalkToLeader" || st == b"WaitForFollower") {
-            let to = b"WaitForLeader"; v[..dot + 1].copy_from_slice(&s[..dot + 1]); v[dot + 1..dot + 1 + to.len()].copy_from_slice(to);
-            if dot + 1 + to.len() < 64 { put(&v[..dot + 1 + to.len()]); return out; }
+        let to = b"WaitForLeader";
+        if (has(b"PatrolSoldier") || has(b"PlaneSoldier")) && (st == b"WalkToWayPoint" || st == b"WalkToLeader" || st == b"WaitForFollower")
+            && dot + 1 + to.len() < 64 {
+            v[..dot + 1].copy_from_slice(&s[..dot + 1]); v[dot + 1..dot + 1 + to.len()].copy_from_slice(to);
+            put(&v[..dot + 1 + to.len()]); return out;
         }
     }
     for tail in [&b".DialogRun"[..], b".Dialog"] {
-        if s.len() > tail.len() && s.ends_with(tail) {
+        if s.len() > tail.len() && s.ends_with(tail) && s.len() - tail.len() + 10 < 64 {
             let mut v = [0u8; 64]; let base = s.len() - tail.len();
             v[..base].copy_from_slice(&s[..base]); v[base..base + 10].copy_from_slice(b".DialogEnd");
             put(&v[..base + 10]); return out;
         }
     }
     out
+}
+/// Tests (test_saves_guard_state): guard_state of the 64 bytes at `name`, written back to them.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_guard_state(name: *mut [u8; 64]) -> usize {
+    unsafe { if !ok(name as usize, 64) { return 0; } let v = guard_state(&*name); *name = v; 1 }
 }
 /// The script's StopPath (being.sdl): TrackLinkObj.RemovePath = the native 0xfdfe810, character vfunc 0x880(1).
 /// A load's placement (vfunc 0x5a0) leaves the path the fresh level's state started half done: a state re-entered
@@ -1566,11 +2450,64 @@ pub(crate) unsafe fn remove_path(t: usize) {
     if !ok(t, 4) || !ok(u32at(t), 0x884) { return; }
     let f: unsafe extern "thiscall" fn(usize, u32) = core::mem::transmute(u32at(u32at(t) + 0x880));
     f(t, 1);
+    // a path asked for but not answered yet: the answer (0xfdf8950) installs it whenever its id still is +0x8e2, and RemovePath
+    // leaves that id alone. C1_4 after a load: Tzun, seated by his saved state, slid from his chair at walking speed along the
+    // path the fresh level's WalkToDinner had asked for (12-25, test_saves_poison_dinner). 0 = none asked for (ids start at 1).
+    if SV_SKIP.load(SeqCst) & 4096 == 0 && ok(t + 0x8e2, 4) { ((t + 0x8e2) as *mut u32).write_unaligned(0); }
 }
-unsafe fn exact_state(t: usize, saved: &[u8; 64]) -> bool {
+// ---------------------------------------------------------------- a patrol re-entered goes on to the point it was walking to
+// Owner, playtest (C2_2): "a guard that walks around a building is suddenly facing backwards and spots 47 on a load".
+// C2_2's Enemy.sPatrol starts with `nCurPointIx++` (then wraps it, walks to GuardPointList[nCurPointIx], and the state
+// runs again). The save holds the index of the point he was walking TO; the load writes it back (IntMembers) and
+// re-enters the state, whose first instruction steps it once more - so he set off for the point after it, which on
+// a two-point route (most of C2_2's 29 walkers) is the one behind him: 19 of 29 turned ~180 degrees after a load
+// (tools/scratch/patrol_face_probe.py, 2 loads). The bytecode (tools/scratch/patrol_code_probe.py): sPatrol at code
+// + its id = `01 08 06 00 00` - opcode 0x01 = increment the member at operand 0x608 (the word the probe saw step on
+// every arrival), then `23 <member>` pushes, `45` >=, `3e` jump, `5b <member> <const>` store. So, generically: a state
+// whose FIRST instruction is opcode 0x01 on a member (operand inside the block, 4-aligned) holding a small int gets
+// that member one lower before the load re-enters it; the entry's own ++ brings it back to the saved value (0 -> -1
+// -> 0: the wrap is the script's). Only when the members came back from the file (else the index is the fresh
+// level's). ini [Saves] PatrolResume (default 1; 0 = as before: the MUTATE switch of test_saves_patrol_dir).
+static SV_RESUME: AtomicUsize = AtomicUsize::new(1);
+static SV_REWINDS: AtomicUsize = AtomicUsize::new(0);              // tests: members stepped back before a re-entry
+#[no_mangle]
+pub extern "system" fn c47menu_sv_rewinds() -> usize { SV_REWINDS.load(SeqCst) }
+/// The id (= code offset) of the state named exactly `name`, None if the script has no such state.
+unsafe fn state_id(vm: usize, name: &[u8]) -> Option<usize> {
+    let tab = u32at(vm + 0x5d); let n = u32at(vm + 0x65);
+    if n == 0 || n > 512 || !ok(tab, 4 * n) { return None; }
+    for i in 0..n {
+        let rec = u32at(tab + 4 * i);
+        if !ok(rec, 12) { continue; }
+        if matches!(cstr_at(u32at(rec + 8), 96), Some(x) if x == name) { return Some(u32at(rec)); }
+    }
+    None
+}
+/// The member word state `name` steps first (opcode 0x01 at its entry), if it holds a small int: its address.
+unsafe fn entry_counter(t: usize, name: &[u8]) -> Option<*mut i32> {
+    let (vm, b, size) = mem_block(t)?;
+    let id = state_id(vm, name)?;
+    let code = u32at(vm + 0xd3);
+    if !ok(code, 4) || !ok(code + id, 5) || *((code + id) as *const u8) != 0x01 { return None; }
+    let o = ((code + id + 1) as *const u32).read_unaligned() as usize;
+    if o & 3 != 0 || o + 4 > size { return None; }
+    let p = (b + o) as *mut i32;
+    let v = p.read_unaligned();
+    if !(0..=0x100).contains(&v) { return None; }
+    Some(p)
+}
+unsafe fn exact_state(t: usize, saved: &[u8; 64], mem: bool) -> bool {
     let n = saved.iter().position(|&c| c == 0).unwrap_or(64);
     let s = &saved[..n];
     if s.is_empty() { return false; }
+    // the entry's own ++ of the saved index (see SV_RESUME): one lower first; put back if the switch does not happen
+    let rew = if mem && SV_RESUME.load(SeqCst) != 0 && s != b"C1_2_BlueBase.sLeaveCar" { entry_counter(t, s) } else { None };
+    if let Some(p) = rew { p.write_unaligned(p.read_unaligned() - 1); }
+    let done = exact_switch(t, s, saved);
+    if let Some(p) = rew { if done && script_state(t) == Some(s) { SV_REWINDS.fetch_add(1, SeqCst); } else { p.write_unaligned(p.read_unaligned() + 1); } }
+    done
+}
+unsafe fn exact_switch(t: usize, s: &[u8], saved: &[u8; 64]) -> bool {
     // already in it (a patrol / walk routine the level starts with): switch to it again all the same - placing the
     // character (vfunc 0x5a0) stops the engine's path movement the state started, and every walker stood still after
     // a load (owner, playtest 009: the Madam and a patrol guard; test_saves_c1_4: all 21 walkers, and none when the
@@ -1603,11 +2540,25 @@ pub extern "system" fn c47menu_sv_set_state(t: usize, name: usize) -> usize {
 // +0x81 key name, +0x91 its geometry (name +0x34, local position +8). Opening / closing = what the engine's own
 // ForceOpen71 / ForceClose71 messages do: door vfunc 0x30 / 0x34 (thiscall, the opener: the door's geometry when no
 // character asks). A door is told apart from its namesakes by name + local position, then by heap order.
+// A save's own door block holds MAX_DOORS, and C3_1 has 241 doors: the other 113 came back as the fresh level has them. Its
+// rooms are copies too, so 156 of the 241 share name + local position with another, and the heap order is another one in
+// every copy of the level: a save / load with nothing touched moved 31 of the 64 locks to other rooms' doors
+// (tools/scratch/hotel_door_ident.py, 2026-12-24). The names of the groups a door hangs under (its path: ... / room / floor
+// zip / ROOT) tell all 241 apart, the same in every copy. So the end of the file has a hash of each door's path, then the
+// doors past the old block, flagged in the tail (spare[6] = DR_MAGIC, spare[7] = how many doors in all). A file without them
+// loads as before; a build that does not know them reads the first 128 as ever.
 const MAX_DOORS: usize = 128;
+const ALL_DOORS: usize = 1024;
+const DR_MAGIC: u32 = 0x5244_3734;                                // "47DR"
+static mut SV_DOOR_PATH: [u32; ALL_DOORS] = [0; ALL_DOORS];       // the save's doors: door_path
+static SV_ALL_DOORS: AtomicUsize = AtomicUsize::new(1);           // ini [Saves] AllDoors (0 = the first 128 by name + place, the old file: MUTATE)
 const DOOR_VTS: [usize; 3] = [0x0feb_0320, 0x0feb_0370, 0x0feb_0450];
 #[repr(C)]
 pub(crate) struct Door { name: [u8; 48], pos: [f32; 3], status: u32, locked: u32 }
-static mut DOOR_FOUND: [usize; MAX_DOORS] = [0; MAX_DOORS];
+static mut DOOR_FOUND: [usize; ALL_DOORS] = [0; ALL_DOORS];
+const MAX_DOOR_CAND: usize = 1024;                                // what looks like a door in the heap, freed ones included
+static mut DOOR_CAND: [[usize; 2]; MAX_DOOR_CAND] = [[0; 2]; MAX_DOOR_CAND];   // (door, its geometry)
+pub(crate) static SV_LIVE_DOORS: AtomicUsize = AtomicUsize::new(1);            // ini [Saves] LiveDoors (0 = freed doors too: MUTATE)
 static mut SCAN: [u32; 0x4000] = [0; 0x4000];                     // 64 KB read buffer
 static SV_DOOR_DBG: AtomicUsize = AtomicUsize::new(0);            // tests: found | opened << 8 | closed << 16 | locks set << 24
 #[repr(C)]
@@ -1618,24 +2569,29 @@ type FnRPM = unsafe extern "system" fn(isize, usize, *mut u8, usize, *mut usize)
 pub extern "system" fn c47menu_sv_doors() -> usize { SV_DOOR_DBG.load(SeqCst) }
 
 /// The level's doors, in heap order, into DOOR_FOUND. Game thread. Returns how many.
+/// The heap can still hold doors of a level that a load / restart freed (keyhole.rs doors_scan; C1_4 after two loads: 90
+/// "doors", 2 of them freed, review 12-24). One whose name and position still read right would get the saved entry of the real
+/// door, and the engine's open / close called on it. Only doors whose geometry is a live engine object count.
 unsafe fn doors_scan(nv: &Nav) -> usize {
     let (vq, rpm) = (k32(b"VirtualQuery"), k32(b"ReadProcessMemory"));
     if vq == 0 || rpm == 0 { return 0; }
     let vq: FnVQ = core::mem::transmute(vq); let rpm: FnRPM = core::mem::transmute(rpm);
     let vts = [rb(DOOR_VTS[0], PREF_BASE, nv.dlc) as u32, rb(DOOR_VTS[1], PREF_BASE, nv.dlc) as u32, rb(DOOR_VTS[2], PREF_BASE, nv.dlc) as u32];
-    let found = &mut *core::ptr::addr_of_mut!(DOOR_FOUND);
+    let cand = &mut *core::ptr::addr_of_mut!(DOOR_CAND);
     let buf = &mut *core::ptr::addr_of_mut!(SCAN);
     let mut n = 0usize;
     let mut a = 0x10000usize;
     let mut m = Mbi { base: 0, alloc_base: 0, alloc_prot: 0, size: 0, state: 0, prot: 0, kind: 0 };
-    while a < 0x7fff_0000 && n < MAX_DOORS {
+    // not this thread's own stack (a leftover copy there is no door; as hints.rs scan(), a46100e9)
+    let own = if vq(core::ptr::addr_of!(m) as usize, &mut m, core::mem::size_of::<Mbi>()) != 0 { m.alloc_base } else { return 0 };
+    while a < 0x7fff_0000 && n < MAX_DOOR_CAND {
         if vq(a, &mut m, core::mem::size_of::<Mbi>()) == 0 { break; }
         let (base, size) = (m.base, m.size);
         if size == 0 { break; }
         // committed, private, read-write (where the engine's heaps live; not images, not our own statics)
-        if m.state == 0x1000 && m.kind == 0x20000 && m.prot == 0x04 {
+        if m.state == 0x1000 && m.kind == 0x20000 && m.prot == 0x04 && m.alloc_base != own {
             let mut off = 0usize;
-            while off < size && n < MAX_DOORS {
+            while off < size && n < MAX_DOOR_CAND {
                 let len = (size - off).min(0x10000);
                 let mut got = 0usize;
                 if rpm(-1, base + off, buf.as_mut_ptr() as *mut u8, len, &mut got) != 0 {
@@ -1646,7 +2602,7 @@ unsafe fn doors_scan(nv: &Nav) -> usize {
                         if !ok(d, 0x95) || u32at(d + 0x7d) > 3 { continue; }
                         let geo = u32at(d + 0x91);
                         if !ok(geo, 0x38) || cstr_at(u32at(geo + 0x34), 48).is_none() { continue; }
-                        if n < MAX_DOORS { found[n] = d; n += 1; }
+                        if n < MAX_DOOR_CAND { cand[n] = [d, geo]; n += 1; }
                     }
                 }
                 off += len;
@@ -1654,7 +2610,13 @@ unsafe fn doors_scan(nv: &Nav) -> usize {
         }
         a = base + size;
     }
-    n
+    let mut live = [SV_LIVE_DOORS.load(SeqCst) == 0; MAX_DOOR_CAND];
+    if n != 0 && !live[0] { for_objects(nv, &mut |o| { for i in 0..n { if cand[i][1] == o { live[i] = true; } } }); }
+    let found = &mut *core::ptr::addr_of_mut!(DOOR_FOUND);
+    let max = if SV_ALL_DOORS.load(SeqCst) != 0 { ALL_DOORS } else { MAX_DOORS };
+    let mut k = 0usize;
+    for i in 0..n { if live[i] && k < max { found[k] = cand[i][0]; k += 1; } }
+    k
 }
 unsafe fn door_key(d: usize) -> ([u8; 48], [f32; 3]) {
     let geo = u32at(d + 0x91);
@@ -1662,26 +2624,43 @@ unsafe fn door_key(d: usize) -> ([u8; 48], [f32; 3]) {
     if let Some(nm) = cstr_at(u32at(geo + 0x34), 48) { let k = nm.len().min(47); name[..k].copy_from_slice(&nm[..k]); }
     (name, [f32at(geo + 8), f32at(geo + 12), f32at(geo + 16)])
 }
-/// Save: every door's key, status and lock. Returns how many.
-unsafe fn door_capture(nv: &Nav, out: &mut [Door; MAX_DOORS]) -> usize {
+/// FNV-1a of the names of the groups the door hangs under, its own geometry's parent first.
+unsafe fn door_path(d: usize) -> u32 {
+    let mut x = 0x811c_9dc5u32;
+    let mut o = u32at(d + 0x91);
+    for _ in 0..8 {
+        if !ok(o, 0x48) { break; }
+        o = u32at(o + 0x44);
+        if !ok(o, 0x38) { break; }
+        if let Some(nm) = cstr_at(u32at(o + 0x34), 96) { for &c in nm { x = (x ^ c as u32).wrapping_mul(0x0100_0193); } }
+        x = (x ^ 0xff).wrapping_mul(0x0100_0193);
+    }
+    x
+}
+/// Save: every door's key, status and lock, its path in SV_DOOR_PATH. Returns how many.
+unsafe fn door_capture(nv: &Nav, out: &mut [Door; ALL_DOORS]) -> usize {
     let n = doors_scan(nv);
     let found = &*core::ptr::addr_of!(DOOR_FOUND);
     for i in 0..n {
         let d = found[i]; let (name, pos) = door_key(d);
+        (*core::ptr::addr_of_mut!(SV_DOOR_PATH))[i] = door_path(d);
         out[i] = Door { name, pos, status: u32at(d + 0x7d) as u32, locked: *((d + 0x1d) as *const u8) as u32 };
     }
     n
 }
-/// Load (after the replay, game thread): each saved door open / closed and locked as it was.
-unsafe fn door_restore(nv: &Nav, saved: &[Door; MAX_DOORS], ns: usize) {
-    let n = doors_scan(nv);
+/// Load (after the replay, game thread): each saved door open / closed and locked as it was. `paths`: the save has them;
+/// without: name + place only, of the level's first MAX_DOORS (the old saves).
+unsafe fn door_restore(nv: &Nav, saved: &[Door; ALL_DOORS], ns: usize, paths: bool) {
+    let n = if paths { doors_scan(nv) } else { doors_scan(nv).min(MAX_DOORS) };
+    let sp = &*core::ptr::addr_of!(SV_DOOR_PATH);
     let found = &*core::ptr::addr_of!(DOOR_FOUND);
-    let mut used = [false; MAX_DOORS];
+    let mut used = [false; ALL_DOORS];
     let (mut opened, mut closed, mut locks) = (0usize, 0usize, 0usize);
     for i in 0..n {
         let d = found[i]; let (name, pos) = door_key(d);
         let near = |a: &[f32; 3], b: &[f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1.0);
-        let j = match (0..ns).find(|&j| !used[j] && saved[j].name == name && near(&saved[j].pos, &pos)) { Some(j) => j, None => continue };
+        let path = if paths { door_path(d) } else { 0 };
+        let j = match (0..ns).find(|&j| !used[j] && (!paths || sp[j] == path) && saved[j].name == name && near(&saved[j].pos, &pos)) { Some(j) => j, None => continue };
         used[j] = true;
         let sd = &saved[j];
         let open_now = u32at(d + 0x7d) <= 1; let open_then = sd.status <= 1;
@@ -1845,10 +2824,11 @@ unsafe fn witems_restore(nv: &Nav, saved: &[WItem; MAX_WITEMS], ns: usize) {
             made += 1;
         }
         // the wrapper to drop: 47's last item of that template
-        let mut ws = [0usize; 64];
-        let k = inventory(nv, h, &mut ws);
+        let mut ws = [0usize; INV_MAX];
+        let k = match crate::checkpoint::inventory_read(nv, h, &mut ws) { Some(k) => k, None => return };   // not 47's ids: no drop now
         let w = match (0..k).rev().find(|&i| name_is(obj_name(template_of(grp, ws[i])), &saved[j].tmpl)) { Some(i) => ws[i], None => continue };
         if !ok(w - 4, 4) { continue; }
+        if SV_SKIP.load(SeqCst) & 4096 != 0 { continue; }            // tests: this drop is lost (witems_verify must make it good)
         ds_expect_silent(w, saved[j].world);                       // drop_spot.rs: it lands at the saved spot, no drop sound
         hero_item_msg(nv, h, b"MSG_DROPITEM\0", u32at(w - 4));
     }
@@ -1862,6 +2842,98 @@ unsafe fn witems_restore(nv: &Nav, saved: &[WItem; MAX_WITEMS], ns: usize) {
         taken += 1;
     }
     SV_WI_DBG.store(kept.min(255) | moved.min(255) << 8 | made.min(255) << 16 | taken.min(255) << 24, SeqCst);
+}
+
+/// The load's item check (WM_SV 10, 1.5 s after the restore, then every 0.5 s, 6 times at most), BEFORE 47's surplus items
+/// are taken away: is every saved loose item in the world? witems_restore step 2 makes a missing one by giving 47 the
+/// template and telling him to drop it, and nothing looked whether he did. Messy C1_4, 12-24 (step 22, 1 run in 3):
+/// two loose Berettas at the save, none after the load, 47's inventory as saved - the drops did not happen (47 was
+/// drawing his gun and under fire), and ck_items_trim then removed the two as surplus. Counted by kind, not by place
+/// (a drop that landed elsewhere is not made twice). A missing one: 47 drops a surplus one of that kind; without a
+/// surplus he is given the template and drops it in the next round. true = something was missing (look again).
+/// An item the player himself has picked up since the load (sv_note_pick) is not missing, and not surplus either.
+/// ini [Saves] ItemsVerify=0 = no check (MUTATE).
+static SV_WI_VERIFY_ON: AtomicUsize = AtomicUsize::new(1);
+static SV_WI_TRY: AtomicUsize = AtomicUsize::new(0);                // rounds this load
+static SV_WI_FIX: AtomicUsize = AtomicUsize::new(0);                // tests: found missing | drops sent again << 8 | given again << 16
+/// Tests: saved loose items a check found missing (all rounds) | drops it sent << 8 | templates it gave 47 << 16.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_items_fix() -> usize { SV_WI_FIX.load(SeqCst) }
+/// 47's own pickups since the load ended: (item ref, its template's name). Filled on the game thread by the hook on 47's action
+/// queue (first_person.rs fpq_note), read by witems_verify and ck_items_trim. More than 16 in those few seconds: not noted.
+static mut WI_PICK: [(usize, [u8; 48]); 16] = [(0, [0; 48]); 16];
+static WI_PICK_N: AtomicUsize = AtomicUsize::new(0);
+/// Tests: 47's pickups noted since the last load.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_picks() -> usize { WI_PICK_N.load(SeqCst) }
+pub(crate) unsafe fn sv_note_pick(this: usize, r: usize) {
+    let Some(nv) = &NAV else { return };
+    let n = WI_PICK_N.load(SeqCst);
+    if n >= 16 || this != hero(nv) || sv_picked(r) || SV_SKIP.load(SeqCst) & 16384 != 0 { return; }   // 16384: tests, not noticed
+    let (grp, w) = (items_group(nv), obj_of(nv, r));
+    if grp == 0 || !ok(w, 0x74) { return; }
+    let tn = obj_name(template_of(grp, w));
+    if !ok(tn, 1) { return; }
+    let p = &mut (*core::ptr::addr_of_mut!(WI_PICK))[n];
+    p.0 = r; copy_name(&mut p.1, tn);
+    WI_PICK_N.store(n + 1, SeqCst);
+}
+/// Did the player pick this item (ref) up since the load?
+pub(crate) unsafe fn sv_picked(r: usize) -> bool {
+    r != 0 && (&*core::ptr::addr_of!(WI_PICK))[..WI_PICK_N.load(SeqCst)].iter().any(|p| p.0 == r)
+}
+unsafe fn witems_verify(nv: &Nav, ck: &Ck, saved: &[WItem; MAX_WITEMS], ns: usize) -> bool {
+    if SV_WI_VERIFY_ON.load(SeqCst) == 0 || SV_SKIP.load(SeqCst) & 8 != 0 || ck.ni == usize::MAX { return false; }
+    let h = hero(nv);
+    if h == 0 || !ok(h, 0x3030) || ((h + 0x3024) as *const i32).read_unaligned() <= 0 { return false; }
+    let grp = items_group(nv);
+    if grp == 0 { return false; }
+    let mut now = [(0usize, 0usize, 0usize); MAX_WITEMS];
+    let n = witems_now(nv, &mut now);
+    let mut cur_used = [false; MAX_WITEMS]; let mut sav_done = [false; MAX_WITEMS];
+    for j in 0..ns {
+        if let Some(i) = (0..n).find(|&i| !cur_used[i] && same_name(now[i].1, &saved[j].tmpl)) { cur_used[i] = true; sav_done[j] = true; }
+    }
+    if (0..ns).all(|j| sav_done[j]) { return false; }
+    let add = msg_id(nv, b"MSG_ADDITEMTOINVENTORY\0");
+    let find: unsafe extern "thiscall" fn(usize, *const u8, usize) -> usize = core::mem::transmute(u32at(u32at(grp) + 0x3fc));
+    let mut ws = [0usize; INV_MAX];
+    // not 47's ids: an empty list would give every item again - look again later (SV_WI_TRY caps it)
+    let k = match crate::checkpoint::inventory_read(nv, h, &mut ws) { Some(k) => k, None => return true };
+    let mut gone = [false; INV_MAX];                                    // dropped in this round
+    let picks = &*core::ptr::addr_of!(WI_PICK); let np = WI_PICK_N.load(SeqCst);
+    let mut counted = [false; 16];                                 // a pickup that accounts for a missing item
+    let mut again = false;
+    let ni = ck.ni.min(MAX_ITEMS);
+    for j in 0..ns {
+        if sav_done[j] { continue; }
+        let want = (0..ni).filter(|&i| ck.items[i].tmpl == saved[j].tmpl).count();
+        let mine = |i: usize| same_name(obj_name(template_of(grp, ws[i])), &saved[j].tmpl) && !(ok(ws[i] - 4, 4) && sv_picked(u32at(ws[i] - 4)));
+        let have = (0..k).filter(|&i| !gone[i] && mine(i)).count();
+        if have <= want {
+            // no surplus of a lost drop: has the player taken it (and it is not lying there again)?
+            if let Some(p) = (0..np).find(|&p| !counted[p] && picks[p].1 == saved[j].tmpl && { let w = obj_of(nv, picks[p].0); (0..n).all(|i| now[i].0 != w) }) {
+                counted[p] = true;
+                continue;
+            }
+        }
+        again = true;
+        SV_WI_FIX.fetch_add(1, SeqCst);
+        if have > want {
+            if let Some(i) = (0..k).rev().find(|&i| !gone[i] && mine(i)) {
+                gone[i] = true;
+                if ok(ws[i] - 4, 4) {
+                    ds_expect_silent(ws[i], saved[j].world);
+                    hero_item_msg(nv, h, b"MSG_DROPITEM\0", u32at(ws[i] - 4));
+                    SV_WI_FIX.fetch_add(1 << 8, SeqCst);
+                }
+            }
+        } else {
+            let t = find(grp, saved[j].tmpl.as_ptr(), 0);
+            if ok(t - 4, 8) && add != 0 { send_hero(h, add, u32at(t - 4)); SV_WI_FIX.fetch_add(1 << 16, SeqCst); }
+        }
+    }
+    again
 }
 
 // ---------------------------------------------------------------- scene values (full save step 5: mission state)
@@ -1899,6 +2971,19 @@ static SV_DB_OVR: AtomicUsize = AtomicUsize::new(0);            // sv_save over 
 static SV_DB_USED: AtomicUsize = AtomicUsize::new(0);           // tests: saves that read the remembered db
 #[no_mangle]
 pub extern "system" fn c47menu_sv_db_used() -> usize { SV_DB_USED.load(SeqCst) }
+/// The mission's db and ids are not to be used any more (a load, a restart: restart.rs ql_start).
+pub(crate) fn db_forget() { SV_DB.store(0, SeqCst); crate::checkpoint::ids_forget(); }
+/// sv_save is at work over a menu, with the mission's own db.
+pub(crate) fn over_menu() -> bool { SV_DB_OVR.load(SeqCst) != 0 }
+/// While a load runs: the scene int `name` (no NUL) the save holds, if it holds it - for the fresh level's own start
+/// (save_state.rs: the rolls a level makes before sv_place_living).
+pub(crate) unsafe fn sv_saved_int(name: &[u8]) -> Option<i32> {
+    if SV_LOADING.load(SeqCst) == 0 { return None; }
+    let n = ((*core::ptr::addr_of!(SV_HEAD)).spare[4] as usize).min(MAX_SCENE);
+    let nm = name48(name);
+    let sc = &*core::ptr::addr_of!(SV_SCENE);
+    sc[..n].iter().find(|s| s.kind == 1 && s.name == nm).map(|s| s.val as i32)
+}
 /// The scene db (scene store + object lookup by name) the scripts' Com.Set/GetScene* use: the top scene's.
 pub(crate) unsafe fn scene_db(nv: &Nav) -> usize {
     let o = SV_DB_OVR.load(SeqCst);
@@ -1911,10 +2996,11 @@ pub(crate) unsafe fn scene_db(nv: &Nav) -> usize {
 /// Game thread, every frame (sv_swap): remember the mission's db while it is the top scene.
 unsafe fn db_note(nv: &Nav) {
     let hs = SV_HERO.load(SeqCst);
-    if hs == 0 || SV_LOADING.load(SeqCst) != 0 || RS_STATE.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0 { SV_DB.store(0, SeqCst); return; }
+    if hs == 0 || SV_LOADING.load(SeqCst) != 0 || RS_STATE.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0 { db_forget(); return; }
     if laptop_up() || SV_UP.load(SeqCst) != 0 { return; }
     let db = scene_db(nv);
     if !ok(db, 8) { return; }
+    crate::checkpoint::ids_note(nv, hs, db);
     if db == SV_DB.load(SeqCst) && hs == SV_DB_HERO.load(SeqCst) { return; }
     if crate::checkpoint::items_group(nv) == 0 { return; }         // not a mission scene (the pause menu's)
     SV_DB.store(db, SeqCst); SV_DB_HERO.store(hs, SeqCst);
@@ -1957,7 +3043,7 @@ unsafe fn scene_baseline() {
     SV_SC_DBG.store(n.min(0xfff), SeqCst);
 }
 /// Save: the values that differ from the baseline (or are new). Returns how many.
-unsafe fn scene_capture(nv: &Nav, out: &mut [SceneVal; MAX_SCENE]) -> usize {
+unsafe fn scene_capture(nv: &Nav, out: &mut [SceneVal]) -> usize {
     let base = &*core::ptr::addr_of!(SC_BASE);
     let nb = SC_BASE_N.load(SeqCst).min(MAX_BASE);
     let mut n = 0usize;
@@ -1965,7 +3051,7 @@ unsafe fn scene_capture(nv: &Nav, out: &mut [SceneVal; MAX_SCENE]) -> usize {
     // more than MAX_SCENE changed values still keeps them; then the rest that changed since the baseline
     for stats in [true, false] {
         scene_walk(nv, &mut |name, kind, v| {
-            if n >= MAX_SCENE || name.starts_with(b"RR_St") != stats { return; }
+            if n >= out.len() || name.starts_with(b"RR_St") != stats { return; }
             let nm = name48(name);
             let same = !stats && (0..nb).any(|i| base[i].name == nm && base[i].kind == kind && base[i].val == v);
             if !same { out[n] = SceneVal { name: nm, kind, val: v }; n += 1; }
@@ -1976,7 +3062,7 @@ unsafe fn scene_capture(nv: &Nav, out: &mut [SceneVal; MAX_SCENE]) -> usize {
 }
 /// Load (after the replay, game thread): the saved values back through the store's own setters.
 /// A scene int that holds an object ref, not a value: the engine's own tables (`lPoolRefTab`, `lGlobalStatusReftab`,
-/// any name with "RefTab", or an l<..>Ref<..> name) or a value naming an object of the fresh level. A reload gives
+/// any name with "RefTab", an l<..>Ref<..> name, or one listed in scene_ref.rs) or a value naming an object of the fresh level. A reload gives
 /// objects new generations, so writing the saved ref back named another object: HitmanDlc 0xfdf6c50 (a death, via
 /// the Die native 0xfe009c0) used the stale lPoolRefTab and the game ended - a kill after a load
 /// (test_saves_c1_4, 2 of 3 runs; account 2's batch: hitmandlc+0x136da0).
@@ -1985,9 +3071,7 @@ static SV_SC_REFS: AtomicUsize = AtomicUsize::new(0);
 pub extern "system" fn c47menu_sv_scene_refs() -> usize { SV_SC_REFS.load(SeqCst) }
 unsafe fn engine_ref(nv: &Nav, name: &[u8; 48], v: u32) -> bool {
     let n = name.iter().position(|&c| c == 0).unwrap_or(48);
-    let nm = &name[..n];
-    let has = |pat: &[u8]| nm.windows(pat.len()).any(|w| w.eq_ignore_ascii_case(pat));
-    if has(b"reftab") || (nm.len() > 1 && nm[0] == b'l' && has(b"ref")) { return true; }
+    if scene_ref::holds_object(&name[..n]) { return true; }
     v >= 0x4_0000 && v < 0x0400_0000 && obj_of(nv, v as usize) != 0
 }
 unsafe fn scene_restore(nv: &Nav, saved: &[SceneVal; MAX_SCENE], n: usize) {
@@ -2014,6 +3098,9 @@ unsafe fn scene_restore(nv: &Nav, saved: &[SceneVal; MAX_SCENE], n: usize) {
     }
     for sv in saved[..n].iter() {
         if sv.name[0] == 0 { continue; }
+        // C1_4: the box 47 stands in has set this flag on the fresh level already, and tells nobody again before he crosses its
+        // edge. A 0 saved before that box was there must not clear it. (Only the boxes set them, and the level starts at 0.)
+        if sv.val == 0 && (sv.name.starts_with(b"HitmanNotAllowedHere\0") || sv.name.starts_with(b"HitmanInRestaurant\0")) && crate::suspicion::scene_int(nv, &sv.name) != 0 { continue; }
         if sv.kind == 1 && engine_ref(nv, &sv.name, sv.val) { SV_SC_REFS.fetch_add(1, SeqCst); continue; }
         if sv.kind == 1 { set_i(st, sv.name.as_ptr(), sv.val, 2); k += 1; }
         else if sv.kind == 2 { set_f(st, sv.name.as_ptr(), f32::from_bits(sv.val), 3); k += 1; }
@@ -2038,7 +3125,7 @@ const MEM_MAX: usize = 4096;                                       // was 2048: 
 #[repr(C)]
 pub(crate) struct Mem { n: u32, b: [u8; MEM_MAX] }
 #[repr(C)]
-pub(crate) struct Tail { time: f64, nmem: u32, mem_size: u32, spare: [u32; 8] }   // spare[0..2] = EXTRA_MAGIC, size: Extra follows
+pub(crate) struct Tail { time: f64, nmem: u32, mem_size: u32, spare: [u32; 8] }   // spare[0..2] = EXTRA_MAGIC, size: Extra follows; [6..8] = DR_MAGIC, how many doors (the block at the end)
 
 // ---------------------------------------------------------------- blown outfits (alert.rs) + sedated characters (sedative.rs)
 // Both lists are plugin memory of the mission, kept by name: a save writes them after the members (flagged in the
@@ -2094,7 +3181,7 @@ pub extern "system" fn c47menu_sv_members() -> usize { SV_MEM_DBG.load(SeqCst) |
 #[no_mangle]
 pub extern "system" fn c47menu_sv_tofs() -> usize { unsafe { ((SV_TOFS * 1000.0) as i32 as usize) & 0x7fff_ffff | SV_THOOK.load(SeqCst) << 31 } }
 
-unsafe fn engine_time() -> f64 {
+pub(crate) unsafe fn engine_time() -> f64 {
     let nv = match &NAV { Some(n) => n, None => return 0.0 };
     let si = u32at(nv.sysi_var);
     if !ok(si, 0x37cd) { return 0.0; }
@@ -2115,7 +3202,7 @@ unsafe fn time_hook() -> bool {
     if vp == 0 { return false; }
     let rel = (sv_gettime as usize).wrapping_sub(f as usize + 5) as u32;
     let mut j = [0xe9u8, 0, 0, 0, 0]; j[1..].copy_from_slice(&rel.to_le_bytes());
-    if !write(f, &j, core::mem::transmute(vp), k32(b"FlushInstructionCache")) { return false; }
+    if !write(f, &j, core::mem::transmute(vp), k32(b"FlushInstructionCache")) { return false; }   // (write: vprot.rs, Q28)
     SV_THOOK.store(1, SeqCst);
     true
 }
@@ -2242,6 +3329,204 @@ unsafe fn mem_restore(t: usize, m: &Mem) -> bool {
     true
 }
 
+// ---------------------------------------------------------------- mission state: objectives + LevelControl fields (Q45)
+// C1_3 bot, 12-22 19:54: a save right after the Red Dragon kill, then F9: the target lay dead but RedDragonMemberKilled
+// read NotAccomplished for good. The objective table (global store lGlobalStatusReftab, re-objectives.md s.1) is
+// built fresh by the level's Init on the restart, and the replay's re-kill (checkpoint.rs lay_dead: Die native, then
+// SleepForEver) never runs being.sdl's Dead state, so the level's ActorDeadRef (C1_3 0x0fcf9470: objective + the
+// counter +0x24f its ExitBox 0x0fcf9520 needs at 0) never sees the death. The same holds for every objective a death or
+// a level message set, and for the fields the per-level LevelControl handlers keep (HitmanDlc slot +0x54 ActorDeadRef
+// and +0x24 message handler of the 13 level classes, scanned 12-22: the C1_2 bodyguard counter, C1_3's counter / phase
+// / flags, C2_2 / C4_2 / C4_3 / C5_1 flags; the base body counter +0x14c).
+// A save keeps them as scene entries of their own kinds (old loads skip kinds they don't know; the file layout is the
+// same): kind 3 = an objective (name, hash of its status text - the localised Accomplished / NotAccomplished, so no
+// locale is assumed), kind 4 = a LevelControl field ("#LC" + offset, value). A load, after the scene values: each
+// objective whose status differs is set by the engine's SetObjective (0x0fd07530: stdcall(name, done)) to done, or to
+// not done if that is not the saved text; each field is written on the fresh LevelControl (respawn.rs RP_ANY_MISSION,
+// a level class's vtable, not the one from before the restart; if it was not seen yet, again every 0.5 s, 60 times).
+// C1_4's two flags stay with lc_capture / lc_restore. ini [Saves] MissionState (default 1; 0 = MUTATE).
+pub(crate) static SV_MS_ON: AtomicUsize = AtomicUsize::new(1);
+const K_OBJ: u32 = 3;
+const K_LC: u32 = 4;
+const MS_MAX: usize = 32;
+const OBJ_SERIALIZE: usize = 0x0fd2_3720;                  // fastcall(ecx buf, edx size) -> size; buf 0 = the size needed
+const OBJ_SET: usize = 0x0fd0_7530;                        // SetObjective(name, bool done), ret 8 (no this used)
+const LC_VTS: [usize; 13] = [0x0feb_209c, 0x0feb_2184, 0x0feb_22cc, 0x0feb_23b4, 0x0feb_249c, 0x0feb_2584, 0x0feb_266c,
+    0x0feb_2854, 0x0feb_293c, 0x0feb_2a8c, 0x0feb_2b74, 0x0feb_2c5c, 0x0feb_2d44];   // C0_1, C1_1..C1_4, C2_1, C2_2, C3_1, C4_1..C4_3, C5_1, C5_2
+/// (vtable, offset, bytes); vtable 0 = every level.
+const LC_FIELDS: [(usize, usize, usize); 18] = [
+    (0, 0x14c, 4),                                                      // body counter (base ActorDeadRef)
+    (0x0feb_2184, 0x1dc, 1),                                            // C1_1 ActorDead flag
+    (0x0feb_22cc, 0x1d8, 1), (0x0feb_22cc, 0x1d9, 4),                   // C1_2 negotiator flag, bodyguards left (from 8)
+    (0x0feb_23b4, 0x24f, 4), (0x0feb_23b4, 0x210, 4), (0x0feb_23b4, 0x220, 1), (0x0feb_23b4, 0x221, 1),
+    (0x0feb_23b4, 0x232, 1), (0x0feb_23b4, 0x264, 1),                   // C1_3 counter (from 3), phase, message flags
+    (0x0feb_266c, 0x214, 1), (0x0feb_266c, 0x215, 1), (0x0feb_266c, 0x216, 1), (0x0feb_266c, 0x217, 1), (0x0feb_266c, 0x218, 1),   // C2_2
+    (0x0feb_2a8c, 0x1ec, 1),                                            // C4_2
+    (0x0feb_2b74, 0x1e0, 1), (0x0feb_2b74, 0x1e1, 1),                   // C4_3 (C5_1's +0x1d9 below)
+];
+const LC_FIELD_C5_1: (usize, usize, usize) = (0x0feb_2c5c, 0x1d9, 1);
+static MS_OLD: AtomicUsize = AtomicUsize::new(0);                 // the LevelControl when the load started
+static MS_AT: AtomicUsize = AtomicUsize::new(0);                  // a pending LevelControl write's next try
+static MS_PEND_N: AtomicUsize = AtomicUsize::new(0);              // its tries left
+static mut MS_PEND: [SceneVal; MS_MAX] = [const { SceneVal { name: [0; 48], kind: 0, val: 0 } }; MS_MAX];
+static MS_PEND_K: AtomicUsize = AtomicUsize::new(0);
+static MS_W: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];   // tests, see c47menu_sv_ms
+static mut OBJ_BUF: [u8; 2048] = [0; 2048];
+/// Tests: k = 0 objectives set back (all loads), 1 objectives that could not be set, 2 LevelControl fields written,
+/// 3 objectives / 4 fields in the last save, 5 the live LevelControl (0 = none known), 6 field writes that waited for
+/// the fresh LevelControl, 7 field writes given up; 8 C1_3's LevelControl (its hook), 9 ms since the hook ran, 10 hooked
+/// (bit 0) | respawn.rs's mission object.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_ms(k: usize) -> usize {
+    if k == 5 { return unsafe { lc_any() }; }
+    if k == 8 { return MS_LC13.load(SeqCst); }                              // C1_3's LevelControl as its hook saw it
+    if k == 9 { return now().wrapping_sub(MS_LC13_AT.load(SeqCst) as u32) as usize; }   // ms since
+    if k == 10 { return unsafe { (MS_LC13_ORIG != 0) as usize | (crate::respawn::RP_ANY_MISSION.load(SeqCst) & !0xf) }; }   // hooked | respawn.rs's mission object
+    if k < 8 { MS_W[k].load(SeqCst) } else { 0 }
+}
+unsafe fn lc_any() -> usize {
+    let nv = match &NAV { Some(n) => n, None => return 0 };
+    let valid = |lc: usize| lc != 0 && ok(lc, 0x270) && LC_VTS.iter().any(|&v| rl(nv, v) == u32at(lc));
+    let c13 = MS_LC13.load(SeqCst);
+    // (its event is rare: 11.6 s since the last one, test_saves_objectives 12-22) - so no age limit: a stale pointer is
+    // never written (ms_lc_write wants the saved class and not the LevelControl from before the load's restart)
+    if valid(c13) && u32at(c13) == rl(nv, 0x0feb_23b4) && MS_LC13_AT.load(SeqCst) != 0 { return c13; }
+    let lc = crate::respawn::RP_ANY_MISSION.load(SeqCst);
+    if valid(lc) { lc } else { 0 }
+}
+// respawn.rs tracks the LevelControl by its event handler (slot +0x2c = 0x0fd06840) in 12 level classes; C1_3's class
+// has its own there (0x0fcf9580, the amulet check, then 0x0fd06840 called directly), so it is hooked here.
+const LC13_SLOT: usize = 0x0feb_23b4 + 0x2c;
+const LC13_EVENT: usize = 0x0fcf_9580;
+static MS_LC13: AtomicUsize = AtomicUsize::new(0);
+static MS_LC13_AT: AtomicUsize = AtomicUsize::new(0);
+static mut MS_LC13_ORIG: usize = 0;
+unsafe extern "thiscall" fn ms_event13(this: usize, ev: usize) -> usize {
+    MS_LC13.store(this, SeqCst); MS_LC13_AT.store(now() as usize, SeqCst);
+    let orig: unsafe extern "thiscall" fn(usize, usize) -> usize = core::mem::transmute(MS_LC13_ORIG);
+    orig(this, ev)
+}
+unsafe fn ms_init(dlc: usize, vprot: FnVirtualProtect, fic: usize) {
+    let slot = rb(LC13_SLOT, PREF_BASE, dlc);
+    let orig = rb(LC13_EVENT, PREF_BASE, dlc);
+    if u32at(slot) != orig { return; }
+    MS_LC13_ORIG = orig;
+    write(slot as *mut u8, &(ms_event13 as usize as u32).to_le_bytes(), vprot, fic);
+}
+fn lc_field(nv: &Nav, vt: usize, off: usize) -> Option<usize> {
+    for &(v, o, w) in LC_FIELDS.iter().chain(core::iter::once(&LC_FIELD_C5_1)) {
+        if o == off && (v == 0 || rl(nv, v) == vt) { return Some(w); }
+    }
+    None
+}
+fn fnv(s: &[u8]) -> u32 { let mut h: u32 = 0x811c_9dc5; for &c in s { h ^= c as u32; h = h.wrapping_mul(0x0100_0193); } h }
+/// The objective table now: calls f(name, status) per entry (game thread).
+unsafe fn obj_walk(nv: &Nav, f: &mut dyn FnMut(&[u8], &[u8])) {
+    let ser: unsafe extern "fastcall" fn(*mut u8, usize) -> usize = core::mem::transmute(rl(nv, OBJ_SERIALIZE));
+    let need = ser(core::ptr::null_mut(), 0);
+    let buf = &mut *core::ptr::addr_of_mut!(OBJ_BUF);
+    if need == 0 || need > buf.len() - 16 { return; }
+    for b in buf.iter_mut() { *b = 0; }
+    ser(buf.as_mut_ptr(), buf.len());
+    let mut i = 0usize;
+    while i < need && buf[i] != 0 {
+        let n_end = match buf[i..need].iter().position(|&c| c == 0) { Some(k) => i + k, None => return };
+        let s_end = match buf[n_end + 1..need].iter().position(|&c| c == 0) { Some(k) => n_end + 1 + k, None => return };
+        f(&buf[i..n_end], &buf[n_end + 1..s_end]);
+        i = s_end + 1;
+    }
+}
+fn lc_name(off: usize) -> [u8; 48] {
+    let mut a = [0u8; 48]; a[..3].copy_from_slice(b"#LC");
+    let hx = b"0123456789abcdef";
+    a[3] = hx[off >> 8 & 15]; a[4] = hx[off >> 4 & 15]; a[5] = hx[off & 15];
+    a
+}
+fn lc_off(name: &[u8; 48]) -> Option<usize> {
+    if &name[..3] != b"#LC" { return None; }
+    let d = |c: u8| match c { b'0'..=b'9' => Some((c - b'0') as usize), b'a'..=b'f' => Some((c - b'a' + 10) as usize), _ => None };
+    Some(d(name[3])? << 8 | d(name[4])? << 4 | d(name[5])?)
+}
+/// Save: the mission state at the front of `out`, then the scene values in the rest. Returns the entries used.
+unsafe fn ms_capture_with_scene(nv: &Nav, out: &mut [SceneVal; MAX_SCENE]) -> usize {
+    let mut n = 0usize;
+    if SV_MS_ON.load(SeqCst) != 0 {
+        let mut no = 0usize;
+        obj_walk(nv, &mut |name, status| {
+            if n >= MS_MAX || name.is_empty() || name.len() > 47 { return; }
+            out[n] = SceneVal { name: name48(name), kind: K_OBJ, val: fnv(status) }; n += 1; no += 1;
+        });
+        MS_W[3].store(no, SeqCst);
+        let lc = lc_any();
+        let mut nf = 0usize;
+        if lc != 0 {
+            let vt = u32at(lc);
+            if n < MS_MAX { out[n] = SceneVal { name: name48(b"#LCVT"), kind: K_LC, val: (vt - nv.dlc) as u32 }; n += 1; }
+            for &(v, o, w) in LC_FIELDS.iter().chain(core::iter::once(&LC_FIELD_C5_1)) {
+                if n >= MS_MAX || !(v == 0 || rl(nv, v) == vt) { continue; }
+                let val = if w == 1 { *((lc + o) as *const u8) as u32 } else { ((lc + o) as *const u32).read_unaligned() };
+                out[n] = SceneVal { name: lc_name(o), kind: K_LC, val }; n += 1; nf += 1;
+            }
+        }
+        MS_W[4].store(nf, SeqCst);
+    }
+    let rest = scene_capture(nv, &mut out[n..]);
+    n + rest
+}
+/// Load (game thread, after the scene values): objectives, then the LevelControl fields.
+unsafe fn ms_restore(nv: &Nav, saved: &[SceneVal; MAX_SCENE], n: usize) {
+    let set: unsafe extern "stdcall" fn(*const u8, u32) = core::mem::transmute(rl(nv, OBJ_SET));
+    let status_of = |nm: &[u8; 48]| -> Option<u32> {
+        let k = nm.iter().position(|&c| c == 0).unwrap_or(48);
+        let mut r = None;
+        obj_walk(nv, &mut |name, status| { if name == &nm[..k] { r = Some(fnv(status)); } });
+        r
+    };
+    for sv in saved[..n].iter().filter(|v| v.kind == K_OBJ && v.name[0] != 0) {
+        match status_of(&sv.name) {
+            None => { MS_W[1].fetch_add(1, SeqCst); continue; }        // no such objective in the fresh level
+            Some(h) if h == sv.val => continue,
+            _ => {}
+        }
+        set(sv.name.as_ptr(), 1);
+        if status_of(&sv.name) != Some(sv.val) { set(sv.name.as_ptr(), 0); }
+        if status_of(&sv.name) == Some(sv.val) { MS_W[0].fetch_add(1, SeqCst); } else { MS_W[1].fetch_add(1, SeqCst); }
+    }
+    let pend = &mut *core::ptr::addr_of_mut!(MS_PEND);
+    let mut k = 0usize;
+    for sv in saved[..n].iter().filter(|v| v.kind == K_LC) { if k < MS_MAX { pend[k] = SceneVal { name: sv.name, kind: sv.kind, val: sv.val }; k += 1; } }
+    MS_PEND_K.store(k, SeqCst);
+    if k == 0 { return; }
+    MS_PEND_N.store(60, SeqCst);                                   // 30 s
+    ms_lc_write();
+}
+/// Game thread: the saved LevelControl fields on the fresh LevelControl, or try again in 0.5 s.
+unsafe fn ms_lc_write() {
+    let nv = match &NAV { Some(n) => n, None => return };
+    let k = MS_PEND_K.load(SeqCst);
+    if k == 0 || MS_PEND_N.load(SeqCst) == 0 { return; }
+    let pend = &*core::ptr::addr_of!(MS_PEND);
+    let want = match pend[..k].iter().find(|v| &v.name[..6] == b"#LCVT\0") { Some(v) => v.val as usize + nv.dlc, None => { MS_PEND_K.store(0, SeqCst); return; } };
+    let lc = lc_any();
+    if lc == 0 || lc == MS_OLD.load(SeqCst) || u32at(lc) != want {
+        MS_W[6].fetch_add(1, SeqCst);
+        if MS_PEND_N.fetch_sub(1, SeqCst) > 1 { MS_AT.store(now().wrapping_add(500) as usize | 1, SeqCst); }
+        else { MS_W[7].fetch_add(1, SeqCst); MS_PEND_K.store(0, SeqCst); }
+        return;
+    }
+    let vt = u32at(lc);
+    for sv in pend[..k].iter() {
+        let o = match lc_off(&sv.name) { Some(o) => o, None => continue };
+        match lc_field(nv, vt, o) {
+            Some(1) => *((lc + o) as *mut u8) = sv.val as u8,
+            Some(_) => ((lc + o) as *mut u32).write_unaligned(sv.val),
+            None => continue,
+        }
+        MS_W[2].fetch_add(1, SeqCst);
+    }
+    MS_PEND_K.store(0, SeqCst); MS_PEND_N.store(0, SeqCst);
+}
+
 // ---------------------------------------------------------------- C1_4's LevelControl flags (2026-12-03, walkthrough-c1_4.md)
 // The level's C++ message handler (HitmanDlc 0x0fcfa190, slot +0x24 of the C1_4 LevelControl's vtable 0x0feb249c)
 // keeps two bytes no script holds:
@@ -2279,6 +3564,7 @@ unsafe extern "thiscall" fn lc_handler(this: usize, msg: usize) -> u32 {
 }
 /// Start: hook the C1_4 LevelControl's message handler (only if the slot holds this game version's function).
 pub(crate) unsafe fn sv_lc_init(dlc: usize, vprot: FnVirtualProtect, fic: usize) {
+    ms_init(dlc, vprot, fic);
     let slot = rb(LC_SLOT, PREF_BASE, dlc);
     let orig = rb(LC_HANDLER, PREF_BASE, dlc);
     if u32at(slot) != orig { return; }
@@ -2383,8 +3669,8 @@ pub(crate) unsafe fn sv_take_level_items(nv: &Nav, h: usize, ck: &Ck) -> usize {
     if ni == 0 || ni == usize::MAX { return 0; }
     let grp = items_group(nv);
     if grp == 0 { return 0; }
-    let mut ws = [0usize; 64];
-    let n = inventory(nv, h, &mut ws);
+    let mut ws = [0usize; INV_MAX];
+    let n = match crate::checkpoint::inventory_read(nv, h, &mut ws) { Some(n) => n, None => return 0 };   // not 47's ids: none taken
     let mut have = [false; MAX_ITEMS];
     for &w in ws[..n].iter() {
         let tn = obj_name(template_of(grp, w));
@@ -2474,9 +3760,9 @@ unsafe fn load_diff_report() {
         if ck.dress[0] != 0 && !crate::checkpoint::dress_is(h, &ck.dress) { rs(b"47: outfit not the saved "); rs(&ck.dress); rs(b"\r\n"); n += 1; }
         let grp = items_group(nv);
         if grp != 0 && ck.ni != usize::MAX {
-            let mut ws = [0usize; 64];
+            let mut ws = [0usize; INV_MAX];
             let k = inventory(nv, h, &mut ws);
-            let mut used = [false; 64];
+            let mut used = [false; INV_MAX];
             for i in 0..ck.ni.min(MAX_ITEMS) {
                 match (0..k).find(|&x| !used[x] && same_name(obj_name(template_of(grp, ws[x])), &ck.items[i].tmpl)) {
                     Some(x) => used[x] = true,
@@ -2586,6 +3872,16 @@ unsafe fn patrol_kick() {
 }
 
 static SV_ITEMS_AT: AtomicUsize = AtomicUsize::new(0);
+static SV_ITEMS_RUN: AtomicUsize = AtomicUsize::new(0);          // the check is posted, the game thread has not done it yet
+static SV_ITEMS_SINCE: AtomicUsize = AtomicUsize::new(0);        // tick | 1 of the load's end
+static SV_ITEMS_WAIT: AtomicUsize = AtomicUsize::new(1);         // [Saves] SaveAfterItems
+/// The load's look at 47's items (WM_SV 10: 1.5 s after the load, up to 11 s with its repeats) is still to come: a save
+/// now would hold a 47 not yet put right, and its capture overwrites SV_ITEMS / SV_HEAD, which that look reads. (15 s at
+/// most: a lost post keeps nobody from saving.)
+pub(crate) fn items_due() -> bool {
+    SV_ITEMS_WAIT.load(SeqCst) != 0 && (SV_ITEMS_AT.load(SeqCst) != 0 || SV_ITEMS_RUN.load(SeqCst) != 0)
+        && !sv_pure::waited_over(now(), SV_ITEMS_SINCE.load(SeqCst) as u32, 15_000)
+}
 static SV_HELD_TRY: AtomicUsize = AtomicUsize::new(0);           // held-item restore retries this load
 
 static SV_F5: AtomicUsize = AtomicUsize::new(0);                   // tests: how far the last F5 got (1 key, 2 pointer / laptop, 3 busy, 4 dead / no hero, 5 thumbnail asked, 6 WM 7 reached)
@@ -2608,7 +3904,7 @@ pub extern "system" fn c47menu_sv_pw() -> usize { PW_DBG.load(SeqCst) }
 static mut PW_WHY: [u8; MAX_LIVE] = [0; MAX_LIVE];      // tests: why pw_fresh took no end (1 no +0x941, 2 no path, 3 no observer, 4 bad count, 5 taken)
 #[no_mangle]
 pub extern "system" fn c47menu_sv_pw_why(tlo: usize) -> usize {      // tests: slot | why << 8 | pw_restore's verdict << 16 for a character (0xffff = unknown)
-    unsafe { let tl = &*core::ptr::addr_of!(SV_CAP_TLO); for i in 0..MAX_LIVE { if tl[i] == tlo && tlo != 0 {
+    unsafe { let tl = pw_map().0; for i in 0..MAX_LIVE { if tl[i] == tlo && tlo != 0 {
         return i | (PW_WHY[i] as usize) << 8 | (PW_VERD[i] as usize) << 16; } } }
     0xffff
 }
@@ -2642,10 +3938,32 @@ pub extern "system" fn c47menu_sv_pw_end(slot: usize, k: usize) -> usize { if sl
 static mut PW_RAW: [[u32; 16]; MAX_LIVE] = [[0; 16]; MAX_LIVE];      // tests: the unreadable end's raw words + the point count
 #[no_mangle]
 pub extern "system" fn c47menu_sv_pw_raw(slot: usize, k: usize) -> usize { if slot < MAX_LIVE && k < 16 { unsafe { PW_RAW[slot][k] as usize } } else { 0 } }
+/// The last load's entries -> its characters, and their count (finding 2: the load's own copy, PW_TLO; with
+/// [Saves] LoadOwnMap=0 the shared capture buffers as before, which a save after the load overwrites).
+unsafe fn pw_map() -> (&'static [usize; MAX_LIVE], usize) {
+    if SV_OWN_MAP.load(SeqCst) != 0 { (&*core::ptr::addr_of!(PW_TLO), PW_NL.load(SeqCst)) }
+    else { (&*core::ptr::addr_of!(SV_CAP_TLO), (*core::ptr::addr_of!(SV_HEAD)).nl as usize) }
+}
+static mut PW_TLO: [usize; MAX_LIVE] = [0; MAX_LIVE];
+static PW_NL: AtomicUsize = AtomicUsize::new(0);
+static SV_LOAD_HELD: AtomicUsize = AtomicUsize::new(0);           // the loaded save's held item (Tail.spare[5])
+static mut PW_SEEN: [usize; MAX_LIVE] = [0; MAX_LIVE];             // tests: the character pw_restore took for each entry
+/// Tests: k < MAX_LIVE: the character the last load placed for its entry k (its own map, whatever the switch) |
+/// k + 0x100: the character pw_restore took for entry k | 0xffff: the load's entry count.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_pw_map(k: usize) -> usize {
+    unsafe {
+        if k == 0xffff { PW_NL.load(SeqCst) }
+        else if k < MAX_LIVE { (*core::ptr::addr_of!(PW_TLO))[k] }
+        else if k >= 0x100 && k - 0x100 < MAX_LIVE { (*core::ptr::addr_of!(PW_SEEN))[k - 0x100] }
+        else { 0 }
+    }
+}
 unsafe fn pw_restore() {
     let nv = match &NAV { Some(n) => n, None => return };
-    let nl = (*core::ptr::addr_of!(SV_HEAD)).nl as usize;
-    let cur = &*core::ptr::addr_of!(SV_CAP_TLO);
+    let (cur, nl) = pw_map();
+    let seen = &mut *core::ptr::addr_of_mut!(PW_SEEN);
+    for i in 0..MAX_LIVE { seen[i] = if i < nl { cur[i] } else { 0 }; }
     let ends = &*core::ptr::addr_of!(PW_END);
     let vt = rl(nv, VT_TLO);
     let (mut had, mut walks, mut fired, mut skip) = (0usize, 0usize, 0usize, 0usize);
@@ -2680,6 +3998,11 @@ unsafe fn pw_restore() {
         if pw_waits(t) { let p = own_pos(t); pos[i] = [p[0], p[1], p[2], 1.0]; any = true; }
     }
     if any { SV_PW2_AT.store(now().wrapping_add(8_000) as usize | 1, SeqCst); }
+    if SV_WW_ON.load(SeqCst) != 0 {
+        WW_ROUND.store(0, SeqCst);
+        for i in 0..MAX_LIVE { (*core::ptr::addr_of_mut!(WW_POS))[i][3] = 0.0; (*core::ptr::addr_of_mut!(WW_IP))[i] = 0; }
+        SV_WW_AT.store(now().wrapping_add(WW_EVERY_MS) as usize | 1, SeqCst);
+    }
 }
 static mut PW_DELTA: [f32; MAX_LIVE] = [0.0; MAX_LIVE];
 static SV_PW2_AT: AtomicUsize = AtomicUsize::new(0);
@@ -2687,18 +4010,26 @@ static mut PW_POS: [[f32; 4]; MAX_LIVE] = [[0.0; 4]; MAX_LIVE];
 static PW_SWEPT: AtomicUsize = AtomicUsize::new(0);
 #[no_mangle]
 pub extern "system" fn c47menu_sv_pw_sweep() -> usize { PW_SWEPT.load(SeqCst) }
-/// Waits for a walk's result (+0x7db == 1; 0xff = nothing pending, which every guard at his post and the Madam show in a no-load run) with no path going and a script observer, outside a dialog / cut sequence.
-unsafe fn pw_waits(t: usize) -> bool {
-    if *((t + 0x7db) as *const u8) != 1 || u32at(t + 0x8c5) != 0 || u32at(t + 0xa43) == 0 || u32at(t + 0x941) == 0 { return false; }
+/// His script state is none of Wait* / *Dialog* / *CutSeq* / *Cutscene* - judged on the state's own name after
+/// "Class.": "C1_4_Waiter.DoWork" is no Wait state (Q26: matching the whole name skipped every C1_4 waiter, in the
+/// 8 s sweep and the walker watch alike, for the "Wait" in "Waiter").
+unsafe fn not_scene_state(t: usize) -> bool {
     match script_state(t) {
-        Some(s) => !(s.windows(4).any(|w| w == b"Wait") || s.windows(6).any(|w| w == b"Dialog") || s.windows(6).any(|w| w == b"CutSeq") || s.windows(8).any(|w| w == b"Cutscene" || w == b"CutScene")),
+        Some(full) => {
+            let s = match full.iter().rposition(|&c| c == b'.' || c == b':') { Some(k) => &full[k + 1..], None => full };
+            !(s.starts_with(b"Wait") || s.windows(6).any(|w| w == b"Dialog") || s.windows(6).any(|w| w == b"CutSeq") || s.windows(8).any(|w| w == b"Cutscene" || w == b"CutScene"))
+        }
         None => false,
     }
 }
+/// Waits for a walk's result (+0x7db == 1; 0xff = nothing pending, which every guard at his post and the Madam show in a no-load run) with no path going and a script observer, outside a dialog / cut sequence.
+unsafe fn pw_waits(t: usize) -> bool {
+    if *((t + 0x7db) as *const u8) != 1 || u32at(t + 0x8c5) != 0 || u32at(t + 0xa43) == 0 || u32at(t + 0x941) == 0 { return false; }
+    not_scene_state(t)
+}
 unsafe fn pw_sweep() {
     let nv = match &NAV { Some(n) => n, None => return };
-    let nl = (*core::ptr::addr_of!(SV_HEAD)).nl as usize;
-    let cur = &*core::ptr::addr_of!(SV_CAP_TLO);
+    let (cur, nl) = pw_map();
     let pos = &*core::ptr::addr_of!(PW_POS);
     let vt = rl(nv, VT_TLO);
     let mut n = 0usize;
@@ -2714,4 +4045,115 @@ unsafe fn pw_sweep() {
         f(t); n += 1;
     }
     PW_SWEPT.fetch_add(n, SeqCst);
+}
+
+// ---------------------------------------------------------------- walker watch: a walk cancelled later than pw_restore (Q26)
+// Owner, playtest 041 (C1_4, F12 001/002): "this green waiter is stuck in his path" - AsianWaiter_Green in
+// C1_4_Waiter.DoWork stood on one spot from (at least) 78 s after the load until the owner talked to him; the yellow
+// one walked. DoWork waits for OBS_PATHFINISHED of its WalkToRefLocation; a walk CANCELLED instead (vfunc 0x5a0
+// placement or RemovePath(1): +0x7db = 1, no path, OBS_PATHCANCELED - re-h2-walkers.md s.6) leaves the script blocked
+// for good. pw_restore (2.5 s) and pw_sweep (8 s) revive the walks the load itself cancelled, once; a waiter who had a
+// path then (pw_restore skips him) and lost it later, or one cancelled after 8 s, stood still for the rest of the
+// mission. So for WW_ROUNDS x WW_EVERY_MS after a load: a character of the load's map whose script is blocked (its
+// instruction pointer, VM +0xe8, unchanged for a round) on a cancelled walk (+0x7db == 1, no path +0x8c5), outside a
+// dialog / cut sequence / Wait state, that has not moved 30 cm in two rounds gets the walk's result handler with result 0
+// (+0x7db = 0, vfunc 0x884 = OBS_PATHFINISHED to his observer) - what his arrival would have sent - so his script goes
+// on to its next step. A script waiting for another event ignores it. ini [Saves] WalkerWatch (default 1; 0 = MUTATE).
+pub(crate) static SV_WW_ON: AtomicUsize = AtomicUsize::new(1);
+static SV_WW_AT: AtomicUsize = AtomicUsize::new(0);
+static WW_ROUND: AtomicUsize = AtomicUsize::new(0);
+static WW_KICKS: AtomicUsize = AtomicUsize::new(0);
+const WW_EVERY_MS: u32 = 3_000;
+const WW_ROUNDS: usize = 40;                                       // 2 minutes after the load
+static mut WW_POS: [[f32; 4]; MAX_LIVE] = [[0.0; 4]; MAX_LIVE];    // x, y, z, rounds seen standing there (0 = none)
+/// Tests: kicks so far (all loads) | rounds of the last load << 16.
+#[no_mangle]
+pub extern "system" fn c47menu_sv_ww() -> usize { WW_KICKS.load(SeqCst).min(0xffff) | WW_ROUND.load(SeqCst) << 16 }
+static mut WW_IP: [usize; MAX_LIVE] = [0; MAX_LIVE];               // his script's instruction pointer last round
+/// Tests: for character t: VM run mode (+0xff) | +0x7db << 8 | a path now << 16 | the watch would kick him (path and
+/// state tests, not the rounds) << 17 | VM +0x31 (the awaited event) << 24 (low byte).
+#[no_mangle]
+pub extern "system" fn c47menu_sv_ww_probe(t: usize) -> usize {
+    unsafe {
+        if t == 0 || !ok(t, 0xa50) { return 0xffff_ffff; }
+        let vm = u32at(t + 0xa43);
+        let (mode, ev) = if vm != 0 && ok(vm, 0x100) { (*((vm + 0xff) as *const u8) as usize, *((vm + 0x31) as *const u8) as usize) } else { (0xff, 0xff) };
+        mode | (*((t + 0x7db) as *const u8) as usize) << 8 | ((u32at(t + 0x8c5) != 0) as usize) << 16
+            | (walk_cancelled_wait(t) as usize) << 17 | ev << 24
+    }
+}
+/// Blocked on a cancelled walk: result 1 (cancelled), no path, a script observer, not in a dialog / cut sequence /
+/// Wait state. (The VM's run mode +0xff was not 4 for the C1_4 waiter in that wait - test_saves_waiters, 12-22 - so
+/// "blocked" is judged by walker_watch: his instruction pointer +0xe8 has not moved for a round.)
+unsafe fn walk_cancelled_wait(t: usize) -> bool {
+    if *((t + 0x7db) as *const u8) != 1 || u32at(t + 0x8c5) != 0 { return false; }
+    let vm = u32at(t + 0xa43);
+    if vm == 0 || !ok(vm, 0x100) { return false; }
+    not_scene_state(t)
+}
+/// Game thread (WM_SV 13): one round of the watch; the next one in WW_EVERY_MS.
+unsafe fn walker_watch() {
+    let nv = match &NAV { Some(n) => n, None => return };
+    let (cur, nl) = pw_map();
+    let pos = &mut *core::ptr::addr_of_mut!(WW_POS);
+    let vt = rl(nv, VT_TLO);
+    for i in 0..nl.min(MAX_LIVE) {
+        let t = cur[i];
+        if t == 0 || !ok(t, 0xa50) || u32at(t) != vt || *((t + 0x76e) as *const u8) != 0 || u32at(t + 0x1f6) == 0 { pos[i][3] = 0.0; continue; }
+        let p = own_pos(t);
+        let vm = u32at(t + 0xa43);
+        let ip = if vm != 0 && ok(vm, 0xec) { u32at(vm + 0xe8) } else { 0 };
+        let ip_same = ip != 0 && ip == (*core::ptr::addr_of!(WW_IP))[i];
+        (*core::ptr::addr_of_mut!(WW_IP))[i] = ip;
+        if pos[i][3] < 1.0 || d3(&p, &[pos[i][0], pos[i][1], pos[i][2]]) > 30.0 { pos[i] = [p[0], p[1], p[2], 1.0]; continue; }
+        pos[i][3] += 1.0;
+        // two rounds (6 s) on this spot, his script at the same instruction since the last round (blocked, not
+        // running a loop), on a cancelled walk
+        if pos[i][3] < 3.0 || !ip_same || !walk_cancelled_wait(t) { continue; }
+        *((t + 0x7db) as *mut u8) = 0;
+        let f: unsafe extern "thiscall" fn(usize) = core::mem::transmute(u32at(u32at(t) + 0x884));
+        f(t);
+        WW_KICKS.fetch_add(1, SeqCst);
+        pos[i][3] = 0.0;
+    }
+    if WW_ROUND.fetch_add(1, SeqCst) + 1 < WW_ROUNDS { SV_WW_AT.store(now().wrapping_add(WW_EVERY_MS) as usize | 1, SeqCst); }
+}
+
+// ---- Q50 (session gameover): death.rs game over - the laptop's "Load save" button, and whether a death offers a respawn.
+// Additive; death_prepare records SV_DEATH_LEVEL (one line), sv_load_as is a wrapper of sv_load_in.
+static SV_DEATH_LEVEL: AtomicUsize = AtomicUsize::new(0);       // the level print the death's newest save was looked up in
+/// The held failed end offers a respawn (the line above: Enter = respawn at the newest save). None = not known yet
+/// (death_prepare runs at the next swap).
+pub(crate) unsafe fn sv_respawn_offered() -> Option<bool> {
+    if SV_ON.load(SeqCst) == 0 { return Some(false); }
+    let held = DH_HELD.load(SeqCst);
+    if held == 0 || SV_DEATH_FOR.load(SeqCst) != held { return None; }
+    Some(respawns_left() > 0 && SV_DEATH_SLOT.load(SeqCst) != 0)
+}
+/// death.rs, once as 47 dies (nothing held yet): will this death offer a respawn (a save of the mission and one left)?
+pub(crate) unsafe fn sv_respawn_ahead() -> bool {
+    if SV_ON.load(SeqCst) == 0 || SV_DIFF.load(SeqCst) == 2 || respawns_left() == 0 { return false; }
+    let nv = match &NAV { Some(n) => n, None => return false };
+    if SV_UP.load(SeqCst) != 0 { return true; }                  // the save screen's own list is up: leave it alone (the short camera)
+    sv_list(level_print(nv) as u32);
+    LIST_N > 0
+}
+/// death.rs, before it releases a held failed end (one with 47 alive goes at once, before this swap's sv_swap): note the
+/// mission's newest save now. Once per hold (death_prepare's SV_DEATH_FOR).
+pub(crate) unsafe fn sv_death_prepare() { if SV_ON.load(SeqCst) != 0 { death_prepare(); } }
+/// The save "Load save" would load after the last death: its slot (None = no save of that mission, or saves off).
+pub(crate) fn sv_gameover_slot() -> Option<usize> {
+    if SV_ON.load(SeqCst) == 0 || SV_DEATH_LEVEL.load(SeqCst) == 0 { return None; }
+    match SV_DEATH_SLOT.load(SeqCst) { 0 => None, s => Some(s - 1) }
+}
+/// Game thread, from the death laptop: load that save - the respawn's route (sv_respawn) without using up a respawn.
+/// true = the load started.
+pub(crate) unsafe fn sv_gameover_load(h: usize) -> bool {
+    let slot = match sv_gameover_slot() { Some(s) => s, None => return false };
+    if RS_STATE.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0 || SV_LOADING.load(SeqCst) != 0 { return false; }
+    SV_HWND.store(h, SeqCst);
+    if !sv_load_in(SV_DEATH_LEVEL.load(SeqCst) as u32, h, slot, true) { SV_NO_SAVE_ENDS.fetch_add(1 << 8, SeqCst); return false; }
+    SV_KEEP.store(1, SeqCst);
+    say(MSG_LOADING);
+    true
 }

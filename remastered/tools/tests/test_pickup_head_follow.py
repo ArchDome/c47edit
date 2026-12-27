@@ -14,6 +14,7 @@ import numpy as np
 from pe_util import Bin
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47turn", "Camera", "PickupHeadFollow", "0")]    # c47turn lib.rs:1626; --stock is red by construction (`and not stock`)
 PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 
 def plugins(on):

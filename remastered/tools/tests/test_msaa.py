@@ -23,13 +23,17 @@ LEVEL = "C1_HongKong/C1_2.zip"
 # Without MSAA both ratios are 1.00 (x0.999 when the baseline already had MSAA). With 4 samples: x0.946 / x0.894 at sign-off, x0.950 / x0.902
 # on 34c9627 (cause of the small drift not traced): the old limits 0.95 / 0.90 sat on the measured values. Midway between on and off:
 DET_MAX, STEP_MAX = 0.97, 0.95
+# c47gfx is loaded by the install's ASI loader (start_early): ini / no_plugin sabotages do not reach it, and the test sets
+# C47GFX_MSAA itself. MSAA_ENV = "0" (not 2..9: pixfmt.rs:204 falls back to the baseline ini, MSAA=0) is the feature-off.
+MSAA_ENV = "4"
+MUTATE = [("const", "MSAA_ENV", "0")]   # tests/mutate.py (batch 7: tasks/notes/test-audit-antigravity.md)
 
 def grad(l):
     gx = np.abs(np.diff(l, axis=1))[:-1, :]; gy = np.abs(np.diff(l, axis=0))[:, :-1]
     return gx + gy
 
 def run(msaa, stock, tag):
-    if msaa: os.environ["C47GFX_MSAA"] = "4"
+    if msaa: os.environ["C47GFX_MSAA"] = MSAA_ENV
     try: g = start_early(LEVEL, GFX, stock, lock=True, cmds=["god 1"], timeout=240)
     finally: os.environ.pop("C47GFX_MSAA", None)
     try:

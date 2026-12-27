@@ -68,7 +68,7 @@ hud_fight, loadscreen, options_pages, rating_saves, respawns, weapon_wheel). Evi
 ## Presets (tools/presets/playtest/*.ini)
 | preset | switches (features.ini) | plugin keys |
 |---|---|---|
-| `suspicion` (+ `.stock` / `.forgiving` / `.harder`) | suspicion, detection_tuning, noise_stance, alert_levels, witness_reports, door_notice, patrol_checkin | the variant = tools/presets/suspicion.ini `[Detection.<V>]` as c47menu.ini `[Detection]` |
+| `suspicion` (+ `.stock` / `.forgiving` / `.harder`) | suspicion, detection_tuning, noise_stance, alert_levels, witness_reports | the variant = tools/presets/suspicion.ini `[Detection.<V>]` as c47menu.ini `[Detection]` |
 | `controller` | weapon_wheel, lean | c47menu `[Controller]` Enabled / Gameplay / Rumble = 1 |
 | `graphics` | hd_textures, char_light, texture_filter_all | c47gfx `[Post]` `[Render]` `[Light]` = the graphics session's tools/presets/graphics.ini (`take =`) |
 | `saves` | profiles | c47menu `[Saves]` AutosaveMinutes = 1 |

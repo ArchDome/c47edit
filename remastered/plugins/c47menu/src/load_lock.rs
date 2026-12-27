@@ -62,6 +62,13 @@ fn key_slot(msg: u32, wp: usize) -> Option<usize> {
     match msg { 0x0100 => Some(wp), 0x0101 => Some(256 + wp), _ => None }
 }
 
+/// laptop.rs (LaptopSpace): is this key message one of the plugin's own (lk_press holding it, or a post still due)?
+/// Only looks: the lock's own accounting (`ours`) is not touched.
+pub(crate) fn lk_own_key(msg: u32, wp: usize) -> bool {
+    if wp < 256 && unsafe { (*core::ptr::addr_of!(OURS_DOWN))[wp] } != 0 { return true; }
+    key_slot(msg, wp).map_or(false, |k| OUT_KEY[k].load(SeqCst) != 0)
+}
+
 /// Post an input message for the game window that the lock must let through (the plugin's own load-route presses).
 pub(crate) unsafe fn lk_post(h: usize, msg: u32, wp: usize, lp: isize) {
     if let Some(k) = key_slot(msg, wp) {
@@ -78,7 +85,7 @@ pub(crate) unsafe fn lk_post(h: usize, msg: u32, wp: usize, lp: isize) {
     let i = R_NEXT.fetch_add(1, SeqCst) % RING;
     R_AT[i].store(0, SeqCst);
     R_MSG[i].store(msg as usize, SeqCst); R_WP[i].store(wp, SeqCst); R_LP[i].store(lp as usize, SeqCst);
-    R_AT[i].store(tick() as usize | 1, SeqCst);
+    R_AT[i].store(tick().max(1) as usize, SeqCst);
     if let Some(nv) = &NAV { if let Some(p) = nv.post {
         p(h, msg, wp, lp);
         if btn != 0 && !down { p(h, WM_LK_MARK, 0x100 | btn, 0); }    // lk_msg clears the button when this comes through
@@ -93,7 +100,12 @@ pub(crate) unsafe fn lk_click_down(h: usize, lp: isize) {
     if let Some(nv) = &NAV { if let Some(p) = nv.post { p(h, WM_LK_MARK, 0x200, 0); } }
 }
 pub(crate) fn lk_click_pumped() -> bool { CLICK_PUMPED.load(SeqCst) != 0 }
-fn ours(msg: u32, wp: usize, lp: isize) -> bool {
+/// The message in hand is one of the plugin's own that `ours` just let through (it takes the count down, so lk_own_key
+/// no longer knows it): the handlers after lk_msg ask here.
+static NOW_OURS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) fn lk_ours_now(msg: u32, wp: usize) -> bool { NOW_OURS.load(SeqCst) != 0 || lk_own_key(msg, wp) }
+fn ours(msg: u32, wp: usize, lp: isize) -> bool { let r = ours_of(msg, wp, lp); if r { NOW_OURS.store(1, SeqCst); } r }
+fn ours_of(msg: u32, wp: usize, lp: isize) -> bool {
     if let Some(k) = key_slot(msg, wp) {
         let _ = lp;
         return OUT_KEY[k].fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok();
@@ -101,7 +113,7 @@ fn ours(msg: u32, wp: usize, lp: isize) -> bool {
     let now = tick();
     for i in 0..RING {
         let at = R_AT[i].load(SeqCst);
-        if at == 0 || now.wrapping_sub(at as u32) > 5000 { continue; }
+        if at == 0 || crate::saves::el(now, at as u32, 12) > 5000 { continue; }   // (signed: the game thread reads it in the tick it was stamped)
         if R_MSG[i].load(SeqCst) == msg as usize && R_WP[i].load(SeqCst) == wp && R_LP[i].load(SeqCst) == lp as usize {
             R_AT[i].store(0, SeqCst);
             return true;
@@ -113,6 +125,20 @@ fn ours(msg: u32, wp: usize, lp: isize) -> bool {
 /// saves.rs's worker clears SV_PEND and posts the load to the game thread, which only then sets SV_LOADING: this
 /// flag (tick | 1) covers that hand-over, else the lock dropped for a moment there and a key went to the old level.
 static LK_BRIDGE: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static LK_BRIDGE_SIGNED: AtomicUsize = AtomicUsize::new(1);
+/// save_keys.rs: the hand-over between an F9 and its load's start is running.
+pub(crate) fn lk_bridged() -> bool {
+    let br = LK_BRIDGE.load(SeqCst);
+    br != 0 && (tick().wrapping_sub(br as u32) as i32) < 3000
+}
+/// save_keys.rs: the player's keys are still being swallowed.
+pub(crate) fn lk_holds() -> bool { LK_LOCKED.load(SeqCst) != 0 || unlock_pending() }
+/// Tests (test_saves_key_words): one of the plugin's own key presses, as the restart sends them.
+#[no_mangle]
+pub extern "system" fn c47menu_lk_own_press(vk: usize) -> usize { unsafe { lk_press(crate::saves::sv_hwnd(), vk, 0x1c); } 1 }
+/// Tests (test_saves_key_words): an unlock whose marker never comes (the post failed).
+#[no_mangle]
+pub extern "system" fn c47menu_lk_lost_marker() -> usize { UNLOCK_AT.store(tick() as usize, SeqCst); UNLOCK_DUE.store(1, SeqCst); 1 }
 pub(crate) fn lk_bridge(on: bool) { LK_BRIDGE.store(if on { tick() as usize | 1 } else { 0 }, SeqCst); }
 
 // ---- a held press of the plugin's own (restart.rs rs_press): down now; up once the game thread has pumped the down
@@ -146,7 +172,13 @@ unsafe fn press_release() {
 /// A load / restart / respawn is running (rating.rs: deaths then are not kills).
 pub(crate) fn load_running() -> bool {
     let br = LK_BRIDGE.load(SeqCst);
-    let bridged = br != 0 && tick().wrapping_sub(br as u32) < 3000;
+    // Q20: br is tick | 1, one ahead of an even tick. Read back in that same tick (GetTickCount steps every ~16 ms, the
+    // worker runs every ms or so) now - br is -1: unsigned that wrapped to 4e9, "not bridged", and the lock dropped
+    // for a moment right after saves.rs set the bridge (test_saves_lock_bridge: drops in a held bridge). Signed: -1 is
+    // inside the 3 s. saves.rs clears the bridge once SV_LOADING has taken over, so the lock has no 3 s tail.
+    // ini [Saves] LockBridgeFix=0 = the old unsigned read (MUTATE).
+    let d = tick().wrapping_sub(br as u32);
+    let bridged = br != 0 && if LK_BRIDGE_SIGNED.load(SeqCst) != 0 { (d as i32) < 3000 } else { d < 3000 };
     bridged || SV_PEND.load(SeqCst) != 0 || SV_LOADING.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0 || RS_STATE.load(SeqCst) != 0
 }
 
@@ -164,11 +196,119 @@ pub(crate) unsafe fn lk_tick(now: u32) {
     let locked = if load_running() {
         let since = LK_SINCE.load(SeqCst);
         if since == 0 { LK_SINCE.store(now as usize | 1, SeqCst); *dbg(4) += 1; true }
-        else { now.wrapping_sub(since as u32) < LK_CAP_MS }
+        else { crate::saves::el(now, since as u32, 13) < LK_CAP_MS }
     } else { LK_SINCE.store(0, SeqCst); false };
+    // Q58: the unlock's marker is due BEFORE the lock reads off (lk_msg swallows until the marker comes through)
+    let marker = !locked && LK_LOCKED.load(SeqCst) != 0 && LK_UNLOCK_G.load(SeqCst) != 0;
+    if marker { UNLOCK_AT.store(now as usize, SeqCst); UNLOCK_DUE.store(1, SeqCst); }
     let was = LK_LOCKED.swap(locked as usize, SeqCst) != 0;
     *dbg(7) = locked as u32;
-    if was && !locked { resend_held(); }
+    let su = LK_STRESS_UNTIL.load(SeqCst);                     // tests (c47menu_lk_bridge 4 / 5): the bridge re-set every pass
+    if su != 0 {
+        if was && !locked { LK_STRESS_DROPS.fetch_add(1, SeqCst); }
+        if (now.wrapping_sub(su as u32) as i32) < 0 { lk_bridge(true); } else { LK_STRESS_UNTIL.store(0, SeqCst); lk_bridge(false); }
+    }
+    if was && !locked {
+        // Q38 (Antigravity J7): the unlock's work runs on the GAME thread, in its message order (WM_LK_MARK 0x400, lk_msg).
+        // Here on the worker, LK_LOCKED was already 0: a crouch the player pressed in that gap came through menu_proc,
+        // then crouch_release (its "not held" read just before) posted a key-up that cancelled it; and SWALLOWED was
+        // written by both threads. On the game thread every message the player's keys put in the queue before the
+        // marker has been handled, and the release is direct (crouch_set), so a press after it simply crouches again.
+        // ini [Saves] UnlockOnGameThread=0 = the old worker path (MUTATE). No window / poster known: the old path.
+        let mut h = LK_HWND.load(SeqCst);
+        if h == 0 { h = crate::saves::sv_hwnd(); }
+        let post = match &NAV { Some(nv) => nv.post, None => None };
+        match (post, h != 0 && marker) {
+            (Some(p), true) => { p(h, WM_LK_MARK, 0x400, 0); }
+            _ => { UNLOCK_DUE.store(0, SeqCst); resend_held(); crouch_release(false); }
+        }
+    }
+}
+static LK_STRESS_UNTIL: AtomicUsize = AtomicUsize::new(0);
+static LK_STRESS_DROPS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static LK_UNLOCK_G: AtomicUsize = AtomicUsize::new(1);
+static UNLOCK_DUE: AtomicUsize = AtomicUsize::new(0);      // a 0x400 marker is on its way (only one acts)
+static UNLOCK_AT: AtomicUsize = AtomicUsize::new(0);       // tick it was posted
+/// Q58: what the player pressed DURING the load can still wait in the window's queue when the worker unlocks (the game
+/// thread was busy putting the level back, or between two frames): it then reached the game - an F9 loaded once more,
+/// an Esc opened the pause menu over the fresh mission (test_saves_input_lock 12-23). The marker is posted right at the
+/// unlock, so a message pumped before it was posted before it: still swallowed. A marker that never comes (the post
+/// failed: queue full) counts for 5 s at most. ini [Saves] UnlockSwallowQueue=0 = as before (MUTATE).
+pub(crate) static LK_QUEUE_FIX: AtomicUsize = AtomicUsize::new(1);
+fn unlock_pending() -> bool {
+    UNLOCK_DUE.load(SeqCst) != 0 && LK_QUEUE_FIX.load(SeqCst) != 0
+        && (tick().wrapping_sub(UNLOCK_AT.load(SeqCst) as u32) as i32) < 5000
+}
+/// Game thread: the unlock's marker came through (lk_msg). Still unlocked (no new load began in between): re-send the
+/// held keys and release a crouch whose key went up during the lock.
+unsafe fn unlock_on_game_thread() {
+    if UNLOCK_DUE.swap(0, SeqCst) == 0 || LK_LOCKED.load(SeqCst) != 0 { return; }
+    resend_held();
+    crouch_release(true);
+}
+
+/// Tests (test_saves_lock_bridge part 2): ms to wait in crouch_release between its "key not held" read and the
+/// release - a wide gap for the test's own Ctrl press (the race Q38 is about, made certain). 0 = none (always, in play).
+static LK_RACE_MS: AtomicUsize = AtomicUsize::new(0);
+#[no_mangle]
+pub extern "system" fn c47menu_lk_race(ms: usize) -> usize { LK_RACE_MS.swap(ms.min(2000), SeqCst) }
+unsafe fn race_gap() {
+    let ms = LK_RACE_MS.load(SeqCst) as u32;
+    if ms == 0 { return; }
+    let sl = export(module(b"kernel32.dll"), b"Sleep");
+    if sl != 0 { (core::mem::transmute::<usize, FnSleep>(sl))(ms); }
+}
+
+/// Unlock: hold-to-crouch (crouch.rs) still on but its key no longer held. The key's release came during the lock and
+/// was swallowed (its auto-repeat downs were: SWALLOWED), so menu_proc never ran crouch_set(false) - CROUCH_ON stayed 1:
+/// the AI read him as crouched (noise / suspicion / spotting) and the next press was refused as "already on"
+/// (bughunt-menus #5). Post that key-up now, past the lock: the game thread then releases as for any key-up (the old
+/// slots only if 47 and his set-up are the same, else just the flag). A key still held is re-sent by resend_held, and
+/// crouch_set(true) drops a crouch left over from another set-up.
+unsafe fn crouch_release(on_g: bool) {
+    let ck = CROUCH_KEY.load(SeqCst);
+    if LK_CROUCH_FIX.load(SeqCst) == 0 { return; }
+    if ck == 0 || ck >= 256 || CROUCH_TOGGLE.load(SeqCst) != 0 || CROUCH_ON.load(SeqCst) == 0 || REAL_GAKS == 0 { return; }
+    let gaks: unsafe extern "system" fn(i32) -> i16 = core::mem::transmute(REAL_GAKS);
+    if (gaks(ck as i32) as u16) & 0x8000 != 0 { return; }            // still held: crouched on, as he should be
+    race_gap();
+    if on_g {
+        // game thread (unlock_on_game_thread): release directly, as menu_proc does for the key-up - a press of the
+        // player's that is still in the queue comes after this and crouches him again
+        (*core::ptr::addr_of_mut!(SWALLOWED))[ck] = 0;
+        if crate::crouch::crouch_set(false) { CROUCH_RELEASES.fetch_add(1, SeqCst); }
+        return;
+    }
+    let mut h = LK_HWND.load(SeqCst);
+    if h == 0 { h = crate::saves::sv_hwnd(); }
+    let post = match &NAV { Some(nv) => nv.post, None => None };
+    let (Some(p), true) = (post, h != 0) else { return };
+    (*core::ptr::addr_of_mut!(SWALLOWED))[ck] = 0;                    // else lk_msg drops it as a swallowed down's release
+    let sc = if MVK != 0 { (core::mem::transmute::<usize, unsafe extern "system" fn(u32, u32) -> u32>(MVK))(ck as u32, 0) } else { 0 };
+    p(h, 0x0101, ck, (1 | (sc as isize & 0xff) << 16 | 3 << 30) as isize);
+    CROUCH_RELEASES.fetch_add(1, SeqCst);
+}
+static CROUCH_RELEASES: AtomicUsize = AtomicUsize::new(0);
+static LK_CROUCH_FIX: AtomicUsize = AtomicUsize::new(1);
+
+/// Test export: 1 = hold the lock as a load's hand-over does (up to 3 s), 0 = let it go - lock / unlock without a load;
+/// 2 / 3 = crouch_release off / on (the test's sabotage, tests/mutate.py); other = only read. Returns the crouch
+/// key-ups crouch_release posted so far.
+#[no_mangle]
+pub extern "system" fn c47menu_lk_bridge(on: usize) -> usize {
+    // (1: the real lk_bridge stamp, as saves.rs sets it - load_running reads it signed since Q20; crouch-fix stamped
+    // it 2 ms back here to dodge the -1. 4: for 2 s the worker sets the bridge again at the end of every lk_tick, as
+    // saves.rs's sv_tick does once (it runs after lk_tick), and counts the unlocks meanwhile; 5: that count, MAX while
+    // it still runs - the test of Q20: before it a stamp read in its own even tick dropped the lock)
+    match on {
+        0 => lk_bridge(false),
+        1 => lk_bridge(true),
+        4 => { LK_STRESS_DROPS.store(0, SeqCst); lk_bridge(true); LK_STRESS_UNTIL.store(tick().wrapping_add(2000) as usize | 1, SeqCst); }
+        5 => return if LK_STRESS_UNTIL.load(SeqCst) != 0 { usize::MAX } else { LK_STRESS_DROPS.load(SeqCst) },
+        2 | 3 => LK_CROUCH_FIX.store(on - 2, SeqCst),
+        _ => {}
+    }
+    CROUCH_RELEASES.load(SeqCst)
 }
 
 /// Unlock: every key the player holds now gets its key-down again, so he walks straight away. Not only keys swallowed
@@ -209,12 +349,14 @@ fn btn_bit(msg: u32) -> usize {
 
 /// Game thread, first thing in menu_proc. Some(r) = swallowed.
 pub(crate) unsafe fn lk_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
+    NOW_OURS.store(0, SeqCst);
     if msg == WM_LK_MARK {
+        if wp & 0x400 != 0 { unlock_on_game_thread(); return Some(0); }      // the unlock's work (lk_tick, Q38)
         if wp & 0x200 != 0 { CLICK_PUMPED.store(1, SeqCst); return Some(0); }
         if wp & 0x100 != 0 { (*core::ptr::addr_of_mut!(OURS_DOWN))[wp & 0xff] = 0; } else { P_PUMPED.store(1, SeqCst); }
         return Some(0);
     }
-    if LK_LOCKED.load(SeqCst) == 0 {
+    if LK_LOCKED.load(SeqCst) == 0 && !unlock_pending() {
         // after the unlock: a release whose down the lock swallowed (and did not re-send) is dropped too
         if msg == 0x0100 && wp < 256 && lp & (1 << 30) == 0 { (*core::ptr::addr_of_mut!(SWALLOWED))[wp] = 0; }   // pressed anew
         if msg == 0x0101 && wp < 256 && (*core::ptr::addr_of!(SWALLOWED))[wp] != 0 { (*core::ptr::addr_of_mut!(SWALLOWED))[wp] = 0; return Some(0); }
@@ -232,6 +374,9 @@ pub(crate) unsafe fn lk_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<
     match msg {
         0x0100 => {                                             // WM_KEYDOWN
             if ours(msg, wp, lp) { mine(wp, true); *dbg(2) += 1; return None; }
+            // an F5 / F9 is remembered, or passes if it is newer than the unlock (save_keys.rs)
+            let at = if LK_LOCKED.load(SeqCst) == 0 { Some(UNLOCK_AT.load(SeqCst) as u32) } else { None };
+            if crate::save_keys::kw_locked(h, wp, lp, at) { return None; }
             if wp < 256 { (*core::ptr::addr_of_mut!(SWALLOWED))[wp] = lp; }
         }
         0x0101 => {                                             // WM_KEYUP: passes, unless its down was swallowed
@@ -294,6 +439,8 @@ unsafe fn gaks_via(real: usize, vk: i32) -> i16 {
     // key never shows in a poll - the load's own laptop presses were seen by luck only (playtest 020: "load speed:
     // untouched ~31 s, with Esc ~11 s")
     if (0..256).contains(&vk) && (*core::ptr::addr_of!(OURS_DOWN))[vk as usize] != 0 { return 0x8000u16 as i16; }
+    // LaptopSpace: a Space that started the mission from the briefing reads up until it is let go (laptop.rs)
+    if vk == 0x20 && !crate::laptop::lsp_poll_space(r as u16 & 0x8000 != 0) { return 0; }
     if LK_LOCKED.load(SeqCst) == 0 || (vk == 0x1b && LK_ESC_OK.load(SeqCst) != 0) { return r; }
     *dbg(3) += 1;
     0
@@ -303,6 +450,7 @@ unsafe extern "system" fn lk_gks(p: *mut u8) -> i32 {
     let r = real(p);
     if r == 0 || p.is_null() { return r; }
     let od = &*core::ptr::addr_of!(OURS_DOWN);
+    if !crate::laptop::lsp_poll_space(*p.add(0x20) & 0x80 != 0) { *p.add(0x20) &= 0x7f; }   // LaptopSpace (laptop.rs)
     if LK_LOCKED.load(SeqCst) == 0 {                         // unlocked: the real state, plus the plugin's held key
         for i in 0..256 { if od[i] != 0 { *p.add(i) |= 0x80; } }
         return r;
@@ -320,11 +468,9 @@ unsafe fn hook(base: *const u8, func: &[u8], new: usize, real: *mut usize, vprot
     let p = slot as *mut usize;
     if p.read() == new { return true; }
     *real = p.read();                                       // (re)written by someone since: chain to that
-    let mut old = 0u32;
-    if vprot(p as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
-    p.write(new);
-    vprot(p as *mut u8, 4, old, &mut old);
-    true
+    // startup-death-1224: can't fault if the loader / another patcher takes the page back (vprot.rs write_nofault)
+    let _ = vprot;
+    crate::vprot::write_slot(p, new)
 }
 /// Worker, every ~0.5 s: point the game's polling imports at the wrappers (RenderOpenGL loads late; a slot written
 /// over by someone else since is taken back, chaining to what they put there).

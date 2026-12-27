@@ -15,6 +15,9 @@ import headless
 import test_checkpoint as tc, test_saves as ts, test_saves_all_levels as al
 
 RUN_ALONE = True
+# mutate.py: saves off -> sv_fall_tick never runs (sv_tick returns, saves.rs:1135) -> red at "the falling flag comes up".
+# The refusal has no switch of its own
+MUTATE = [("feature_off", "saves")]
 ASI = tc.ASI
 MSG_QUICK, MSG_FALLING = 12, 16
 STAIRS_GUARD = "RedDragonMemberTriadHQStairsUp"
@@ -26,7 +29,7 @@ def hp_of(g):
     return struct.unpack("<i", g.p.read(g.hero() + 0x3024, 4))[0]
 
 def quicksave_mtime():
-    f = glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)
+    f = ts.quick_saves()
     return max(os.path.getmtime(x) for x in f) if f else 0.0
 
 def main():
@@ -70,6 +73,7 @@ def main():
         if not t: raise RuntimeError("C1_4 has no %s" % STAIRS_GUARD)
         top = np.array(al.pos(g, t))
         tc.move(g, t, tuple(float(v) for v in top + np.array([0.0, 0.0, 3000.0]))); tc.run(g, 0.5)   # the guard out of the way
+        top = np.array([-120.0, 460.0, 11340.0])       # on the flight itself: the guard's own spot is a flat corridor by now, (535, 700, 11790) on 12-26
         def to_top():
             tc.move(g, g.hero(), tuple(float(v) for v in top + np.array([0.0, 100.0, 0.0]))); tc.run(g, 1.5)
         best = None

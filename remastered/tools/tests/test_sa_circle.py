@@ -5,7 +5,7 @@ C1_4 straight from its zip, c47menu with Rating=1, RatingCircle=1 and the old HU
 1. just after the start the circle is drawn (green: SA held) - the draw counter c47menu_rating[0] grows.
 2. 9.5 s later it is still drawn: the counter grows over a second (auto-hide used to hide it here).
 3. two NPCs are killed (Die native): SA lost; the circle is drawn (red) - the counter grows - and 8 s after that still.
-`--stock`: the main checkout's plugin (with auto-hide, HUDMode=1 hides the circle: step 2 fails).   exit 0 = pass
+exit 0 = pass
 """
 import os, sys, shutil, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -13,17 +13,19 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 
 RUN_ALONE = True
+# mutate.py: [Menu] RatingCircle=0 (lib.rs:481, rating.rs:326: the circle is never drawn, its counter c47menu_rating[0]
+# stays) -> red at "1 drawn at the start". The auto-hide removal itself has no switch: its code is gone, so there is
+# nothing left to switch back on (the old --stock, a copy of main's plugin, has had the same fix since 015: removed, Q6)
+MUTATE = [("ini", "c47menu", "Menu", "RatingCircle", "0")]
 PLUG = os.path.join(TOOLS, "test-results", "sa_circle_plugin")
 SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
-STOCK_SRC = r"J:\GameDev\C47\mod\assets\plugins\c47menu.asi"
 
 def wall(g, secs):
     end = time.time() + secs
     while time.time() < end: g.step(2); time.sleep(0.02)
 
 def main():
-    stock = "--stock" in sys.argv
-    os.makedirs(PLUG, exist_ok=True); shutil.copy2(STOCK_SRC if stock else SRC, os.path.join(PLUG, "c47menu.asi"))
+    os.makedirs(PLUG, exist_ok=True); shutil.copy2(SRC, os.path.join(PLUG, "c47menu.asi"))
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nRating=1\nRatingCircle=1\n[HUD]\nHUDMode=1\n")
     asi = os.path.join(PLUG, "c47menu.asi")
     g = headless.Game("C1_HongKong/C1_4.zip", lock=True, cmds=["god 1", "invisible 1"], plugins=[asi])

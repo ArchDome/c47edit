@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 import test_quick_items as Q
 
+MUTATE = [("ini", "c47menu", "Menu", "Quick8Key", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True        # wall-clock plugin timing (as test_quick_items)
 headless.Game.KEYS.update({"9": (0x39, 0x0A)})
 
@@ -25,7 +26,8 @@ def main():
         hero = g.hero()
         hands0 = Q.in_hand(g, hero)
         g.press("9"); Q.settle(g, 2.0)
-        lst, row = Q.bar_row(g)
+        try: lst, row = Q.bar_row(g)
+        except ValueError: lst, row = Q.menu(g)[0], None      # no rows shown: 9 opened nothing (a FAIL, not a crash)
         is_open = bool(g.p.u32(lst + 0x3c) & 0x100000)
         hands1 = Q.in_hand(g, hero)
         Q.click(g); g.advance(1.5)

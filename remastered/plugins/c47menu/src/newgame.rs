@@ -58,6 +58,8 @@ pub(crate) unsafe fn ng_tick(now: u32) {
     let cur = NG_SLIDER.load(SeqCst);
     let vt = rl(nv, VT_SLIDER);
     if cur != 0 && ok(cur, 0x120) && u32at(cur) == vt && u32at(cur + 0x3c) & SHOWN != 0 { return; }
+    // a3-frame: no menu pointer up (a mission) = no new-game screen: no full table scan 10x a second (op_tick does the same)
+    if pointer(nv).is_none() { NG_SLIDER.store(0, SeqCst); return; }
     let mut hit = 0;
     let want = b"SliderDifficulty";
     for_objects(nv, &mut |p| {

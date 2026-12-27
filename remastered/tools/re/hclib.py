@@ -79,8 +79,11 @@ class HC:
         self.cells = (req, cw, chh, cbuf)
         self.glbuf = k32.VirtualAllocEx(p.h, None, self.W * self.H * 4, 0x3000, 0x04)
 
-    def shot(self, name):
+    def shot(self, name, blank_ok=False):
+        """Saves the next frame as shots/<name>; a one-colour picture raises shotcheck.BlankShot (after saving)
+        unless blank_ok=True."""
         from PIL import Image
+        import shotcheck
         req, cw, chh, cbuf = self.cells; p = self.p
         p.write(cw, P(self.W)); p.write(chh, P(self.H)); p.write(cbuf, P(self.glbuf)); p.write(req, P(1))
         t0 = time.time()
@@ -88,7 +91,9 @@ class HC:
             if time.time() - t0 > 15: raise TimeoutError("no frame drawn")
             time.sleep(0.01)
         im = Image.frombuffer("RGBA", (self.W, self.H), p.read(self.glbuf, self.W * self.H * 4), "raw", "BGRA", 0, -1).convert("RGB")
-        path = os.path.join(self.shots, name); im.save(path); return path
+        path = os.path.join(self.shots, name); im.save(path)
+        prev, self._prev_shot = getattr(self, "_prev_shot", None), im
+        shotcheck.check(im, prev, blank_ok=blank_ok, what=name); return path
 
     # ---------------------------------------------------------------- objects
     def scan(self, vt):

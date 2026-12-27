@@ -2,6 +2,7 @@
 
 python re/place_near_post.py C1_HongKong/C1_1.zip CHARACTER [--dist 180] [--dx 1 --dz 0] [--list]
   --list     print characters that have a GuardPoint (name, script, post position)
+  --src      read this level file instead of build/release/<level>
   --dist     distance from the post in game units (100 = 1 m), along (--dx, --dz)
 Copies build/release/<level> into the TEST install first. Restore it from build/release afterwards.
 """
@@ -27,8 +28,9 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("level"); ap.add_argument("character", nargs="?")
     ap.add_argument("--dist", type=float, default=180.0); ap.add_argument("--dx", type=float, default=1.0)
     ap.add_argument("--dz", type=float, default=0.0); ap.add_argument("--list", action="store_true"); ap.add_argument("--out")
+    ap.add_argument("--src")     # read this level instead of build/release/<level> (test_free_speech STOCK: the clean install's)
     a = ap.parse_args()
-    src = os.path.join(C47, "build", "release", a.level); dst = a.out or os.path.join(C47, "build", "Hitman Codename 47 TEST", a.level)
+    src = a.src or os.path.join(C47, "build", "release", a.level); dst = a.out or os.path.join(C47, "build", "Hitman Codename 47 TEST", a.level)
     lv = S.Level(src); W = testcopy.world_positions(lv); P = posts(lv, W)
     if a.list or not a.character:
         for n, sc, p in P: print("%-50s %-32s %s" % (n, sc, np.round(p)))

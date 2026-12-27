@@ -26,6 +26,11 @@ from test_door_guard import GUARD, BOX, DOOR, Walker
 
 DIE = 0xfe009c0
 SHOWN = 0x100000
+# tests/mutate.py: part 1 without c47menu (subtitles.rs has no ini switch of its own; Subtitles=0 hides every line).
+# no_plugin would crash in plugin_call(c47menu_subtitles); STOCK skips that read. Part 2 is not under any switch (it
+# cannot fail on stock: see the docstring).
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
 
 def stock_scripts(zpath):
     """The built sources with the RR_SubOwner marks removed: lines end with a plain RemoveText as before."""
@@ -115,7 +120,7 @@ def stuck_line(stock):
     return seen[0][1] and seen[1][1] and not seen[2][1] and not seen[3][1] and n == 1
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     ok1 = stuck_line(stock)
     if stock:
         print("PASS" if ok1 else "FAIL"); sys.exit(0 if ok1 else 1)

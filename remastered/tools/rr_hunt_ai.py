@@ -18,11 +18,16 @@ Boris / Ivan / sniper...):
     threat (IsTarget: the stock Ctrl.BroadCastTarget told his group when the fight began; a changed outfit = not him)
     joins while fewer than RR_HuntCap have: HuntTarget with a slot; slots 1-3 run to their flank point first.
   - Then everyone runs to the spot (time-limited, a path error no longer ends the hunt) and searches around it for
-    RR_HuntSearchS s (spots picked in a radius that grows), walking with the gun out and looking around. 47 closer than
-    RR_HuntSenseCm (RR_HuntRunSenseCm if he runs) moves the search to him (a few m off) and adds time, up to
+    RR_HuntSearchS s (spots picked in a radius that grows), walking with the gun out and looking around. 47 walking within
+    RR_HuntSenseCm (running: RR_HuntRunSenseCm) is heard: the search moves to where the noise was (a few m off) and adds
+    time (hunt.rs writes the noise; sneaking or standing still makes none - before 12-24 they knew his place within 8 m), up to
     RR_HuntMaxS. 47 farther than RR_HuntLoseCm cuts the search short; a new outfit (IsTarget false) ends it.
     Seeing 47 again is the stock ObjectVisible -> AttackTarget (iStatus 2 is not "engaged").
   - Give up = the stock Alert.StandDown.
+  - A shot from anyone but 47 no longer ends a man's hunt (own_shots). The stock main handler sends whoever hears a shot to
+    HeardCreepySound -> StandDown (or ApproachCrimeScene, the second within 8 s) without asking who fired: one soldier who
+    still saw 47 and fired took all the others off the search (tasks/notes/hunt-hear.md). The shot is still noted, and 47's
+    shots, screams, bodies and everything else reach him as before.
   - C4_1: the soldiers' BackOff (47 crossed the river) sets scene int RR_HuntOff, so hunt.rs calls nobody after it.
   - C4_1: patrol / pair orders from a partner (WalkToLeader, WalkToWayPoint, FinishedWalkingToLeader, StopListening,
     StartTalking) no longer pull a fighting / hunting soldier back to his patrol or chat (C41_ORDERS) - in stock a
@@ -42,8 +47,10 @@ MEMBER = ("\tint        iRRHuntJoin = 0;   // R&R hunt AI: 1 = HuntTarget entere
           "\tint        iRRHuntSlot = 0;   // R&R hunt AI: flank slot reserved when he took the call\n"
           "\tPosition   tRRHeroPos;        // R&R hunt AI: where 47 is (distance checks)\n"
           "\tint        iRRHuntKeep = 0;   // R&R hunt AI: 1 = the next RRHuntGo leaves him running on arrival (chained moves)\n"
+          "\tint        iRRHuntDir = 0;    // R&R hunt AI: RRHuntStart gave the order as a direct run\n"
           "\tint        iRRHuntWasDir = 0; // R&R hunt AI: the last move ended in direct mode (no path there): the next one within 20 s starts direct\n"
           "\tfloat      fRRDirT = 0.0;     // R&R hunt AI: last time a direct run was under way (iRRHuntWasDir)\n"
+          "\tfloat      fRRSide = 0.0;     // R&R hunt AI: the side of the line to 47 he keeps to (+-0.3 = 17 degrees; guards take turns)\n"
           "\tfloat      fRRSpX = 0.0;      // R&R hunt AI: his own offset from every goal (cm), so the squad spreads out\n"
           "\tfloat      fRRSpZ = 0.0;      // R&R hunt AI: (see fRRSpX)\n")
 
@@ -57,12 +64,60 @@ FUNC = """
 	// limit, no RemovePath in between). A tree / rock in the way (a run that moved < 2 m in 0.6 s) is rounded by a 3 m diagonal side
 	// point (alternating sides, at most 5) and the run goes on from there. iRRHuntKeep = 1 before a call (a flank, then the
 	// spot) leaves him running on arrival; the next call within 20 s of a direct run (iRRHuntWasDir / fRRDirT) starts in direct mode at once instead of
-	// stopping to ask the pathfinder again. fRRSpX / fRRSpZ: his own offset (+-3 m) from every goal, so the squad does not
-	// pile up on one point.
+	// stopping to ask the pathfinder again. fRRSpX / fRRSpZ: his own offset (2-4 m, set by RRHuntLeg) from every
+	// direct goal, so the squad does not pile up on one point.
+	// The order goes out FIRST (RRHuntStart): the engine runs only a few script lines per frame, so the 60 lines of set-up that used
+	// to come before it kept him standing 0.7 s at 30 fps (0.36 s at 60) before every move (measured 12-24, tasks/notes/hunt-ai.md).
+	function float RRHuntStart(float x, float y, float z, bool bRun) {
+		float fRRStT = System.GetTime();
+		iRRHuntDir = 0;
+		if (iRRHuntWasDir == 1) {
+			if (fRRStT - fRRDirT < 20.0) {
+				if (Com.GetSceneInt("RR_HuntDirect") != 2) {
+					iRRHuntDir = 1;
+				}
+			}
+		}
+		iPathResult = 0;
+		if (iRRHuntDir == 1) {
+			TrackLinkObj.EnablePathFinder(0);
+			if (bRun) {
+				TrackLinkObj.RunToAbsolute(x + fRRSpX, y, z + fRRSpZ);
+			}
+			else {
+				TrackLinkObj.WalkToAbsolute(x + fRRSpX, y, z + fRRSpZ);
+			}
+		}
+		else {
+			TrackLinkObj.EnablePathFinder(1);
+			if (bRun) {
+				TrackLinkObj.RunToAbsolute(x, y, z);
+			}
+			else {
+				TrackLinkObj.WalkToAbsolute(x, y, z);
+			}
+		}
+		UnLockFacing();
+		UnLockAim();
+		return fRRStT;
+	}
+
+	// the guard who just lost 47 is on his way to the spot while HuntTarget still sets up (47 within 4 m: SlowApproachAiming decides)
+	function float RRHuntHead() {
+		float fRRHdX = tLastSuspectPos.fx;
+		if (iRRHuntJoin == 0) {
+			if (TrackLinkObj.GetDistanceToObject(iRefTarget) > 4.0) {
+				RRHuntStart(tLastSuspectPos.fx, tLastSuspectPos.fy, tLastSuspectPos.fz, true);
+			}
+		}
+		return fRRHdX;
+	}
+
 	function int RRHuntGo(float x, float y, float z, bool bRun, float fMax) {
-		float fRRGoEnd = System.GetTime() + fMax;
+		float fRRGoEnd = RRHuntStart(x, y, z, bRun);
+		int iRRDir = iRRHuntDir;
+		int iRRDirOk = 1;
 		int iRRKeep = iRRHuntKeep;
-		int iRRDir = 0;
 		int iRRGoRes = 0;
 		int iRRGoSide = 0;
 		int iRRGoCar = 0;
@@ -84,35 +139,60 @@ FUNC = """
 		float fRRStuckW = 2.5;
 		Position tRRMe = TrackLinkObj.GetPosition();
 		iRRHuntKeep = 0;
-		UnLockFacing();
-		UnLockAim();
-		if (iRRHuntWasDir == 1) {
-			if (System.GetTime() - fRRDirT < 20.0) {
-				if (Com.GetSceneInt("RR_HuntDirect") != 2) {
-					iRRDir = 1;
-					fRRGx = x + fRRSpX;
-					fRRGz = z + fRRSpZ;
-					fRRStuckD = 1600.0;
-					fRRStuckW = 0.6;
-					if (bRun) {
-						fRRStuckD = 40000.0;
-					}
-					TrackLinkObj.EnablePathFinder(0);
-				}
+		fRRGoEnd = fRRGoEnd + fMax;
+		if (iRRDir == 1) {
+			fRRGx = x + fRRSpX;
+			fRRGz = z + fRRSpZ;
+			fRRStuckD = 1600.0;
+			fRRStuckW = 0.6;
+			if (bRun) {
+				fRRStuckD = 40000.0;
 			}
 		}
-		if (iRRDir == 0) {
-			TrackLinkObj.RemovePath();
-			TrackLinkObj.EnablePathFinder(1);
-			sleep(0.1);
+		else {
+			// no path = a direct run at once, unless switched off or he would jump off a cliff
+			fRRGoDx = y - tRRMe.fy;
+			if (fRRGoDx * fRRGoDx > 90000.0) {
+				iRRDirOk = 0;
+			}
+			if (Com.GetSceneInt("RR_HuntDirect") == 2) {
+				iRRDirOk = 0;
+			}
 		}
 		if (System.Random() < 0.5) {
 			fRRGoSg = 0.0 - 1.0;
 		}
 		fRRStuckX = tRRMe.fx;
 		fRRStuckZ = tRRMe.fz;
-		iPathResult = 2;
 		while (iRRGoRes == 0) {
+			if (iPathResult < 0) {
+				if (iRRDir == 0) {
+					// no path (off the trail): the direct run first, the book-keeping after it
+					if (iRRDirOk == 0) {
+						iRRGoRes = 0 - 1;
+					}
+					else {
+						TrackLinkObj.EnablePathFinder(0);
+						iPathResult = 0;
+						if (bRun) {
+							TrackLinkObj.RunToAbsolute(x + fRRSpX, y, z + fRRSpZ);
+						}
+						else {
+							TrackLinkObj.WalkToAbsolute(x + fRRSpX, y, z + fRRSpZ);
+						}
+						iRRDir = 1;
+						fRRGx = x + fRRSpX;
+						fRRGz = z + fRRSpZ;
+						fRRStuckD = 1600.0;
+						fRRStuckW = 0.6;
+						if (bRun) {
+							fRRStuckD = 40000.0;
+						}
+						fRRStuckT = System.GetTime() + 1.0;
+						fRRDirT = System.GetTime();
+					}
+				}
+			}
 			tRRMe = TrackLinkObj.GetPosition();
 			fRRGoDx = tRRMe.fx - fRRGx;
 			fRRGoDz = tRRMe.fz - fRRGz;
@@ -121,6 +201,12 @@ FUNC = """
 				fRRDirT = System.GetTime();
 				if (fRRGoL < 10000.0) {
 					iRRGoRes = 1;
+				}
+				if (iRRKeep == 1) {
+					// another move follows: 4 m before the point, so its order comes while he still runs
+					if (fRRGoL < 160000.0) {
+						iRRGoRes = 1;
+					}
 				}
 			}
 			else {
@@ -175,33 +261,10 @@ FUNC = """
 						iPathResult = 2;
 					}
 				}
-				if (iPathResult < 0) {
-					if (iRRDir == 0) {
-						// no path (off the trail): switch to a direct run, unless switched off or he would jump off a cliff
-						fRRGoDx = y - tRRMe.fy;
-						if (Com.GetSceneInt("RR_HuntDirect") == 2) {
-							iRRGoRes = 0 - 1;
-						}
-						if (fRRGoDx * fRRGoDx > 90000.0) {
-							iRRGoRes = 0 - 1;
-						}
-						if (iRRGoRes == 0) {
-							iRRDir = 1;
-							fRRGx = x + fRRSpX;
-							fRRGz = z + fRRSpZ;
-							fRRStuckD = 1600.0;
-							fRRStuckW = 0.6;
-							if (bRun) {
-								fRRStuckD = 40000.0;
-							}
-							fRRStuckX = tRRMe.fx;
-							fRRStuckZ = tRRMe.fz;
-							fRRStuckT = System.GetTime() + 1.0;
-							TrackLinkObj.EnablePathFinder(0);
-							fRRDirT = System.GetTime();
-						}
+				if (iRRDir == 1) {
+					if (iPathResult < 0) {
+						iPathResult = 2;
 					}
-					iPathResult = 2;
 				}
 				if (iPathResult == 1) {
 					if (iRRGoCar == 1) {
@@ -237,7 +300,7 @@ FUNC = """
 				}
 			}
 			if (iRRGoRes == 0) {
-				sleep(0.2);
+				sleep(0.1);
 			}
 		}
 		if (iRRGoRes == 2) {
@@ -271,26 +334,45 @@ FUNC = """
 	// running (the state that follows asks the pathfinder again). Returns what RRHuntGo returns.
 	function int RRHuntLeg(float x, float y, float z, bool bRun, float fLeg, float fMax) {
 		Position tRRLg = TrackLinkObj.GetPosition();
-		float fRRLx = x - tRRLg.fx;
-		float fRRLz = z - tRRLg.fz;
-		float fRRLd = fRRLx * fRRLx + fRRLz * fRRLz;
-		float fRRLm = fLeg * 100.0;
-		int iRRLRes = 0 - 1;
 		float fRRLy = y - tRRLg.fy;
+		int iRRLRes = 0 - 1;
+		float fRRLx = 0.0;
+		float fRRLz = 0.0;
+		float fRRLd = 0.0;
+		float fRRLm = fLeg * 100.0;
 		if (fRRLy * fRRLy > 90000.0) {
 			return iRRLRes;
 		}
+		// off he goes, straight at 47; the leg's own point (same direction) comes when it is worked out
+		fRRDirT = System.GetTime();
+		iRRHuntWasDir = 1;
+		RRHuntStart(x, y, z, bRun);
+		fRRLx = x - tRRLg.fx;
+		fRRLz = z - tRRLg.fz;
+		fRRLd = fRRLx * fRRLx + fRRLz * fRRLz;
 		while (fRRLd > fRRLm * fRRLm) {
 			// no square root in GSC: halve until the leg is at most fLeg m (so it is fLeg / 2 .. fLeg)
 			fRRLx = fRRLx * 0.5;
 			fRRLz = fRRLz * 0.5;
 			fRRLd = fRRLd * 0.25;
 		}
-		fRRDirT = System.GetTime();
-		iRRHuntWasDir = 1;
+		// to his own side of the line: two guards who start together (the stock approach sends them to the same spot) used to run
+		// the whole way inside each other. The next guard takes the other side.
+		if (fRRSide == 0.0) {
+			fRRSide = 0.3;
+			if (Com.GetSceneInt("RR_HuntSide") == 1) {
+				fRRSide = 0.0 - 0.3;
+				Com.SetSceneInt("RR_HuntSide", 2);
+			}
+			else {
+				Com.SetSceneInt("RR_HuntSide", 1);
+			}
+		}
+		fRRSpX = 0.0 - fRRLz * fRRSide;
+		fRRSpZ = fRRLx * fRRSide;
 		iRRHuntKeep = 1;
-		fRRLx = tRRLg.fx + fRRLx - fRRSpX;
-		fRRLz = tRRLg.fz + fRRLz - fRRSpZ;
+		fRRLx = tRRLg.fx + fRRLx;
+		fRRLz = tRRLg.fz + fRRLz;
 		iRRLRes = RRHuntGo(fRRLx, y, fRRLz, bRun, fMax);
 		return iRRLRes;
 	}
@@ -332,7 +414,7 @@ NEW_HUNT = """		state HuntTarget() {
 			iStatus = 2;
 			OnHuntTarget();
 			// R&R hunt AI (rr_hunt_ai.py; c47menu hunt.rs): call the others, go to where 47 was last seen, search there
-			float fRRCx = tLastSuspectPos.fx;
+			float fRRCx = RRHuntHead();
 			float fRRCy = tLastSuspectPos.fy;
 			float fRRCz = tLastSuspectPos.fz;
 			int iRRSlot = 0;
@@ -351,6 +433,7 @@ NEW_HUNT = """		state HuntTarget() {
 			float fRRz = 0.0;
 			int iRRGo = 1;
 			int iRRRes = 0;
+			int iRRHeard = 0;
 			float fRRSearch = RRHuntCfg("RR_HuntSearchS", 30.0);
 			float fRRMax = RRHuntCfg("RR_HuntMaxS", 90.0);
 			float fRRSenseWalk = RRHuntCfg("RR_HuntSenseCm", 800.0);
@@ -475,17 +558,39 @@ NEW_HUNT = """		state HuntTarget() {
 					iRRGo = 0;
 				}
 				if (iRRGo) {
-					fRRD = TrackLinkObj.GetDistanceToObject(iRefHitman);
-					fRRSense = fRRSenseWalk;
-					if (TrackLinkObj.IsObjectRunning(iRefHitman)) {
-						fRRSense = fRRSenseRun;
+					// what he can hear: 47's last steps (hunt.rs writes where and when he last walked or ran; standing still
+					// and sneaking make no noise). Each noise once, at most 8 s old (a round of this loop).
+					fRRSense = 0.0;
+					iRRFx = Com.GetSceneInt("RR_HuntNoiseT");
+					if (iRRFx != iRRHeard) {
+						fRRD = iRRFx;
+						fRRD = fRRNow - fRRD * 0.1;
+						if (fRRD < 8.0) {
+							if (fRRD > 0.0 - 1.0) {
+								iRRHeard = iRRFx;
+								fRRSense = fRRSenseWalk;
+								if (Com.GetSceneInt("RR_HuntNoise") == 2) {
+									fRRSense = fRRSenseRun;
+								}
+								iRRFx = Com.GetSceneInt("RR_HuntNoiseX");
+								iRRFz = Com.GetSceneInt("RR_HuntNoiseZ");
+								fRRFx = iRRFx;
+								fRRFz = iRRFz;
+								tRRHeroPos = TrackLinkObj.GetPosition();
+								fRRx = fRRFx - tRRHeroPos.fx;
+								fRRz = fRRFz - tRRHeroPos.fz;
+								if (fRRx * fRRx + fRRz * fRRz > fRRSense * fRRSense * 10000.0) {
+									fRRSense = 0.0;
+								}
+							}
+						}
 					}
-					if (fRRD < fRRSense) {
-						// close by: they hear him - the search moves to where he is, a few m off, and lasts longer
-						tRRHeroPos = TrackLinkObj.GetObjectPos(iRefHitman);
-						fRRCx = tRRHeroPos.fx + (System.Random() - 0.5) * 300.0;
-						fRRCy = tRRHeroPos.fy;
-						fRRCz = tRRHeroPos.fz + (System.Random() - 0.5) * 300.0;
+					if (fRRSense > 0.0) {
+						// heard: the search moves to where the noise was, a few m off, and lasts longer
+						iRRFx = Com.GetSceneInt("RR_HuntNoiseY");
+						fRRCy = iRRFx;
+						fRRCx = fRRFx + (System.Random() - 0.5) * 300.0;
+						fRRCz = fRRFz + (System.Random() - 0.5) * 300.0;
 						fRREnd = fRRNow + fRRSearch;
 						System.print("RRHUNT sense" # " @" # iRefThis);
 						TrackLinkObj.SetStopDistance2(1.0);
@@ -587,7 +692,16 @@ NEW_NOPATH = """		state AttackTargetNoPath() {
 # back on whenever a fight, a hunt or a stand-down starts
 PF_LINE = "TrackLinkObj.EnablePathFinder(1);   // R&R hunt AI: on again after a straight leg (rr_hunt_ai.py)\n"
 PF_ANCHORS = (("\n\t\tOnAttackTarget();\n", "\t\t"),   # after it: rr_stats / rr_disarm anchor on "state AttackTarget() {" + this line
-              ("\n\t\tstate StandDown() {\n", "\t\t\t"))
+              ("\n\t\tstate StandDown() {\n", "\t\t\t"),
+              # the other ways out of a straight run (a shot, a cry, running feet, a hit, a body, a call for help): these states walk
+              # with "...Wait" calls - with the pathfinder left off that was a straight line into the next wall or tree, and the wait
+              # for a path result never ended (script check 12-24)
+              ("\n\t\tstate ExamineHelpRequest() {\n", "\t\t\t"),
+              ("\n\t\tstate SlowApproachAiming() {\n", "\t\t\t"),
+              ("\n\t\tstate ApproachDeadBody() {\n", "\t\t\t"),
+              ("\n\t\tstate ApproachCrimeScene() {\n", "\t\t\t"),
+              ("\n\t\tstate PersueRunningSuspect() {\n", "\t\t\t"),
+              ("\n\t\t\tOnAttacked();\n", "\t\t\t"))   # Alert.Attacked (rr_disarm puts its redirect right after the state's brace)
 
 CASE = """						case 31: { // R&R hunt AI: a guard who lost 47 calls the others (c47menu hunt.rs)
 							if (iStatus != 1) {
@@ -645,6 +759,39 @@ def patch_orders(text, events):
     return t.replace("\n", nl)
 
 
+# A shot of his own side's in HuntTarget: its handler (stock: it only keeps bullet impacts from him) leaves a word for the main
+# handler, which then notes the shot as always (who, where, when: a cry right after a shot and the second shot within 8 s count on
+# it) but does not take him off his search. ev.rOwner = who fired. The word lasts for that one shot: his own shot leaves none (the main
+# handler skips it), the shot case and StandDown clear it, or it would swallow a shot he hears later at his post. Every line carries OWN_NOTE: own_shots(t, False) takes them out.
+OWN_NOTE = "   // R&R hunt AI: own side's shot"
+IMPACT_FILTER = """						if (ev.iSoundType == 6) { // bullet impacts
+							parentHandler(HANDLED);
+						}
+"""
+SHOT_IF = "\t\t\t\t\t\t\telse {\n\t\t\t\t\t\t\t\tif ((ShotInfo.fTime - lastShotTime) < 8.0) {\n"
+SHOT_END = "\t\t\t\t\t\t\t\tlastShotTime = ShotInfo.fTime;\n"
+SHOT_CLOSE = SHOT_END + "\t\t\t\t\t\t\t}\n"                       # the end of the else SHOT_IF opens
+STAND_DOWN = "\n\t\tstate StandDown() {\n"
+
+def own_shots(t, on=True):
+    """Guard.sdl (\\n line ends) with / without the rule; None if a place is not the stock one."""
+    t = "".join(l for l in t.splitlines(True) if OWN_NOTE not in l)
+    if not on: return t
+    i = t.find(HUNT_HEAD); j = t.find("\n\t\t}\n", i); a = re.search(MEMBER_ANCHOR, t)      # j: the state's end
+    if not a or i < 0 or j < 0 or t.count(IMPACT_FILTER, i, j) != 1 or t.count(SHOT_IF) != 1 or t.count(SHOT_CLOSE) != 1 or t.count(STAND_DOWN) != 1: return None
+    ind = "\t" * 8; k = t.index(IMPACT_FILTER, i, j) + len(IMPACT_FILTER)
+    for at, new in sorted(((a.end(), "\tint        iRROwnShot = 0;" + OWN_NOTE + ": heard while searching (rr_hunt_ai.py)\n"),
+                           (k, "\t\t\t\t\t\tif (ev.iSoundType == 1 && ev.rOwner != iRefHitman && ev.rOwner != iRefThis) { iRROwnShot = 1; }" + OWN_NOTE + "\n"),
+                           (t.index(SHOT_IF) + SHOT_IF.index("\n") + 1,
+                            ind + "if (iRROwnShot == 1 && ev.rOwner != iRefHitman) { iRROwnShot = 0; }" + OWN_NOTE + ": he goes on searching\n"
+                            + ind + "else {" + OWN_NOTE + "\n"),
+                           (t.index(SHOT_END), ind + "}" + OWN_NOTE + "\n"),
+                           (t.index(SHOT_CLOSE) + len(SHOT_CLOSE), "\t" * 7 + "iRROwnShot = 0;" + OWN_NOTE + "\n"),
+                           (t.index(STAND_DOWN) + len(STAND_DOWN), "\t\t\tiRROwnShot = 0;" + OWN_NOTE + "\n")), reverse=True):
+        t = t[:at] + new + t[at:]
+    return t
+
+
 def patch_guard(text):
     """Guard.sdl text with the hunt AI (None if an anchor is missing / already patched)."""
     if MARK in text: return None
@@ -671,8 +818,8 @@ def patch_guard(text):
     m = re.search(r"\n([ \t]*)case 9:\s*\{", t[h:])
     if not m: return None
     e = h + m.start() + 1
-    t = t[:e] + CASE + t[e:]
-    return t.replace("\n", nl)
+    t = own_shots(t[:e] + CASE + t[e:])
+    return t and t.replace("\n", nl)
 
 
 def patch_c41(text):
@@ -691,6 +838,7 @@ def unpatch(text):
     if C41_LINE in t: return t.replace(C41_LINE, "").replace("\n", nl)
     if ORDER_NOTE in t:
         return re.sub(r"if \(iStatus == 0\) \{ (switchState\s*\([^)]*\)\s*;) \}   " + re.escape(ORDER_NOTE), r"\1", t).replace("\n", nl)
+    t = own_shots(t, False)
     for a, ind in PF_ANCHORS:
         if t.count(a + ind + PF_LINE) != 1: return None
         t = t.replace(a + ind + PF_LINE, a)

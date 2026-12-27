@@ -19,8 +19,10 @@ python remote.py sync          push this checkout's changed files to its laptop 
 python remote.py run tests/test_lockstep.py [args]   one test on the laptop (output, exit code, test-results back)
 python remote.py list          checkout folders on the laptop (last sync)
 python remote.py drop <name>   delete a checkout's laptop folder (e.g. after its worktree was removed)
+python remote.py runner-install   put laptop_jobs.py in the test account's Startup (runs tests in its signed-in session)
+python remote.py caps          is the signed-in job runner up? ({"session_runner": <session id> or null})
 """
-import ctypes, io, json, os, shutil, subprocess, sys, tarfile, time
+import ctypes, io, json, os, re, shutil, subprocess, sys, tarfile, time
 from ctypes import wintypes
 HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
@@ -42,10 +44,16 @@ ENV_PREFIXES = ("C47_", "RR_", "C47GFX_")
 ENV_SKIP = {"C47_GAME", "C47_REMOTE", "C47_REMOTE_HOST", "C47_REMOTE_SLOTS", "C47_SESSION", "C47_REMOTE_CRASHLOG"}
 # synced on top of the runner bundle's parts: tests read build/release (test_dinner, re/place_near_post.py copies a
 # release level into the TEST install) - the first ship over the laptop, 2026-12-01, failed 3 tests without it
-SYNC_PARTS = PARTS + [os.path.join("build", "release")]
+SYNC_PARTS = PARTS + [os.path.join("build", "release"), os.path.join("mod", "levels")]   # mod/levels: the street-civilian
+# journal (test_street_civilians*, 2026-12-20 rerun: FileNotFoundError on the laptop)
 # files from beside the checkout, synced into C47-slots itself at the same relative place: re/testcopy.py imports
 # c47_to_glb from <checkout>/../mind palace/tools (5 tests failed without it on the laptop, 2026-11-30)
 SHARED = ["mind palace/tools/c47_to_glb.py"]
+# files outside git that only the MAIN checkout holds (worktrees read them there too): synced into this checkout's
+# laptop folder at the same relative place, from this checkout when it has them, else from the main checkout. The
+# music previews are C47's own music rendered from its .sgt files (tools/render_sgt.py): test_fight_music copies
+# Mellow Fighting, build_mod's load_theme Main (2026-12-21 nightly: "Mellow Fighting.wav not found" on the laptop)
+FROM_MAIN = ["music-preview/Romania/Mellow Fighting.wav", "music-preview/Main/Main.wav"]
 # a laptop test gets at most this long (the laptop agent shortens it further to 3x the test's last passing time
 # there); a hung laptop test then costs minutes, not run_all's 15 (three 870 s timeouts in the 2026-12-01 ship)
 REMOTE_TIMEOUT = int(os.environ.get("C47_REMOTE_TIMEOUT", "300"))
@@ -53,7 +61,87 @@ REMOTE_TIMEOUT = int(os.environ.get("C47_REMOTE_TIMEOUT", "300"))
 LOCAL_ONLY = {
     "test_remote_agent.py": "tests this PC's link to the laptop (with a fake laptop)",
     "test_testdeps.py": "needs the git checkout (the laptop's copy has no .git)",
+    # the laptop's Python has numpy/pillow/capstone/pefile only, and nothing is installed there without the owner's
+    # OK: c47_transplant.slide_cover (cKDTree) and levelmap.compute_bounds (ndimage) need scipy (2026-12-21 nightly:
+    # ModuleNotFoundError on the laptop)
+    "test_female_guard_slide.py": "needs scipy (c47_transplant.slide_cover; not on the laptop's Python)",
+    "test_sign_choices.py": "needs scipy, the upscaled pack and the extracted textures (none of them on the laptop)",
+    "test_pistol_slides.py": "needs scipy (c47_transplant.slide_cover; not on the laptop's Python)",
+    "test_levelmap.py": "needs scipy (levelmap.compute_bounds; not on the laptop's Python)",
+    # sounds taken from other Hitman games (editors/HitmanAudioTool_v1.0.1: Contracts voices, Hitman 2 / Contracts
+    # exports) never go to the laptop; without them these tests fail there (2026-12-21 nightly)
+    "test_leehong_voice.py": "needs the Contracts voice files (rr_voice; never synced to the laptop)",
+    "test_extra_sounds.py": "needs Hitman 2 / Contracts sound exports (rr_extra_sounds; never synced to the laptop)",
+    "test_weapon_sounds.py": "needs the Derringer's Hitman 2 sound export (rr_extra_sounds; never synced to the laptop)",
+    # pixel judgments whose limits were set on this PC's GPU: the laptop's GPU/driver renders them differently
+    # (2026-12-21 nightly, all pass here): MSAA gave no smoothing there (fine detail x1.056, limit <= x0.97), bloom
+    # darkened 1.4 % of pixels (limit 0.5 %), the HUD differed 7.9 at present (post_fx), game vs offline grade 99.5 %
+    # error 74-114 (post_grade_match)
+    "test_msaa.py": "judges MSAA smoothing on this PC's GPU (the laptop's driver gives none)",
+    "test_post_bloom.py": "pixel limits set on this PC's GPU (the laptop's renders differ)",
+    "test_post_fx.py": "pixel limits set on this PC's GPU (the laptop's renders differ)",
+    "test_post_grade_match.py": "pixel limits set on this PC's GPU (the laptop's renders differ)",
+    # flake audit 12-23 (tasks/notes/flake-audit-1223.md): failed on the laptop, passed alone on this PC - pixfmt 2 of 2
+    # laptop runs (12-22 nightly, 12-22 11:33 ship), post_ao_bands 12-22 nightly
+    "test_pixfmt.py": "pixel judgment set on this PC's GPU (failed on the laptop 2 of 2, passes here)",
+    "test_post_ao_bands.py": "pixel limits set on this PC's GPU (the laptop's renders differ)",
+    # wall-clock rules under the slower laptop's load (2026-12-21 nightly; both pass there alone): subtitles.rs hides a
+    # line after 15 s of GetTickCount while the lockstep game runs slower, so a game line counted too (took off 2,
+    # not 1); the load-curtain shots came out black (mean 1.8 / 2.2 with the art drawing, 55 alone)
+    "test_subtitle_clear.py": "wall-clock 15 s rule (GetTickCount): the loaded laptop's slower games count an extra line",
+    "test_saves_load_theme.py": "its load-curtain shots come out black on the loaded laptop (wall-clock curtain)",
+    # they run re/anm_crouch_port.py as a program, which reads Hitman: Contracts' C02-1 (2026-12-24 full run:
+    # FileNotFoundError "other ioi games\\Hitman Contracts" there, 11 min of re-runs here)
+    "test_walk_feet.py": "needs Hitman: Contracts data (through anm_crouch_port.py)",
+    "test_walk_directions.py": "needs Hitman: Contracts data (through anm_crouch_port.py)",
+    "test_minigun_walk.py": "needs Hitman: Contracts data (through anm_crouch_port.py)",
 }
+# Python modules the laptop's Python does not have (nothing is installed there without the owner's OK). A test that
+# imports one when it starts, itself or through a module of ours, can only fail there (2026-12-24: crouch_pose,
+# strafe_pose, footstep_audibility, hrtf_switch).
+LACKS = ("matplotlib", "tkinter", "scipy", "comtypes")
+# a laptop failure that says the laptop could not run the test at all, not that the mod is wrong: run_all then takes
+# the Windows run as the test's only result (a test that fails there too is still a FAIL)
+SETUP_FAIL = [r"ModuleNotFoundError: No module named '(?:%s)\b" % "|".join(LACKS),
+              r"FileNotFoundError: .*other ioi games", r"\bNO GOLDEN at ",
+              r"^laptop run (?:gave no result|failed)", r"^laptop job runner could not start the test"]
+def setup_failure(text):
+    """The first line of a laptop test's output that shows a gap in the laptop's own setup (SETUP_FAIL), or None."""
+    return next((l.strip() for l in text.splitlines() if any(re.search(p, l.strip()) for p in SETUP_FAIL)), None)
+
+_starts = {}
+def _start_imports(path):
+    """Module names a file imports as it starts: import lines at its top level (also inside if / with there), not those
+    in functions or in a try (the file copes without those)."""
+    if path not in _starts:
+        import ast
+        names = set()
+        def visit(body):
+            for n in body:
+                if isinstance(n, ast.Import): names.update(a.name.split(".")[0] for a in n.names)
+                elif isinstance(n, ast.ImportFrom) and n.module and not n.level: names.add(n.module.split(".")[0])
+                elif isinstance(n, ast.If) and "__name__" not in ast.dump(n.test): visit(n.body); visit(n.orelse)
+                elif isinstance(n, ast.With): visit(n.body)
+        try: visit(ast.parse(open(path, encoding="utf-8", errors="replace").read()).body)
+        except (OSError, SyntaxError): pass
+        _starts[path] = names
+    return _starts[path]
+
+def start_modules(test_rel):
+    """Every module name loaded when the test starts, through our own modules (tests/, re/, tools/, mind palace)."""
+    dirs = [os.path.join(HERE, "tests"), os.path.join(HERE, "re"), HERE] + \
+           [os.path.join(os.path.dirname(r), "mind palace", "tools") for r in (C47, _main_checkout())]
+    seen = set(); todo = [os.path.join(HERE, test_rel)]; done = set()
+    while todo:
+        p = todo.pop()
+        if p in done: continue
+        done.add(p)
+        for n in _start_imports(p):
+            if n in seen: continue
+            seen.add(n)
+            q = next((os.path.join(d, n + ".py") for d in dirs if os.path.isfile(os.path.join(d, n + ".py"))), None)
+            if q: todo.append(q)
+    return seen
 # ... and every test that takes screenshots: over ssh the laptop's games run in a non-interactive window station and
 # their captures come out empty (973-byte PNGs on 2026-11-30, test_anisotropy's shot missing on 2026-12-01)
 SHOT_MARKS = (".shot(", "screenshot(", "menu_px(", "menu_cursor(", "PrintWindow")
@@ -110,22 +198,91 @@ def enabled():
             _avail = False
     return _avail
 
-def local_only(test_rel):
+_session = (None, 0.0)
+def session_runner():
+    """True while the laptop's signed-in job runner (tools/laptop_jobs.py) is up: its tests then run in a real desktop
+    session and screenshots work. Asked at most once a minute."""
+    global _session
+    if time.time() - _session[1] > 60:
+        try: _session = (json.loads(_call({"mode": "caps"}, timeout=20)[0]).get("session_runner") is not None, time.time())
+        except Exception: _session = (False, time.time())
+    return _session[0]
+
+def ship_locked():
+    """True while a ship holds tools/test-results/ship.lock in the main checkout and this process is not one of its
+    tests (C47_SHIP_RUN=1) - the same rule as headless.py's _Slots.acquire: nothing else sends games anywhere then."""
+    lock = os.environ.get("C47_SHIP_LOCK", "J:/GameDev/C47/tools/test-results/ship.lock")
+    return os.path.exists(lock) and not os.environ.get("C47_SHIP_RUN") and not os.environ.get("C47_IGNORE_SHIP_LOCK")
+
+def local_only(test_rel, alone_ok=False):
     """Why a test must run on this PC (None = the laptop may run it): RUN_ALONE tests, the LOCAL_ONLY list and tests
-    that take screenshots (SHOT_MARKS in their source)."""
+    that take screenshots (SHOT_MARKS in their source) unless the laptop's signed-in job runner is up.
+    alone_ok=True: RUN_ALONE is no reason (the caller sends it holding ALL the laptop's slots, Slots.take_all - the
+    laptop is then a second "alone" lane, 2026-12-22 test-throughput)."""
     base = os.path.basename(test_rel)
     if base in LOCAL_ONLY: return LOCAL_ONLY[base]
     try: src = open(os.path.join(HERE, test_rel), encoding="utf-8").read()
     except OSError: return "not a file"
-    if any(l.startswith(("RUN_ALONE = True", "RUN_ALONE = \"")) for l in src.splitlines()): return "RUN_ALONE"
-    if any(m in src for m in SHOT_MARKS): return "takes screenshots (empty over ssh)"
+    alone = any(l.startswith(("RUN_ALONE = True", "RUN_ALONE = \"")) for l in src.splitlines())
+    if alone and not alone_ok: return "RUN_ALONE"
+    # (RUN_ALONE save/load tests were kept off the laptop from 12-23, when 4 of 4 games were gone right after a save or load.
+    # 12-24: 23 of 23 runs of those four tests passed there, 12 with the hints.rs crash fix a46100e9 and 11 without, so the
+    # rule is lifted; the cause of the 12-23 deaths was never shown. If they come back: C47_CRASHLOG's address first.)
+    # Hitman: Contracts data never goes to the laptop (licence; not synced), so tests that port or compare with it
+    # only skip there - run_all's NORUN showed 3 of them "passing" on the laptop (2026-12-20)
+    if re.search(r"\bCONTRACTS\b|other ioi games|Hitman: Contracts install", src): return "needs Hitman: Contracts data (PC only)"
+    # golden pictures (tools/re/golden.py) are blessed per machine: another GPU renders other pixels (2026-12-21)
+    # (also "import headless, golden" and through another module: game_over, key_presets went there on 12-24)
+    starts = start_modules(test_rel)
+    if re.search(r"^\s*import .*\bgolden\b|^\s*from golden import", src, re.M) or "golden" in starts:
+        return "golden pictures are blessed on this PC"
+    lack = [m for m in LACKS if m in starts or re.search(r"^\s*(?:import|from) %s\b" % m, src, re.M)]
+    if lack: return "needs %s (not on the laptop's Python)" % ", ".join(lack)
+    if any(m in src for m in SHOT_MARKS) and not (enabled() and session_runner()):
+        return "takes screenshots (empty over ssh without the laptop's signed-in job runner)"
     return None
 
+_main = None
+def _main_checkout():
+    """The main checkout (for a worktree: the folder that holds git's common dir), else this checkout."""
+    global _main
+    if _main is None:
+        _main = C47
+        try:
+            r = subprocess.run(["git", "-C", C47, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                               capture_output=True, text=True, timeout=20)
+            if r.returncode == 0 and r.stdout.strip(): _main = os.path.dirname(os.path.normpath(r.stdout.strip()))
+        except (OSError, subprocess.TimeoutExpired): pass
+    return _main
+
 def _shared_local(rel):
-    return os.path.join(os.path.dirname(C47), *rel.split("/"))
+    """A SHARED file on this PC: beside this checkout, else beside the main checkout (a worktree under
+    C47\\.claude\\worktrees has no 'mind palace' beside it - its syncs used to DELETE c47_to_glb.py from C47-slots,
+    and test_sprint_modifier then failed in a helper's slot)."""
+    for top in (os.path.dirname(C47), os.path.dirname(_main_checkout())):
+        p = os.path.join(top, *rel.split("/"))
+        if os.path.isfile(p): return p
+    return None
+
+def _from_main_local(rel):
+    for top in (C47, _main_checkout()):
+        p = os.path.join(top, *rel.split("/"))
+        if os.path.isfile(p): return p
+    return None
 
 def _named_mutex(name):
     return k32.CreateMutexW(None, False, name)
+
+# files a RUNNING test makes inside the synced parts on the laptop (in the TEST install): never deleted by a sync.
+# headless.private_level / cached_level copy a level to <chapter>\rrtest_<hex>.zip and start a game on it; a sync of
+# the same checkout from another test or session in between deleted that copy before the game opened it, and the game
+# then sat on a modal "ERROR: Game Release only supports packed scenes" box on the hidden desktop ("no first frame",
+# test_hunt_ai / test_garrote_camera with 4 laptop tests at once, 2026-12-21). own_profile's rr<hex>.sav likewise.
+# Leftovers are swept by headless.private_level after 12 h and removed by the tests themselves.
+MADE_BY_TESTS = ("rrtest_*.zip", "rr????.sav")
+def made_by_tests(rel):
+    import fnmatch
+    return any(fnmatch.fnmatch(rel.rsplit("/", 1)[-1].lower(), p) for p in MADE_BY_TESTS)
 
 def sync(verbose=True):
     """Make this checkout's laptop folder match it (synced parts only). One sync at a time per checkout.
@@ -136,17 +293,23 @@ def sync(verbose=True):
         t0 = time.time()
         skip = sorted(SKIP_DIRS)
         mine = remote_agent.walk(C47, SYNC_PARTS, set(skip)); src = {}
+        keep = set()                        # shared files this PC can't find: left alone there, never deleted
         for rel in SHARED:
-            p = _shared_local(rel)
-            if os.path.isfile(p):
-                st = os.stat(p); k = remote_agent.SHARED + rel
-                mine[k] = [st.st_size, int(st.st_mtime)]; src[k] = p
-        raw, _ = _call({"mode": "manifest", "base": BASE, "parts": SYNC_PARTS, "skip": skip, "shared": SHARED}, timeout=600)
+            p = _shared_local(rel); k = remote_agent.SHARED + rel
+            if p:
+                st = os.stat(p); mine[k] = [st.st_size, int(st.st_mtime)]; src[k] = p
+            else: keep.add(k)
+        for rel in FROM_MAIN:
+            p = _from_main_local(rel)
+            if p:
+                st = os.stat(p); mine[rel] = [st.st_size, int(st.st_mtime)]; src[rel] = p
+        raw, _ = _call({"mode": "manifest", "base": BASE, "parts": SYNC_PARTS + FROM_MAIN, "skip": skip,
+                        "shared": SHARED}, timeout=600)
         r = json.loads(raw)
         if r.get("paused"): raise Paused("laptop paused by its owner (lid closing): this PC only")
         theirs = r["files"]
         send = sorted(k for k, v in mine.items() if theirs.get(k) != v)
-        delete = sorted(k for k in theirs if k not in mine)
+        delete = sorted(k for k in theirs if k not in mine and k not in keep and not made_by_tests(k))
         nbytes = sum(mine[k][0] for k in send)
         if send or delete:
             def payload(w):
@@ -172,6 +335,7 @@ def remote_env():
     # C47_CRASHLOG=0 -> both started in 5 s. Every "stall since ~22:00" run had it on. A laptop failure is re-run on
     # this PC, with the crash catcher, so crash reports aren't lost.
     e["C47_CRASHLOG"] = "1" if os.environ.get("C47_REMOTE_CRASHLOG") == "1" else "0"
+    e["C47_AUTO_LAPTOP"] = "0"           # a test already on the laptop never tries to hand itself on (headless.py)
     return e
 
 class Paused(RuntimeError):
@@ -185,16 +349,37 @@ class Skip(RuntimeError):
     """This test failed or hung on the laptop within the last C47_REMOTE_BAD_FOR seconds (6 h; status.json "bad"):
     nothing ran; it belongs on this PC for now. A pass on the laptop clears it."""
 
-def run_test(argv, timeout=900, slot="?"):
+def test_budget(test_rel):
+    """A test's own laptop time limit: one line `REMOTE_TIMEOUT = 600` in its source (a long test that passes here in
+    ~200 s needs more than REMOTE_TIMEOUT on the slower laptop: test_hunt_move / test_jungle_chase hit 270 s there in
+    the 2026-12-21 nightly). None = REMOTE_TIMEOUT."""
+    try:
+        for l in open(os.path.join(HERE, test_rel), encoding="utf-8"):
+            if l.startswith("REMOTE_TIMEOUT = "): return int(l.split("=", 1)[1].split("#")[0].strip())
+    except (OSError, ValueError): pass
+    return None
+
+def time_limit(test_rel, timeout, expect=None):
+    """Seconds of its own a laptop test may take: REMOTE_TIMEOUT, or its own REMOTE_TIMEOUT line, or 2.5x what it takes on
+    this PC (`expect`; the laptop needs up to 1.9x) when that is more; never more than `timeout`. 2026-12-24: four tests of
+    185-430 s here were cut at 270 s there, then run again on this PC alone (32 min)."""
+    return max(60, min(timeout, max(test_budget(test_rel) or REMOTE_TIMEOUT, 2.5 * (expect or 0))) - 30)
+
+def run_test(argv, timeout=900, slot="?", alone=False, expect=None):
     """Run one test (argv relative to tools/, e.g. ["tests/test_lockstep.py"]) in this checkout's laptop folder.
     Returns (exit code, output text). Its new files under tools/test-results are copied back here. `slot` (the
     Slots index) is what the laptop window shows it under. Raises Paused when the laptop is paused, Busy when its
-    game slots are held by something else (nothing ran in both cases). The test gets at most REMOTE_TIMEOUT there."""
+    game slots are held by something else (nothing ran in both cases). The test gets at most REMOTE_TIMEOUT there (or its own, test_budget).
+    alone=True: a RUN_ALONE test; the caller holds ALL laptop slots (Slots.take_all) and the laptop starts it only
+    when all its own headless slots are free (else Busy).
+    The limit is the test's OWN time there: time its games queue for a laptop slot is left out (remote_agent.run_own),
+    up to C47_TEST_CAP (3 h) in all."""
+    t = time_limit(argv[0], timeout, expect)
+    cap = max(t, float(os.environ.get("C47_TEST_CAP", "10800")) - 30)
     argv = [a.replace("/", "\\") for a in argv]
-    t = max(60, min(timeout, REMOTE_TIMEOUT) - 30)
     env = remote_env(); env.setdefault("C47_SLOT_WAIT", "60")    # never sit 600 s on a laptop slot
-    raw, ssh_rc = _call({"mode": "run", "argv": argv, "env": env, "timeout": t,
-                         "slot": slot, "checkout": NAME, "session": SESSION}, timeout=t + 90)
+    raw, ssh_rc = _call({"mode": "run", "argv": argv, "env": env, "timeout": t, "cap": cap, "need": N if alone else 1,
+                         "slot": slot, "checkout": NAME, "session": SESSION}, timeout=cap + 90)
     if raw.startswith(b"C47AGENT-PAUSED"): raise Paused("laptop paused by its owner (lid closing)")
     if raw.startswith(b"C47AGENT-BUSY"): raise Busy("laptop game slots held by another run there")
     if raw.startswith(b"C47AGENT-SKIP"): raise Skip("failed on the laptop lately: runs on this PC")
@@ -217,18 +402,60 @@ def run_test(argv, timeout=900, slot="?"):
 
 class Slots:
     """The laptop's game slots as named mutexes on THIS PC (shared by every session and worktree here). A mutex
-    belongs to the thread that took it: take and give back on the same thread. A dead holder's slot frees itself."""
-    _h = None
+    belongs to the thread that took it: take and give back on the same thread. A dead holder's slot frees itself.
+    A RUN_ALONE test takes ALL of them (take_all / try_take_all); the gate mutex Local\\C47LaptopGate, held while it
+    collects them, keeps single-slot takers off meanwhile so it is not starved (as headless.py's slot gate)."""
+    _h = None; _gate = None
+    @classmethod
+    def _init(cls):
+        if cls._h is None:
+            cls._h = [_named_mutex("Local\\C47LaptopSlot%d" % i) for i in range(N)]
+            cls._gate = _named_mutex("Local\\C47LaptopGate")
+    @classmethod
+    def _gate_free(cls):
+        if k32.WaitForSingleObject(cls._gate, 0) in (0, 0x80): k32.ReleaseMutex(cls._gate); return True
+        return False
     @classmethod
     def try_take(cls):
-        """Index of a slot now held by this thread, or None when all are busy."""
-        if cls._h is None: cls._h = [_named_mutex("Local\\C47LaptopSlot%d" % i) for i in range(N)]
+        """Index of a slot now held by this thread, or None when all are busy (or an exclusive taker is collecting)."""
+        cls._init()
+        if not cls._gate_free(): return None
         for i, h in enumerate(cls._h):
             if k32.WaitForSingleObject(h, 0) in (0, 0x80): return i
         return None
     @classmethod
     def give(cls, i):
         if i is not None: k32.ReleaseMutex(cls._h[i])
+    @classmethod
+    def give_all(cls, got):
+        for i in got or []: k32.ReleaseMutex(cls._h[i])
+    @classmethod
+    def try_take_all(cls):
+        """All N slots held by this thread if they are ALL free right now (and no exclusive taker is collecting),
+        else None (nothing held)."""
+        cls._init()
+        if not cls._gate_free(): return None
+        got = []
+        for i, h in enumerate(cls._h):
+            if k32.WaitForSingleObject(h, 0) in (0, 0x80): got.append(i)
+            else: cls.give_all(got); return None
+        return got
+    @classmethod
+    def take_all(cls, stop=lambda: False):
+        """All N slots for one exclusive test, held by this thread: waits at the gate, then collects slots as they
+        come free. Returns their indices, or None as soon as stop() is true (nothing held then)."""
+        cls._init(); got = []
+        while k32.WaitForSingleObject(cls._gate, 500) not in (0, 0x80):
+            if stop(): return None
+        try:
+            while len(got) < N:
+                for i, h in enumerate(cls._h):
+                    if i not in got and k32.WaitForSingleObject(h, 0) in (0, 0x80): got.append(i)
+                if len(got) < N:
+                    if stop(): cls.give_all(got); return None
+                    time.sleep(0.2)
+        finally: k32.ReleaseMutex(cls._gate)
+        return got
 
 def local_free_slots():
     """How many of this PC's headless game slots (headless.py _Slots, Local\\C47HeadlessPlace%d) are free right now
@@ -247,12 +474,16 @@ def main():
         if a[0] == "sync": sync(); return
         if a[0] == "run" and len(a) > 1:
             sync()
-            i = None
-            while i is None:
-                i = Slots.try_take()
-                if i is None: time.sleep(0.5)
-            try: rc, text = run_test(a[1:], slot=i)
-            finally: Slots.give(i)
+            alone = local_only(a[1]) == "RUN_ALONE"            # all the laptop's slots, like headless.py does here
+            if alone: got = Slots.take_all(); i = got[0]
+            else:
+                i = None
+                while i is None:
+                    i = Slots.try_take()
+                    if i is None: time.sleep(0.5)
+                got = [i]
+            try: rc, text = run_test(a[1:], slot=i, alone=alone)
+            finally: Slots.give_all(got)
             print(text); sys.exit(rc)
     except (Paused, Busy, Skip) as e: sys.exit(str(e))
     if a[0] == "forget":                    # clear the "failed on the laptop lately" marks (after fixing the cause)
@@ -260,6 +491,11 @@ def main():
     if a[0] == "list":
         raw, _ = _call({"mode": "list", "root": SLOTS_DIR})
         for n, t in sorted(json.loads(raw).items()): print("%-30s %s" % (n, time.strftime("%Y-%m-%d %H:%M", time.localtime(t))))
+    elif a[0] == "caps":
+        print(_call({"mode": "caps"})[0].decode())
+    elif a[0] == "runner-install":         # after a sync: the Startup .vbs that starts laptop_jobs.py at sign-in
+        src = open(os.path.join(HERE, "laptop_jobs.py"), encoding="utf-8").read()     # no sync needed (works paused)
+        print(_call({"mode": "runner-install", "source": src})[0].decode())
     elif a[0] == "drop" and len(a) == 2:
         _call({"mode": "drop", "root": SLOTS_DIR + "\\" + a[1]}); print("dropped", a[1])
     else: sys.exit(__doc__)

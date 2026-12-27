@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "PlaytestDebug", "0")]    # no files (the label fix itself has no switch)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "playtest_level_plugin")
 POWER = (503, 413)                                   # laptop power button (re/menu_smoke.py)
@@ -42,7 +43,7 @@ def run_level(level, stock):
             g.press("esc"); g.advance(4)
         settle(g, 4.0)                                   # the plugin's scan runs about once a second
         g.press("f12"); settle(g, 1.5)
-        js = sorted(glob.glob(os.path.join(feed, "001_*.json")))
+        js = sorted(p for p in glob.glob(os.path.join(feed, "001_*.json")) if "_save." not in os.path.basename(p))   # not the save copy
         res["json_level"] = json.load(open(js[-1]))["level"] if js else None
         res["json_name"] = os.path.basename(js[-1]) if js else None
         logs = glob.glob(os.path.join(feed, "session_*.jsonl"))

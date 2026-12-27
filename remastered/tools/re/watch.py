@@ -43,6 +43,16 @@ k32.WaitForDebugEvent.argtypes = [ctypes.POINTER(DEBUG_EVENT), wintypes.DWORD]
 k32.ContinueDebugEvent.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
 k32.OpenThread.restype = wintypes.HANDLE
 
+def _continue(ev, status):
+    """ContinueDebugEvent, closing the file handle Windows opens for the debugger with CREATE_PROCESS (3) and LOAD_DLL (6)
+    (hFile, first member of both; the debugger owns it). Left open, the test's own process held every DLL the game
+    loaded until it exited: under C47_CRASHLOG=1 test_footstep_audibility could not put the test install's dsound.dll
+    back after its game had closed (PermissionError for 3 minutes, mutate 12-23)."""
+    if ev.dwDebugEventCode in (3, 6):
+        h = ctypes.c_void_p.from_buffer_copy(bytes(ev.u)[:ctypes.sizeof(ctypes.c_void_p)]).value
+        if h: k32.CloseHandle(ctypes.c_void_p(h))
+    return k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status)
+
 def _set_dr(tid, addr, size, kind):
     h = k32.OpenThread(0x0008 | 0x0010 | 0x0002, False, tid)      # GET_CONTEXT | SET_CONTEXT | SUSPEND_RESUME
     if not h: return False
@@ -78,7 +88,8 @@ def _bp_hit(pid, hp, tid, addr, fn, out):
 
 def catch_crash(pid, out, secs=120.0, stack=24, on_exception=None, breakpoint=None, on_load=None):
     """Debugger loop for a whole run: appends every exception the game raises to `out` as dicts
-    {code, addr, first_chance, esp, stack: [u32...], regs}, plus {"exit": code} when the process ends.
+    {code, addr, first_chance, t, stack: [u32...], regs, thread, modules}, plus {"exit": True, "exit_code", t} when the
+    process ends.
     First-chance exceptions are passed back to the game (its own handlers run). Run it in a thread that attached
     before the process got far (e.g. Game(..., crash=list) starts it while the process is still suspended)."""
     import struct as _s
@@ -123,15 +134,19 @@ def catch_crash(pid, out, secs=120.0, stack=24, on_exception=None, breakpoint=No
                         from mem import Proc as _P
                         mods = _P(pid).modules()
                     except Exception: mods = {}
+                    # EXCEPTION_DEBUG_INFO.dwFirstChance follows the (native, 152-byte) record: 1 = the game's own handlers
+                    # have not seen it yet (most are handled: IsBadReadPtr's probe faults), 0 = nothing handled it (a crash)
+                    first = _s.unpack_from("<I", bytes(ev.u), ctypes.sizeof(EXCEPTION_RECORD))[0] != 0
                     out.append({"code": c, "addr": rec.ExceptionAddress or 0, "info": info, "stack": stk, "regs": regs,
-                                "thread": ev.dwThreadId, "modules": mods})
+                                "thread": ev.dwThreadId, "modules": mods, "first_chance": first, "t": time.time()})
                     if on_exception:                                # inspect the stopped process
                         try: out[-1]["extra"] = on_exception(pid, out[-1])
                         except Exception as ex: out[-1]["extra"] = "on_exception failed: %s" % ex
                     status = 0x80010001                       # not handled: let the game's handlers see it
             elif ev.dwDebugEventCode == 5:
-                out.append({"exit": True}); k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status); break
-            k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status)
+                out.append({"exit": True, "exit_code": _s.unpack_from("<I", bytes(ev.u), 0)[0], "t": time.time()})   # EXIT_PROCESS_DEBUG_INFO
+                _continue(ev, status); break
+            _continue(ev, status)
     finally:
         try: k32.DebugActiveProcessStop(pid)
         except Exception: pass
@@ -183,7 +198,7 @@ def trace_calls(pid, func, nargs=4, secs=2.0, max_hits=2000, deref=None, regs=Fa
                     status = 0x80010001
             elif ev.dwDebugEventCode == 5:
                 break
-            k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status)
+            _continue(ev, status)
     finally:
         for t in inject.threads(pid): _set_dr(t, None, 1, "x")
         # drain pending events until 0.3 s pass without one - but at most 3 s in all: a game that raises debug events
@@ -198,7 +213,7 @@ def trace_calls(pid, func, nargs=4, secs=2.0, max_hits=2000, deref=None, regs=Fa
                     # any OTHER exception goes back to the game's own handlers - "continue" re-ran the faulting
                     # instruction forever (109k events in 3 s, then the game died; 2026-11-30)
                     if code not in (0x80000003, 0x80000004, 0x4000001E, 0x4000001F): st = 0x80010001
-                k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, st); quiet = time.time()
+                _continue(ev, st); quiet = time.time()
         if time.time() >= hard_end: print("watch: debug events kept coming while detaching: %s" % kinds, flush=True)
         k32.DebugActiveProcessStop(pid)
         k32.CloseHandle(hp)
@@ -242,7 +257,7 @@ def watch(pid, addr, size=4, kind="rw", secs=2.0, max_hits=200000, stack=0):
                     status = 0x80010001                           # DBG_EXCEPTION_NOT_HANDLED
             elif code == 5:                                       # EXIT_PROCESS
                 break
-            k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status)
+            _continue(ev, status)
     finally:
         # clear the breakpoints while still attached, then drain hits that were already in flight: a single-step
         # exception that arrives after detaching kills the game
@@ -259,7 +274,7 @@ def watch(pid, addr, size=4, kind="rw", secs=2.0, max_hits=200000, stack=0):
                     # any OTHER exception goes back to the game's own handlers - "continue" re-ran the faulting
                     # instruction forever (109k events in 3 s, then the game died; 2026-11-30)
                     if code not in (0x80000003, 0x80000004, 0x4000001E, 0x4000001F): st = 0x80010001
-                k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, st); quiet = time.time()
+                _continue(ev, st); quiet = time.time()
         if time.time() >= hard_end: print("watch: debug events kept coming while detaching: %s" % kinds, flush=True)
         k32.DebugActiveProcessStop(pid)
         if hp: k32.CloseHandle(hp)

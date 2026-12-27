@@ -35,9 +35,22 @@
 //! "RR_Mir_<name>" (the installer / apply step). When the reload that starts is the LEFT item's, we look the clip at
 //! +0x710 up by that name next to it in the animation set and put the mirrored one there. No mirrored clip in the
 //! level (not installed) = the right-hand clip as before.
+//! UNEVEN CLIPS (owner, playtest 042: "Hardballer 7 in the left hand, Beretta 15 in the right: when the Hardballer runs
+//! out that shouldn't trigger the reload, keep shooting with the right gun; when both are out, reload on the click").
+//! The fire code asks for a reload when a gun is dry: the item's state handler 0xfdaf150 (lState 5) calls hero 0x6dc
+//! (item) for that gun - after the shot that emptied it (auto) or on the next pull with an empty clip (semi: pistols).
+//! While both hands hold a gun, dr_request now drops such a request when the asked-for gun is empty (+0xed <= 0; the
+//! auto path writes -1) and the OTHER gun still has rounds, unless the player's ReloadWeapon action is pressed (the
+//! input manager [sysi+0x37b1] vfunc 0x24 = System.dll 0x0ffa2380 (name, caller), ret 8: the same query the hero's input
+//! handler 0xfde6f70 makes before its own 0x6dc call). Both empty: the request goes through as before (right reload,
+//! then the left with the mirrored clip). The reload key always reloads. ini [Menu] DualKeepFiring=1 (0 = before 042).
+//! NOT EVERY ITEM IS A GUN (2026-12-25): the left hand can hold the suitcase (C1_1 starts so). Its type is no weapon group
+//! and its slot 0x4c8 is not the magazine size: calling it ended the game (HitmanDlc+0x9fefc) when the gun in the right
+//! hand ran dry. dual_hands / dr_done now need a gun in BOTH hands (is_gun); otherwise everything is as in stock.
 #![allow(unused_imports)]
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+#[path = "dr_pure.rs"] mod dr_pure;                         // pure helper (unit-tested: tools/tests/test_plugin_units.py)
 
 const SLOT_RELOAD_DONE: usize = 0x61c;
 const RELOAD_DONE_FN: usize = 0x0fda_0200;
@@ -49,6 +62,24 @@ static DR_START_ORIG: AtomicUsize = AtomicUsize::new(0);
 static DR_ITEM: AtomicUsize = AtomicUsize::new(0);
 /// tests: reloads finished | left guns refilled << 8 | second reloads queued << 16 | mirrored clips swapped in << 24
 pub(crate) static DR_DBG: AtomicUsize = AtomicUsize::new(0);
+static DR_KEEP: AtomicUsize = AtomicUsize::new(1);             // ini DualKeepFiring
+static DR_KEPT: AtomicUsize = AtomicUsize::new(0);             // reload requests dropped (one gun dry, the other loaded)
+/// tests: reload requests dropped because the other gun still had rounds (DualKeepFiring)
+#[no_mangle]
+pub extern "system" fn c47menu_dual_kept() -> usize { DR_KEPT.load(SeqCst) }
+
+/// The player's ReloadWeapon action pressed now (the input manager's own query, as the hero's input handler asks it).
+unsafe fn reload_key_down() -> bool {
+    let Some(nv) = &NAV else { return false };
+    let iat = rl(nv, SYS_IAT);
+    if !ok(iat, 4) { return false; }
+    let si = u32at(u32at(iat));
+    if !ok(si, 0x37b5) { return false; }
+    let inp = u32at(si + 0x37b1);
+    if !ok(inp, 4) || !ok(u32at(inp), 0x28) { return false; }
+    let f: unsafe extern "thiscall" fn(usize, *const u8, usize) -> u8 = core::mem::transmute(u32at(u32at(inp) + 0x24));
+    f(inp, b"ReloadWeapon\0".as_ptr(), 0) != 0
+}
 #[no_mangle]
 pub extern "system" fn c47menu_dual_reload() -> usize { DR_DBG.load(SeqCst) }
 
@@ -56,6 +87,19 @@ const SLOT_RELOAD_REQ: usize = 0x6dc;
 const RELOAD_REQ_FN: usize = 0x0fda_5060;
 static DR_REQ_ORIG: AtomicUsize = AtomicUsize::new(0);
 const HERO_RELOAD_CLIP: usize = 0x710;                  // hero dword [0x1c4]: the clip the reload plays (0xfda0060)
+const VT_WEAPON_GROUP: usize = 0x0fec_827c;             // ZITEMGROUPWEAPON (firemode.rs): the only class with the magazine size at 0x4c8
+/// the item's type object (item vfunc 0x4c0) is a weapon with a magazine
+unsafe fn is_gun(item: usize) -> bool {
+    let Some(nv) = &NAV else { return false };
+    if !ok(item, 0x100) || !ok(u32at(item), 0x4c4) { return false; }
+    let ty: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(u32at(item) + 0x4c0));
+    let t = ty(item);
+    if !ok(t, 0x133) { return false; }
+    let vt = u32at(t);
+    dr_pure::is_gun_type(vt, rl(nv, VT_WEAPON_GROUP), || {
+        let cap: unsafe extern "thiscall" fn(usize) -> i32 = core::mem::transmute(u32at(vt + 0x4c8)); cap(t)
+    })
+}
 /// the dual-wield hands: Some((right item, left item)) while both hands hold a different gun
 unsafe fn dual_hands(this: usize) -> Option<(usize, usize)> {
     let both = match &NAV { Some(nv) => this != 0 && this == hero(nv) && ok(this, 0x760) && u32at(this + 0x75e) & 0x300 == 0x300, None => false };
@@ -64,7 +108,7 @@ unsafe fn dual_hands(this: usize) -> Option<(usize, usize)> {
     let right: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(vt + 0x78c));
     let left: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(vt + 0x788));
     let (r, l) = (right(this), left(this));
-    if r == 0 || l == 0 || l == r { None } else { Some((r, l)) }
+    if r == 0 || l == 0 || l == r || !is_gun(r) || !is_gun(l) { None } else { Some((r, l)) }
 }
 
 /// the clip record named `name` in the animation set that holds `anchor` (records are 0x8c apart; as c47turn's find_clip)
@@ -115,6 +159,13 @@ unsafe extern "thiscall" fn dr_request(this: usize, item: usize) {
         if item == r { orig(this, item); }              // (the right gun's request: as stock)
         return;                                         // the left's: no instant 0x200000 refill
     }
+    // 042: the fire code's request for a dry gun while the other one still has rounds: keep firing that one
+    if DR_KEEP.load(SeqCst) != 0 {
+        let (cr, cl) = (u32at(r + 0xed) as i32, u32at(l + 0xed) as i32);
+        let asked = if item == r { cr } else { cl };
+        let other = if item == r { cl } else { cr };
+        if asked <= 0 && other > 0 && !reload_key_down() { DR_KEPT.fetch_add(1, SeqCst); return; }
+    }
     let (need_r, need_l) = (can_reload(this, r), can_reload(this, l));
     if need_r { orig(this, r); }                        // the left one follows when it ends (dr_done)
     else if need_l {
@@ -128,7 +179,7 @@ unsafe extern "thiscall" fn dr_request(this: usize, item: usize) {
     }                                                   // both full (or no reserve): nothing (stock would replay the reload on a full gun)
 }
 
-/// clip < capacity and reserve > 0
+/// clip < capacity and reserve > 0 (only for an item that is_gun)
 unsafe fn can_reload(this: usize, item: usize) -> bool {
     if !ok(item, 0x100) { return false; }
     let vt = u32at(this);
@@ -154,7 +205,7 @@ unsafe extern "thiscall" fn dr_done(this: usize) {
     let right: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(vt + 0x78c));
     let left: unsafe extern "thiscall" fn(usize) -> usize = core::mem::transmute(u32at(vt + 0x788));
     let (r, l) = (right(this), left(this));
-    if l == 0 || l == r { return; }
+    if l == 0 || l == r || !is_gun(l) { return; }
     let refill: unsafe extern "thiscall" fn(usize, usize) = core::mem::transmute(u32at(vt + 0x624));
     if started == l {
         // the second reload (left gun's) ends: refill the left clip now
@@ -176,6 +227,7 @@ pub(crate) unsafe fn dr_init(dlc: usize, vprot: FnVirtualProtect, fic: usize) {
     if gpi == 0 || NAV.is_none() { return; }
     let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
     if f(b"Menu\0".as_ptr(), b"DualReloadBoth\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) == 0 { return; }
+    DR_KEEP.store((f(b"Menu\0".as_ptr(), b"DualKeepFiring\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) != 0) as usize, SeqCst);
     let slot = rb(VT_PLAYER + SLOT_RELOAD_DONE, PREF_BASE, dlc);
     let cur = (slot as *const u32).read_unaligned() as usize;
     if cur != rb(RELOAD_DONE_FN, PREF_BASE, dlc) { return; }          // unknown game version

@@ -13,6 +13,7 @@ import headless
 u32 = headless.u32
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "PlaytestDebug", "0")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "focus_log_plugin")
 
@@ -22,7 +23,9 @@ def main():
     pa = os.path.join(PLUG, "c47menu.asi"); shutil.copy2(ASI, pa)
     open(os.path.join(PLUG, "c47menu.ini"), "w").write("[Menu]\nPlaytestDebug=%d\n" % (0 if stock else 1))
     feed = os.path.join(headless.GAME, "Feedback"); log = os.path.join(feed, "focus_log.txt")
-    if os.path.isdir(feed): shutil.rmtree(feed)
+    # Feedback\ is shared: other games of the test install (PlaytestDebug on) write snapshots and logs there, and the plugin
+    # appends to focus_log.txt - so nothing is deleted; only what this game appends (from the current size on) is judged
+    start = os.path.getsize(log) if os.path.exists(log) else 0
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1"], plugins=[pa], timeout=150)
     ok = False
     try:
@@ -35,7 +38,9 @@ def main():
         post(0x0200, 0, (240 << 16) | 320); g.step(3); post(0x0201, 1, (240 << 16) | 320); g.step(3)
         post(0x0200, 0, (250 << 16) | 330); g.step(3)                            # not a line of its own
         g.advance(0.5)
-        txt = open(log).read() if os.path.exists(log) else ""
+        txt = ""
+        if os.path.exists(log):
+            with open(log, "rb") as f: f.seek(start); txt = f.read().decode("latin-1")
         print(txt)
         lines = txt.splitlines()
         want = ["WM_ACTIVATE ", "WM_ACTIVATEAPP", "WM_KILLFOCUS", "WM_SYSKEYDOWN", "WM_SETFOCUS", "first WM_MOUSEMOVE", "first WM_LBUTTONDOWN"]

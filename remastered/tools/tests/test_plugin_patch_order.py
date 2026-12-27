@@ -4,7 +4,7 @@ chain in front of the first one's jmp, so BOTH load orders must work.  Plugin in
 HitmanDlc in its own thread), so the test forces the order with the ini key InstallDelayMs (c47turn.ini [Turn] / c47menu.ini
 [Menu], 1500 ms, tests only): run 1 = c47turn first, run 2 = c47menu first.  Each run: 47 gets the pickup message; c47menu must
 have seen it (c47menu_pq[4] >= 1, c47menu_cam[14] = 1) and c47turn's action hooks must be in (c47turn_garrote[1] == 1).
-`--stock`: no delay in either (the natural order, informational).   exit 0 = pass
+`--natural`: no delay in either (the natural order, informational).   exit 0 = pass
 """
 import os, shutil, struct, sys, uuid
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -14,6 +14,10 @@ import numpy as np
 from pe_util import Bin
 
 RUN_ALONE = True
+# tests/mutate.py (audit batch 9): c47turn's half (GA_ON off: no action hooks, c47turn_garrote[1] 0). c47menu's half has
+# no switch since a3-camkeys (FirstPerson=0 no longer skips fpq_install, so that mutant survived; a3-review 12-24), and
+# the chaining itself has none either.
+MUTATE = [("ini", "c47turn", "Garrote", "NoActionBreak", "0")]
 PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 
 def plugins(turn_delay, menu_delay):

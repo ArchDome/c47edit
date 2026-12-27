@@ -12,6 +12,8 @@ C1_2, real route, Normal, no saves at all. 47 is killed (a fatal hit), the faile
 "no save" (no respawn offered). Enter: the laptop comes, the curtain is NOT up (and stays down 6 s later), no load or
 restart runs, the laptop's buttons are shown (the player can go on from there), the game still runs.
 `--stock`: no plugin -> expected FAIL.
+Q50 (playtest 041): the failed end is no longer held for Enter when no respawn applies - it goes on to the game-over
+laptop by itself. So the hold / Enter steps became "the laptop comes by itself"; the no-curtain / no-load checks stay.
 """
 import os, shutil, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -20,9 +22,9 @@ import headless
 import test_checkpoint as tc
 import test_saves as ts
 from test_death_wait import kill
-from test_saves_respawn import wait_hold
 
 RUN_ALONE = True
+MUTATE = [("feature_off", "saves")]
 ASI = tc.ASI
 
 def buttons(g, call):
@@ -38,25 +40,23 @@ def main():
     try:
         tc.to_mission(g); tc.wait_limo(g)
         call("c47menu_sv_set_difficulty", 1); tc.run(g, 2.0)
-        kill(g)
-        held = wait_hold(g, call)
         r0, n0, ls0 = call("c47menu_sv_respawns"), call("c47menu_sv_no_save_ends"), call("c47menu_ls")
-        print("dead: held %s, respawns %#x, no-save ends %#x, curtain %#x" % (held, r0, n0, ls0))
-        checks["failed end held"] = held
-        g.take_log(); g.press("enter"); laptop = False; curtain = []
-        for i in range(60):
+        g.take_log(); kill(g); laptop = False; curtain = []
+        print("before the death: respawns %#x, no-save ends %#x, curtain %#x" % (r0, n0, ls0))
+        for i in range(160):
             tc.run(g, 0.25); curtain.append(call("c47menu_ls") & 1)
             if any("_Laptop" in l for l in g.take_log()): laptop = True; break
         tc.run(g, 6.0)
         ls1, st, rs = call("c47menu_ls"), call("c47menu_sv_state"), call("c47menu_rs")
         n1, r1 = call("c47menu_sv_no_save_ends"), call("c47menu_sv_respawns")
         nb, names = buttons(g, call)
-        print("after Enter: laptop pushed %s; curtain up in %d of %d samples, now %d (shows %d -> %d); load phase %d, restart "
+        print("after the death: laptop pushed %s; curtain up in %d of %d samples, now %d (shows %d -> %d); load phase %d, restart "
               "state %d; no-save ends %#x; respawns %#x; buttons %d: %s" % (laptop, sum(curtain), len(curtain), ls1 & 1,
               ls0 >> 24, ls1 >> 24, st >> 28, rs & 0xff, n1, r1, nb, names[:120]))
-        checks["Enter -> the laptop (the plain end)"] = laptop
+        checks["the laptop comes by itself (the plain end)"] = laptop
         checks["no curtain, no load, no restart"] = not any(curtain) and ls1 & 1 == 0 and (ls1 >> 24) == (ls0 >> 24) and st >> 28 == 0 and rs & 0xff == 0
-        checks["counted as a no-save end"] = n1 & 0xff == (n0 & 0xff) + 1 and r1 & 0xff == r0 & 0xff
+        # c47menu_sv_no_save_ends counts Enters with no save (sv_respawn); with no Enter any more it must stay put
+        checks["no respawn used, no load tried"] = n1 == n0 and r1 & 0xff == r0 & 0xff
         checks["the laptop works (buttons shown), the game runs"] = g.alive() and "ButtonPower" in names
     finally:
         g.close()

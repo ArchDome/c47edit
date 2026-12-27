@@ -65,9 +65,10 @@ def subtree(lv, top):
     return out
 
 
-def add_hires(target_zip, out_zip, game_dir, log=print):
+def add_hires(target_zip, out_zip, game_dir, log=print, extra=()):
     """Copy the missing hi-res weapon models into target_zip -> out_zip. Returns the item names fixed ([] = nothing to do:
-    out_zip is not written)."""
+    out_zip is not written). extra: items the build puts in this laptop's shop later (the syringe, which only C5_1's stock
+    laptop sells and has a model for), so the laptop needs their models too."""
     table = item_table(os.path.join(game_dir, "HitmanDlc.dlc"))
     T = S.Level(target_zip)
     troot = hires_root(T)
@@ -75,7 +76,8 @@ def add_hires(target_zip, out_zip, game_dir, log=print):
     have = {rel_path(o, troot).lower() for o in T.objects if rel_path(o, troot)}
     want = sorted({o.name for o in T.objects if o.classname == "ZITEMGROUPWEAPON" and o.name in table
                    and table[o.name].lower() not in have})
-    if not want: return []
+    sold = [i for i in extra if i in table and i not in want and table[i].lower() not in have]
+    if not want and not sold: return []
     donors = []                                       # (zip, Level, Items_hires root, {lower rel path: obj})
     for z in sorted(glob.glob(os.path.join(game_dir, "C*", "*_Lap[tT]op.zip"))):
         if os.path.abspath(z) == os.path.abspath(target_zip): continue
@@ -86,11 +88,11 @@ def add_hires(target_zip, out_zip, game_dir, log=print):
     # C3_1 took the Hardballer from C1_1 (first by name) and its (i) preview showed the slide texture on the grip,
     # although mesh, UVs, faces, textures and transform were byte-identical to C1_1's own (which renders fine).
     # Taken from C2_1 together with the other pistols it renders like stock (tasks/FIXES.md).
-    paths = {table[i].lower() for i in want}
+    paths = {table[i].lower() for i in want}          # (not `extra`: it must not change where the stock weapons' models come from)
     donors.sort(key=lambda d: (-len(paths & set(d[3])), d[0]))
     plan, fixed = {}, []                              # donor zip -> mesh suffixes to transplant
     done = set()
-    for item in want:
+    for item in want + sold:
         hp = table[item]
         if hp.lower() in done: fixed.append(item); continue            # two items, one model (e.g. the envelopes)
         done.add(hp.lower())

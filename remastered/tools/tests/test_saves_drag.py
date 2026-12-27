@@ -28,6 +28,13 @@ import test_saves_ragdoll as rgt
 from test_saves_alert import state
 
 RUN_ALONE = True
+# mutate.py: RAGDOLL_POSE 0 = c47menu_rg_set(0), the saved ragdoll poses off (ragdoll_pose.rs; the post-load ragdoll
+# delay is off by default): the load's bodies come back in the Die pose, which 47 grabs but does not move -> red at
+# "it moves with him". The ini [Saves] SavesRagdollPose=0 can't reach it: the test sets the switch itself at run time.
+# SV_SKIP 512 = the old re-kill (no Being.SleepForEver, checkpoint.rs lay_dead) -> red at "dead, script asleep".
+MUTATE = [("const", "RAGDOLL_POSE", 0), ("const", "SV_SKIP", 512)]
+RAGDOLL_POSE = 1
+SV_SKIP = 0
 ASI = sys.argv[sys.argv.index("--asi") + 1] if "--asi" in sys.argv else tc.ASI
 BASEMENT = "AsianBodyguard_sf_strg_HallRoomCorr4"
 LOBBY = "AsianBodyguardFLobbyPatrol"
@@ -142,12 +149,12 @@ def main():
     checks = {}
     try:
         al.to_level(g, al.ROW["C1_4"], True)
-        print("  saved ragdoll poses at the start: %d (c47menu.ini [Saves] SavesRagdollPose, default 1)" % call("c47menu_rg_set", 1))
+        print("  saved ragdoll poses at the start: %d (c47menu.ini [Saves] SavesRagdollPose, default 1)" % call("c47menu_rg_set", RAGDOLL_POSE))
         tc.keep_alive(g)        # a living 47 topped up 20x a second (the ship re-run: killed between top-ups)
         call("c47menu_sv_set_difficulty", 0)
         for i in range(6):
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            g.press("esc"); tc.run(g, 5.0)
+            g.briefing_power(); tc.run(g, 5.0)
         cs = tc.chars(g); p47 = np.array(g.char_pos(g.hero()))
         guards = sorted((float(np.linalg.norm(np.array(g.char_pos(t)) - p47)), nm) for nm, t in cs.items()
                         if (state(g, t) or "").split(".")[-1] in ("Guard", "Patrol") and not al.dead(g, t) and nm != BASEMENT)
@@ -190,6 +197,7 @@ def main():
         checks["quicksave written"] = bool(saves())
         g.hold("back", 1.5); tc.run(g, 0.5)
         loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
+        if SV_SKIP: call("c47menu_sv_skip", SV_SKIP)
         if "--lift" in sys.argv: call("c47menu_ck_lay_lift", int(sys.argv[sys.argv.index("--lift") + 1]))
         # the post-load ragdoll is OFF by default since playtest 020 (a game crash ~5 s after a load in test_saves_uzis
         # while C1_4's roof bodies fell): this test turns it on (3 s) to keep the drag-after-load path proven

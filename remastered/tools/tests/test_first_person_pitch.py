@@ -21,8 +21,10 @@ import math, os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
+from test_quick_items import to_row
 from headless import u32, wintypes, ctypes
 
+MUTATE = [("feature_off", "first_person"), ("ini", "c47menu", "Menu", "PitchMaxUp", "75")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True      # mouse pitch timing (as test_first_person_aim)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 UP, DOWN, LADDER = 60.0, 60.0, 25.0
@@ -35,7 +37,7 @@ def main():
         g.advance(2)
         r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); cx, cy = r.right // 2, r.bottom // 2
         c = (cy << 16) | cx
-        for _ in range(3): g.press("pagedown"); g.step(3)               # giveall list: Silverballer
+        to_row(g, "GunBeretta92Silenced")     # by name: the 3rd row became the syringe (8d61930e, 2026-12-23)
         u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, c); g.advance(2)
         g.press("f1"); g.advance(2)
         u32.PostMessageW(g.hwnd, 0x001C, 1, 0); u32.PostMessageW(g.hwnd, 0x0006, 1, 0); g.step(2)

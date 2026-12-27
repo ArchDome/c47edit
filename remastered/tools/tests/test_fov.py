@@ -19,6 +19,7 @@ from test_hold_context import wall
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "FieldOfView", "100"), ("ini", "c47menu", "Menu", "FirstPersonFov", "100")]   # tests/mutate.py: each must FAIL
 OUT = os.path.join(TOOLS, "test-results")
 PREF = 0x0fcc0000
 headless.Game.KEYS.setdefault("f", (0x46, 0x21))
@@ -93,12 +94,15 @@ def part1(res):
         # the first-person row: one row lower, its own value and key
         b2, val2 = st[6], st[7]
         if not b2: res["first-person row made"] = False; return
-        x2, y2 = struct.unpack("<2f", p.read(b2 + 8, 8)); hy2 = struct.unpack("<f", p.read(b2 + 0x24, 4))[0]
+        x2, y2 = struct.unpack("<2f", p.read(b2 + 8, 8)); hx2, hy2 = struct.unpack("<2f", p.read(b2 + 0x20, 8))
+        print("first-person button box (%.0f,%.0f)-(%.0f,%.0f) flags %#x; third-person box (%.0f,%.0f)-(%.0f,%.0f)" % (
+            x2, y2, x2 + 2 * hx2, y2 + 2 * hy2, p.u32(b2 + 0x3c), x, y, x + 2 * hx, y + 2 * hy))
         vtext2 = lambda: p.read(p.u32(val2 + 0x10b), 16).split(b"\0")[0]
         res["first-person row made"] = (name(g, b2) == b"RRFpFov" and p.u32(b2 + 0x44) == par and abs(y2 - y - 25) < 1
                                         and vtext2() == b"100%")
         g.menu_click(x2 + 40, y2 + hy2); g.advance(0.6)
-        s2 = state(g, asi); g.shot(os.path.join(OUT, "fov_graphics_rows.png"))
+        s2 = state(g, asi)
+        g.shot(os.path.join(OUT, "fov_graphics_rows.png"))
         inis = open(ini).read()
         print("first-person row: y %.0f value %r; after a click fp %d third %d; ini %s" % (
             y2, vtext2(), s2[5], s2[0] & 0xff, [l for l in inis.split("\n") if "Fov" in l or "FieldOf" in l]))
@@ -117,11 +121,11 @@ def part2(res):
             cam = [o for o in objs(g) if name(g, o) == b"Camera01"]
             rd = lambda: math.degrees(struct.unpack("<d", g.p.read(cam[0] + 0x16e, 8))[0]) if cam else -1
             third = rd(); g.shot(os.path.join(OUT, "fov_cam%d_%d_third.png" % pct))
-            g.press("f"); wall(g, 1.5); first = rd(); g.shot(os.path.join(OUT, "fov_cam%d_%d_first.png" % pct))
+            g.press("f1"); g.advance(3); first = rd(); g.shot(os.path.join(OUT, "fov_cam%d_%d_first.png" % pct))
             st = state(g, asi)
             angles[pct] = (third, first)
             print("FieldOfView=%d FirstPersonFov=%d: Camera01 %.2f deg third person, %.2f first person; last SetFov in %.2f out %.2f" % (
-                pct + (third, first), (st[2] & 0xffff) / 100, (st[2] >> 16) / 100))
+                pct + (third, first, (st[2] & 0xffff) / 100, (st[2] >> 16) / 100)))
         finally:
             g.close()
     for (tp, fp), (third, first) in angles.items():

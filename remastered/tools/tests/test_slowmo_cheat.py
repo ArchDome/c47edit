@@ -16,6 +16,7 @@ import test_cheats as tch
 RUN_ALONE = True
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "slowmo_cheat_plugin")
+MUTATE = [("feature_off", "cheats")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 
 def main():
     os.makedirs(PLUG, exist_ok=True); shutil.copy2(tc.ASI, os.path.join(PLUG, "c47menu.asi"))
@@ -31,6 +32,7 @@ def main():
     try:
         tc.to_mission(g); tc.run(g, 3.0)
         g.cmd("god 1"); g.cmd("invisible 1"); tc.run(g, 1.0)
+        g.plugin_call(asi, "c47menu_sv_set_difficulty", (2,))   # Professional: no passive refill (12-23) after the bar empties
         sm(1, 0)
         g.press("esc"); tc.run(g, 1.0); tch.type_phrase(g, "bullet time"); tc.run(g, 0.3); g.press("esc"); tc.run(g, 1.5)
         fill, scale = bullet(5.0)

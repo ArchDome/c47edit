@@ -50,11 +50,13 @@ escorting trespassers out (Hitman WoA-style), Ivan noticing bodies, guard small 
   then functions, then states, then `HandleEvent`. Breaking it gives a bare "parse error" at the first
   out-of-place declaration.
 - More found 2026-11-30 (branch levels; `tools/scratch/compile_member.py module:function` compiles a patched script
-  text in a running game and prints the errors): local declarations only at the top of a block (`int i = 0;` after a
-  statement = parse error); `while (x) stmt;` without braces = parse error; a negative literal or any expression as an
+  text in a running game and prints the errors): (a rule noted here before, "local declarations only at the top of a
+  block", is wrong: 306 stock ones stand in mid block, checked twice 2026-12-25); `while (x) stmt;` without braces = parse error; a negative literal or any expression as an
   argument to a SCRIPT function (`MyFunc(-750.0)`, `MyFunc((0.0 - 750.0))`) = parse error, native calls
   (`TrackLinkObj.RunToAbsolute(-750.0, ...)`) take them - pass a variable. Clip objects made at run time (the pieces
   of a broken DynShatter) are not found by `GetObjectRef(name)` (returns 0).
+- A scene int that holds an object's number is named `l<..>Ref<..>`, or listed in `plugins/c47menu/src/scene_ref.rs`: a load
+  gives every object a new number and must not write the old one back (`tools/tests/test_scene_refs.py` checks it).
 - `PSCR` header: u32 size, f32 0.5, u32 count; entries = C-string name + image, contiguous (`pscr.split/join`).
 - The compiler is one-pass: a **function must be defined before it is called** ("Cannot call unknown function").
   States can be referenced before they are defined.

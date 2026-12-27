@@ -15,6 +15,10 @@ import test_quick_items as Q
 from world_items_probe import wrappers
 from item_msg_probe import inv
 RUN_ALONE = True
+# mutate.py: SV_SKIP 8 = the load leaves the world items out (saves.rs sv_place_living, c47menu_sv_skip) -> red at
+# "world items as at the save"; 128 = not 47's items (checkpoint.rs ck_items) -> red at "inventory as saved"
+MUTATE = [("const", "SV_SKIP", 8), ("const", "SV_SKIP", 128)]
+SV_SKIP = 0
 ASI = tc.ASI
 lvl = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else "C1_2"
 shutil.rmtree(ts.SAVES, ignore_errors=True)
@@ -45,7 +49,7 @@ try:
     al.to_level(g, al.ROW[lvl], True); call("c47menu_sv_set_difficulty", 0)
     for i in range(6):
         if not (call("c47menu_sv_state") >> 1) & 1: break
-        g.press("esc"); tc.run(g, 5.0)
+        g.briefing_power(); tc.run(g, 5.0)
     tc.run(g, 2.0)
     if lvl == "C1_2": tc.wait_limo(g)                  # C1_2's limo window: F5 is refused until the passengers left the car
     for it in ([] if "--nogive" in sys.argv else ("SubUzi", "SubUzi", "GunDeserteagle", "SubHKMP5")):
@@ -68,6 +72,7 @@ try:
     for _ in range(3):
         if (call("c47menu_sv_state") >> 1) & 1: g.press("esc"); tc.run(g, 2.0)
     print("before F9 (after esc) state %#x" % call("c47menu_sv_state"))
+    if SV_SKIP: call("c47menu_sv_skip", SV_SKIP)
     loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
     g.take_log(); g.press("f9"); tc.run(g, 1.0)
     print("after F9: state %#x, msg %#x, err %d, rs %#x" % (call("c47menu_sv_state"), call("c47menu_sv_msg"), call("c47menu_sv_err"), call("c47menu_rs")))
@@ -97,3 +102,4 @@ try:
     ok = all(checks.values()); print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)
 finally:
     g.close()
+    shutil.rmtree(ts.SAVES, ignore_errors=True)        # the quicksave in the shared test install's C47Saves (was left behind)

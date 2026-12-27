@@ -8,7 +8,7 @@ frames after a 12-frame start (the run-strafe ~3.5 m to his left meets something
   run + left / right  -> runs straight sideways (stock: diagonally, 44 deg, the picker adds "forward")
   run + forward+left  -> runs diagonally (as stock)
   run + back          -> the game's own run backward (its back-pedal animation; no faster backward run exists)
-Dragging (the real fibre-wire kill set-up of test_garrote_real): left alone keeps the body in hand; run + left lets
+Dragging (the real fibre-wire kill + test-only drag of garrote_setup.py): left alone keeps the body in hand; run + left lets
 go of it (playtest 007: "holding sprint breaks out of dragging a body"; c47turn [Move] SprintBreaksDrag, 10 frames of
 run) and the body stays put instead of sliding along (stock: 47 at 560 cm/s, the body sliding along at 267 cm/s).
 --stock: without c47turn (expected FAIL).   exit 0 = pass
@@ -22,6 +22,8 @@ import headless
 NO_CRASHLOG = True      # run_all's crash catcher (a debugger on the game) changes the start frames: the run-strafe then hits a wall
 PL = os.path.join(C47, "mod", "assets", "plugins")
 STOCK = "--stock" in sys.argv
+# tests/mutate.py: c47turn lib.rs:1590 SprintModifier=0 (run alone runs, stock input) and lib.rs:1613 SprintBreaksDrag=0 (drag part)
+MUTATE = [("ini", "c47turn", "Move", "SprintModifier", "0"), ("ini", "c47turn", "Move", "SprintBreaksDrag", "0")]
 PLUGINS = [os.path.join(PL, "c47menu.asi")] if STOCK else [os.path.join(PL, "c47turn.asi"), os.path.join(PL, "c47menu.asi")]
 
 def wrap(a): return (a + 180) % 360 - 180
@@ -45,7 +47,7 @@ def combo(keys):
     finally: g.close()
 
 def drag(keys):
-    import test_garrote_real as T, shutil, re
+    import garrote_setup as T, shutil, re
     src = os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")
     def build(p):
         shutil.copy2(src, p); T.place_behind(p, 60.0, True); T.add_check(p)

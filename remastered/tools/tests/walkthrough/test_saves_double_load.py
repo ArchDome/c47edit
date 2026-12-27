@@ -47,7 +47,7 @@ def lying(g):
 
 def qdiag(call, tag):
     fs = sorted((os.path.basename(f), time.strftime("%H:%M:%S", time.localtime(os.path.getmtime(f)))) for f in
-                glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True))
+                ts.quick_saves())
     print("   [%-14s] sv_dbg %#x sv_state %#x sv_err %d | quicksave %s | now %s" % (
         tag, call("c47menu_sv_dbg"), call("c47menu_sv_state"), call("c47menu_sv_err"), fs, time.strftime("%H:%M:%S")))
     print("      items: ck %#x (saved | added<<8 | removed<<16 | level items taken<<24), world %#x (kept | moved<<8 | made<<16 | taken<<24)" % (call("c47menu_ck_items"), call("c47menu_sv_items")))
@@ -110,7 +110,7 @@ def main():
             qdiag(call, "c%d before F5" % cyc)
             g.press("f5"); tc.run(g, 1.5)
             qdiag(call, "c%d after F5" % cyc)
-            checks["c%d saved" % cyc] = len(glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)) >= 1
+            checks["c%d saved" % cyc] = len(ts.quick_saves()) >= 1
             # a change after the save that the load must undo: 47 walks off and drops the Hardballer
             if cyc == 2:                                    # after the save: the Hardballer is picked up again (the load must take it away)
                 for model, ref in lying(g):

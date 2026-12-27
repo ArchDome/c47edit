@@ -23,6 +23,7 @@ import test_saves                                         # (F6 key)
 import test_saves_load_theme as lt
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "LoadScreen", "0")]   # lib.rs:722; the curtain off, not only the 030 scene fix
 SHOTS = os.path.join(TOOLS, "test-results", "loadscreen_menu")
 
 def main():
@@ -60,7 +61,7 @@ def main():
                 fr, art = (ls >> 8 & 0x3fff) - fr0, call("c47menu_ls_art") - art0
                 samples.append((round(time.time() - t0, 1), fr, art)); tts.append(call("c47menu_ls_tt"))
                 if len(shots) < 2 and (len(samples) == 3 or (len(samples) > 3 and art > 0 and time.time() - t0 - shots[-1][0] > 2.0)):
-                    im = g.shot(); m = float(np.asarray(im.convert("L")).mean())
+                    im = g.shot(blank_ok=True); m = float(np.asarray(im.convert("L")).mean())
                     shots.append((round(time.time() - t0, 1), round(m, 1))); im.save(os.path.join(SHOTS, "load_%02d.png" % len(shots)))
             elif samples: t_down = time.time() - t0; break
         tc.run(g, 1.5)

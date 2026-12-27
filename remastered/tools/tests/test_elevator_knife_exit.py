@@ -23,6 +23,7 @@ RUN_ALONE = False
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "elevator_knife_plugins")
 DOOR_X = -5000.0
+MUTATE = [("ini", "c47menu", "Elevator", "KnifeExit", "0")]   # elevator.rs EL_KNIFE (= --stock)
 for k, v in {"one": (0x31, 0x02), "g": (0x47, 0x22)}.items():
     headless.Game.KEYS.setdefault(k, v)
 

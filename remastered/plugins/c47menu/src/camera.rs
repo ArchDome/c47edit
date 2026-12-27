@@ -26,7 +26,7 @@ pub static mut c47menu_cam: [u32; 15] = [0; 15];
 
 pub(crate) unsafe fn cam_slot(i: usize) -> *mut u32 { (core::ptr::addr_of_mut!(c47menu_cam) as *mut u32).add(i) }
 
-/// Worker, at start (after the FirstPerson set-up). gpi / gps = GetPrivateProfileIntA / StringA.
+/// Worker, at start (after the camera hook set-up in lib.rs, whatever FirstPerson says). gpi / gps = GetPrivateProfileIntA / StringA.
 pub(crate) unsafe fn cam_init(gpi: usize, gps: usize) {
     if gpi == 0 { return; }
     let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
@@ -87,6 +87,10 @@ pub(crate) unsafe fn cam_init(gpi: usize, gps: usize) {
 // the other side), I = the laptop (the stock ShowLaptop key, which F1 was). All rebindable: [Menu] FirstPersonKey,
 // CameraModeKey, CameraDistanceKey, ShoulderSwapKey, LaptopInventoryKey (and the Item keys panel, options.rs).
 pub(crate) static FP_KEY: AtomicUsize = AtomicUsize::new(0);
+/// [Menu] FirstPerson (lib.rs worker): 0 = F1 and the pad's View cycle never enter first person (view 2). F1 is still
+/// taken (window.rs swallows the camera keys): it would otherwise reach the game as its ToggleMouseControl /
+/// ShowLaptop key. The other camera keys work either way (a3-camkeys).
+pub(crate) static FP_ALLOWED: AtomicUsize = AtomicUsize::new(1);
 pub(crate) static SHOULDER_KEY: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static INV_KEY: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static mut TP_MODE: usize = 1;                          // 0 over the shoulder, 1 classic centred, 2 cinematic
@@ -120,33 +124,56 @@ pub(crate) unsafe fn cam_apply(snap: bool) {
 }
 
 // Third-person recoil (playtest 031: "recoil only active in first person"). The third-person aim has no vertical
-// control, so each of 47's shots kicks the CAMERA instead: it rises by distance x tan(RC_DEG x difficulty factor) -
-// the view tilts up, 47 drops in the frame - and settles back (tau 120 ms). First person keeps its pitch kick.
+// control, so each of 47's shots kicks the CAMERA instead: it moves up and a little to one side by distance x
+// tan(degrees), 47 drops and shifts in the frame, and it settles back (tau 120 ms). How much is per kind of gun
+// (recoil.rs, x RecoilDeg x the difficulty's factor); a held trigger adds up, at most RC3_UP / RC3_SIDE degrees.
+// First person keeps its pitch kick.
+const RC3_UP: f32 = 8.0;
+const RC3_SIDE: f32 = 3.0;
 static mut RC3_SEEN: usize = usize::MAX;
-static mut RC3_DEG: f32 = 0.0;                                      // current kick, degrees
-/// Tests: [0] third-person kicks applied, [1] current camera rise (cm).
+static mut RC3_DEG: f32 = 0.0;                                      // current kick up, degrees
+static mut RC3_YAW: f32 = 0.0;                                      // current kick sideways, degrees (+ = right)
+static mut RC3_CM: f32 = 0.0;                                       // the same in cm at the view's distance
+/// Tests: [0] third-person kicks applied, [1] current camera rise (cm), [2] current sideways shift (cm, + = right),
+/// [3] the gun's group (recoil.rs), [4] / [5] the last shot's kick up / sideways (degrees).
 #[no_mangle]
-pub static mut c47menu_recoil3: [f32; 2] = [0.0; 2];
+pub static mut c47menu_recoil3: [f32; 6] = [0.0; 6];
 
 unsafe fn rc3_tick(dt_ms: f32) {
     let third = !FP_DATA.is_null() && FP_ON.load(SeqCst) != 2;
     let shots = crate::shot::SHOT_HERO.load(SeqCst);
     if RC3_SEEN == usize::MAX || !third { RC3_SEEN = shots; }
     let n = shots.wrapping_sub(RC3_SEEN).min(4); RC3_SEEN = shots;
-    if !third || !crate::first_person::RC_ON { if RC3_DEG != 0.0 && !FP_DATA.is_null() { RC3_DEG = 0.0; rc3_apply(); } return; }
+    if !third || !crate::first_person::RC_ON {
+        if (RC3_DEG != 0.0 || RC3_YAW != 0.0) && !FP_DATA.is_null() { RC3_DEG = 0.0; RC3_YAW = 0.0; rc3_apply(); }
+        return;
+    }
     if n > 0 {
         let f = match crate::respawn::RP_DIFF.load(SeqCst) { 0 => 0.5, 2 => 1.5, _ => 1.0 };
-        RC3_DEG = (RC3_DEG + crate::first_person::RC_DEG * f * n as f32).min(8.0);
-        c47menu_recoil3[0] += n as f32;
-    } else if RC3_DEG == 0.0 { return; }
-    else { RC3_DEG *= expf(-dt_ms / 120.0); if RC3_DEG < 0.02 { RC3_DEG = 0.0; } }
+        let g = crate::recoil::hand_group(crate::first_person::FP_HERO);
+        for _ in 0..n {
+            let (up, side) = crate::recoil::kick(g, crate::first_person::RC_DEG * f);
+            RC3_DEG = (RC3_DEG + up).min(RC3_UP);
+            RC3_YAW = (RC3_YAW + side).clamp(-RC3_SIDE, RC3_SIDE);
+            c47menu_recoil3[4] = up; c47menu_recoil3[5] = side;
+        }
+        c47menu_recoil3[0] += n as f32; c47menu_recoil3[3] = g as f32;
+    } else if RC3_DEG == 0.0 && RC3_YAW == 0.0 { return; }
+    else {
+        let k = expf(-dt_ms / 120.0);
+        RC3_DEG *= k; RC3_YAW *= k;
+        if RC3_DEG < 0.02 { RC3_DEG = 0.0; }
+        if RC3_YAW.abs() < 0.02 { RC3_YAW = 0.0; }
+    }
     rc3_apply();
 }
 unsafe fn rc3_apply() {
-    let v = VIEWS[(FP_ON.load(SeqCst)).min(1)];
+    let v = VIEWS[(FP_ON.load(SeqCst)).min(2)];                     // (2: F1 during a kick - first person's own height back)
     let up = v.0 * RC3_DEG * 0.017453;
+    RC3_CM = v.0 * RC3_YAW * 0.017453;
     *FP_DATA.add(1) = (v.3 - up).to_bits();
-    c47menu_recoil3[1] = up;
+    *FP_DATA.add(3) = (v.2 + RC3_CM).to_bits();
+    c47menu_recoil3[1] = up; c47menu_recoil3[2] = RC3_CM;
 }
 
 /// Worker, every ~10 ms: the shoulder slide (exponential, tau 45 ms ~ 110 ms to settle).
@@ -158,10 +185,10 @@ pub(crate) unsafe fn cam_tick(now: u32) {
     SIDE_CUR += (SIDE_TGT - SIDE_CUR) * k;
     if (SIDE_TGT - SIDE_CUR).abs() < 0.3 { SIDE_CUR = SIDE_TGT; }
     VIEWS[1].2 = SIDE_CUR;
-    *FP_DATA.add(3) = SIDE_CUR.to_bits();
+    *FP_DATA.add(3) = (SIDE_CUR + RC3_CM).to_bits();                 // (a recoil kick may be settling: rc3_apply)
     *cam_slot(10) = SIDE_CUR.to_bits();
 }
-fn expf(x: f32) -> f32 {                                            // e^x for x in [-10, 0] (no libm)
+pub(crate) fn expf(x: f32) -> f32 {                                          // e^x for x in [-10, 0] (no libm)
     let x = if x < -10.0 { -10.0 } else { x };
     let mut t = 1.0f32; let mut s = 1.0f32;
     let y = x / 8.0;
@@ -169,13 +196,91 @@ fn expf(x: f32) -> f32 {                                            // e^x for x
     let s2 = s * s; let s4 = s2 * s2; s4 * s4
 }
 
+// ---------------------------------------------------------------- the zoomed-out camera stays above the ground
+// Playtest 020: "zoomed out and looking up it peeks through the floor on some surfaces" (C1_4 pavement). Medium / far are
+// lowered (CLS_LIFT, OTS_DROP - lift: 8..60 cm) after the game's own wall check, and looking up the game's camera is already
+// just over the ground. first_person.rs fp_clamp_ray holds it 15 cm off what ONE ray from the stock spot to the lowered one
+// hits, which leaves two holes (test_camera_floor, 2026-12-24): beside a kerb the ray goes down past the edge, so the
+// camera ends 4 cm under the pavement's top and 1-3 cm from the kerb's face - inside the renderer's near distance (5), so
+// the face is cut open; and a slanting ray (over the shoulder) now and then ended under the pavement.
+// So: rays straight down at the final spot and CG_AROUND cm round it, from the stock camera's height; the camera goes
+// up to CG_OVER cm above the highest ground found, never above the stock height (the game's check found that free).
+// Hook: right behind the first-person hook, 0xfce7ea9 push eax ; lea eax,[ebp-0x104] (then push eax ; the camera set
+// call). ini [Menu] CameraGround=1 (0 = as before).
+const CG_SITE: usize = 0x0fce_7ea9;
+const CG_ORIG: [u8; 7] = [0x50, 0x8d, 0x85, 0xfc, 0xfe, 0xff, 0xff];
+const CG_AROUND: f32 = 8.0;
+const CG_OVER: f32 = 12.0;
+static mut CG_RAY: [u8; 0x100] = [0; 0x100];
+/// Tests: frames the camera was lifted.
+#[no_mangle]
+pub static mut c47menu_camground: u32 = 0;
+
+/// Height of the first solid thing (first_person.rs FP_MASK) below p within `reach` cm.
+unsafe fn cg_down(p: [f32; 3], reach: f32) -> Option<f32> {
+    if crate::first_person::FP_SCENE_IAT == 0 { return None; }
+    let si = *((*(crate::first_person::FP_SCENE_IAT as *const usize)) as *const usize);
+    if si < 0x10000 { return None; }
+    let x = *((si + 0x59) as *const usize);
+    if x < 0x10000 { return None; }
+    let scene = *((x + 0x10a) as *const usize);
+    if scene < 0x10000 { return None; }
+    let r = core::ptr::addr_of_mut!(CG_RAY) as *mut u8;               // (ray block as in fp_clamp_ray)
+    for i in 0..0x100 { *r.add(i) = 0; }
+    for i in 0..3 { (r.add(4 * i) as *mut f32).write_unaligned(p[i]); }
+    (r.add(0x10) as *mut f32).write_unaligned(-reach);
+    (r.add(0x38) as *mut f64).write_unaligned(1.0);
+    *r.add(0x44) = 1;
+    let cast: extern "thiscall" fn(usize, *mut u8, i32, i32) -> u32 =
+        core::mem::transmute(*((*(scene as *const usize) + 0x3c0) as *const usize));
+    if cast(scene, r, crate::first_person::FP_MASK, -1) & 0xff == 0 { return None; }
+    Some((r.add(0x30) as *const f32).read_unaligned())
+}
+
+/// Game thread, just before the camera set call, after every other change to the view: position at ebp-0x68.
+unsafe extern "C" fn cg_frame(ebp: usize) {
+    crate::npc_collide::nc_draw();                                    // held guards are put right before they are drawn
+    if FP_DATA.is_null() || *FP_DATA == 0 || FP_ON.load(SeqCst) == 2 { return; }     // (*FP_DATA 0: FP_P0 isn't set)
+    let pos = (ebp - 0x68) as *mut f32;
+    let (y, top) = (*pos.add(1), crate::first_person::FP_P0[1]);
+    if !(top - y > 0.5 && top - y < 200.0) { return; }                // not lowered (or somewhere else: the keyhole view)
+    let mut want = y;
+    for (dx, dz) in [(0.0, 0.0), (CG_AROUND, 0.0), (-CG_AROUND, 0.0), (0.0, CG_AROUND), (0.0, -CG_AROUND)] {
+        if let Some(g) = cg_down([*pos + dx, top, *pos.add(2) + dz], top - y + CG_OVER) { want = want.max(g + CG_OVER); }
+    }
+    let want = want.min(top);
+    if want > y {
+        *pos.add(1) = want;
+        crate::first_person::c47menu_fpview[10] = want;               // (the overlay's / the tests' copy of the view)
+        c47menu_camground = c47menu_camground.wrapping_add(1);
+    }
+}
+
+/// Worker, at start, after first_person.rs fp_hook (ini CameraGround=1): true = hooked.
+pub(crate) unsafe fn cg_install(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtualProtect, fic: usize) -> bool {
+    let site = rb(CG_SITE, PREF_BASE, dlc);
+    if !same(site as *const u8, &CG_ORIG) { return false; }
+    let mem = valloc(core::ptr::null_mut(), 0x1000, 0x3000, 0x40);
+    if mem.is_null() { return false; }
+    let mut c = Code { b: [0; 512], n: 0 };
+    c.put(&[0x60, 0x55, 0xb8]); c.u32(cg_frame as usize);             // pushad ; push ebp ; call cg_frame ; add esp,4 ; popad
+    c.put(&[0xff, 0xd0, 0x83, 0xc4, 0x04, 0x61]);
+    c.put(&CG_ORIG); c.put(&[0xe9]);
+    let back = (site + 7) as i32 - (mem as usize + c.n + 4) as i32; c.u32(back as u32 as usize);
+    for i in 0..c.n { *mem.add(i) = c.b[i]; }
+    let mut j = [0xe9u8, 0, 0, 0, 0, 0x90, 0x90];
+    j[1..5].copy_from_slice(&((mem as i32) - (site as i32 + 5)).to_le_bytes());
+    write(site as *mut u8, &j, vprot, fic)
+}
+
 /// Window hook, key down (first press) in a mission: the camera keys. True = taken.
 pub(crate) unsafe fn cam_key(h: usize, wp: usize) -> bool {
     if FP_READY.load(SeqCst) != 1 || wp == 0 { return false; }
     let fp = FP_ON.load(SeqCst) == 2;
     if wp == FP_KEY.load(SeqCst) {
-        if fp { cam_apply(true); } else { tank_release(); fp_set(2); }   // no "First person" text (playtest 005)
-        return true;
+        if fp { cam_apply(true); }                                // no "First person" text (playtest 005)
+        else if FP_ALLOWED.load(SeqCst) != 0 { tank_release(); fp_set(2); }
+        return true;                                              // FirstPerson=0: taken, nothing happens
     }
     if wp == CAM_MODE_KEY.load(SeqCst) {
         if !fp { TP_MODE = (TP_MODE + 1) % 3; }                  // first person: back to the mode it left
@@ -201,20 +306,14 @@ pub(crate) unsafe fn cam_key(h: usize, wp: usize) -> bool {
         cam_apply(snap);
         return true;
     }
-    if wp == INV_KEY.load(SeqCst) {                               // the laptop: the game's ShowLaptop key, by scan code
-        if let Some(nv) = &NAV {
-            let sc = SCAN[11] as isize;                           // pad_game.rs LAPTOP: read from Hitman.cfg
-            (nv.post.unwrap())(h, 0x0100, 0, 1 | (sc << 16) | PAD_TAG);
-            (nv.post.unwrap())(h, 0x0101, 0, 1 | (sc << 16) | (3 << 30) | PAD_TAG);
-        }
-        return true;
-    }
+    // INV_KEY (the laptop) is not here: lappage.rs map_redirect turns its key messages into ShowLaptop ones (playtest 042)
     false
 }
 
 /// Game thread (pad_message): the controller's camera buttons (owner 2026-12-16; pad_game.rs posts them). The same
 /// state the keys change (CAM_DIST_I / fp_set = V / F1, c47menu_cam[0] = F3, TP_MODE / SH_RIGHT = F2 / H):
-///   0 cycle  - close -> medium -> far -> first person -> close (third person in the mode / side it had)
+///   0 cycle  - close -> medium -> far -> first person -> close (third person in the mode / side it had; FirstPerson=0:
+///              far -> close)
 ///   1 unlock - the unlocked orbit camera on / off (not in first person, like F3)
 ///   2 side   - left shoulder -> right shoulder -> centred (classic) -> left (not in first person, like H)
 static CAM_PAD_DBG: AtomicUsize = AtomicUsize::new(0);
@@ -230,7 +329,8 @@ pub(crate) unsafe fn cam_pad(op: usize) {
         0 => {
             if fp { CAM_DIST_I = 0; cam_apply(true); }
             else if CAM_DIST_I < 2 { CAM_DIST_I += 1; cam_apply(false); }
-            else { tank_release(); fp_set(2); }
+            else if FP_ALLOWED.load(SeqCst) != 0 { tank_release(); fp_set(2); }
+            else { CAM_DIST_I = 0; cam_apply(false); }                                  // FirstPerson=0: far -> close
         }
         1 => { if !fp { *cam_slot(0) = (*cam_slot(0) == 0) as u32; } }
         2 => {

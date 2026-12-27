@@ -45,7 +45,7 @@ def part1():
     out = os.path.join(TMP, "fidelity.zip")
     jobs = [("Items/GunHardBaller/Hardballer", os.path.join(SRC_ART, "long slide silverballer.glb"), None),
             ("Items/GunHardBaller/Hardballer_Slide", os.path.join(SRC_ART, "long slide slide.glb"), None)]
-    G.apply(B.SILVERBALLER_DONOR, out, jobs, log=lambda m: None)
+    G.apply(B.SILVERBALLER_DONOR, out, jobs, log=lambda m: None, fill=False)   # c47edit left 6 slide faces untextured
     D, V = S.Level(B.SILVERBALLER_DONOR), S.Level(out)
     pd, pv = texpix(B.SILVERBALLER_DONOR), texpix(out)
     ok = True
@@ -103,7 +103,7 @@ def part2():
         nv = len({tuple(np.float32(x) for x in p) for q in parts for p in q["pos"]})
         nt = sum(len(q["tris"]) for q in parts)
         good = (m["p"][10] == nv and m["p"][12] == nt and np.isfinite(uv).all() and np.abs(uv).max() <= 25
-                and sum(1 for f in fl if f[0] & 0x20) >= 0.95 * len(fl))      # (the slide has 6 faces without UVs)
+                and sum(1 for f in fl if f[0] & 0x20) >= 0.95 * len(fl))      # (the slide.glb has 6 faces without UVs: G.fill_untextured)
         print("2 %s: %d verts (glb %d), %d tris (glb %d), UVs %.2f..%.2f, bbox %s - %s, textures %s"
               % (suf.split("/")[-1], m["p"][10], nv, m["p"][12], nt, uv.min(), uv.max(), v.min(0).round(1), v.max(0).round(1),
                  M.texids(m)))

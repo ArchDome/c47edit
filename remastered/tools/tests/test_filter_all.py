@@ -14,6 +14,9 @@ import headless
 from gfx_common import GFX, start_early
 RUN_ALONE = True    # loads the install's plugins; with other games running the camera started turned (2026-12-14: 33 mean diff in parallel, 0.3 alone)
 OUT = os.path.join(TOOLS, "test-results", "filter_all")
+STOCK = "--stock" in sys.argv   # the "filter" game without C47GFX_FILTERALL=1 (expected FAIL). The env itself is no sabotage:
+                                # run() sets and pops it, and c47gfx comes in through the ASI loader (no ini / no_plugin)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 
 def run(name, on):
     if on: os.environ["C47GFX_FILTERALL"] = "1"
@@ -28,7 +31,7 @@ def run(name, on):
 def main():
     os.makedirs(OUT, exist_ok=True)
     plain, _, a0 = run("plain", False)
-    img, info, alive = run("filter", True)
+    img, info, alive = run("filter", not STOCK)
     d = float(np.abs(img - plain).mean()); lum = float(img.mean())
     print("filtered %d, world seen %d, on %d; mean |diff| %.2f, luminance %.1f, alive %s" % (info[0], info[1], info[2], d, lum, alive and a0))
     ok = alive and a0 and info[0] > 100 and info[1] > 100 and info[2] == 1 and lum > 15 and d < 12

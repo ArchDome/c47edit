@@ -106,24 +106,75 @@ unsafe fn lp_page_state(nv: &Nav, out: &mut [u8; 48]) -> usize {
 static MR_MAP: AtomicUsize = AtomicUsize::new(0);
 static MR_LAP: AtomicUsize = AtomicUsize::new(0);
 static MR_COUNT: AtomicUsize = AtomicUsize::new(0);          // tests: map key presses turned into the laptop on its map page
+static MR_INV: AtomicUsize = AtomicUsize::new(0);            // tests: inventory key (I) presses turned into the laptop
+static MR_INV_VK: AtomicUsize = AtomicUsize::new(0);         // the LaptopInventoryKey VK the cached scan code is for
+static MR_INV_SC: AtomicUsize = AtomicUsize::new(0);         // its scan code (bit 8 = extended), 0 = none
+static MR_HELD: AtomicUsize = AtomicUsize::new(0);           // bit 0 map, bit 1 inventory: its key-down was redirected
+/// The camera's LaptopInventoryKey (camera.rs INV_KEY, a VK; options can rebind it) as a scan code, bit 8 = extended.
+unsafe fn inv_scan() -> usize {
+    let vk = INV_KEY.load(SeqCst);
+    if vk == 0 { return 0; }
+    if MR_INV_VK.load(SeqCst) != vk {
+        let mv = export(module(b"user32.dll"), b"MapVirtualKeyA");
+        let sc = if mv == 0 { 0 } else {
+            let f: unsafe extern "system" fn(u32, u32) -> u32 = core::mem::transmute(mv);
+            let c = f(vk as u32, 4) as usize;                     // MAPVK_VK_TO_VSC_EX: 0xe0xx for extended keys
+            (c & 0xff) | if c >> 8 == 0xe0 || c >> 8 == 0xe1 { 0x100 } else { 0 }
+        };
+        MR_INV_SC.store(sc, SeqCst); MR_INV_VK.store(vk, SeqCst);
+    }
+    MR_INV_SC.load(SeqCst)
+}
+/// mouse_turn.rs cfg_reload (a rebind on the stock key list): map_redirect reads both keys again.
+pub(crate) fn mr_rescan() { MR_MAP.store(0, SeqCst); MR_LAP.store(0, SeqCst); }
 /// Playtest 007: the stock ShowMap pushes the laptop scene with the variable ShowMapOnly set, and the map page then
 /// overflowed the stack ("Unable to find room for Ground", StateLocation.cpp:326, HitmanDlc+0x1be54d) - the game died.
 /// The map key (and the pad's D-pad down) is turned into the ShowLaptop key instead, with sStateOverride = StateLocationBase
 /// written first: the laptop opens on its map page the way LaptopRemember reopens a page (no ShowMapOnly). Window hook,
 /// game thread: key messages of the ShowMap scan code in a mission -> Some(the message's lParam with ShowLaptop's code).
-pub(crate) unsafe fn map_redirect(msg: u32, lp: isize) -> Option<isize> {
-    if !matches!(msg, 0x0100 | 0x0101) { return None; }
+/// The camera's laptop inventory key (LaptopInventoryKey, I) goes the same way, without the page override (the laptop
+/// opens where it would on its own key). Playtest 042 ("pressing I doesn't bring up the laptop"): it used to be posted as a
+/// new WM_KEYDOWN with no virtual key (camera.rs cam_key), which never opened the laptop; rewritten in place like the map key
+/// it reaches the game as the ShowLaptop key itself.
+unsafe fn mr_load() {
     if MR_MAP.load(SeqCst) == 0 {                                // Hitman.cfg's scan codes, read once (ShowMap, ShowLaptop)
         let (m, l) = (cfg_scan(b"\"ShowMap\""), cfg_scan(b"\"ShowLaptop\""));
         MR_MAP.store(if m > 0 { m } else { 0xffff }, SeqCst); MR_LAP.store(if l > 0 { l } else { 0xffff }, SeqCst);
     }
-    let (map, lap) = (MR_MAP.load(SeqCst), MR_LAP.load(SeqCst));
-    if map == 0xffff || lap == 0xffff { return None; }
+}
+/// laptop.rs LaptopSpace: a key-down (not a repeat) that opens the laptop in a mission - ShowLaptop, ShowMap or the
+/// inventory key, from the keyboard or the pad (its posts carry the same scan codes) - with no laptop and no menu up.
+pub(crate) unsafe fn opens_laptop(msg: u32, lp: isize) -> bool {
+    if msg != 0x0100 || lp & (1 << 30) != 0 || laptop_up() { return false; }
+    if match &NAV { Some(nv) => pointer(nv).is_some(), None => true } { return false; }
+    mr_load();
     let sc = ((lp as usize >> 16) & 0xff) | if (lp as usize >> 24) & 1 != 0 { 0x100 } else { 0 };
-    if map == 0 || lap == 0 || map == lap || sc != map { return None; }
-    if msg == 0x0100 && lp & (1 << 30) == 0 {
+    let (map, lap, inv) = (MR_MAP.load(SeqCst), MR_LAP.load(SeqCst), inv_scan());
+    [map, lap, inv].iter().any(|&k| k != 0 && k != 0xffff && k == sc)
+}
+pub(crate) unsafe fn map_redirect(msg: u32, lp: isize) -> Option<isize> {
+    if !matches!(msg, 0x0100 | 0x0101) { return None; }
+    mr_load();
+    let (map, lap) = (MR_MAP.load(SeqCst), MR_LAP.load(SeqCst));
+    if lap == 0xffff || lap == 0 { return None; }
+    let sc = ((lp as usize >> 16) & 0xff) | if (lp as usize >> 24) & 1 != 0 { 0x100 } else { 0 };
+    let is_map = map != 0xffff && map != 0 && map != lap && sc == map;
+    let inv = if is_map || lp & crate::pad_game::PAD_TAG != 0 { 0 } else { inv_scan() };
+    let is_inv = inv != 0 && inv != lap && sc == inv;
+    if !is_map && !is_inv { return None; }
+    // Antigravity 12-25: only the repeats / key-up of a press whose key-down was redirected become ShowLaptop's; a press
+    // that began in a menu / the laptop stays M / I to its end (else its key-up went out as F1's: M stuck down)
+    let bit = if is_map { 1usize } else { 2 };
+    if !(msg == 0x0100 && lp & (1 << 30) == 0) {
+        if MR_HELD.load(SeqCst) & bit == 0 { return None; }
+        if msg == 0x0101 { MR_HELD.fetch_and(!bit, SeqCst); }
+    } else {
+        MR_HELD.fetch_and(!bit, SeqCst);
         let menu = match &NAV { Some(nv) => pointer(nv).is_some(), None => true };
         if menu || laptop_up() { return None; }
+        if is_inv { MR_INV.fetch_add(1, SeqCst); MR_HELD.fetch_or(bit, SeqCst); }
+        let ext = if lap & 0x100 != 0 { 1isize << 24 } else { 0 };
+        if is_inv { return Some((lp & !(0xff << 16) & !(1isize << 24)) | ((lap as isize & 0xff) << 16) | ext); }
         let Some(nv) = &NAV else { return None };
         let mgr = msg_mgr(nv);
         if mgr == 0 { return None; }
@@ -135,6 +186,7 @@ pub(crate) unsafe fn map_redirect(msg: u32, lp: isize) -> Option<isize> {
         // without any of them (test_laptop_remember screenshots, playtest 017)
         set(st, b"sStateOverride\0".as_ptr(), b"StateLocationBase\0".as_ptr(), 0xd);
         MR_COUNT.fetch_add(1, SeqCst);
+        MR_HELD.fetch_or(bit, SeqCst);
     }
     let ext = if lap & 0x100 != 0 { 1isize << 24 } else { 0 };
     Some((lp & !(0xff << 16) & !(1isize << 24)) | ((lap as isize & 0xff) << 16) | ext)
@@ -142,6 +194,9 @@ pub(crate) unsafe fn map_redirect(msg: u32, lp: isize) -> Option<isize> {
 /// Test export: map key presses redirected to the laptop's map page.
 #[no_mangle]
 pub extern "system" fn c47menu_map_redirects() -> usize { MR_COUNT.load(SeqCst) }
+/// Test export: inventory key (LaptopInventoryKey) presses turned into ShowLaptop | its scan code << 16.
+#[no_mangle]
+pub extern "system" fn c47menu_inv_redirects() -> usize { MR_INV.load(SeqCst) & 0xffff | unsafe { inv_scan() } << 16 }
 
 // ---- test exports (tools/tests/test_laptop_remember.py). The harness cannot open the IN-MISSION laptop (posted ShowLaptop
 // keys do nothing there, and pushing the laptop scene ourselves stops the lockstep frames), so the test loads the

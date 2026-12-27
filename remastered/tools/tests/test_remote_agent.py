@@ -73,8 +73,8 @@ check("fake_b FAIL back", res["test_fake_b.py"][0] == 1)
 check("screenshot copied back", os.path.exists(os.path.join(TOOLS, "test-results", "fake_a.png")))
 os.remove(os.path.join(TOOLS, "test-results", "fake_a.png"))
 st = lv.read_status(SL)
-check("slots free, 2 recent", not st["slots"] and [r["result"] for r in st["recent"]] == ["FAIL", "PASS"] or
-      [r["result"] for r in st["recent"]] == ["PASS", "FAIL"], str(st["recent"]))
+check("slots free, 2 recent", not st["slots"] and ([r["result"] for r in st["recent"]] == ["FAIL", "PASS"] or
+      [r["result"] for r in st["recent"]] == ["PASS", "FAIL"]), str(st["recent"]))
 check("durations learned from passes only", set(st["durations"]) == {"test_fake_a.py"}, str(st["durations"]))
 
 # pause: a running test finishes, new tests and syncs are refused
@@ -111,6 +111,50 @@ except remote.Skip: check("failed-here test skipped", True)
 raw, _ = remote._call({"mode": "forget", "tests": ["test_fake_b"]})
 check("forget clears the mark", json.loads(raw)["forgotten"] == ["test_fake_b.py"] and not lv.read_status(SL).get("bad"), raw)
 check("laptop games run without the crash catcher", remote.remote_env()["C47_CRASHLOG"] == "0")
+check("laptop tests never hand themselves on", remote.remote_env()["C47_AUTO_LAPTOP"] == "0")
+
+# RUN_ALONE tests on the laptop (2026-12-22, test-throughput): the agent starts one only when ALL its headless slots are
+# free (need = 4) and shows it in slots 0..3; remote.Slots.take_all / try_take_all take every laptop slot here, and
+# the gate keeps single-slot takers off while an exclusive taker collects (private mutex names: the real laptop slots
+# may be busy with real tests right now)
+check("RUN_ALONE may go to the laptop only with alone_ok", remote.local_only("tests/test_alert_levels.py") == "RUN_ALONE"
+      and remote.local_only("tests/test_alert_levels.py", alone_ok=True) is None)
+os.environ["C47_AGENT_FREE"] = "3"
+try: remote.run_test(["tests/test_fake_a.py"], timeout=120, slot=0, alone=True); check("alone: refused with 3 of 4 free", False)
+except remote.Busy: check("alone: refused with 3 of 4 free", True)
+os.environ["C47_AGENT_FREE"] = "4"
+th = threading.Thread(target=lambda: res.__setitem__("alone", remote.run_test(["tests/test_fake_a.py"], timeout=120, slot=0, alone=True)))
+th.start(); time.sleep(2)
+st = lv.read_status(SL); check("alone: shown in all 4 slots", sorted(st["slots"]) == ["0", "1", "2", "3"], str(sorted(st["slots"])))
+th.join(); check("alone: PASS back, slots free", res["alone"][0] == 0 and not lv.read_status(SL)["slots"])
+try: os.remove(os.path.join(TOOLS, "test-results", "fake_a.png"))
+except OSError: pass
+S = remote.Slots
+S._h = [remote._named_mutex("Local\\C47TestLaptopSlot%d_%d" % (i, os.getpid())) for i in range(remote.N)]
+S._gate = remote._named_mutex("Local\\C47TestLaptopGate_%d" % os.getpid())
+def in_thread(fn):
+    box = {}; t = threading.Thread(target=lambda: box.setdefault("r", fn())); t.start(); t.join(); return box.get("r")
+got = S.try_take_all()
+check("try_take_all: all 4", got == list(range(remote.N)), str(got))
+check("... others get none", in_thread(S.try_take) is None and in_thread(S.try_take_all) is None)
+S.give_all(got)
+hold = threading.Event(); one = {}
+def holder():                                     # a single-slot test that runs on
+    one["i"] = S.try_take(); hold.wait(10); S.give(one["i"])
+tb = threading.Thread(target=holder); tb.start(); time.sleep(0.3)
+check("try_take_all: none while one slot is busy", in_thread(S.try_take_all) is None)
+ta_res = {}
+ta = threading.Thread(target=lambda: ta_res.setdefault("got", S.take_all()) and S.give_all(ta_res["got"])); ta.start(); time.sleep(1)
+check("take_all waits for the busy slot", ta.is_alive())
+check("... and keeps single takers off meanwhile", in_thread(S.try_take) is None)
+hold.set(); tb.join(); ta.join(5)
+check("take_all got all 4 once it came free", not ta.is_alive() and sorted(ta_res.get("got") or []) == list(range(remote.N)), str(ta_res))
+hold.clear(); tb = threading.Thread(target=holder); tb.start(); time.sleep(0.3)
+t_stop = time.time() + 1
+check("take_all gives up on stop(), holding nothing", in_thread(lambda: S.take_all(lambda: time.time() > t_stop)) is None
+      and in_thread(S.try_take) is not None)
+hold.set(); tb.join()
+check("all free again", in_thread(lambda: (lambda g: (S.give_all(g), g)[1])(S.try_take_all())) == list(range(remote.N)))
 lv.set_pause(SL, True)
 run_all.run_local = lambda cmd: (cmd, 0, 0.0, ["PASS"], "pc")
 remote.local_free_slots = lambda: 0

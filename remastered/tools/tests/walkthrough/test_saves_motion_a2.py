@@ -68,9 +68,9 @@ def one(level, row):
         st_save = {nm: ta.state(g, cs[nm]) for nm in movers if nm in cs}
         for _try in range(12):   # C1_2: F5 is refused while the passengers still wait for the arrival sequence (sLeaveCar, ~30 s)
             g.press("f5"); tc.run(g, 1.5)
-            if glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True): break
+            if ts.quick_saves(): break
             tc.run(g, 3.0)
-        checks["saved"] = len(glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)) >= 1
+        checks["saved"] = len(ts.quick_saves()) >= 1
         save_pos = np.array(g.hero_pos())
         for k in ("forward", "back", "left", "right"):
             g.hold(k, 2.5); tc.run(g, 0.5)

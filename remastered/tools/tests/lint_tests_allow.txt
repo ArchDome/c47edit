@@ -1,0 +1,11 @@
+# tests/lint_tests.py accepted findings: `test_name  check  reason` (check: a finding name, `tolerance` = all of that
+# test's tolerance findings, `tolerance:<start of its text, spaces as _>` = one, `*` = all). Every line needs a reason. Remove a line when the
+# test changes so the finding is gone; never add one to silence a real gap - fix the test or its docstring instead.
+test_cut_chats            tolerance   the 3.5 m is the LEVEL's trigger radius (opened up in the test copy) / a "not covered" note, not a test limit
+test_guard_chat           tolerance   15 m / 5 m / 1000 m are the level's distance limits the test copy opens up, not test limits
+test_waiter_chat          tolerance   4 m / 8 m / 10 m are the level's distance limits the test copy opens up, not test limits
+test_first_person_pitch   tolerance:+-75   history: "the OLD +-75 deg limit" (playtests 015/016), not the current limit
+test_playtest_debug       tolerance:within_30   describes what the F12 snapshot holds (characters within 30 m: the plugin's radius), not a test limit
+test_post_grade_match     tolerance:over_7   a measurement quoted in the docstring (2 px over 7 % of the frame), not a limit
+test_smith_escape         tolerance:under_40   40 cm/s is coded as < 10 cm per 0.25 s sample (d < 10.0)
+test_second_wind_real     tolerance:under_35   35 % is LowHealth=35 in the ini text the test writes for the plugin; it then checks that the music plays / stops

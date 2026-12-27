@@ -1,0 +1,416 @@
+# Progress log (append only, newest at the bottom)
+
+One entry per routine run or finished piece of work. Never delete or rewrite an old entry, failures included:
+the next run reads them so it does not repeat a failed attempt.
+
+Format:
+    ## YYYY-MM-DD HH:MM  <who: routine name / coordinator / helper>
+    Did: <one or two lines>
+    Evidence: <command + result, file, commit>
+    Next: <one line>
+
+## 2026-12-22 00:15  coordinator
+Did: set up routines (tasks/ROUTINES.md), work queue (tasks/QUEUE.md), this log, tools/tests/nightly_diff.py.
+Evidence: nightly_diff.py baseline_20261221 vs nightly_20261221 -> 0 new failures, 18 still failing, exit 0.
+Next: 01:00 full run (started by the coordinator's own timer tonight); the nightly-qa routine reviews it.
+
+## 2026-12-22 00:05  coordinator
+Did: merged fixes-apply (44c915e), proofs68 (b29b0df: 68 of 73 proven) and audit9-13 (d4d6602..39b719c, source-checked only).
+Evidence: py_compile on all changed tests OK; lint_tests 388 tests, 0 unexplained findings.
+Next: 01:00 full run is the baseline for the merged tests; then prove batches 9-13 (Q1).
+
+## 2026-12-22 00:35  coordinator
+Did: created the 4 local scheduled tasks (owner OK); merged patrol-face (f417e2a); started saves-fail helper (Q2).
+Evidence: list_scheduled_tasks shows c47-nightly-qa 01:18, c47-work-shift :40 every 4 h, c47-morning-brief 08:28, c47-weekly-retro Sun 11:07, all enabled.
+Next: watch the first nightly-qa run (it should find the coordinator's 01:00 run and only review it).
+
+## 2026-12-22 02:05  coordinator (new session, Opus 5.5 high)
+Did: took over from the old coordinator; armed Antigravity + nightly-end watchers; ran Q9 and Q11 as game-free helpers and merged both.
+Evidence: Q9 tasks/notes/owner-decisions-1224.md (55 questions, 97ccc6e). Q11 6c3d30e: python tools/tests/test_ship_lock.py on main -> 16/16 ok, PASS; helper's mutate.py ship_lock -> proven (7/16 and 8/16 red).
+Next: review nightly_20261222 vs baseline_20261221 when it ends; follow-up: headless.py / levelmap.py treat a stale ship.lock as a running ship (use shiplock.live_pid).
+
+## 2026-12-22 04:08  c47-work-shift (02:44 run)
+Did: Q3 test_quick_items. Found it already fixed by 1ec0ef5 (item-cluster: test_options_menus leaked a key swap into the test install's Hitman.cfg; quick_items' spare key lost to RRBinoculars). Waited for tonight's full run instead of a game run (nightly owned the game until 04:45). No code change; notes on branch q3-quick-items 0504eae.
+Evidence: tools/test-results/history.jsonl, full run 20261221-040654 test_quick_items FAIL (ValueError min() empty) -> full run 20261222-040439 (partial false, 401/414) test_quick_items PASS, test_real_loader PASS, test_syringe_sleep_saves PASS.
+Next: Q4 (test_real_loader) passed in the same run with the same cause; the morning brief can close it. test_ingame_graphics leaks Hitman.cfg (run_all "LEAK" line tonight): a small queue item to make it restore its own file.
+
+## 2026-12-22 04:30  c47-nightly-qa
+Did: found the coordinator's 01:00 run and waited for it (no second run, no build). Classified the 6 new rows,
+which are already queued as Q12-Q17, so no new items. Ran Qwen's first look and scored it. Baseline not replaced
+(new failures).
+Evidence: "401 of 414 passed in 11075 s" (nightly_20261222.txt); review: tasks/notes/nightly/20261222.md;
+Qwen 1 agree / 5 disagree (J:\AI\tools\lane\QWEN_EVAL.md).
+Next: nightly_diff should parse FAIL(log) and read the _full file (or run_all should keep PASS rows); replace the
+baseline once Q12-Q17 are explained.
+
+## 2026-12-22 04:20  coordinator
+Did: reviewed nightly 12-22 (7 new failures incl. playthrough_messy C1_4, which nightly_diff hid; fixed nightly_diff 8d5608c); queued Q12-Q18 with evidence; fixed Q17 ingame_graphics cfg leak (7e26cf5); merged golden + blessed on PC47; scored Qwen 1 right / 2 partly / 7 wrong.
+Evidence: nightly_diff baseline_20261221 vs nightly_20261222_full -> 7 new, 17 fixed, 0 missing; mutate.py ingame_graphics proven; run_all golden set 7/7.
+Next: work shift 06:44 takes Q18/Q12 from the top; helper reports by 08:00; freeze 09:00 for playtest 041. (Helper starts are refused on automated turns: triage goes through the queue.)
+
+## 2026-12-22 07:25  c47-work-shift (06:44 run)
+Did: Q12 test_pause_difficulty. Cause is a harness bug: since the System.dll gate (376ec72, 12-21 10:52) headless' own_profile patch (Hitman.sav -> rrXXXX.sav in HitmanDlc.dlc) was never applied, because the dlc maps inside the frame-1 wait after the start-up poll's last look. Every own_profile test (130) has used the shared Hitman.sav since. Fixed in tools/re/headless.py (apply pending patches in that wait; raise if any is left at frame 1). Branch q12-pause-difficulty 2ce4b50, not merged.
+Evidence: before: run_all.py pause_difficulty FAIL, file hash 38133 on all 3 clicks while the read-back went 2->0->1->2; only the shared Hitman.sav got a new mtime; probe showed the patch still queued and memory "Hitman.sav". After: probe memory "rrf7e3.sav"; run_all.py pause_difficulty "1 of 1 passed in 344 s"; mutate.py pause_difficulty "proven" (baseline PASS, PauseDifficulty=0 and PauseSaves=0 red).
+Next: merge 2ce4b50, then re-run Q13 keys_page and Q18 playthrough_messy (they use own_profile) before digging into them.
+
+## 2026-12-22 08:30  c47-morning-brief
+Did: wrote tasks/STATUS.md (401/414 in the night, 7 new failures, 1 fixed; review queue: q12 harness fix, ai-fix, gfx-fix, menus-fix, crouch-fix; Top 5 owner decisions). Queue not changed: 11 items open (no refill needed); no claim expired (Q1 claimed 00:30, under 8 h, coordinator entries since; Q2 = saves-fail, being merged now; Q19 07:20).
+Evidence: grep -c "^- \[ \]" tasks/QUEUE.md -> 11. NOT committed: .git/MERGE_HEAD exists (coordinator merging saves-fail eb6855c in main), so the brief rule skips the commit. STATUS.md, this entry and the uncommitted 07:25 shift entry / QUEUE edits are left for the next commit.
+Next: coordinator finishes the saves-fail merge, then commits tasks/STATUS.md with the queue/progress edits; merge q12-pause-difficulty before the 09:00 freeze, then re-run keys_page and playthrough_messy C1_4.
+
+## 2026-12-22 11:05  c47-work-shift (10:44 run)
+Did: Q13 test_keys_page. Skipped Q20/Q18 (saves.rs, still owned by the [>] Q2 line). A ship held ship.lock 10:35-10:59 (it FAILED at install-check), so code first, game runs after. Test bug as the menus-fix notes said: the rebind click used a fixed 16 px row pitch; with 31 rows (13.6 px) it hit Switch shoulder. The test now clicks the row's drawn rect from c47menu_op_rows; a missing rect clicks nothing (FAIL verdict, not a crash). Branch q13-keys-page dc20813, not merged.
+Evidence: before (b2f497b test) run_all.py keys_page FAIL, only "rebind on the page"; after "1 of 1 passed" x2; direct run "Camera distance = page row 3 of 31, drawn at (36.0, 130.9)-(312.0, 144.5)", "capture armed 14, Camera distance now 'J', ini CameraDistanceKey=74"; mutate.py keys_page -> proven (baseline PASS, OptionsRows=0 red by verdict).
+Next: merge q13-keys-page. Coordinator: the 10:35 ship failed at install-check (status.json). Q2 is merged (1a75a4b) but still [>] in QUEUE, which blocks Q20/Q18 for the shifts: mark it [x].
+
+## 2026-12-22 11:58  coordinator: playtest 041 built
+Did: combined check of crouch/menus/gfx/ai merges (93 of 98; keys_page and walk_feet known, graphics_menu = the main
+monitor had dropped out, saves_f9_early flaky as in the baseline, rating_level_tag new: Q21). Ship 1 failed at
+install-check: since 013463c the installer adds C47's own clips to every level with no Contracts, build_mod doesn't
+(Q23); test_install_cli now rebuilds such a level with the same port and needs an exact match (d21a6d7; proof: 3
+levels match, a wrong level differs). Ship 2/3: laptop flakes (disarm, subtitle_hold, guard_patch_stack C4_1,
+pixfmt, first_launch) passed alone on the PC. Playtest 041 ready 11:57 ("Bug hunt fixes - saves, movement, menus"),
+--check all 13 levels OK, 13 known not run, 65 cut by the 900 s budget. Eyes-on list 181-199.
+Next: merge q13-keys-page (test only) and q12-pause-difficulty (harness own_profile fix), then re-run keys_page,
+pause_difficulty, take_menu_lock, playthrough_messy C1_4; Q21 slow-mo; Q22 monitor-independent resolution tests.
+
+## 2026-12-22 16:00  c47-work-shift (14:44 run)
+Did: Q5 (first open item outside the 12-22 swarm plan; Q14-Q40 are all assigned to swarm sessions). test_saves_item_menu
+now gives 47 the piano wire before saving and compares each load with the saved menu; test_saves_load_theme runs with
+sound=True and judges the DirectSound mute, not OpenAL's listener gain (it reaches none of the game's sounds). New c47menu
+ini [Menu] LoadScreenMute (default 1) = the sabotage. On the way: the load theme's fade-out stopped dead about every
+second load (GetTickCount tick|1 wrap in loadscreen.rs' stream thread): fixed, c47menu_ls_fade_ms export. Branch
+q5-judging-checks c5e0993, not merged.
+Evidence: mutate.py saves_load_theme "proven" (baseline PASS, LoadScreen=0 / LoadScreenMute=0 red); mutate.py
+saves_item_menu "proven" (baseline PASS, feature_off saves / SV_SKIP=128 red); fade: 3 of 5 attempts failed before
+(c47menu_ls_fade_ms 4294967295 once), 4 of 4 PASS after (2000-2015 ms).
+Next: merge q5-judging-checks (plugin change: c47menu). Owner question: the game's own sound snaps back after a load
+(the fade-in only ever ran on the OpenAL gain) - want a fade-in? test_loadscreen_f5f9 --dsoal reads the same dead gain.
+
+## 2026-12-22 19:20  q42-sneak-nan (side session)
+Did: Q42 NaN after turn + Space. Not the turn: c47turn StayDown copied the whole 0xa4-byte sneak idle slot (+0x1001) over Std_Pose (+0xae1), but only its clip handle is real; speed/frames/step lengths are left-over bytes (7.4e168, 2.7e101 through the menus). When 47 sneaks out of a run-stop slide the position step scales velocity by that step length -> x/z NaN. Fix: while sneaking write only the idle handle and keep Std_Pose's own data ([Turn] StayDownSlot=1, 0 = old copy for mutate). New tools/tests/test_sneak_stop.py, probe tools/scratch/q42_sneak_slide.py, note tasks/notes/q42-sneak-nan.md.
+Evidence: probe old code f2 (nan,-3.8,nan) then falling; fixed = identical to StayDown=0 frame by frame. test_sneak_stop PASS (slide 130 % of reference, 39/39 rows idle handle + own data, turn 98 deg, drift 0.00 cm); mutate.py sneak_stop proven (StayDownSlot=0 and StayDown=0 red); run_all 20 related tests 20/20 (sprint_modifier flaky on a slot wait); lint_plugins + lint_tests clean.
+Next: merge q42-sneak-nan. Follow-up: FreeLook while running turns ±20-30 deg a frame (zig-zag 40-60 cm) and the first run frame after a long held turn jumped 124 cm.
+
+## 2026-12-22 19:45  coordinator
+Did: swarm started 18:20 (10 sessions sw-*, plan tasks/notes/swarm-plan-1222.md). Merged Q5 (dde2933), Q42 (c6154880),
+sw-firemode Q34+Q31 (a436416d), sw-crash-c22 Q27 guard (46232bc8), sw-m60 Q35 (6c172038). Lint clean (plugins, 406 tests).
+Owner decision 19:40: no fade-in for the game's own sound after a load (the Q5 work shift's question): leave it as is.
+Owner decision 19:50: the hi-res M60 keeps its bipod unfolded, as the shop shows it (Q35).
+Next: build + proof runs on main for the merges, then the other swarm branches as they report.
+
+
+## 2026-12-22 20:20  c47-work-shift (18:44 run)
+Did: Q6 (first open item; Q7-Q8/Q10 below it, everything above claimed by the swarm). Removed the stale --stock runs
+(sa_circle, profiles, respawns copied main's plugin, which has each fix) and rating_stats' phantom --stock. New c47menu ini
+[Menu] EngineRespawnOff (default 1; respawn.rs skips only the 0 / 0 write) is test_respawns' sabotage instead of
+LaptopKeys=0. test_profiles makes the profile folder before seeding it so its sabotage ends in a verdict, not a crash.
+Branch q6-stock-switches 4cb696f, not merged.
+Evidence: mutate.py respawns, sa_circle, profiles, rating_stats -> all "proven" (baseline PASS, red by verdict). Before the
+fixes: respawns also red at "LevelControl seen" (switch hid c47menu_lc), profiles red only by crash (FileNotFoundError).
+Next: merge q6-stock-switches (plugin change: c47menu respawn.rs + 1 line lib.rs). Q7 (menu.rs pointer scan) is next open.
+
+## 2026-12-22 21:30  coordinator: playtest 042 plan (owner: "playtest tomorrow at 12")
+Owner decision: playtest 042 ready Wed 2026-12-23 12:00. Timeline: merge each branch on its proof; nightly QA 01:18 runs on
+what is merged by then; branch cutoff 07:30 (proven = in 042, else next); FOR PLAYTEST 042 eyes-on list in
+tasks/PLAYTEST NEXT.txt before the build; make_playtest quick (preset = last) starts by 09:30, PC slots kept free for it.
+Merged so far today: Q5 Q6 Q12 Q13 Q22 Q23 Q27(+cache) Q28 Q29 Q30 Q31 Q32 Q34 Q35 Q36 Q37 Q39 Q40 Q41 Q42 Q15.
+In flight: sw-saves (Q26 Q18 Q20 Q38 Q45 Q46), sw-rating (Q21 Q14), sw-movement (Q16 mutate rerun, then Q43), sw-jungle
+(Q47 arrows), sw-m60 (Q48 water gun), sw-audio (Q49 C2_2 gate lines), sw-gfx (Q53 HUD in snapshots), gameover (Q50),
+saves-menu (Q51 Q52), keybinds (Q54).
+
+## 2026-12-23 00:45  c47-work-shift (22:44 run)
+Did: Q7 (top open item; Q33 is an ideas line). c47menu pointer() no longer re-scans the whole object table every 300 ms
+with no menu up: after one full miss it checks the known ZWindows roots' MousePointer handle (+0xd2, found in HitmanDlc
+0xfd45550; handle resolved with the serial check of 0xfd44710, so freed objects never pass) and runs a time-sliced
+sweep of the table (whole table per ~300 ms, cost spread over frames). [Menu] PointerSweep=0 = old scan. 300 ms gate
+fixed for the now|1 wrap. New test_menu_pointer_scan; frame_pacing prints the scan count. Branch q7-menu-pointer
+851038ff (code 2c19b2e4), not merged.
+Evidence: run_all menu_pointer_scan PASS (pc 233 s); mutate.py --no-baseline red (verdict) under PointerSweep=0
+(full-scan checks FAIL); frame_pacing C1_2 old path 82 full scans/26 s, new 0 (0 hitches, max frame 7.6 ms). Two
+earlier runs failed on the test's own set-up (no pause menu in a straight level start; first Esc not taken), fixed.
+Not run: menu_keys pause_difficulty laptop_keys bino_distance (queued 00:09, no exclusive slot before 00:45).
+Next: run those 4 menu tests on the branch, then merge (plugin change: c47menu menu.rs + 1 line lib.rs). New follow-up
+for the queue: input.rs menu_up_worker full-scans the table every 100 ms on the worker thread for every player
+([Controller] Enabled default 1, no pad needed) - try root_pointer first / skip with no pad.
+
+## 2026-12-23 02:20  c47-nightly-qa
+Did: skipped: game busy. No nightly_20261223 run. ship.lock absent, but hitman.exe ran for the whole 60-minute gate
+(01:20-02:20; 4 games at 01:18, 1 still at 02:20). Swarm/shift sessions kept starting targeted run_all batches (at
+02:20: fast_forward/keys, fp_jitter, menu_keys..freelook_run, saves_input_lock.., test_game_over). Did not end any game.
+Evidence: gate loop output "BUSY after 60 min 02:20" (hitman.exe pid 37052); no tools/test-results/nightly_20261223.txt.
+Next: no full-suite safety net on the merges since 01:00 12-22 (Q43 Q47 Q49 Q53 Q54 Q54b Q55, sw-rating) before playtest
+042 at 12:00. Coordinator: hold test batches for ~3 h and start run_all by hand, or move nightly to a quiet slot.
+Process note: daytime-style test batches running at 01:18 will skip the nightly every time; the gate needs the
+sessions to pause (e.g. a nightly.lock that run_all respects) rather than a 60-minute wait.
+## 2026-12-23 02:20  fp-lookdown (owner 12-22: first person, look down then left / right "distorts and zooms in")
+Did: reproduced headless with copies of the owner's 041 inis (scratch fp_lookdown_probe.py --owner --armed). Not the view
+matrix (orthonormal every frame) and not the FOV (Camera01 84.25 deg throughout): with FirstPersonAnchor=0 the eye is the
+stock follow camera's point, which with a gun drawn slides forward with the vertical mouse past -40 deg (on past our -60
+limit) - 12.4 -> 57.5 cm ahead of 47 - so turning orbited the eye round him. Fix: first_person.rs fp_down_pin ([Menu]
+FirstPersonDownPin=1): looking down > 30 deg the eye rides the anchor point until the stock point agrees (as after a lean).
+Branch fp-lookdown 43b41a43 (+ notes commit), not merged.
+Evidence: mutate.py fp_lookdown_yaw proven (baseline PASS; FirstPersonDownPin=0 red by verdict). Direct runs: fixed eye
+12.3..12.6 cm through the look-down + sweep (-82..+72 deg at -60), old 12.4..61.7 cm. Notes: tasks/notes/fp-lookdown.md.
+Next: owner eyes-on in 042 (look down with a gun, turn). Open: while he turns in place at full look-down his turn animation
+brings shirt / tie into the near plane (also with the anchor on; gone at rest).
+
+## 2026-12-23 02:54  c47-work-shift (02:44 run)
+Did: Q10 (only open item that fits: Q8 needs saves.rs, owned by in-flight Q26/Q45/Q46/Q51/Q55; Q33 is an ideas line; game
+window closed 00:45-04:45). New read-only tools/worktree_hygiene.py writes tasks/notes/worktree-hygiene.md; --check
+judges it. Branch q10-worktree-hygiene 9528592e, not merged (worktree set up with --no-build: no plugin work).
+Evidence: --check before: FAIL (no report), exit 1; after: PASS, 32 of 32 merged + clean listed with a size; report
+with one row deleted: FAIL (missing 1). Numbers: 138 worktrees; merged + clean 32 (20.1 GB); merged with changes 75, of
+them 55 only the rebuilt c47load.dll / plugins (~66 GB); not merged 31; 98 non-worktree C47-wt folders (864 MB); 519
+logs older than 14 days (1.9 MB).
+Next: merge the branch (docs + one tool). Owner / coordinator: ~86 GB in merged worktrees is removable once each is
+confirmed idle (several merged ones are live sessions with uncommitted work, flagged "may be in use"); c47load.dll is
+tracked AND rebuilt by every worktree setup, so nearly every worktree reads dirty - untrack it or build it to an
+ignored path. Nothing deleted.
+## 2026-12-23 03:20  jump-key (side session)
+Did: owner 12-23 "holding j allows 47 to jump ... bind jump to left alt; speed up time moved to middle mouse". The
+jump is the engine's real one: 47's action table has a debug-only "Jump" = VK_J (flag 0, works only under ip_debug);
+the hero update 0x0fde9c60 charges +0x2f66 while held and launches when let go if a contact touches ground (landing,
+fall-death > 500 cm and landing clips are stock). c47menu jump.rs: a stub in front of the engine's "Jump" query sets
+the charge to full on a JumpKey press (ip_debug stays off), refused in cutscenes / dead / dragging / crouched / in the
+air; Alt jumps on release (Alt+Tab never). FastForwardKey -> 4 (middle button, Hitman.cfg 0x166 "Mouse 3"); an old
+Hitman.cfg with fast forward on Left Alt moves once. Native keys row RRJump; both presets: Jump L Alt, FF middle
+mouse (IOI original uses neither). Notes tasks/notes/jump-key.md. Branch jump-key.
+Evidence: test_jump PASS alone (11 checks: +230 cm, lands within 1 cm, hp same; mid-air / hold / Alt+Tab / console /
+crouched refused; running jump 1.1 m forward; ip_debug 0); mutate.py test_jump proven (feature_off jump and const
+JUMP_MIN_CM=400 red). run_all: fast_forward, key_presets, keys_page, native_keys (flaky in the crowd, PASS alone),
+native_keys_clear, feature_load PASS. lint_plugins clean.
+Next: merge jump-key (plugin c47menu: jump.rs new, native_keys.rs, window.rs, lib.rs 2 lines, options.rs/keys_page.rs
+1 line each; build_mod.py ini + NK_LOCALE; features.ini jump). Not checked: stairs / ledges / ladders / guards'
+reaction; the ladder state is not identified (the engine's own 0x400 / ground tests are the only ladder guard).
+
+## 2026-12-23 06:45  c47-work-shift (06:44 run)
+idle: nothing fits (open [ ] items are only Q8 and Q33. Q8 needs plugins/c47menu/src/saves.rs, which [>] items Q18/Q20/Q26/Q45/Q46/Q51/Q55 still claim. Q33 is an ideas line, "not for now". Game runs are blocked too: tools/test-results/ship.lock is held by live pid 26268 (python, written 04:30, the nightly run)).
+Evidence: grep '^- \[[ >]\]' tasks/QUEUE.md; tasklist pid 26268 is alive. Branches sw-saves, saves-menu and q55-wrap-sites are all merged into main, but their QUEUE items (Q51/Q52 saves-menu, Q55, Q26/Q45/Q46 sw-saves) are still [>].
+Next: coordinator / morning brief: close the merged saves items ([>] -> [x]) so Q8 frees up, and refill the queue with game-free items for shifts that land in the nightly window.
+
+## 2026-12-23 08:35  c47-morning-brief
+Did: wrote tasks/STATUS.md from the 12-23 04:30-08:17 full run (coordinator ship 042: 471 of 489, 11 FAIL, 10 flaky
+passed alone, 7 NORUN; ship stopped at the test step). No nightly_20261223 file / nightly note (the 02:20 nightly
+skipped; the ship's run is the night's result). Queue: added Q58-Q63 (the 9 new failures + m60 golden) at the top and
+Q64 (untrack c47load.dll, game-free). Closed as merged (branch verified in main with git merge-base): Q18 Q20 Q26 Q38
+Q45 Q46 (sw-saves), Q51 Q52 (saves-menu bfd89b7c), Q55. Expired: Q1 (claimed 12-22 00:30), Q44, Q48 (no PROGRESS or
+branch activity since the claim). Kept Q19 (play-c13 commit 04:07), Q50 (gameover 07:38), Q56, Q57: claims older than
+8 h but their branches had commits in the last 8 h - my reading of the expiry rule. Q8 is free now (saves.rs claims closed).
+Evidence: tools/test-results/last_run.txt + coord_ship_042.log (FAIL rows), nightly_20261222.txt for the comparison;
+commit eb84c85c (STATUS, QUEUE, PROGRESS). Open [ ] items: 12.
+Next: Q58 (saves tests after the save-menu merge) and Q59 (tests still pressing Left Alt after jump-key) before the 042
+rebuild; merge q10-worktree-hygiene (coordinator). New failures are guesses at cause from the failing lines, not yet run.
+
+## 2026-12-23 10:45  c47-work-shift (10:44 run)
+Did: Q64 - mod/assets/dsoal/c47load.dll untracked and gitignored (built by build_plugins in every checkout, like the
+.asi files); package_nexus.py now stops with "missing (run tools/build_plugins.py)" instead of packaging DSOAL with no
+loader. Branch q64-untrack-c47load 3c504388 + notes fa504900. Skipped Q58-Q62 (need the game; tools/test-results/
+ship.lock held by live pid 62928 since 10:24) and Q63 (its done-when is a run_all game pass, same block).
+Evidence: fresh worktree before (e21467d9): worktree_setup.py then git status --short -> " M mod/assets/dsoal/
+c47load.dll"; after (3c504388): no lines. package_nexus.py -> rc 0, data/assets/dsoal/c47load.dll identical to the
+built one; DLL moved away -> rc 1 with the message. The done-when names build_mod.py, which never copied the DLL;
+package_nexus is what puts it in build/ (noted in the item).
+Next: coordinator merges q64 (git checkout -- mod/assets/dsoal/c47load.dll in main first, then build_plugins after).
+QUEUE drift: Q59 looks done (q59-mmb merged e21467d9) and Q60 has an unclaimed worktree q60-take-menu - still [ ].
+
+## 2026-12-23 15:10  c47-work-shift (14:44 run)
+Did: Q62 - C3_1's missing script is Bartender.sdl, broken by cut_chats (12-19): RRBarPoll passed System.GetTime() straight
+into Com.SetSceneFloat(..), which the script compiler rejects, so the casino barman had no AI and never greeted. Time read
+into a local first (also in the dormant C5_1 SWAT patch, unproven). Branch q62-c3-1-compile a7bbb4dd (code + notes).
+Skipped Q58 (saves.rs: saves-browser committed 14:27, active), Q59/Q60 (already merged: e21467d9, baff3435), Q61 (fix
+20ff850e in main).
+Evidence: compile_check.py C3_BudapestHotel/C3_1.zip --jobs 1: before MISSING 1 (rc 1), after OK (rc 0). Swapping only
+Bartender.sdl in the worktree TEST level: stock 20/20, cut_chats 19/20, fixed 20/20; bisecting the function pointed to
+the ShowText/SetSceneFloat lines. run_all cut_chats: FAIL after the fix (stale default "no RRSAY at start": the test's
+"host never runs" finding was this bug; with CUT_EXPECT=1 1B is printed before capture_log starts).
+Next: coordinator: decide the test_cut_chats change (expect both lines, capture from frame 0) before/with merging
+q62-c3-1-compile; queue still lists Q59/Q60/Q61 as [ ] though merged / fixed.
+
+## 2026-12-24 night  swarm (12 helpers + account 3), branches swarm-1224 -> swarm-next, NOT on main yet
+Linux lanes: 4 Wine lanes in WSL, used by run_all.py by itself (tests/LINUX_OK.txt; C47_LINUX=0 turns them off; notes/linux-wine.md).
+Bug of the first integrated run: `wsl.exe --` lets a Linux shell expand $1, so every lane call ran empty; `--exec` is right.
+run_all waits when the PC has under 4 GB free (C47_MEM_FREE): seven level tests at once left 0.7 GB.
+Merged (each has a notes file): q58-saves, death-1224, fp-snap, walls-water-1224, hunt-ai, stungun-1224, guards-1224, startup-1224,
+camera-1224, ptr-audit-1224, minigun-jade-1224, q59-keys, q61-sound-misc, a3-q44, a3-wine-saves, review-1224.
+Open: the Jade crash's writer; hotel saves keep only 128 of 241 doors (being fixed); C1_4 tower guards stay behind their parapet
+(owner's choice); account 3's mutation run (a3-q1).
+Next: full run on swarm-next, then the owner's OK to merge into main and build 043.
+
+## 2026-12-25 6:16  Playtest 043 built, swarm-next merged into main (1c13c98b)
+Full run on 5c9d97b2: 562 of 583, no failure new against 042 (reasons per test in notes/open-items-1224.md). All 13 levels start.
+Installer check passed. No fork backup made. Main's uncommitted files from before the merge: tools/scratch/main-before-043/.
+Next: the owner plays 043 at 9:00; then read playtests/043*/Feedback. 044: list in notes/open-items-1224.md, branch a3-poison first.
+
+## 2026-12-25 12:45  c47-autopilot-shift (12:26 run)
+Did: 10+ jobs were already live, so no helpers. One game-free job: ag-installer 7f63c46f, Antigravity's installer and settings-window patches (read-only files, cut-off installs, lost settings).
+Evidence: installer/test_install_cases.py 21 checks FAIL before, all PASS after; keys, installer window, features help PASS. Notes sort the c47gfx patches too: G9-1..3 rest on a renderer reload nobody has seen.
+Next: after ship.lock (up since about 12:39): package_nexus + test_install_cli and test_settings_launcher there, review, merge to next with build_launcher.
+
+## 2026-12-25 14:28  c47-autopilot-shift (14:26 run)
+Did: over 10 jobs live (weekly use 20 % at 65 % of the week, but the 10-job cap and the no-games rule hold), so no helpers. Reviewed ag-installer: 2 more faults fixed (0215e6b8): Undo in the settings window stayed broken after one refused write; a cut-off install could skip the resolution step.
+Evidence: 4 new checks FAIL before, PASS after; all install cases, --keys-only, installer window, features help, post boxes PASS. No game started. The 043 feedback (09:16) is all taken by owner-1225; nothing newer.
+Next: when the games are free, package_nexus + test_install_cli and test_settings_launcher on it, then into next with build_launcher.
+
+## 2026-12-25 17:05  c47-autopilot-shift (16:26 run)
+Did: over 10 jobs live, so no helpers. scene-refs 242faad1 (Smith's run and the escort broke after a load), frisk-new-guns e8646dfc (searches missed the Silverballers, second pistols, Armory guns), bodies-room 3baae384 (bodies put down twice after a load), feet-fpu 1776f4f2 (a return type). disarm-room a434ec3f waits for the owner's A/B pick. Reviewed draw-save: no fault. Old patches: G11 closed, G8 is the owner's choice.
+Evidence: static tests fail before / pass after (scene-refs, frisk-new-guns, feet-fpu); unit tests pass; cargo check passes for scene-refs, bodies-room, feet-fpu. No level built, no game run.
+Next: frisk-new-guns goes into c14-all and all-on (their helpers). scene-refs: level build + compile_check C1_4, then its game steps; bodies-room: four saves tests.
+
+## 2026-12-25 18:40  playtest 044 built
+Did: the owner's yes ("yes merge"), then pt044 merged into main (84e269ea) and built: Load game fixes, the four fixes from the 043 quick look, the F9 crash (46f9566d), the skipped briefing (cea18ef4).
+Evidence: full run 568 of 586 at cee56bff, nothing new left open (notes/handover-1225.md); re-test 56 of 57, the last a fault in the test, corrected, 5 of 5 since. Installer check passed, all 13 levels start, the four scenario saves load. Plugins equal the tested ones but for the build stamp. No fork backup made.
+Known, not in 044: C1_1 crash when a gun runs dry with the suitcase in the other hand (043 too); fix in branch reload-suitcase 9dae3f46.
+Next: the owner plays 044; joined branch pt-1226 (new features) needs its trial run, its list and the owner's own yes.
+
+## 2026-12-25 20:36  c47-autopilot-shift (20:22 run)
+Did: over 10 jobs live, so no helpers. loud-installer 43350454: builds and installs list at the very end what was switched on but could not be put in. Reviewed save-guard, skip-prompt, ag-small, new-mission.
+Evidence: install case left_out 8 of 11 checks FAIL before, all PASS now; a real build shows the list; no game run. new-mission took 47's own laptop for a new mission (second wind and syringes back): cured by its shift in 03b6293d; ag-small had the same fault, which my review missed.
+Next: loud-installer needs package_nexus + test_install_cli at the merge; new-mission waits for its game runs before pt-1226-final.
+
+## 2026-12-25 21:25  c47-autopilot-shift (18:26 run)
+Did: over 10 jobs live, so no helpers. Ready: end-screen-rows bf07ff1a (already in pt-1226), skip-prompt a4a7e0d6, save-guard 3e447f85, test-faults-044 1e2cbffc, ag-small f471c061 (one line).
+Evidence: end_screen_rows, skip_prompt_arrival, saves_guard, saves_many FAIL with main's plugin and PASS with the fix; 8 save tests, profiles, notoriety, armory, rating_screen pass; test_game_clock passes for the first time.
+Wrong and retracted: "the mission's UI object keeps its address after a restart". The probe never restarted. Look at a probe's rows, not only its last line.
+Next: save-guard for the noon branch (keep both sides in saves.rs / test_plugin_units.py). new-mission d1eff00d stays out; take only its rating.rs part: 47's laptop makes main's rating start anew.
+
+## 2026-12-25 22:30  c47-autopilot-shift (20:22 run, second part)
+Did: rating-laptop 61a6e20a: the stats on 47's own laptop are back (missing in 043 and 044: opening the laptop counted as a new mission). new-mission is not for the noon branch: its first measurement was wrong (retracted by its shift).
+Evidence: test_rating_laptop FAILS on main's plugin, PASSES 2 of 2 with the fix; six related tests PASS in the game, one run each.
+Next: a review by somebody else, then into pt-1226-final before noon; the owner judges whether the panel may cover the laptop's text.
+
+## 2026-12-25 23:12  c47-autopilot-shift (22:26 run)
+Did: over 10 jobs live, so no helpers. load-wake 0da70015: hotel guests (C3_1) and clones (C5_2) no longer stand asleep after a load. All 13 levels searched for the fault; C1_3's guards have it too (ace928). Reviewed rating-laptop: fine, one rare slip noted.
+Evidence: test_load_wake in game: without the fix up to 68 s and 89.8 s asleep (FAIL), with it 1.0 s and 0.3 s (PASS), one run each on a copied install. patch_anchors (13 levels), features_help PASS; the latter FAILS on pt-1226-final (no name for laptop_space).
+Wrong: my test games ran beside the owner's 044 from 22:42 to 22:51; a chain of runs must look for a game from playtests/ before every start.
+Next: review load-wake, then into step 2 with a real build.
+
+## 2026-12-26 01:22  c47-autopilot-shift (00:26 run)
+Did: over 10 jobs live, so no helpers. Reviewed load-wake: no fault. Found on the way, in pt-1226-final only: every load in C3_1 left the guests' old chairs taken, and with 32 such marks the dentist's quiet death fell out of the save. Cured: hotel-marks 8cbbfe31.
+Evidence: test_saves_hotel_marks in game, 6 loads: old plugin 6 to 30 chairs taken by nobody (FAIL), new 0 (PASS, 2 runs); 2 new unit tests FAIL before, PASS after. One crash on the way was the test's own.
+Wrong at first: "guests stand about for good": the marks stop at 32 of 44 chairs, so not seen.
+Next: review of hotel-marks by somebody else, then step 2 with a real build.
+
+## 2026-12-26 01:51  c47-autopilot-nightly
+Did: new branch `next` (C47-wt/next, ec3cb52c): ten ready branches joined. No full test run: the lead's trial was running, and AUTOPILOT.md said to skip it.
+Evidence: plugins and all levels build (exit 0, nothing missing), lints, unit tests, 126 static signatures and the installer cases pass. No feature was tried in a game on `next`.
+Wrong: test_signatures starts games; two short ones ran 01:15-01:26 beside the trial. Trial reds from those minutes deserve a rerun.
+Next: first full run on `next`; frisk-new-guns in a game. Left out: feet-fpu (owner's lot), smith-wake, basement-fix, load-wake, scen-1226 (step 2). Report: notes/nightly/20261226.md
+
+## 2026-12-26 02:32  c47-autopilot-shift (02:26 run)
+Did: over 10 jobs live and the pace note says no new builds until 04:40, so no helpers and no games. Reviewed lsp-keep, fall-death, smith-wake, preset-window by reading. One hole in lsp-keep (Space dead after a 2 s standstill on the briefing); cure on branch lsp-keep-stall 65434968.
+Evidence: new unit test FAILS on lsp-keep's logic, passes with the cure; cargo check passes; test_playtest_preset PASS. test_plugin_units: all units pass, its last line (".c47tt checked") FAILS only because the new worktree has no built game files. The cure has not run in a game.
+Also: the crash at hitmandlc+0xe5261 that holds up death-room is very likely the test's (kill while another scene is on top), a known kind; how to settle it is in AUTOPILOT.md.
+Next: account 3 takes lsp-keep-stall before the 09:30 decision on LaptopSpace.
+
+## 2026-12-26 08:25  c47-autopilot-morning
+Did: STATUS.md rewritten; job list in AUTOPILOT.md rewritten: 16 open jobs with files and "done when", dead or finished claims dropped (checked with git against pt-1227-round2 1262558b). No helpers, no games.
+Evidence: week 61 % used at 76 % gone; shift 04:26 failed at the 5-hour limit, no run waits for a permission. Found: save-guard, skip-prompt, ag-small, install-loud, map-draw and test-faults-044 are proven but NOT in round 2 (job J1).
+Next: the lead decides whether save-guard (F9 on the autosave can freeze) still goes in tonight; the owner's yes for tonight's build is question 1 in STATUS.md.
+
+## 2026-12-26 08:32  c47-autopilot-shift (08:26 run)
+Did: nothing started: AUTOPILOT.md holds scheduled shifts until 20:00. No helpers, no games, no claims.
+Evidence: 044's feedback is already in AUTOPILOT.md (nothing newer in playtests/); week 61 % used, 5-hour window 49 %, resets 09:40.
+Next: first shift after 20:00 starts at J1, on round 2's tip or main if it is merged by then. The lead may lift the hold earlier.
+
+## 2026-12-26 10:28  c47-autopilot-shift (10:26 run)
+Did: nothing started: the hold until 20:00 in AUTOPILOT.md still stands (file last changed 10:26). No helpers, no games, no claims.
+Evidence: week 62 % used, 5-hour window 5 % (resets 14:40); no feedback newer than 044's; three games running, not started here.
+Next: first shift after 20:00 starts at J1. The lead may lift the hold earlier.
+
+## 2026-12-26 12:28  c47-autopilot-shift (12:26 run)
+Did: nothing started: the hold until 20:00 in AUTOPILOT.md still stands (file last changed 12:16). No helpers, no games, no claims.
+Evidence: week 63 % used at 78 % gone, 5-hour window 15 % (resets 14:40); two games running from pt-1227-round2, not started here.
+Next: first shift after 20:00 starts at J1. The lead may lift the hold earlier.
+
+## 2026-12-26 14:28  c47-autopilot-shift (14:26 run)
+Did: nothing started: the hold until 20:00 in AUTOPILOT.md still stands. No helpers, no games, no claims. This entry is NOT committed (no commits to main until playtest 045 is built).
+Evidence: week 64 % used at 80 % gone, 5-hour window 23 % (resets 14:40); no feedback newer than 044's; one game running from pt-1227-round2, not started here.
+Next: first shift after 20:00 starts at J1 and commits this entry once 045 is built. The lead may lift the hold earlier.
+
+## 2026-12-26 16:25  Playtest 045 (lead)
+Did: merged pt-1227-round2 (e8ce4a1e) into main as 615173db after the owner's yes (14:24), built, made "045 2026-12-26 New level design and saves from the menu" with the seven starting saves.
+Last fix: the restart crash repair had stopped every save from the save screen over the pause menu; found by test_saves_menu_stats, repaired (ids noted in play, checkpoint.rs ids_note), items and ammo compared after a load.
+Evidence: all 13 levels start from a copy of 045; c47menu.asi is the tested one (only 2 bytes of build time differ). Red and known: hunt_walls (quarantine), hunt_ai "hearing d" (the hunt had ended), garden_route (test's limits), dead_gun --giveall in the TEST install only.
+Next: read 045's Feedback; then bp-frames, ar-presses, 03447813 (gate test), db_note while QL_AT != 0, Space right after a hitch over 0.4 s (lsp-keep-stall). New merges need a new yes.
+
+## 2026-12-26 16:29  c47-autopilot-shift (16:26 run)
+Did: nothing started: the hold until 20:00 in AUTOPILOT.md still stands (file last changed 16:24). No helpers, no games, no claims.
+Evidence: week 66 % used at 81 % gone, 5-hour window 9 % (resets 19:40); 045 is built and has no Feedback yet; one game running from pt-1227-round2 (P045-SCEN), not started here.
+Next: first shift after 20:00 reads 045's Feedback, then the job list. The lead may lift the hold earlier: usage is 15 points below the pace.
+
+## 2026-12-26 18:30  c47-autopilot-shift (18:26 run)
+Did: over 10 jobs alive (6 in the PC queue, 5 builders), so no helpers and no games. Reviewed five finished branches by reading: space-hitch, pause-stats, j5-harness fine to join; j15-drown waits for its game rows; c21-deal-load has one open point.
+Evidence: all five merge cleanly with next-046; unit / static tests PASS (j15-drown: only the ".c47tt" line FAILS, likely no built levels there); red runs of deal_load and j5 are red. c21-deal-load: older C2_1 saves may lose Ivan's count of dead gang members (read, not seen).
+Next: a1913a checks that with a 045 save; test_laptop_stale_power + test_c5_1_elevator_restart after space-hitch joins. Details in AUTOPILOT.md. No feedback on 045 yet; week 68 % used at 82 % gone.
+
+## 2026-12-26 20:50  c47-autopilot-shift (20:26 run)
+Did: 17 builders alive and the owner playing 045: no helpers, no games. His 045 notes (to 20:47, 42 pictures) are jobs F1-F26 / D1-D8 on top of AUTOPILOT.md. Five branches off next-046: warn-per-guard 6f054b16, owner-045-presets 8ade6434, wind-kills 4741fd05, drain-gap c7213bd4, fail-page 1dc15a29.
+Evidence: only tests without a game (each green; warn-per-guard, drain-gap red on the old code). NOTHING of it was run in the game. Guards who shoot without the meter: a second, hidden count in rr_alert_levels.py; off in the preset. 47 fell through an 87 cm strip at the drain.
+Next: read his notes after 20:47; a second reader for the five; their games once he stops; then F1 (every way to hostile fills the meter), F3, F6, F9 (blood marks: next step noted). Week 78 % at 83 % gone, 5 h 36 %.
+
+## 2026-12-26 22:33  c47-autopilot-shift (22:26 run)
+Did: over 10 jobs alive and the week at 83 % (above 80 this account only steers): no helpers, no games. Saved the uncommitted work of eight helpers stopped by the 20:55 app restart on branches snap-<name>. Reviewed laptop-dates and hud-tv.
+Evidence: plugin units PASS in both worktrees (of the files as they lie there); laptop-dates' no-game checks pass (11 laptops, 13 dates); hud-tv's 11 engine reads compared with the clean DLL. No game run by me; the snaps are not built.
+Next: laptop-dates: its "mission" case, then both labels black with the ini switch off. hud-tv: build the wheel cure, then its screens. Then the other six snaps. Nothing newer than 045's feedback. 5-hour window 75 %, week 83 % at 84 % gone.
+
+## 2026-12-27 00:32  c47-autopilot-shift (00:26 run)
+Did: owner playing 045, week 84 % (above 80 this account only steers): no helpers, no games, nothing built. Read his 045 log from 12-26 23:22 to 12-27 00:28, brought the 045 feedback list in AUTOPILOT.md up to date with the finished branches (from their notes; not re-tested).
+Evidence: no crash in it. Crouch fault seen in his own play (C1_3): about 60 s at crouch speed under fire without a hit, then 125 -> 1 health in a second as he moves faster. Second wind saved him at 00:27:54.
+Next: A2 job 68 (crouch) with that burst in mind; F16 ladder scene and F24 laundry-room disguise have no branch, F8 lift only an unrun test: account 3 after 01:20. Pictures 043 / 044: ask him what he meant.
+
+## 2026-12-27 02:55  c47-autopilot-shift (02:26 run)
+Did: week 86 % (above 80 this account only steers and joins), so no helpers. Joined aim-lock with account 2's cures as branch aim-lock-2 2c06e7bc: the plain merge did not compile. Cured: H while aiming, then release, left him in the close shoulder view.
+Evidence: red on aim-lock's build only at H, green on the new one; rmb_aim, aim_cam (both shoulders, gun 16 cm left), aim_lock, back_snap (mean 22 deg), unlocked_move PASS in the game; units, signatures, static tests PASS. Pictures looked at.
+Next: take aim-lock-2, not aim-lock, for the next join; second reader for the H change. Account 3: reload over the left shoulder (jump expected, not seen), F1 repeatedly while aiming. The preset must switch on AimCamera=1, AimGunLeft=16. No new playtest feedback files acted on.
+
+## 2026-12-27 04:42  c47-autopilot-shift (04:26 run)
+Did: week 87 % (above 80 this account only steers and joins): no helpers, no games (the night's full run holds the lock). Trial join join-1227 4f75f22d off next: step-timeout, sniper-swap, first-shot, detect-clear, aim-lock-2, flow-controls, shut() of boat-free; his aim camera in the preset.
+Evidence: plugins and all 13 levels build; units, signatures, lints and the static tests PASS. Nothing of the join was played. test_sniper_swap not judged (needs a game). test_shop_dual_static was red on next too, cured (still red with the old place).
+Found: the night's crash in test_saves_scene_many points at a cutscene sound step of the engine, not at the save block (read only, cause of the wrong object not known).
+Next: the games listed in tasks/notes/join-1227.md once the lock is free; second-wind-cut on top when its files are committed (6 conflicts); the crash with a breakpoint. No feedback on 045 newer than 00:49.
+
+## 2026-12-27 06:39  c47-autopilot-shift (06:26 run)
+Did: week 88 % (above 80 this account only steers and joins): no helpers, no games (night run holds the lock). Joined second-wind-cut into the trial branch: join-1227-2 949f3f03. Old low-health music and `next`'s older second wind music are out; a headshot on the beat is judged by the shot, not by the later death.
+Evidence: plugins and all levels build; units, signatures, lints and the static tests PASS. Nothing of it was played. test_graphics_preset, test_key_presets not judged (need a game). Two of my test starts only waited at the lock and were stopped; no game started.
+Found: the night's red test_pause_exit_popup is a fault of the test (stats are in its picture); cured there, game run open.
+Next: after the night run: test_second_wind_beat (win, miss, loop), test_wind_why, and three REAL headshots on the beat (time from shot to death; my 1 s is a guess), then join-1227's list. No feedback on 045 newer than 00:49.
+
+## 2026-12-27 08:28  c47-autopilot-morning
+Did: daily report of 12-27: three clips (rating on the laptop, first shot, guards who move in) + the texture picture; the coordinator sent them 08:26. STATUS.md rewritten; AUTOPILOT.md: dead claims dropped, 20 open jobs M0-M19 at the top.
+Evidence: frames of the three finished clips looked at, sound not listened to; no games started, nothing filmed anew. Week 88 % at 90 % gone. No scheduled run failed since 12-26 04:26. contract_shuffle / contract_cast held back: they do not show the feature.
+Next: M0 first (J: 63 GB free, 202 GB a day ago), then M1 crouched 47, M4 the games of join-1227-2 once ship.lock is gone. These task files are NOT committed (this run makes no commits to main).
+
+## 2026-12-27 08:36  c47-autopilot-shift (08:26 run)
+Did: week 88 % (above 80 this account only steers and joins): no helpers, no games (night run holds the lock). Read and joined night-tests, night-reds, coin-pose, diff-sync, night-time: join-1227-3 b01588f7. Cured in it: a main-menu load that fails after the mission began left a Professional profile on Normal.
+Evidence: plugins and all levels build; units, signatures, lints and the static tests PASS; the difficulty test is red on the old code. Nothing of it was played.
+Found: c51-status and this line both hook C1_3's mission end; a plain merge would hook it twice, so it stays out. diff-sync's game test never loads a save whose difficulty differs from the profile's.
+Next: the next night run on join-1227-3; the games at the top of tasks/notes/join-1227.md; A3 settles c51-status on it. Tell the owner: missions now follow the profile's difficulty (Professional = no saves). No feedback on 045 newer than 00:49.
+
+## 2026-12-27 10:50  c47-autopilot-shift (10:26 run)
+Did: week 88 % (above 80 this account only steers and joins): no helpers, no games (night run still holds the lock). M0 disk: removed 6 worktrees, only 0.6 GB; J: is at 53 GB, under the 60 GB line, so no new worktrees by anybody.
+Evidence: tasks/notes/disk-1227.md. The six were made by shifts, in `next`, clean, without links or files of their own; branches kept. 550 GB in the project, about 277 GB of it rebuildable build output.
+Found: 91 "unsaved" worktrees differ only in c47load.dll; with them the owner's yes frees about 184 GB, without them 68 GB. Question 1 in STATUS.md reworded. Most worktrees hold links to the clean game: take the links away before removing one.
+Next: owner's yes to question 1, then M0 by the note; M4 (games of the joined build) once the lock is gone. No feedback on 045 newer than 00:49.
+
+## 2026-12-27 10:55  c47-autopilot-nightly (00:50 run)
+Did: `next` 65d14ba1 = next-046, main, next-047, rating-on-laptop, drain-gap, look-045, death-045; full run on it 03:40 to 10:41. Left out: guards-045 and warn-per-guard (second reader said no).
+Evidence: 630 of 678 passed, 41 new failures against 12-22, 8 fixed; about half of the 41 are the tests' own fault or could not judge. Two crashes: coin + gun in the left hand (also in main / 045), and the old end screen after a load.
+Next: jobs N1 to N11 on top of AUTOPILOT.md; tasks/notes/nightly/20261227.md. The later joins (join-1227-3, join-trial-3) are not covered by this run.
+
+## 2026-12-27 11:35  c47-autopilot-retro
+Did: weekly look back (tasks/notes/retro-20261227.md). Costliest: the night run held the game places 7 h 20 min, 3 h 15 min of it on second tries, on a `next` already passed by newer joins. Top of AUTOPILOT.md now says what goes into `next` before tonight's run (R0); 14 more jobs, R1 to R14.
+Evidence: account 1 at 89 % with 92 % of the week gone; about 300 branches in `next`, 202 not; about 51 h of waiting for a game place in the logs. R0's merges tried with git merge-tree one by one, not built. No games, nothing removed or merged.
+Next: nightly does R0 first; owner's yes to question 1 (J: 51 GB free); only skip-prompt, rating-laptop, loud-installer may go by the rule (0.9 GB). These files are NOT committed.
+
+## 2026-12-27 14:47  c47-autopilot-shift (12:26 run)
+Did: week 89 % (above 80 this account only steers and joins): no helpers. join-1227-4 13ed2cd8 = join-1227-3 + night-time, diff-sync, night-tests, coin-pose, c51-status; built twice (default and the owner's switches) and played; account 3 merged it into tonight's base.
+Evidence: about 40 game tests PASS on the PC. Cured in it: C5_1 lost its rating with RatingLaptop=1 (test red, then green). Preset: five finished answers to playtest 045 were switched on nowhere. M17 is the test's debug mode, not a fault. Not green: end_screen_shot (known crash N2 / M5), second_wind_real (not staged, two tries).
+Found: Windows' AppXSvc holds 40 GB, 1.8 GB of memory left: tests die of it. J: 38 GB. One runner of mine asked for all four game places from about 14:02 to 14:21 and held others up; stopped.
+Next: owner restarts the PC before the night run; left of M4: fp_draw, hunt_ai --hearing, three real heads on the beat. No feedback on 045 newer than 12-27 00:49 acted on.
+
+## 2026-12-27 14:58  c47-autopilot-shift (14:31 run)
+Did: week 90 % (above 80 this account only steers and joins): no helpers, no games. night-time 7083dbf0: test runner and nightly count free commit, not only free RAM. guards-join-7b b9c5fe63: second reading of the guards' cures (yes), joined on tonight's base.
+Evidence: test_memory_guard PASS, red on the old runner; 8 runner tests + lint PASS; guards: 13 levels patch cleanly, red run red, cargo check ok. Tested on base 3ac8a308; the two newer base commits touch notes and one test only. The guards join was NOT built or played.
+Found: AppXSvc still holds 40 GB, 2.7 GB left for new programs: without a restart tonight's full run should skip itself.
+Next: owner restarts the PC; nightly merges night-time 7083dbf0 first; account 3 plays guards-join-7b. No feedback on 045 newer than 00:49.

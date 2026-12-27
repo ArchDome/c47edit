@@ -20,6 +20,10 @@ import test_saves as ts
 import test_saves_all_levels as al
 
 RUN_ALONE = True
+# mutate.py: saves off -> F5 / F9 take the old checkpoint route (no saves.rs load counted) -> red at "load 1 done".
+# Setup-level only: the fix (the body placed BEFORE the re-kill, checkpoint.rs step 1) has no switch, and no SV_SKIP
+# bit leaves the re-kills out (32 skips only 47's place / dress / items - the kill loop runs after that block)
+MUTATE = [("feature_off", "saves")]
 ASI = tc.ASI
 WHO = ["RedDragonMemberRoofTopPtrl", "AsianBodyguard_YoungGardenPtrl"]
 
@@ -36,7 +40,7 @@ def main():
         call("c47menu_sv_set_difficulty", 0)
         for i in range(6):
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            g.press("esc"); tc.run(g, 5.0)
+            g.briefing_power(); tc.run(g, 5.0)
         cs = tc.chars(g)
         start = np.array(g.char_pos(cs[WHO[0]]))
         for i in range(40):
@@ -74,6 +78,7 @@ def main():
         print("  error: %s" % e)
     finally:
         g.close()
+        shutil.rmtree(ts.SAVES, ignore_errors=True)    # the quicksave in the shared test install's C47Saves (was left behind)
     ok = bool(checks) and all(checks.values()) and len(checks) >= 12
     for k, v in checks.items(): print("  %-60s %s" % (k, "ok" if v else "FAIL"))
     print("PASS" if ok else "FAIL")

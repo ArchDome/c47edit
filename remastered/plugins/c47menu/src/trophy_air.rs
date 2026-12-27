@@ -34,6 +34,8 @@ static mut TR: [Tr; N] = [Tr { w: 0, par: 0, chr: false, rel: 0, at: [0.0; 3] };
 static mut CH: [usize; 96] = [0; 96];                              // the characters' groups (a track-link object's parent)
 static mut NCH: usize = 0;
 static mut SCAN_AT: u32 = 0;
+static mut GAME_AT: u32 = 0;                                       // the game clock at the last frame
+static mut AIR_CLOCK: u32 = 1;                                     // game time added up here, see air_draw
 static mut POLL_AT: u32 = 0;
 static mut PQ_SEEN: u32 = 0;
 
@@ -71,6 +73,13 @@ pub(crate) unsafe fn air_draw(_g: &Gl, _hdc: usize) {
     if AIR_ON.load(SeqCst) == 0 { return; }
     let nv = match &NAV { Some(n) => n, None => return };
     let t = now_ms();
+    // the fall is measured in GAME time: in bullet time (0.1) or second wind (0.25) the gun falls that much slower, and 900 ms of wall
+    // time were over long before it landed - the grab could not be made there (read 2026-12-25, all-on)
+    // added up frame by frame: the pause menu sets the game's own clock back to 0, and "now - released" then wrapped round and
+    // dropped the falling gun (review 2026-12-25). A step back or a jump counts as no time
+    let now = lean_ms().unwrap_or(t); let d = now.wrapping_sub(GAME_AT); GAME_AT = now;
+    if d <= 1000 { AIR_CLOCK = AIR_CLOCK.wrapping_add(d); }
+    let g = AIR_CLOCK;
     if CUI_PTR.load(SeqCst) != AIR_CUI.load(SeqCst) {                  // another mission / a load: start clean
         AIR_CUI.store(CUI_PTR.load(SeqCst), SeqCst); AIR_THIS.store(0, SeqCst);
         TR = [Tr { w: 0, par: 0, chr: false, rel: 0, at: [0.0; 3] }; N]; PQ_SEEN = (*core::ptr::addr_of!(c47menu_pq))[4]; return;
@@ -93,7 +102,7 @@ pub(crate) unsafe fn air_draw(_g: &Gl, _hdc: usize) {
             if !is_char(nv, par) { return; }
             seen += 1;
             if (0..N).any(|i| TR[i].w == w) { return; }
-            if let Some(i) = (0..N).find(|&i| TR[i].w == 0 || (TR[i].rel != 0 && t.wrapping_sub(TR[i].rel) > 8000)) {
+            if let Some(i) = (0..N).find(|&i| TR[i].w == 0 || (TR[i].rel != 0 && g.wrapping_sub(TR[i].rel) > 8000)) {
                 TR[i] = Tr { w, par, chr: true, rel: 0, at: [0.0; 3] };
             }
         });
@@ -110,12 +119,12 @@ pub(crate) unsafe fn air_draw(_g: &Gl, _hdc: usize) {
         let par = u32at(e.w + 0x44);
         if par != e.par {
             if e.chr && !is_mine(nv, par) && !is_char(nv, par) && ok(par, 0x48) {   // dropped by the dead character
-                TR[i] = Tr { w: e.w, par, chr: false, rel: t | 1, at: world_pos(e.w, par) };
+                TR[i] = Tr { w: e.w, par, chr: false, rel: g.max(1), at: world_pos(e.w, par) };
                 AIR_DBG.fetch_add(1 << 8, SeqCst);
                 continue;
             }
             if e.rel != 0 && is_mine(nv, par) {                         // 47 took it
-                if t.wrapping_sub(e.rel) <= AIR_MS { award(); }
+                if g.wrapping_sub(e.rel) <= AIR_MS { award(); }
                 TR[i].w = 0; continue;
             }
             TR[i].par = par; TR[i].chr = is_char(nv, par);
@@ -125,8 +134,8 @@ pub(crate) unsafe fn air_draw(_g: &Gl, _hdc: usize) {
         if e.rel != 0 {
             let d = far(&world_pos(e.w, par), &e.at) as usize;
             if d > AIR_MOVED.load(SeqCst) && d < 100_000 { AIR_MOVED.store(d, SeqCst); }
-            if req && t.wrapping_sub(e.rel) <= AIR_MS { award(); }       // 47's pickup request while it was still falling
-            if t.wrapping_sub(e.rel) > 8000 { TR[i].w = 0; }
+            if req && g.wrapping_sub(e.rel) <= AIR_MS { award(); }       // 47's pickup request while it was still falling
+            if g.wrapping_sub(e.rel) > 8000 { TR[i].w = 0; }
         }
     }
 }

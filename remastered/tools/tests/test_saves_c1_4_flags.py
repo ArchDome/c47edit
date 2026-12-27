@@ -26,6 +26,9 @@ import test_saves as ts
 import test_saves_c1_4 as t14
 
 RUN_ALONE = True
+# mutate.py: saves off -> F5 / F9 take the old checkpoint route (no saves.rs load) -> red at "saved" / "load done".
+# Setup-level only: lc_restore (saves.rs:663) runs outside every SV_SKIP bit and has no switch
+MUTATE = [("feature_off", "saves")]
 ASI = tc.ASI
 
 def lc(call):
@@ -50,7 +53,7 @@ def main():
         checks["LevelControl found"] = call("c47menu_sv_lc_set", 3) == 1
         tc.run(g, 1.0); print("flags set:", lc(call), "poison", poison(g))
         g.press("f5"); tc.run(g, 1.5)
-        checks["saved"] = len(glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)) >= 1
+        checks["saved"] = len(ts.quick_saves()) >= 1
         call("c47menu_sv_lc_set", 0); tc.run(g, 0.5)
         loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
         g.take_log(); g.press("f9")

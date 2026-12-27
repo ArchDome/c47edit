@@ -80,7 +80,8 @@ const VT_ITEM_WRAP: usize = 0x0fec_78fc;                    // 'Item' wrapper cl
 /// ref, 5 not in the inventory list but thrown anyway, 0 ok), [49] releases of type 5, [50] drop retries, [51]
 /// raises started, [52] held-pose replays, [53] last elevation deg x 10 (i32), [54] last flight ms, [55] last launch
 /// speed cm/s, [56] taps after a raise (must stay 0), [57] last camera pitch deg x 10 (i32); [64] swallowed hits
-/// sent again after the wake (WakeIdle), [65] of them the engine's kill
+/// sent again after the wake (WakeIdle), [65] of them the engine's kill; [66] pending hit / Die / drop-retry / knife
+/// kill-check events dropped because the clock went back (a load), [67] holds let go on focus loss
 #[no_mangle]
 pub static mut c47menu_throw: [u32; 68] = [0; 68];
 unsafe fn dbg(i: usize) -> *mut u32 { (core::ptr::addr_of_mut!(c47menu_throw) as *mut u32).add(i) }
@@ -135,6 +136,18 @@ pub(crate) unsafe fn ta_key(msg: u32, wp: usize, lp: isize) -> Option<isize> {
     Some(0)
 }
 
+/// Window hook (window.rs, WM_KILLFOCUS / WM_ACTIVATEAPP 0): the throw key's WM_KEYUP will go to another window, so
+/// let go here: no hold, no pending raise (bughunt-combat.md #3: TA_DOWN_AT stayed 1 and ta_frame replayed the raise
+/// clip every frame until G was pressed again). The hold is dropped, not thrown. dbg[67] = resets that let go of a
+/// held key. [Throw] FocusReset=0 = the old behaviour (tests: mutate proof).
+static TA_FOCUS_RESET: AtomicUsize = AtomicUsize::new(1);
+static TA_LET_GO: AtomicUsize = AtomicUsize::new(0);        // ta_frame: the raised state (TA_PRIME) back to none
+pub(crate) unsafe fn ta_focus_lost() {
+    if TA_ON.load(SeqCst) == 0 || TA_FOCUS_RESET.load(SeqCst) == 0 { return; }
+    TA_RAISE.store(0, SeqCst);
+    if TA_DOWN_AT.swap(0, SeqCst) != 0 { *dbg(67) += 1; TA_LET_GO.store(1, SeqCst); }
+}
+
 unsafe fn clip(h: usize, from: f64, to: f64, speed: f64, count: bool) {
     if !ok(h, 0x3030) || !ok(u32at(h), 0x530) { return; }
     let c = u32at(h + H_KNIFE_CLIP);
@@ -168,7 +181,9 @@ unsafe fn held_wrapper(nv: &Nav, h: usize) -> (usize, u32) {
 /// ray block: origin +0, delta +0xc, f64 1.0 at +0x38, byte 1 at +0x44; hit point at +0x2c). Returns the distance
 /// along a -> b of the first hit, None = clear or no scene.
 static mut TA_RAY: [u8; 0x100] = [0; 0x100];
-pub(crate) unsafe fn first_hit(nv: &Nav, a: [f32; 3], b: [f32; 3]) -> Option<f32> {
+pub(crate) unsafe fn first_hit(nv: &Nav, a: [f32; 3], b: [f32; 3]) -> Option<f32> { first_hit_mask(nv, a, b, TA_LOS_MASK) }
+/// first_hit with another ray mask (knife_aim.rs: 5, the camera's walls-only ray, so the target guard does not block it).
+pub(crate) unsafe fn first_hit_mask(nv: &Nav, a: [f32; 3], b: [f32; 3], mask: i32) -> Option<f32> {
     let iat = rl(nv, SYS_IAT);
     if !ok(iat, 4) { return None; }
     let si = u32at(u32at(iat));
@@ -189,7 +204,7 @@ pub(crate) unsafe fn first_hit(nv: &Nav, a: [f32; 3], b: [f32; 3]) -> Option<f32
     (r.add(0x38) as *mut f64).write_unaligned(1.0);
     *r.add(0x44) = 1;
     let cast: extern "thiscall" fn(usize, *mut u8, i32, i32) -> u32 = core::mem::transmute(u32at(u32at(scene) + 0x3c0));
-    if cast(scene, r, TA_LOS_MASK, -1) & 0xff == 0 { return None; }
+    if cast(scene, r, mask, -1) & 0xff == 0 { return None; }
     let p = [(r.add(0x2c) as *const f32).read_unaligned(), (r.add(0x30) as *const f32).read_unaligned(),
              (r.add(0x34) as *const f32).read_unaligned()];
     Some(sqrt((p[0] - a[0]) * (p[0] - a[0]) + (p[1] - a[1]) * (p[1] - a[1]) + (p[2] - a[2]) * (p[2] - a[2])))
@@ -209,6 +224,7 @@ pub(crate) unsafe fn ta_frame() {
     scan_frame(nv);
     pick_frame(nv);
     retry_frame(nv, now);
+    if TA_LET_GO.swap(0, SeqCst) != 0 && TA_RAISE.load(SeqCst) == 0 { TA_PRIME = 0; }   // focus lost mid-hold
     if TA_RAISE.swap(0, SeqCst) != 0 { TA_T0 = now; TA_PRIME = 1; }
     // the raise waits until G has been held TapMs (a tap = the stock drop alone), then the pose is held while G is down
     if TA_PRIME != 0 && TA_DOWN_AT.load(SeqCst) != 0 && TA_ANIM {
@@ -402,11 +418,25 @@ unsafe fn trace(nv: &Nav, a: [f32; 3], fx: f32, fz: f32, vh: f32, vy: f32) -> ([
     (prev, t, false)
 }
 
+/// A pending event due at game time `at`: true = not now (still waiting, or dropped). The clock went back (an F9 load or
+/// a respawn restarts the level's game time while a throw was in flight: bughunt-combat.md #2) = the event belongs to
+/// the level copy before the load: `slot` (its target / item) is cleared and dbg[66] counts it, as noise_frame,
+/// coin.rs and knives.rs's landing already do. These used to FIRE at once instead (a hit / Die / drop retry on an old
+/// pointer, a phantom noise at the old spot). [Throw] DropStale=0 = that old behaviour (tests: mutate proof).
+pub(crate) static TA_DROP_STALE: AtomicUsize = AtomicUsize::new(1);
+pub(crate) unsafe fn stale_or_wait(now: f32, at: f32, slot: *mut usize) -> bool {
+    if now + 5.0 < at {
+        if TA_DROP_STALE.load(SeqCst) != 0 { *slot = 0; *dbg(66) += 1; return true; }
+        return false;                                           // old: fire now
+    }
+    now < at
+}
+
 /// A drop 47 ignored (the item still in his hand DropRetryMs after the throw's MSG_DROPITEM) is sent once more.
 /// dbg[50] = retries.
 unsafe fn retry_frame(nv: &Nav, now: f32) {
     let (w, at, pos) = TA_RETRY;
-    if w == 0 || (now < at && now + 5.0 > at) { return; }
+    if w == 0 || stale_or_wait(now, at, core::ptr::addr_of_mut!(TA_RETRY.0)) { return; }
     TA_RETRY.0 = 0;
     let h = hero(nv);
     if h == 0 || !ok(h, 0x50) || u32at(h + 0x4c) != w || !ok(w - 4, 4) { return; }
@@ -466,7 +496,8 @@ unsafe fn is_knife(nv: &Nav, gref: usize) -> bool {
     [&b"knife"[..], b"cleaver", b"shuriken"].iter().any(|p| s[..n].windows(p.len()).any(|w| w.eq_ignore_ascii_case(p)))
 }
 unsafe fn alive_char(nv: &Nav, t: usize) -> bool {
-    u32at(t) == rl(nv, VT_TLO) && ok(t, 0xa48) && *((t + 0x76e) as *const u8) != 1 && u32at(t + 0xa43) != 0
+    // ok() first: t may be a pointer kept across frames (TA_HIT.t, TA_DIE_CHECK) into a level copy a load freed
+    ok(t, 0xa48) && u32at(t) == rl(nv, VT_TLO) && *((t + 0x76e) as *const u8) != 1 && u32at(t + 0xa43) != 0
 }
 unsafe fn pos_of(t: usize) -> Option<[f32; 3]> {
     let g = u32at(t + 0x44);
@@ -477,7 +508,7 @@ unsafe fn pos_of(t: usize) -> Option<[f32; 3]> {
 /// The hit lands after the flight time (game thread).
 unsafe fn hit_frame(nv: &Nav, now: f32) {
     let hit = TA_HIT;
-    if hit.t == 0 || (now < hit.at && now + 5.0 > hit.at) { return; }
+    if hit.t == 0 || stale_or_wait(now, hit.at, core::ptr::addr_of_mut!(TA_HIT.t)) { return; }
     TA_HIT.t = 0;
     if alive_char(nv, hit.t) && ok(hit.t, 0x900) {
         if hit.knife { send_hit(nv, &hit); } else { *dbg(22) += 1; }   // other items: no damage
@@ -872,7 +903,7 @@ const DIE_NATIVE: usize = 0x0fe0_09c0;
 static mut TA_DIE_CHECK: (usize, f32) = (0, 0.0);
 unsafe fn die_check(nv: &Nav, now: f32) {
     let (t, at) = TA_DIE_CHECK;
-    if t == 0 || (now < at && now + 5.0 > at) { return; }
+    if t == 0 || stale_or_wait(now, at, core::ptr::addr_of_mut!(TA_DIE_CHECK.0)) { return; }
     TA_DIE_CHECK.0 = 0;
     if !alive_char(nv, t) { return; }
     let die: unsafe extern "thiscall" fn(usize) = core::mem::transmute(rl(nv, DIE_NATIVE));
@@ -888,6 +919,20 @@ static mut TA_TEST_VICTIM: usize = 0;
 pub extern "system" fn c47menu_throw_test_noise(x: u32, y: u32, z: u32, victim: u32) -> usize {
     unsafe { TA_SND = SND_METAL; TA_NOISE = (0.0, [f32::from_bits(x), f32::from_bits(y), f32::from_bits(z)]); TA_TEST_VICTIM = victim as usize; }
     TA_ON.load(SeqCst)
+}
+/// Test export (test_throw_hits case load): as if the game clock had gone back `secs` seconds under the pending events
+/// (an F9 load / a respawn while a throw flies restarts the level's game time): the pending hit, Die check, drop retry
+/// and knives.rs's kill check are moved `secs` later. Returns bit 0 hit, 1 Die check, 2 drop retry, 3 knife check moved.
+#[no_mangle]
+pub extern "system" fn c47menu_throw_test_rewind(secs: u32) -> usize {
+    unsafe {
+        let d = secs as f32; let mut m = 0;
+        if TA_HIT.t != 0 { TA_HIT.at += d; m |= 1; }
+        if TA_DIE_CHECK.0 != 0 { TA_DIE_CHECK.1 += d; m |= 2; }
+        if TA_RETRY.0 != 0 { TA_RETRY.1 += d; m |= 4; }
+        if crate::knives::kn_test_rewind(d) { m |= 8; }
+        m
+    }
 }
 /// Test export: shift the next throw's line `cm` sideways (+ = 47's left), as if he aimed past the target's middle.
 #[no_mangle]
@@ -911,7 +956,9 @@ pub(crate) unsafe fn ta_init() {
     let ini = core::ptr::addr_of!(INI) as *const u8;
     let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
     let g = |key: &[u8], d: i32| f(b"Throw\0".as_ptr(), key.as_ptr(), d, ini);
+    TA_DROP_STALE.store((g(b"DropStale\0", 1) != 0) as usize, SeqCst);    // read even when off: knives.rs uses it too
     if g(b"Enabled\0", 0) == 0 { return; }
+    TA_FOCUS_RESET.store((g(b"FocusReset\0", 1) != 0) as usize, SeqCst);
     TA_KEY.store(g(b"Key\0", 71).clamp(1, 254) as usize, SeqCst);
     TA_TAP_MS = g(b"TapMs\0", 200).clamp(50, 1000) as u32;
     TA_CHARGE_MS = g(b"ChargeMs\0", 800).clamp(100, 5000) as u32;

@@ -16,9 +16,9 @@ REPO = os.path.join(os.path.dirname(C47), "c47edit-archdome")
 BRANCH = "remastered-restored"; DEST = os.path.join(REPO, "remastered")
 INCLUDE = [("tools", True), ("plugins", True), ("mod/features.ini", False), ("tasks", True), ("README.md", False)]
 ALLOW_EXT = {".py", ".md", ".txt", ".json", ".cmd", ".bat", ".ini", ".rs", ".toml", ".spec", ".lock", ".a", ".java"}   # .lock/.a: plugin builds (Cargo.lock, empty stublibs)
-SKIP_DIRS = {"__pycache__", "test-results", "headless_runs", "_downloads", "target", ".git", "_tmp_install"}
+SKIP_DIRS = {"C47Saves", "Feedback", "side-sessions", "daily", "usage", "__pycache__", "test-results", "headless_runs", "_downloads", "target", ".git", "_tmp_install"}
 SKIP_FILES = ["*.png", "*.zip", "*.bin", "*.pkl", "*.sdl", "*.dll", "*.exe", "*.wav", "*.spk", "*_list.txt",
-              "*.tmp*", "Levels.xlsx", "CONTRACTS.xlsx"]
+              "*.tmp*", "Levels.xlsx", "CONTRACTS.xlsx", "AUTOPILOT.md", "*-prompt.txt", "coordinator-*.md"]      # AUTOPILOT, side-sessions, daily, usage: how the owner's week and accounts run, not for a public page
 MAX_BYTES = 2_000_000
 IDENTITY = ("ArchDome", "ArchDome@users.noreply.github.com")      # GitHub no-reply address, not a personal email
 
@@ -37,7 +37,7 @@ def collect():
             if wanted(src): out.append(rel)
             continue
         for d, ds, fs in os.walk(src):
-            ds[:] = [x for x in ds if x not in SKIP_DIRS and not x.startswith("_tmp")]   # _tmp*: scratch output (e.g. _tmp_crouch holds data built from the owner's Contracts)
+            ds[:] = [x for x in ds if x not in SKIP_DIRS and not x.startswith(("_tmp", "playtest-", "pt0", "main-before-"))]   # _tmp*: scratch output (e.g. _tmp_crouch holds data built from the owner's Contracts)
             for f in fs:
                 p = os.path.join(d, f)
                 if wanted(p): out.append(os.path.relpath(p, C47).replace("\\", "/"))

@@ -152,9 +152,8 @@ const PG_CAMSIDE: u32 = 0x4000_0000;             // R3: camera side left / right
 // 32-bit word: the XInput wButtons bits, plus LT = 0x1_0000 and RT = 0x2_0000 (a trigger past half-way counts as
 // pressed, like the old fixed Sneak / Fire). The sticks stay walk / look (not bindable). The options page "Controller
 // buttons" (options.rs) changes the map live and writes the ini.
-pub(crate) const BTN_LT: u32 = 0x1_0000;
-pub(crate) const BTN_RT: u32 = 0x2_0000;
-pub(crate) const BTN_LT_FULL: u32 = 0x4_0000;          // LT pressed fully (PADG_LT_FULL); LT alone = between half and full
+#[path = "pad_btns.rs"] mod pad_btns;                   // button names <-> bits, pure (unit-tested: tools/tests/test_plugin_units.py)
+pub(crate) use pad_btns::{btn_bit, btn_text, parse_btns, BTN_LT, BTN_LT_FULL, BTN_NAMES, BTN_RT};
 pub(crate) const NCTRL: usize = 26;
 pub(crate) const C_HOLSTER: usize = 4; pub(crate) const C_MUP: usize = 23; pub(crate) const C_MDOWN: usize = 24;
 pub(crate) const C_ACTION: usize = 2; pub(crate) const C_DRAG: usize = 15; pub(crate) const C_TAKE: usize = 16;
@@ -190,41 +189,6 @@ pub(crate) const CTRLS: [(&[u8], &[u8], u32, u32); NCTRL] = [
 ];
 pub(crate) static mut PADG_MAP: [u32; NCTRL] = [BTN_RT, BTN_LT, 0x1000, 0x4000, 0x100, 0x2000, 0, 0, 0,
     0, 0, 0, 0x20, 0x10, 0, 0x40, 0, 0x100, 0, 0x200, BTN_LT_FULL, 0x4, 0x8, 0x1, 0x2, 0x80];
-/// Button names (ini + page). First name of a bit = what is written / shown.
-pub(crate) const BTN_NAMES: [(&[u8], u32); 19] = [(b"A", 0x1000), (b"B", 0x2000), (b"X", 0x4000), (b"Y", 0x8000),
-    (b"LB", 0x100), (b"RB", 0x200), (b"LT", BTN_LT), (b"LTFull", BTN_LT_FULL), (b"RT", BTN_RT), (b"Back", 0x20), (b"Start", 0x10),
-    (b"LS", 0x40), (b"RS", 0x80), (b"DpadUp", 0x1), (b"DpadDown", 0x2), (b"DpadLeft", 0x4), (b"DpadRight", 0x8),
-    (b"View", 0x20), (b"Select", 0x20)];
-pub(crate) fn btn_bit(name: &[u8]) -> u32 {
-    for (n, bit) in BTN_NAMES.iter() {
-        if n.len() == name.len() && n.iter().zip(name).all(|(a, b)| a.to_ascii_lowercase() == b.to_ascii_lowercase()) { return *bit; }
-    }
-    0
-}
-/// "RT", "A,B" -> button word; Some(0) = "None"; None = nothing usable (keep the default).
-pub(crate) fn parse_btns(s: &[u8]) -> Option<u32> {
-    let mut m = 0u32; let mut any = false;
-    for tok in s.split(|&c| c == b',' || c == b' ' || c == b'+') {
-        if tok.is_empty() { continue; }
-        if tok.eq_ignore_ascii_case(b"none") || tok == b"-" { any = true; continue; }
-        let b = btn_bit(tok);
-        if b != 0 { m |= b; any = true; }
-    }
-    if any { Some(m) } else { None }
-}
-/// Buttons -> "RT" / "A, B" / "None" (NUL-terminated in `out`); the length.
-pub(crate) fn btn_text(mask: u32, out: &mut [u8; 32]) -> usize {
-    *out = [0; 32];
-    if mask == 0 { out[..4].copy_from_slice(b"None"); return 4; }
-    let mut n = 0; let mut left = mask;
-    for (name, bit) in BTN_NAMES.iter() {
-        if left & bit == 0 { continue; }
-        left &= !bit;
-        if n != 0 && n + 2 < 31 { out[n] = b','; out[n + 1] = b' '; n += 2; }
-        if n + name.len() < 31 { out[n..n + name.len()].copy_from_slice(name); n += name.len(); }
-    }
-    n
-}
 /// The pad's whole button word now: wButtons | RT (past half-way) | LT analog: past PADG_LT_FULL = LTFull only, past
 /// PADG_LT_HALF = LT (so a half press sneaks and a full press crouches, never both).
 pub(crate) unsafe fn btn_word(b: u16) -> u32 {
@@ -265,7 +229,7 @@ unsafe fn set_dev(pad: bool) {
     if LAST_PAD.swap(pad as usize, SeqCst) != pad as usize { KH_GEN.fetch_add(1, SeqCst); }   // hints.rs rewrites its texts
 }
 /// Worker (pad_tick): this poll had pad input.
-pub(crate) unsafe fn note_pad(now: u32) { PAD_INPUT_AT.store(now as usize | 1, SeqCst); set_dev(true); }
+pub(crate) unsafe fn note_pad(now: u32) { PAD_INPUT_AT.store(now.max(1) as usize, SeqCst); set_dev(true); }
 /// Window hook (menu_proc): keyboard / mouse input that wasn't posted by the pad.
 pub(crate) unsafe fn dev_msg(msg: u32, lp: isize) {
     if !matches!(msg, 0x0100 | 0x0104 | 0x0201 | 0x0204 | 0x0207 | 0x020A) { return; }
@@ -389,7 +353,7 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
         if w & (PADG_MAP[C_HOLSTER] & !shared) != 0 { c |= PG_HOLSTER; }   // other holster buttons work as before
         wheel_held = w & (PADG_MAP[C_WHEEL] & !shared) != 0;
         if down {
-            if SH_DOWN_AT == 0 { SH_DOWN_AT = now_t | 1; }
+            if SH_DOWN_AT == 0 { SH_DOWN_AT = now_t.max(1); }
             if now_t.wrapping_sub(SH_DOWN_AT) as i32 >= PADG_HOLD_MS as i32 { wheel_held = true; SH_WHEEL = true; }   // signed (see VIEW_DOWN_AT)
         } else if SH_DOWN_AT != 0 {
             if !SH_WHEEL { c |= PG_HOLSTER; }                         // a tap: holster (the tap logic posts it)
@@ -451,7 +415,9 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
     }
     // LB / RB: one item step per press, through the mouse-wheel item stepping (items.rs)
     for (bit, d) in [(PG_PREV, -1isize), (PG_NEXT, 1isize)] {
-        if c & bit != 0 && prev & bit == 0 && WHEEL_ON.load(SeqCst) != 0 {
+        // QI_SLOT: not while a quick key's pick is under way (the mouse wheel waits for it too, window.rs); its
+        // item-menu run and this step would both page the same open menu
+        if c & bit != 0 && prev & bit == 0 && WHEEL_ON.load(SeqCst) != 0 && QI_SLOT.load(SeqCst) == 0 {
             W_HWND.store(h, SeqCst);
             if let Some(t) = TICKS { W_LAST.store(t() as usize, SeqCst); }
             W_PEND.fetch_add(d, SeqCst);
@@ -461,8 +427,8 @@ pub(crate) unsafe fn padg_tick(h: usize, b: u16, lx: i32, ly: i32) {
     // CameraSide = the next side. Posted to the game thread (camera.rs cam_pad, through pad_message), like a key.
     let cam = |op: usize| { post(h, WM_PAD, PAD_CAM | op, 0); PADG_CAMS.fetch_add(1, SeqCst); };
     if c & PG_VIEW != 0 {
-        if VIEW_DOWN_AT == 0 { VIEW_DOWN_AT = now_t | 1; VIEW_HELD = false; }
-        // signed: VIEW_DOWN_AT is now | 1, one ms AHEAD of an even now (unsigned, that read as a 49-day hold)
+        if VIEW_DOWN_AT == 0 { VIEW_DOWN_AT = now_t.max(1); VIEW_HELD = false; }
+        // signed: VIEW_DOWN_AT was now | 1, one ms AHEAD of an even now (unsigned, that read as a 49-day hold); max(1) since Q55
         if !VIEW_HELD && now_t.wrapping_sub(VIEW_DOWN_AT) as i32 >= CAM_HOLD_MS as i32 { VIEW_HELD = true; cam(CAM_UNLOCK); }
     } else if VIEW_DOWN_AT != 0 {
         if !VIEW_HELD { cam(CAM_CYCLE); }
@@ -532,7 +498,7 @@ pub(crate) fn stick_dirs(x: i32, y: i32, dead: i32) -> u32 {
 /// Right stick -> (x counts, y counts) to add to the mouse accumulators this tick (y: + = stick up).
 pub(crate) unsafe fn look_counts(rx: i32, ry: i32, now: u32, speed: f32) -> (f32, f32) {
     let dt = if LOOK_AT == 0 || now == 0 { 10 } else { now.wrapping_sub(LOOK_AT).min(50) };   // ms; a stall never jumps the view
-    LOOK_AT = now | 1;
+    LOOK_AT = now.max(1);                                          // not now | 1: a same-tick step read 49 days -> dt 50 (Q55)
     let (vx, vy) = stick_vec(rx, ry, PADG_RDEAD, PADG_CURVE);
     if vx == 0.0 && vy == 0.0 { return (0.0, 0.0); }
     let k = PADG_LOOK / 50.0 * dt as f32 / 1000.0;                 // LookSpeed 50 = the rates as given
@@ -598,6 +564,10 @@ static mut SH_DOWN_AT: u32 = 0;                      // the shared Holster / Whe
 static mut SH_WHEEL: bool = false;                   // ... and has opened the wheel (no holster on release)
 /// Menu / laptop came up (or the pad went away): let go of every held game key.
 pub(crate) unsafe fn padg_release(h: usize) {
+    // first, whatever is held: the weapon wheel closes, and a shared Holster / Wheel press that began before is
+    // forgotten (no Holster tap after the menu). Called from padg_tick's console exit and pad_tick's menu / no-pad paths.
+    crate::wheel::ww_cancel(h);
+    SH_DOWN_AT = 0; SH_WHEEL = false;
     if PADG_HELD == 0 && PADG_TAP_UP == 0 { return; }
     let post = match &NAV { Some(nv) => nv.post.unwrap(), None => { PADG_HELD = 0; PADG_TAP_UP = 0; return } };
     tap_ups(h, post, true);

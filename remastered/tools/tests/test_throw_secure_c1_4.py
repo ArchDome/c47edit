@@ -27,6 +27,9 @@ from test_quick_items import settle, click
 from test_checkpoint import chars, move
 
 RUN_ALONE = False
+# judges nothing in run_all while build_mod ships [Throw] Secure=0 (it SKIPs with exit 0); prove it with
+# C47_SECURE_TEST=1 python tests/mutate.py throw_secure_c1_4
+MUTATE = [("ini", "c47menu", "Throw", "Secure", "0")]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "throw_secure_c14_plugins")
 POST = "AsianBodyguardRest2NearBar2"

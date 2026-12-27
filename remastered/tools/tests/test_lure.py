@@ -10,6 +10,7 @@ import math, os, struct, subprocess, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless, testcopy, zipfile
+from test_quick_items import to_row
 sys.path.insert(0, TOOLS)
 import rr_lure
 from headless import u32, wintypes, ctypes
@@ -18,19 +19,22 @@ import numpy as np
 RUN_ALONE = True      # mouse aiming: under the full parallel suite mouse input can be lost
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 POST = "RedDragonMember#door0"
+STOCK = "--stock" in sys.argv   # the clean install's C1_2 (Guard.sdl without the lure, not patched here): expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 7: tasks/notes/test-audit-antigravity.md)
+CLEAN = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH", "C1_HongKong", "C1_2.zip")
 
 def build_level():
     """The C1_2 test copy (47 9 m from the door guard, lure patch applied if the build has it off): (path, rel)."""
     def build(p):
         subprocess.run([sys.executable, os.path.join(TOOLS, "re", "place_near_post.py"), "C1_HongKong/C1_2.zip", POST,
-                        "--dist", "900", "--dx", "0", "--dz", "-1", "--out", p], check=True, capture_output=True)
+                        "--dist", "900", "--dx", "0", "--dz", "-1", "--out", p] + (["--src", CLEAN] if STOCK else []), check=True, capture_output=True)
         # the lure patch on this copy's Guard.sdl (the feature may be switched off in the build)
         z = zipfile.ZipFile(p); m = [n for n in z.namelist() if os.path.basename(n).lower() == "guard.sdl"][0]
         t = z.read(m).decode("latin-1"); z.close()
-        if "R&R lure" not in t: t = rr_lure.patch_guard(t)
+        if "R&R lure" not in t and not STOCK: t = rr_lure.patch_guard(t)
         testcopy.make(p, p, drop=("",), scripts={m: t.encode("latin-1")})
-    src = os.path.join(headless.GAME, "C1_HongKong", "C1_2.zip")
-    return headless.cached_level("C1_HongKong", build, key=("lure", POST, 900, rr_lure.LURE),
+    src = CLEAN if STOCK else os.path.join(headless.GAME, "C1_HongKong", "C1_2.zip")
+    return headless.cached_level("C1_HongKong", build, key=("lure", POST, 900, rr_lure.LURE, STOCK),
         depends=[src, os.path.join(TOOLS, "re", "place_near_post.py"), os.path.join(TOOLS, "rr_lure.py")])
 
 def aim(g):
@@ -38,7 +42,7 @@ def aim(g):
     Returns (guard, fire) - fire() shoots once."""
     r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)
     act = lambda: (u32.PostMessageW(g.hwnd, 0x001C, 1, 0), u32.PostMessageW(g.hwnd, 0x0006, 1, 0), g.step(2))
-    for _ in range(3): g.press("pagedown"); g.step(3)          # giveall list: Silverballer (silenced)
+    to_row(g, "GunBeretta92Silenced")     # by name: the 3rd row became the syringe (8d61930e, 2026-12-23)
     u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, c); g.advance(1.5)
     g.press("f1"); g.advance(1.5)
     # the guard = the nearest scripted character; face him by turning until aligned

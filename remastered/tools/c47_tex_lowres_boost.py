@@ -7,22 +7,20 @@ wall), Ceiling_15, Floor_53 - all 32 px originals the v2 pack had only 4x'ed (12
 import json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import c47_tex_upscale as U
-DEFAULT = ["Wall_56", "Wall_57a", "Ceiling_15", "Floor_53"]
-args = sys.argv[1:]
-out = args[0] if args else os.path.join(U.WT, "mod", "assets", "textures")
-names = args[1:] or DEFAULT
-os.makedirs(out, exist_ok=True)
-man = json.load(open(os.path.join(U.SRC, "manifest.json"))); cls = json.load(open(os.path.join(U.WORK, "classes.json")))
-U.OUT = out; U.FORCE.update({n: ["x4plus2", "realesrgan-x4plus", "lanczos"] for n in names})
-ci = {}
-for n in names:
-    c = dict(cls[n]); c["cls"] = "tiling" if man[n]["tile_score"] >= 0.9 and min(man[n]["w"], man[n]["h"]) >= 32 else "photo"; ci[n] = c
-res, _ = U.process_chunk(names, ci, man, {})
-from PIL import Image
-KEEP = 0.3        # share of the plain bicubic original mixed back in: x4plus2 turns bricks into planks; this keeps the painted look
-for n, r in res.items():
-    p = os.path.join(out, n + ".png")
-    if r["status"] == "ok" and os.path.exists(p):
-        a = Image.open(p).convert("RGB"); o = Image.open(os.path.join(U.SRC, n + ".png")).convert("RGB").resize(a.size, Image.BICUBIC)
-        Image.blend(a, o, KEEP).save(p)
-    print(n, r["status"], r.get("method"), r.get("size"))
+import c47_tex_policy as P
+DEFAULT = sorted(P.BOOST)
+
+def make(out, names=None):
+    """the boosted files of `names` (default: the theatre set) into folder `out` -> {name: result}."""
+    names = names or DEFAULT; os.makedirs(out, exist_ok=True)
+    man = json.load(open(os.path.join(U.SRC, "manifest.json"))); cls = json.load(open(os.path.join(U.WORK, "classes.json")))
+    keep = U.OUT, dict(U.FORCE); U.OUT = out; U.FORCE.update({n: ["boost", "x4plus2", "realesrgan-x4plus", "lanczos"] for n in names})
+    ci = {}
+    for n in names:
+        k = dict(cls[n]); k["cls"] = "tiling" if man[n]["tile_score"] >= 0.9 and min(man[n]["w"], man[n]["h"]) >= 32 else "photo"; ci[n] = k
+    try: return U.process_chunk(names, ci, man, {})[0]
+    finally: U.OUT = keep[0]; U.FORCE.clear(); U.FORCE.update(keep[1])
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    for n, r in make(args[0] if args else os.path.join(U.WT, "mod", "assets", "textures"), args[1:]).items(): print(n, r["status"], r.get("method"), r.get("size"))

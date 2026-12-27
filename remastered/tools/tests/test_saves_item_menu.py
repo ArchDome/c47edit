@@ -5,8 +5,7 @@ It was the tests' reading: test_quick_items.bar_row read the bar at InventoryLis
 restart (any load) is 0 / NaN in about 2 of 3 runs, while the game's bar object (Inventory_Select) moves and a click
 takes the highlighted item. bar_row now reads Inventory_Select.
 Route: menu -> C1_4 (row 4) -> laptop -> power, Easy, god mode. The item menu is read fresh, then LOADS times F5 /
-walk off / F9. Checks per load: the load finished, the menu lists the same items as fresh (e.g. InvNothing,
-GunHardBaller, CloseCombatPianoWire, InvCancel), and stepping to GunHardBaller + a click puts the Hardballer in his
+walk off / F9. Before the first save 47 is given the piano wire, so the saved menu differs from the fresh one. Checks per load: the load finished, the menu lists the items as saved (not the fresh loadout), and stepping to GunHardBaller + a click puts the Hardballer in his
 hand (then he holsters it again with InvNothing).
 """
 import os, shutil, sys
@@ -20,6 +19,12 @@ import test_saves_all_levels as al
 import test_quick_items as Q
 
 RUN_ALONE = True
+# mutate.py: saves off -> red at "load N done"; SV_SKIP 128 = the load gives 47's items back no more (checkpoint.rs
+# ck_items, c47menu_sv_skip): he has the fresh loadout -> red at "the menu lists the items as saved" (Q5: the menu used to
+# be compared with the FRESH list, so that sabotage stayed green)
+MUTATE = [("feature_off", "saves"), ("const", "SV_SKIP", 128)]
+SV_SKIP = 0
+GIVE = "CloseCombatPianoWire"   # given before the first save (its item-menu row has the same name)
 ASI = tc.ASI
 LOADS = 3
 
@@ -53,11 +58,21 @@ def main():
         call("c47menu_sv_set_difficulty", 0)
         for i in range(6):
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            g.press("esc"); tc.run(g, 5.0)
+            g.briefing_power(); tc.run(g, 5.0)
         tc.run(g, 3.0)
         fresh = menu_items(g)
         print("  fresh item menu %s" % fresh)
         checks["the fresh menu lists weapons"] = len(fresh) >= 3
+        # the saved loadout must differ from the fresh one, or a load that gives no items back (the level restart's fresh
+        # loadout, SV_SKIP 128) looks right (audit batch 10, lesson 37). C1_4 starts with the Hardballer + ammo only
+        # (taking the ammo away leaves the menu as it was: 12-22 run), so 47 gets the piano wire (as test_saves_many_items)
+        try: tc.give(g, GIVE); tc.run(g, 1.0)
+        except Exception as e: print("  give %s: %s" % (GIVE, e))
+        print("  inventory after the give: %s" % [m for _, m, _ in tc.inventory(g)])
+        if SV_SKIP: call("c47menu_sv_skip", SV_SKIP)
+        saved = menu_items(g)
+        print("  item menu before the first save %s" % saved)
+        checks["the saved menu differs from the fresh one (%s given)" % GIVE] = GIVE in saved and GIVE not in fresh
         for n in range(1, LOADS + 1):
             g.press("f5"); tc.run(g, 1.5)
             save_pos = np.array(g.hero_pos())
@@ -72,14 +87,14 @@ def main():
             tc.run(g, 2.0); g._hero = 0
             after = menu_items(g)
             print("  load %d: item menu %s" % (n, after))
-            checks["load %d: the menu lists the same items" % n] = sorted(after) == sorted(fresh)
+            checks["load %d: the menu lists the items as saved" % n] = sorted(after) == sorted(saved)
             checks["load %d: a click takes the Hardballer" % n] = take(g, "GunHardBaller") == "Hardballer"
             take(g, "InvNothing")
     except Exception as e:
         print("  error: %s" % e)
     finally:
         g.close()
-    ok = bool(checks) and all(checks.values()) and len(checks) == 1 + 3 * LOADS
+    ok = bool(checks) and all(checks.values()) and len(checks) == 2 + 3 * LOADS
     for k, v in checks.items(): print("  %-45s %s" % (k, "ok" if v else "FAIL"))
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

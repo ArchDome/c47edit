@@ -20,6 +20,7 @@ import headless
 from test_map_zoom import find_location, zoom, wheel, ASI
 
 RUN_ALONE = True      # menu route by keys and cursor (see HEADLESS.md)
+MUTATE = [("ini", "c47menu", "Menu", "LaptopKeys", "0"), ("no_plugin", "c47menu")]   # lib.rs:377
 OUT = os.path.join(TOOLS, "test-results", "map_zoom_anchor")
 VIEW = (140, 135, 598, 412)            # map viewport, 640x480 laptop coordinates
 LEFT, RIGHT = (269, 274), (469, 274)

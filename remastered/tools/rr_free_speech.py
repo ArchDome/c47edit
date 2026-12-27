@@ -27,6 +27,7 @@ TARGETS = {
     "C1_4": ["C1_4_DoorGuard.sdl", "C1_4_DoorGuardCia.sdl", "C1_4_SafeGuard.sdl",
              "C1_4_RestaurantGuard.sdl"],   # only with the raised size limit, see build_mod.TOO_BIG
     "C2_1": ["DutchGangMemberGuard01.sdl"],
+    "C2_2": ["Enemy.sdl"],          # the gate guards' "leave" lines (owner 041: silent; rr_gate_lines.py)
     "C3_1": ["TerroristGuard01.sdl"],
     "C4_1": ["C4_1_IndianPairedGuard.sdl"],
     "C4_3": ["MansionGuard.sdl", "TowerGuard.sdl"],
@@ -159,17 +160,18 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 		switchAbsDerivedState(DialogEnd);
 
 		handleEvent(inevent ev) {
-			// same filtering as DialogRun: only critical events interrupt the lines
+			// same filtering as DialogRun: only critical events interrupt the lines. The line comes off only if it is his own:
+			// while he waits for his turn, or after his line, the one on the screen is another speaker's (12-24)
 			Msg_InstantDeath: {
-				Dialog.RemoveText();
+				if (Com.GetSceneInt("RR_SubOwner") == iRefThis) { Com.SetSceneInt("RR_SubOwner", 0); Dialog.RemoveText(); }
 				parentHandler();
 			}
 			SE_ProjectileHit: {
-				Dialog.RemoveText();
+				if (Com.GetSceneInt("RR_SubOwner") == iRefThis) { Com.SetSceneInt("RR_SubOwner", 0); Dialog.RemoveText(); }
 				parentHandler();
 			}
 			ReportNewTarget: {
-				Dialog.RemoveText();
+				if (Com.GetSceneInt("RR_SubOwner") == iRefThis) { Com.SetSceneInt("RR_SubOwner", 0); Dialog.RemoveText(); }
 				parentHandler();
 			}
 			LnkAnimEnd: {
@@ -180,10 +182,10 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 					case 2: {}
 					case 4: {}
 					case 5: {}
-					case 8: { if (bHitmanVisible || ev.fDistance < 4.0) { Dialog.RemoveText(); parentHandler(); } }
-					case 9: { if (bHitmanVisible || ev.fDistance < 4.0) { Dialog.RemoveText(); parentHandler(); } }
+					case 8: { if (bHitmanVisible || ev.fDistance < 4.0) { if (Com.GetSceneInt("RR_SubOwner") == iRefThis) { Com.SetSceneInt("RR_SubOwner", 0); Dialog.RemoveText(); } parentHandler(); } }
+					case 9: { if (bHitmanVisible || ev.fDistance < 4.0) { if (Com.GetSceneInt("RR_SubOwner") == iRefThis) { Com.SetSceneInt("RR_SubOwner", 0); Dialog.RemoveText(); } parentHandler(); } }
 					default: {
-						Dialog.RemoveText();
+						if (Com.GetSceneInt("RR_SubOwner") == iRefThis) { Com.SetSceneInt("RR_SubOwner", 0); Dialog.RemoveText(); }
 						parentHandler();
 					}
 				}
@@ -202,8 +204,12 @@ STATE_FULL = """	// R&R: in-world speech - the lines DialogRun would play (guard
 CALL = re.compile(r"(switch(?:AbsDerived)?State\s*\(\s*)DialogRun(\s*\))", re.I)
 MAIN_HANDLER = re.compile(r"\n\t[Hh]andle[Ee]vent\s*\(\s*[Ii]n[Ee]vent\s+ev\s*\)")
 
-def transform(text, full=False):
-    """Returns (new_text, number_of_dialogs_switched). full=True: STATE_FULL (needs the raised size limit)."""
+OWN_OFF = 'if (Com.GetSceneInt("RR_SubOwner") == iRefThis) { Com.SetSceneInt("RR_SubOwner", 0); Dialog.RemoveText(); }'
+
+def transform(text, full=False, keep_line=False):
+    """Returns (new_text, number_of_dialogs_switched). full=True: STATE_FULL (needs the raised size limit).
+    keep_line=True: for a speaker whose own script ignores hits and sounds while he talks (C4_3's drug lord): he talks
+    on, so his subtitle stays as well (47's shots at him are what he answers - each one took the text off)."""
     nl = "\r\n" if "\r\n" in text else "\n"
     text, n = CALL.subn(r"\1RRSpeech\2", text)
     if not n:
@@ -211,4 +217,9 @@ def transform(text, full=False):
     hs = list(MAIN_HANDLER.finditer(text))
     assert hs, "no script-level HandleEvent"
     i = hs[-1].start() + 1
-    return text[:i] + (STATE_FULL if full else STATE).replace("\n", nl) + text[i:], n
+    state = STATE_FULL if full else STATE
+    if keep_line:
+        a, z = state.index("\t\t\tSE_ProjectileHit: {"), state.index("\t\t\tCheckInsideEnter: {")
+        assert state.count(OWN_OFF, a, z) == 5
+        state = state[:a] + re.sub(r"(?m)^\t+$\n", "", state[a:z].replace(OWN_OFF, "")) + state[z:]
+    return text[:i] + state.replace("\n", nl) + text[i:], n

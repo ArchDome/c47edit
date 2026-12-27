@@ -10,6 +10,8 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, c47spk as S, c47_eax as E
 RUN_ALONE = False
+STOCK = "--stock" in sys.argv   # the module switch (tests/mutate.py const): the level untouched, claimed tuned
+MUTATE = [("const", "STOCK", True)]
 ok = True
 def check(name, cond):
     global ok; ok &= bool(cond); print("%-4s %s" % ("ok" if cond else "FAIL", name))
@@ -23,7 +25,7 @@ def main():
     check("RoadOutside07 = EAX CITY (layout proof)", city["preset"] == 16 and abs(city["size"] - 7.5) < 1e-3 and city["room_hf"] == -800 and abs(city["decay"] - 1.49) < 1e-2)
     out = os.path.join(tempfile.gettempdir(), "eax_tuning_test.zip")
     nobj = len(lv.objects)
-    n = 0 if "--stock" in sys.argv else E.apply(lv)
+    n = 0 if STOCK else E.apply(lv)
     lv.dirty.add(lv.objects[0]); lv.save(out)
     l2 = S.Level(out); new = E.table(l2)
     check("tuned %d rooms, same room count and object count" % n, n > 0 and len(new) == len(base) and len(l2.objects) == nobj)

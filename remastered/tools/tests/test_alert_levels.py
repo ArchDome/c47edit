@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS); sys.path.insert(0, HERE)
 import rr_small_talk, rr_enforcers_all, rr_alert_levels
 
+MUTATE = [("ini", "c47menu", "Alert", "Enabled", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True
 POST = "RedDragonMember#door0"
 PLUG = os.path.join(TOOLS, "test-results", "alert_plugin")

@@ -19,6 +19,7 @@ import test_lean as TL
 import test_syringe as TS
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "LeanWallCheck", "0")]   # tests/mutate.py: lean.rs:55 (the test sets LeanWallDist live, not the check; batch 6 notes)
 OUT = os.path.join(TOOLS, "test-results")
 
 def main():

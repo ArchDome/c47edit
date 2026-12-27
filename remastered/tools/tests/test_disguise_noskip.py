@@ -19,6 +19,9 @@ import numpy as np
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47turn.asi")
 u32 = headless.u32
+# DisguiseNoSkip=0 (c47turn CL_ON): movement ends Change_Clothes as stock. ([Move], not [Movement]; DisguiseHold=0 would
+# still hold 47 until the suit swap at 2.4 s)
+MUTATE = [("ini", "c47turn", "Move", "DisguiseNoSkip", "0")]
 
 def main():
     stock = "--stock" in sys.argv

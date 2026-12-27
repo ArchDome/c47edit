@@ -11,7 +11,9 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless
 
-REL = os.path.join(C47, "build", "release")
+STOCK = "--stock" in sys.argv   # the clean install's levels (feature guard_chat off): expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
+REL = os.path.join(C47, "Hitman Codename 47 GOG FRESH") if STOCK else os.path.join(C47, "build", "release")
 LVL = os.path.join(REL, "C4_ColombianRainForest", "C4_1.zip")
 ok = True
 def check(name, cond, extra=""):
@@ -34,6 +36,7 @@ def build(p):
     import testcopy
     z = zipfile.ZipFile(LVL); n = guard(z); t = z.read(n).decode("latin-1")
     for a in ("GetDistanceToObject(iRefHitman) > 15.0", "GetDistanceToObject(iRRSeek) > 5.0"):
+        if STOCK and a not in t: continue          # (the clean script has no banter to open up)
         assert t.count(a) == 1, a
         t = t.replace(a, a.split(" > ")[0] + " > 100000.0")
     testcopy.make(LVL, p, scripts={n: t.encode("latin-1")})
@@ -45,7 +48,7 @@ def pair(said):
     return None
 
 def live():
-    path, rel = headless.cached_level("C4_ColombianRainForest", build, key=("guard_chat", 1),
+    path, rel = headless.cached_level("C4_ColombianRainForest", build, key=("guard_chat", 1, STOCK),
                                       depends=[LVL, os.path.join(TOOLS, "rr_guard_chat.py"), __file__])
     said = []; errs = []
     try:

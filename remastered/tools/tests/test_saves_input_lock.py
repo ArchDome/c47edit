@@ -20,6 +20,9 @@ import test_checkpoint as tc
 from pe_util import Bin
 
 RUN_ALONE = True
+# mutate.py: [Saves] InputLock=0 (saves.rs:158 -> load_lock.rs LK_ON; the test only calls c47menu_lk_set under
+# --lock-off) -> red at "locked within 3 s of F9" and the swallow checks
+MUTATE = [("ini", "c47menu", "Saves", "InputLock", "0")]
 ASI = tc.ASI
 MSG_QUICK = 12
 headless.Game.KEYS["p"] = (0x50, 0x19)
@@ -62,7 +65,10 @@ def main():
                 # (only while still locked: the QuitLevel load takes ~5 s, and an F9 right after it is a real new load)
                 for k in ("f9", "f5", "esc", "p", "map", "turnright"):
                     if not call("c47menu_lk_state") & 1: return
-                    g.press(k); g.advance(0.1)
+                    s0 = call("c47menu_sv_state") >> 28; f0 = call("c47menu_sv_f9_n") & 0xff; g.key_down(k); l1 = call("c47menu_lk_state") & 1
+                    g.step(5); g.key_up(k); g.step(1); g.advance(0.1)
+                    if s0 >= 3 or not l1: print("   %.2f s: %s pressed at the end of the load: sv_loading %d, locked right after the post %d, F9 loads %d -> %d, menu %d" % (
+                        time.time() - t0, k, s0, l1, f0, call("c47menu_sv_f9_n") & 0xff, call("c47menu_sv_state") >> 1 & 1))
             if INPUT in ("all", "mouse"):
                 g.turn(200, 40); g.click(); g.advance(0.1)
                 u32.PostMessageW(g.hwnd, 0x020A, 120 << 16, 0); g.advance(0.1)              # wheel
@@ -113,6 +119,9 @@ def main():
         if p_unlock is not None:
             tc.run(g, 1.5); g._hero = 0
             walked = float(np.linalg.norm(np.array(g.hero_pos()) - p_unlock))
+        # the held keys are re-sent on the game thread when it pumps the unlock's marker (load_lock.rs, Q38): count them
+        # after the walk's frames, not at the unlock
+        k2 = lk()
         after = poll(0x57)                         # W still held, lock off: the real answer again
         g.key_up("forward"); tc.run(g, 1.0)
         at_spot = None if p_unlock is None else float(np.linalg.norm(p_unlock - save_pos))
@@ -132,7 +141,7 @@ def main():
         print("   the game's W poll while locked: %s, after the unlock (still held): %s" % (polls, after))
         checks["polling answered 'up' while locked"] = k1[6] & 1 == 1 and len(polls) >= 1 and not any(polls) and after   # loads got faster: 1 sample may be all that fits
         checks["Alt combos passed"] = k1[1] > k0[1]
-        checks["W held through the load: walks at once"] = walked is not None and walked >= 50 and k1[5] - k0[5] >= 1
+        checks["W held through the load: walks at once"] = walked is not None and walked >= 50 and k2[5] - k0[5] >= 1
         tc.run(g, 2.0)
         st = call("c47menu_sv_state")
         checks["no menu open after the load"] = st & 2 == 0 and call("c47menu_lk_state") & 1 == 0 and lk()[4] == k1[4]

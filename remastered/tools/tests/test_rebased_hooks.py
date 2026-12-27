@@ -21,6 +21,9 @@ from pe_util import Bin
 RUN_ALONE = "timing"  # B is test_disguise_noskip (run alone)
 PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 NAMES = ("c47turn", "c47menu", "c47gfx", "c47hud")
+# tests/mutate.py (audit batch 9): disguise no-skip off (c47turn lib.rs:1614) in A and in B (C47_MUTATE reaches the
+# subprocess). The relocation fix itself has no switch
+MUTATE = [("ini", "c47turn", "Move", "DisguiseNoSkip", "0")]
 
 def states(rebase):
     os.environ["C47_REBASE_DLC"] = "1" if rebase else "0"

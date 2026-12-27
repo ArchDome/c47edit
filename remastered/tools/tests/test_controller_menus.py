@@ -17,6 +17,7 @@ import headless
 from test_menu_keys import pointer, keys, scenes
 
 RUN_ALONE = True      # menu input, like test_menu_keys
+MUTATE = [("ini", "c47menu", "Controller", "Enabled", "0"), ("no_plugin", "c47menu")]
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RIGHT, DOWN, A, B = 0x8, 0x2, 0x1000, 0x2000
 

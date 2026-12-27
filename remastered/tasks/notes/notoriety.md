@@ -54,7 +54,7 @@ instead (compiler: unreachable pattern). It is now 13. **This bug is on main.**
     Easy.
   - profiles.rs: a profile picked by the test export `c47menu_profile_pick` now stays current. The headless copy's
     own engine profile, set on the way into a mission, used to replace it.
-  - Also passes: `alert_levels` (headless + static), `profiles`, and the static `witness_report` / `door_notice`.
+  - Also passes: `alert_levels` (headless + static), `profiles`, and the static `witness_report`.
   - profile picked; value set to 60 → floor 1, suspicion ×1.3
   - a new mission (C1_2 real route) starts at alert level 1
   - one guard killed, good end → delta −3, value 57 in notoriety.ini
@@ -93,8 +93,8 @@ instead (compiler: unreachable pattern). It is now 13. **This bug is on main.**
 - `compile_check.py` on a build with the feature on (Neutral.sdl compiles: the int / float lines).
 
 ## Ranks 8-10 (value order): status
-- **8a guards notice doors opened near them** (done, below): rr_door_notice.py.
-- **8b a missing patrol guard is noticed:** done as "missed rounds" (below): patrol.rs, feature `patrol_checkin`.
+- **8a guards notice doors opened near them:** built, never on, REMOVED 2026-12-25 (owner).
+- **8b a missing patrol guard is noticed:** done as "missed rounds" (below): patrol.rs, feature `patrol_checkin` - REMOVED 2026-12-20 (owner).
 - **9 thrown-item lure:** first question now has a test, `test_drop_sound.py`: does a dropped item already make a sound
   record? See noise.md "Rank 9". The text below is the old status. Blocked on the one RE item of
   re-gameplay-upgrades.md §2 (where sound records are created,
@@ -103,20 +103,10 @@ instead (compiler: unreachable pattern). It is now 13. **This bug is on main.**
 - **10 accidents:** large (no push physics). Builds on the furniture-physics prototype (graphics notes §9). Out of
   scope here.
 
-## Rank 8a: guards notice doors (feature `door_notice`, default off) - static test PASS, not run
-- **Stock:** DOOR sounds (type 5) reach guards within 10 m, but the main Guard.sdl handler ignores them.
-- **Now** (`tools/rr_door_notice.py`): a new `case 5:` in the main handler's Msg_Sound switch, before the noise lure's
-  case 6.
-  - An idle guard who can't see 47 hears a door within `RR_DoorRange` cm (alert.rs from `[Alert] DoorRange` 600;
-    unset = 6 m) and walks to the spot: the lure's `Alert.SlowApproachAiming`.
-  - Only while 47 trespasses (`HitmanNotAllowedHere`) or the alert level is ≥ 1, so public doors stay ignored.
-- **Tests:**
-  - `python tools/tests/test_door_notice.py` (static: 13 levels, once, before case 6, with and without the lure,
-    idempotent): **PASS here**.
-  - To write (headless): C1_4 NoGo zone, 47 opens a door 4 m behind an idle guard → "RRDOOR", the guard walks over;
-    in a public area at level 0 → nothing. Plus `compile_check.py` with the feature on.
+## Rank 8a: guards notice doors - REMOVED 2026-12-25 (owner: "more annoying than interesting")
+Never switched on in a playtest. Script patch, switch, `[Alert]` range and test are gone; door sounds reach the guards as in the stock game, who ignore them.
 
-## Rank 8b: missed rounds (feature `patrol_checkin`, default off) - compile-checked 2026-12-03, NOT run
+## Rank 8b: missed rounds (feature `patrol_checkin`) - REMOVED 2026-12-20 (owner: "REMOVE the patrol-guard mechanic"); history below
 - **Why not "the leader counts heads":** C47's patrols are single guards on waypoint loops (AllLevels/Std/PatrolGuard.sdl
   and the per-level scripts that extend it). No script keeps a "my patrol" group; C1_4's PatrolGuardLeader is story
   logic.

@@ -14,6 +14,7 @@ import headless
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
+MUTATE = [("no_plugin", "c47menu")]   # map_redirect (lappage.rs) has no ini switch (batch 7: tasks/notes/test-audit-antigravity.md)
 headless.Game.KEYS.update({"m": (0x4D, 0x32)})
 
 def main():
@@ -28,9 +29,10 @@ def main():
             try: g.advance(2.0)
             except RuntimeError as e: print("game died after M press %d: %s" % (i + 1, e)); break
             print("M press %d: alive=%s" % (i + 1, g.alive()))
-        n = 0 if stock else g.plugin_call(ASI, "c47menu_map_redirects")
+        n = g.plugin_call(ASI, "c47menu_map_redirects") if ASI in g.plugin_handles else 0
         print("map key presses redirected: %d" % n)
-        ok = g.alive() and (stock or n >= 1)
+        # (judged in every mode: the hidden desktop does not reproduce the playtest 007 crash, so "alive" alone passed --stock)
+        ok = g.alive() and n >= 1
         os.makedirs(os.path.join(TOOLS, "test-results"), exist_ok=True)
         if ok: g.shot(os.path.join(TOOLS, "test-results", "map_key.png"))
     finally:

@@ -23,6 +23,7 @@ os.makedirs(PLUG, exist_ok=True); shutil.copy2(tc.ASI, os.path.join(PLUG, "c47me
 with open(os.path.join(PLUG, "c47menu.ini"), "w") as f:
     f.write("[Menu]\nRating=1\nRatingCircle=1\nRatingScreen=1\nWaitAfterDeath=1\n" + rating_targets.ini_text())
 ASI = os.path.join(PLUG, "c47menu.asi")
+MUTATE = [("ini", "c47menu", "Menu", "RatingScreen", "0")]   # tests/mutate.py (rating.rs:561 RT_SCREEN; audit batch 9)
 
 def main():
     stock = "--stock" in sys.argv
@@ -45,6 +46,8 @@ def main():
         sc2 = call("c47menu_rating_screen"); dh2 = call("c47menu_death")
         print("after Enter: screen %#x, death %#x" % (sc2, dh2))
         checks["Enter closes it and releases the hold"] = sc2 & 1 == 0 and (dh2 >> 8) & 1 == 0
+    except OSError as e:                     # the game died at the fake end (batch 1: the rating off killed it there)
+        print("game died: %r" % e); checks["game alive"] = False
     finally:
         g.close()
     for k, v in checks.items(): print("%-40s %s" % (k, "ok" if v else "FAIL"))

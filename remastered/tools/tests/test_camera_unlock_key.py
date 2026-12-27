@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
+MUTATE = [("ini", "c47menu", "Menu", "CameraUnlockKey", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
 headless.Game.KEYS.update({"f3": (0x72, 0x3D)})
@@ -22,7 +23,7 @@ def main():
         return g.p.u32(cam)
     try:
         g.advance(1.5)
-        if stock: print("FAIL"); sys.exit(1)
+        if stock or ASI not in g.plugin_handles: print("FAIL (no c47menu)"); sys.exit(1)
         m0 = mode(); g.press("f3"); g.advance(0.5); m1 = mode(); g.press("f3"); g.advance(0.5); m2 = mode()
         print("camera mode: start %d, after F3 %d, after F3 again %d" % (m0, m1, m2))
         ok = (m0, m1, m2) == (0, 1, 0)

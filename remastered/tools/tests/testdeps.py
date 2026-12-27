@@ -41,6 +41,10 @@ ALL_PLUGIN_RX = re.compile(r"\*\.asi|c47load|ASI loader|asi_loader|\"scripts\"|l
 # shared libraries: they mention every level and plugin in comments, so their text is not scanned for those
 CORE_LIBS = {"headless.py", "watch.py", "pe_util.py", "mem.py", "inject.py", "gsc.py", "find_nif.py", "c47spk.py", "pscr.py",
              "thread_sampler.py"}   # imported by inject.py; its docstring names c47menu.asi
+# the laptop / lane plumbing headless.py imports: it names other tests in its job lists. A test depends on these files
+# themselves, not on the tests they name (or every test would depend on every level and plugin)
+PLUMBING = {"remote.py", "laptop_jobs.py", "remote_agent.py", "lanes.py"}
+CORE_LIBS |= PLUMBING
 
 def _resolve_module(name):
     for d in SEARCH:
@@ -115,7 +119,8 @@ def py_closure(path):
         if p in seen: continue
         src, out = _direct(p)
         if src is None: continue
-        seen[p] = src; todo += out
+        seen[p] = src
+        if os.path.basename(p) not in PLUMBING or p == os.path.normpath(path): todo += out
     return seen
 
 def deps(test_rel):

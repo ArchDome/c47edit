@@ -23,6 +23,8 @@ from gfx_common import GFX
 RUN_ALONE = False
 OUT = os.path.join(TOOLS, "test-results", "post_fx")
 LEVEL = "C1_HongKong/C1_2.zip"
+GRADE, GRAIN = 1, 2             # the effect bits the test switches on (c47gfx_post_set)
+MUTATE = [("const", "GRADE", 0), ("const", "GRAIN", 0)]   # tests/mutate.py (audit batch 9): that effect never drawn
 
 def load(p): return np.asarray(Image.open(p).convert("RGB")).astype(np.float32)
 def sat(a): return float((a.max(axis=2) - a.min(axis=2)).mean())
@@ -54,7 +56,7 @@ def run_fx(stock):
         st = 0
         if not stock:
             st = g.plugin_call(GFX, "c47gfx_post")
-        for name, mask in (("off", 0), ("grade", 1), ("grain", 2), ("off2", 0), ("grade_at_present", 0x81)):
+        for name, mask in (("off", 0), ("grade", GRADE), ("grain", GRAIN), ("off2", 0), ("grade_at_present", 0x80 | GRADE)):
             if not stock: g.plugin_call(GFX, "c47gfx_post_set", (mask,))
             p = os.path.join(OUT, tag + name + ".png"); g.shot(p); shots[name] = load(p)
         if not stock:

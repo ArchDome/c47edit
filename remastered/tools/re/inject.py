@@ -97,33 +97,16 @@ class Remote:
         return self.p.u32(res)
     def free(self): k32.VirtualFreeEx(self.p.h, ctypes.c_void_p(self.mem), 0, 0x8000)
 
-    def stall_report(self, tids, rtid):
-        """A remote call has not finished after STALL_SECS: print the loader lock's owner (PEB32 +0xa0 ->
-        RTL_CRITICAL_SECTION: +4 LockCount, +0xc OwningThread), whether we suspended it, and where the remote thread
-        and the owner are (EIP as module+offset). Kept in self.stalls for tests."""
+    def _stack_fn(self, mods):
+        """stack(tid, depth) -> ['module+off' or 'dll!export+off', ...]: EIP, then return-address-like stack values."""
         from thread_sampler import WOW64_CONTEXT
-        nt = ctypes.windll.ntdll
-        peb = ctypes.c_uint64()
-        nt.NtQueryInformationProcess(self.p.h, 26, ctypes.byref(peb), 8, None)     # ProcessWow64Information = PEB32
-        ll = self.p.u32(peb.value + 0xa0)
-        lock_count, owner = struct.unpack("<iI", self.p.read(ll + 4, 8)[:4] + self.p.read(ll + 0xc, 4))
-        mods = sorted((b, n) for n, b in self.p.modules().items())
-        def where(tid):
-            h = k32.OpenThread(0x0008 | 0x0040, False, tid)
-            if not h: return "?"
-            try:
-                c = WOW64_CONTEXT(); c.ContextFlags = 0x00010000 | 0x01
-                if not k32.Wow64GetThreadContext(h, ctypes.byref(c)): return "?"
-                best = max(((b, n) for b, n in mods if b <= c.Eip), default=None)
-                return "%s+%#x" % (best[1], c.Eip - best[0]) if best else "%#x" % c.Eip
-            finally: k32.CloseHandle(h)
         names = {}
         def named(a):
             """module+off, and for system DLLs the nearest export below (no symbols needed)."""
             best = max(((b, n) for b, n in mods if b <= a), default=None)
             if not best or a - best[0] > 0x1000000: return None
             b, n = best
-            if n.lower() in ("ntdll.dll", "kernelbase.dll", "kernel32.dll"):
+            if n.lower() in ("ntdll.dll", "kernelbase.dll", "kernel32.dll", "win32u.dll", "user32.dll"):
                 if n not in names:
                     try:
                         from pe_util import Bin
@@ -146,6 +129,35 @@ class Remote:
                 out += [x for x in (named(v) for v in raw) if x]
                 return out[:12]
             finally: k32.CloseHandle(h)
+        return stack
+
+    def thread_stacks(self):
+        """{tid: stack} for every thread of the game (diagnostics for a game that hangs)."""
+        mods = sorted((b, n) for n, b in self.p.modules().items())
+        st = self._stack_fn(mods)
+        return {t: st(t) for t in threads(self.p.pid)}
+
+    def stall_report(self, tids, rtid):
+        """A remote call has not finished after STALL_SECS: print the loader lock's owner (PEB32 +0xa0 ->
+        RTL_CRITICAL_SECTION: +4 LockCount, +0xc OwningThread), whether we suspended it, and where the remote thread
+        and the owner are (EIP as module+offset). Kept in self.stalls for tests."""
+        from thread_sampler import WOW64_CONTEXT
+        nt = ctypes.windll.ntdll
+        peb = ctypes.c_uint64()
+        nt.NtQueryInformationProcess(self.p.h, 26, ctypes.byref(peb), 8, None)     # ProcessWow64Information = PEB32
+        ll = self.p.u32(peb.value + 0xa0)
+        lock_count, owner = struct.unpack("<iI", self.p.read(ll + 4, 8)[:4] + self.p.read(ll + 0xc, 4))
+        mods = sorted((b, n) for n, b in self.p.modules().items())
+        def where(tid):
+            h = k32.OpenThread(0x0008 | 0x0040, False, tid)
+            if not h: return "?"
+            try:
+                c = WOW64_CONTEXT(); c.ContextFlags = 0x00010000 | 0x01
+                if not k32.Wow64GetThreadContext(h, ctypes.byref(c)): return "?"
+                best = max(((b, n) for b, n in mods if b <= c.Eip), default=None)
+                return "%s+%#x" % (best[1], c.Eip - best[0]) if best else "%#x" % c.Eip
+            finally: k32.CloseHandle(h)
+        stack = self._stack_fn(mods)
         rep = {"owner": owner, "owner_suspended": owner in tids, "lock_count": lock_count,
                "remote": where(rtid), "owner_at": where(owner) if owner else "-", "stack": stack(rtid)}
         self.stalls = getattr(self, "stalls", []) + [rep]

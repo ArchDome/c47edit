@@ -116,7 +116,12 @@ pub(crate) unsafe fn cl_hook(dlc: usize, vprot: FnVirtualProtect, fic: usize, mu
     let at = |va: usize| (rb(va, PREF_BASE, dlc)) as *mut u8;
     let mul = mul.clamp(1, 12);
     if mul == 1 { return false; }
-    if !same(at(CL_TIME), &CL_TIME_ORIG) || !CL_CNT.iter().all(|&s| same(at(s), &CL_CNT_ORIG)) { return false; }
+    // the fcomp operand is an absolute address: HitmanDlc loaded off its preferred base (2026-12-21: about every other
+    // start on the PC, also C2_1 / C5_1) holds it relocated, so compare against the relocated constant
+    let mut orig = CL_TIME_ORIG;
+    let k = rb(u32::from_le_bytes([orig[2], orig[3], orig[4], orig[5]]) as usize, PREF_BASE, dlc) as u32;
+    orig[2..6].copy_from_slice(&k.to_le_bytes());
+    if !same(at(CL_TIME), &orig) || !CL_CNT.iter().all(|&s| same(at(s), &CL_CNT_ORIG)) { return false; }
     CL_LIFE = 3.0 * mul as f64;
     let p = core::ptr::addr_of!(CL_LIFE) as usize as u32;
     let mut ok_ = write(at(CL_TIME).add(2), &p.to_le_bytes(), vprot, fic);

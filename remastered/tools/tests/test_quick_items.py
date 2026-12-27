@@ -23,6 +23,7 @@ ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.
 VT_BUTTON, VT_INVLIST = 0x0feb8be8, 0x0feb41c8
 PLUG = os.path.join(TOOLS, "test-results", "quick_plugin")
 RUN_ALONE = True        # wall-clock plugin timing: keep it out of the parallel batch
+MUTATE = [("ini", "c47menu", "Menu", "QuickItems", "0")]   # tests/mutate.py (lib.rs:506; audit batch 9)
 headless.Game.KEYS.update({"1": (0x31, 0x02), "2": (0x32, 0x03), "0": (0x30, 0x0B)})
 
 def settle(g, secs):
@@ -86,6 +87,15 @@ def bar_row(g):
     bar = bar_y(g, lst) - 4
     return lst, min(rows, key=lambda r: abs(r[0] - bar))[1]
 
+def to_row(g, name, most=60):
+    """PageDown until the item menu's bar is on `name` (the caller clicks to take it). Tests used to press it a fixed
+    number of times, which picks another item whenever a new one joins the list. Raises when the item is not there."""
+    seen = []
+    for _ in range(most):
+        g.press("pagedown"); g.step(3); seen.append(bar_row(g)[1])
+        if seen[-1] == name: return name
+    raise RuntimeError("no %s in the item menu: %s" % (name, sorted(set(seen))))
+
 def in_hand(g, hero):
     it = g.p.u32(hero + 0x4c)
     return g.p.cstr(g.p.u32(g.p.u32(it + 0x70) + 0x34), 40) if it else "-"
@@ -102,8 +112,14 @@ def main():
     # the plugin reads the ini next to it: a copy with the default slots plus the test-only spare slot 8 (key 7)
     os.makedirs(PLUG, exist_ok=True); shutil.copy2(ASI, os.path.join(PLUG, "c47menu.asi"))
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nQuick8Key=55\nQuick8=NoSuchItem*\n")
-    g = headless.Game("C1_HongKong/C1_4.zip", lock=True, cmds=["god 1", "invisible 1", "giveall"],
-                      plugins=[] if stock else [os.path.join(PLUG, "c47menu.asi")])
+    # slot 8 is the Binoculars row (options.rs E_BINO = QI_KEY[7]): when the test install's Hitman.cfg holds RR mappings
+    # (any Ok on Mouse & Keyboard writes them), RRBinoculars wins over Quick8Key and "7" was no key at all (2026-12-21:
+    # key dropped 0). Bind it there too, for this run only.
+    keys = headless.cfg_keys({"RRBinoculars": 0x37}); keys.__enter__()
+    try: g = headless.Game("C1_HongKong/C1_4.zip", lock=True, cmds=["god 1", "invisible 1", "giveall"],
+                           plugins=[] if stock else [os.path.join(PLUG, "c47menu.asi")])
+    except BaseException:                                 # the shared Hitman.cfg back even when the game never started
+        keys.__exit__(None, None, None); raise
     results = []; ok = False; order = []
     try:
         g.advance(1.5)
@@ -127,7 +143,8 @@ def main():
         for key in ["1", "1", "2", "2", "3", "0"]:
             hands0 = in_hand(g, hero)
             g.press(key); settle(g, 2.0)
-            lst, row = bar_row(g)
+            try: lst, row = bar_row(g)
+            except ValueError: lst, row = menu(g)[0], ""            # no rows shown: the key did not open the menu (FAIL, not a crash)
             if not order: order = [n for _, n in menu(g)[1]]          # the menu's rows, top to bottom
             is_open = bool(g.p.u32(lst + 0x3c) & 0x100000)
             hands1 = in_hand(g, hero)
@@ -149,7 +166,7 @@ def main():
               and rows[2] == "GunHardBaller" and pos.get(rows[3], -1) > pos.get(rows[2], 99) and rows[4] == "SubUzi"
               and not rows[5].lower().startswith(WEAPON_KINDS))
     finally:
-        g.close()
+        g.close(); keys.__exit__(None, None, None)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

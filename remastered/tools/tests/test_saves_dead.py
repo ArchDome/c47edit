@@ -32,6 +32,9 @@ from test_garrote_full import anim_name
 
 RUN_ALONE = True
 ASI = sys.argv[sys.argv.index("--asi") + 1] if "--asi" in sys.argv else tc.ASI   # --asi PATH: another build (main's = before the fix)
+# mutate.py: STOCK = its --stock (c47menu_sv_skip 512: the old re-kill, the Die native only - no Being.SleepForEver,
+# checkpoint.rs lay_dead) -> red at "script asleep" (the dead part; the hand part has no switch)
+MUTATE = [("const", "STOCK", True)]
 STOCK = "--stock" in sys.argv
 
 def held(g):
@@ -39,16 +42,23 @@ def held(g):
     h = g.hero()
     w = g.p.u32(h + 0x4c) if h else 0
     if not w: return "", 0
-    m = g.p.u32(w + 0x70)
+    m = tc.item_model(g, w)
     return (g.p.cstr(g.p.u32(m + 0x34), 48) if m else "?"), w
 
 def use_item(g, w):
-    """hero vfunc 0x5c8(wrapper ref) on the game thread."""
+    """hero vfunc 0x5c8(wrapper ref) on the game thread: takes the item out. Does NOT put a pistol away that is in his hand
+    already (12-25: three tries, it stayed): put_away."""
     h = g.hero(); ref = g.p.u32(w - 4)
     fn = g.p.u32(g.p.u32(h) + 0x5c8)
     code = (bytes([0x68]) + struct.pack("<I", ref) + bytes([0xb9]) + struct.pack("<I", h) + bytes([0xb8]) + struct.pack("<I", fn)
             + bytes([0xff, 0xd0, 0xc2, 0x04, 0x00]))
     g.game_thread_call(g.remote.alloc(code), 0); g.step(1)
+
+def put_away(g):
+    """The hero's own Holster on the game thread, as the holster key: vfunc 0x5c4 with no item (fp_hands.rs FH_DIRECT)."""
+    h = g.hero(); fn = g.p.u32(g.p.u32(h) + 0x5c4)
+    code = b"\x6a\xff\xb9" + struct.pack("<I", h) + b"\xb8" + struct.pack("<I", fn) + b"\xff\xd0\xc2\x04\x00"
+    g.game_thread_call(g.remote.alloc(code), 0)
 
 def set_state(g, t, name):
     s = g.remote.alloc(name.encode() + b"\0")
@@ -64,7 +74,7 @@ def main():
         call("c47menu_sv_set_difficulty", 0)
         for i in range(6):
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            g.press("esc"); tc.run(g, 5.0)
+            g.briefing_power(); tc.run(g, 5.0)
         if STOCK: call("c47menu_sv_skip", 512)
         if "--ragdoll" in sys.argv: call("c47menu_ck_lay_ragdoll", 1)
         items = inv(g)

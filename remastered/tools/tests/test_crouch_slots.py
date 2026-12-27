@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE); sys.pat
 import headless
 import test_crouch as tcr
 
-RUN_ALONE = True
+RUN_ALONE = False     # lockstep, own plugin folder and level copy, keys posted to its own window, nothing shared (12-24)
+MUTATE = [("ini", "c47menu", "Menu", "CrouchSlotData", "0")]
 ASI = os.path.join(C47, "mod", "assets", "plugins", "c47menu.asi")
 STOCK_ASI = r"J:\GameDev\C47\mod\assets\plugins\c47menu.asi"
 OUT = os.path.join(TOOLS, "test-results")

@@ -35,6 +35,7 @@ const LIST_INIT: usize = 0x0fe7_e8f0;
 // 64 = what inventory() reads. Ck is written raw: saves / c47_checkpoint.bin from older builds fail their size check
 // (head_ok / ck_file: not loaded, never misread).
 pub(crate) const MAX_ITEMS: usize = 64;
+pub(crate) const INV_MAX: usize = 128;                             // 47's items read at once (giveall = 65); a save keeps MAX_ITEMS (its file format)
 pub(crate) struct Item { pub(crate) tmpl: [u8; 48], pub(crate) ammo: i32 }
 pub(crate) struct Dead { pub(crate) name: [u8; 48], pub(crate) pos: [f32; 3], pub(crate) mtx: [u8; 36] }
 /// Dead.name[STRIPPED_AT] = 1: 47 had taken this body's clothes (see ck_capture).
@@ -70,7 +71,8 @@ static CK_REUSE: AtomicUsize = AtomicUsize::new(0);
 pub extern "system" fn c47menu_ck_reuse() -> usize { CK_REUSE.load(SeqCst) }
 static CK_WHY: AtomicUsize = AtomicUsize::new(0);
 /// Tests (soak bug A): why phase 2 of the last load waited - every reason seen (1 no 47, 2 47 at the old address and
-/// not seen gone, 4 no health block, 8 dead, 16 laptop up, 32 menu up, 64 cutscene) | the last one << 8 | waiting ticks << 16.
+/// not seen gone, 4 no health block, 8 dead, 16 laptop up, 32 menu up, 64 cutscene, 128 steady for 1 s of wall time but
+/// not yet for 1 s of game time and 10 mission frames) | the last one << 8 | waiting ticks << 16.
 #[no_mangle]
 pub extern "system" fn c47menu_ck_why() -> usize { CK_WHY.load(SeqCst) }
 /// `hr` is the restarted mission's 47 (not the one the load started with).
@@ -95,7 +97,76 @@ static CK_STEP1: AtomicUsize = AtomicUsize::new(0);             // this load's s
 pub(crate) static CK_DEFER: AtomicUsize = AtomicUsize::new(0);  // for tests: replay steps put off (hero_ids_ok)
 #[no_mangle]
 pub extern "system" fn c47menu_ck_defer() -> usize { CK_DEFER.load(SeqCst) }
+// ---- how the last replay ended (saves-fail, 2026-12-22; code review of the saves, findings 1 + 3). CK_PHASE goes to 0
+// both when step 2 finished and on every give-up (phase 2's 120 s, the menu route's timeout / "screen does not react",
+// !ck.valid), and saves.rs used to restore the living, doors, items and scene values over the fresh mission start after
+// a give-up too (soak C5_1: 47 at the start with the start loadout, the dead alive, objectives from the save).
+// CK_END tells them apart: 0 running, 1 step 2 finished, else why it gave up (CK_END_*). saves.rs restores only on 1.
+pub(crate) static CK_END: AtomicUsize = AtomicUsize::new(0);
+pub(crate) const CK_END_DONE: usize = 1;
+const CK_END_WAIT: usize = 2;          // phase 2: no running mission with a new 47 in 120 s
+const CK_END_ROUTE: usize = 3;         // phase 5: the menu route timed out
+const CK_END_SCREEN: usize = 4;        // phase 5: a menu screen did not react to 4 clicks
+const CK_END_INVALID: usize = 5;       // the checkpoint went invalid under the replay
+const CK_END_CAP: usize = 6;           // step 2 not done within CK_S2_CAP of step 1's post (deferred / phase 4 stuck)
+pub(crate) const CK_END_ABORT: usize = 7;   // saves.rs gave the whole load up (its budget)
+const CK_END_TEST: usize = 8;          // tests: SV_SKIP 1024 (the give-up forced)
+pub(crate) const CK_END_LEVEL: usize = 9;   // a main-menu load reached another mission than the one it went for
+/// Tests: how the last replay ended (0 running / none, 1 done, 2.. gave up: see CK_END_*).
+#[no_mangle]
+pub extern "system" fn c47menu_ck_end() -> usize { CK_END.load(SeqCst) }
+fn ck_give_up(why: usize) { CK_END.store(why, SeqCst); CK_STEP1.store(0, SeqCst); CK_S2_AT.store(0, SeqCst); CK_PHASE.store(0, SeqCst); }
+/// saves.rs: the load ran out of its budget - end the replay where it stands (the curtain, F5 / F9 and the lock wait on
+/// CK_PHASE). A pending WM_CK 2 then finds CK_STEP1 0 and does nothing.
+pub(crate) fn ck_abort() { if CK_PHASE.load(SeqCst) != 0 { ck_give_up(CK_END_ABORT); } }
+/// Finding 3: step 2 had no time limit. Its "not 47's scene" deferral re-armed phase 3 every 500 ms for ever, and a
+/// step-1 deferral landing between phase 3's read and its store of 4 left phase 4 set with nothing to end it: the
+/// curtain and the load music for good, F5 / F9 "busy". The time WM_CK 1 was last posted (max 1: Q55; 0 = none this load):
+/// phases 3 / 4 that outlast CK_S2_CAP from it give up. ini [Saves] ReplayCapMs (default 30000; 0 = no cap, the
+/// MUTATE switch of test_saves_load_fail). Step 1 + step 2 take ~0.5 s and a frame.
+static CK_S2_AT: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static CK_S2_CAP: AtomicUsize = AtomicUsize::new(30_000);
 pub(crate) static CK_RUN_SINCE: AtomicUsize = AtomicUsize::new(0);
+// The steady window's start in game terms: engine game time (ms) and mission frames (items.rs CUI_FRAMES) when it began.
+static CK_RUN_GT: AtomicUsize = AtomicUsize::new(0);
+static CK_RUN_FR: AtomicUsize = AtomicUsize::new(0);
+/// Phase 2's "alive and steady" must hold for this much of the level's own running - game time AND mission frames, not
+/// only wall time (see the phase-2 comment). 1 s of game time; 10 frames = 1 s for a player at 10 fps.
+const CK_RUN_GAME_MS: u32 = 1000;
+const CK_RUN_FRAMES: usize = 10;
+static CK_RUN_SLOW: AtomicUsize = AtomicUsize::new(0);
+/// Tests: loads whose steady window outlasted its 1 s of wall time waiting for the level's own frames / game time.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_run_slow() -> usize { CK_RUN_SLOW.load(SeqCst) }
+// ---- load trace (tests / research): what phases 1-2 saw and when - wall ms since the load started, the engine's game
+// time, mission frames (items.rs CUI_FRAMES: CUI updates = frames of a running mission) and the scene-push count
+// (airport.rs am_seq). 32 records of 6 u32: code, wall ms, game ms, frames, scene seq, extra. Codes: 1 load start,
+// 2 phase-2 wait reason changed (extra = reason), 3 steady window started (extra = 47), 4 replay posted (extra =
+// frames in the window << 16 | game ms in it), 5 scene pushed (extra = seq), 6 cutscene seen (extra = must-finish),
+// 7 replay step 1 ran on the game thread (extra = 47), 8 the replay gave up (extra = the phase it was in).
+const TR_N: usize = 32;
+static mut CK_TR: [[u32; 6]; TR_N] = [[0; 6]; TR_N];
+static CK_TR_N: AtomicUsize = AtomicUsize::new(0);
+static CK_TR_SEQ: AtomicUsize = AtomicUsize::new(0);
+static CK_TR_WHY: AtomicUsize = AtomicUsize::new(0);
+static CK_TR_CS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) unsafe fn ck_trace(code: u32, extra: u32) {
+    let n = CK_TR_N.load(SeqCst);
+    if n >= TR_N { return; }
+    let wall = match TICKS { Some(t) => t().wrapping_sub(CK_LOAD_AT.load(SeqCst) as u32), None => 0 };
+    let gt = (crate::saves::engine_time() * 1000.0) as u32;
+    (*core::ptr::addr_of_mut!(CK_TR))[n] = [code, wall, gt, crate::items::CUI_FRAMES.load(SeqCst) as u32, crate::airport::am_seq() as u32, extra];
+    CK_TR_N.store(n + 1, SeqCst);
+}
+unsafe fn ck_trace_reset() { CK_TR_N.store(0, SeqCst); CK_TR_SEQ.store(crate::airport::am_seq(), SeqCst); CK_TR_WHY.store(0, SeqCst); CK_TR_CS.store(0, SeqCst); }
+/// Tests: the last load's trace (see ck_trace) into buf (u32 records); returns the record count.
+#[no_mangle]
+pub unsafe extern "system" fn c47menu_ck_trace(buf: *mut u32, max: usize) -> usize {
+    let n = CK_TR_N.load(SeqCst).min(max);
+    let t = &*core::ptr::addr_of!(CK_TR);
+    for i in 0..n { for k in 0..6 { *buf.add(i * 6 + k) = t[i][k]; } }
+    n
+}
 pub(crate) static CK_DBG: AtomicUsize = AtomicUsize::new(0);    // for tests: saves | loads << 8 | dead restored << 16
 
 #[no_mangle]
@@ -279,23 +350,74 @@ pub(crate) unsafe fn send_hero(h: usize, id: usize, param: usize) {
     let f: unsafe extern "thiscall" fn(usize, usize, usize, usize) = core::mem::transmute(u32at(u32at(h) + 0x268));
     f(h, id, param, 0);
 }
-/// 47's inventory wrappers into `out`; returns how many.
-pub(crate) unsafe fn inventory(nv: &Nav, h: usize, out: &mut [usize; 64]) -> usize {
+/// 47's inventory wrappers into `out`; returns how many (0 also when the read was refused: inventory_read tells).
+pub(crate) unsafe fn inventory(nv: &Nav, h: usize, out: &mut [usize]) -> usize { inventory_read(nv, h, out).unwrap_or(0) }
+/// The restart crash (12-26, lead: round 2 2 in 24 restarts after an F9, 044 too; hitmandlc+0xdf50c): between the scenes of
+/// a restart msg_id answers from another table, and 47 took MSG_GETINVENTORYLIST for MSG_PUSHBUTTON (his +0x2f8): he asked
+/// our list object for "rItem" (its vfunc 0x9c wrote into the read-only text: a first-chance fault), got 0, and queued action
+/// 0x400 with no object (hero vfunc 0x5d4(0)); his queue runner (vfunc 0x5b8) then called 0xfd9f500(0). So no message to
+/// 47 unless his ids are this table's (hero_ids_ok): None = refused, not "he carries nothing" - the callers that act on the
+/// list (ck_capture, ck_items, the world-item steps) stop and try again later. ini [Saves] InventoryIds=1 (0 = as before:
+/// MUTATE).
+pub(crate) static INV_IDS_ON: AtomicUsize = AtomicUsize::new(1);
+static INV_REFUSED: AtomicUsize = AtomicUsize::new(0);
+/// Tests: inventory reads with 47's ids not this message table's (refused; under MUTATE sent all the same, still counted).
+#[no_mangle]
+pub extern "system" fn c47menu_inv_refused() -> usize { INV_REFUSED.load(SeqCst) }
+// A save from the save screen over the pause menu (12-26, test_saves_menu_stats): the menu's scene is on top, so msg_id
+// answers from ITS table for as long as it is open, and the refusal above meant no save there at all. The id of
+// MSG_GETINVENTORYLIST is noted in play, from 47's own table (saves.rs db_note), and used while sv_save works over a menu.
+static LIST_HERO: AtomicUsize = AtomicUsize::new(0);           // the 47 it was noted with (0 = none)
+static LIST_PUSH: AtomicUsize = AtomicUsize::new(0);           // his own MSG_PUSHBUTTON then (+0x2f8)
+static LIST_DB: AtomicUsize = AtomicUsize::new(0);             // the mission's scene db then
+static LIST_ID: AtomicUsize = AtomicUsize::new(0);
+/// Game thread, the mission on top: note the id. A load, a restart or no 47: ids_forget.
+pub(crate) unsafe fn ids_note(nv: &Nav, h: usize, db: usize) {
+    if !ok(h, 0x3030) || (LIST_HERO.load(SeqCst) == h && LIST_PUSH.load(SeqCst) == u32at(h + 0x2f8) && LIST_DB.load(SeqCst) == db) { return; }
+    if items_group(nv) == 0 || !hero_ids_ok(nv, h) { return; }   // (no items: not a mission's scene)
+    LIST_DB.store(db, SeqCst);
+    LIST_ID.store(msg_id(nv, b"MSG_GETINVENTORYLIST\0"), SeqCst);
+    LIST_PUSH.store(u32at(h + 0x2f8), SeqCst); LIST_HERO.store(h, SeqCst);
+}
+pub(crate) fn ids_forget() { LIST_HERO.store(0, SeqCst); LIST_ID.store(0, SeqCst); }
+/// The noted id for this same 47 while sv_save works over a menu, else 0.
+unsafe fn list_id_noted(h: usize) -> usize {
+    if !crate::saves::over_menu() || h == 0 || h != LIST_HERO.load(SeqCst) || !ok(h, 0x3030) || !ok(u32at(h + 0x1f6), 0x20) { return 0; }
+    if u32at(h + 0x2f8) != LIST_PUSH.load(SeqCst) { return 0; }
+    let id = LIST_ID.load(SeqCst);
+    // never one of the item messages he acts on (the restart crash itself; death.rs has the same net)
+    if (h + 0x2f8..h + 0x330).step_by(4).any(|a| u32at(a) == id) { return 0; }
+    id
+}
+/// No message to 47 now (counted).
+pub(crate) unsafe fn inventory_refused(nv: &Nav, h: usize) -> bool {
+    if hero_ids_ok(nv, h) || list_id_noted(h) != 0 { return false; }
+    INV_REFUSED.fetch_add(1, SeqCst);
+    INV_IDS_ON.load(SeqCst) != 0
+}
+pub(crate) unsafe fn inventory_read(nv: &Nav, h: usize, out: &mut [usize]) -> Option<usize> {
+    if inventory_refused(nv, h) { return None; }
     let mut lst = [0u32; 256];                                   // header + the list's inline storage
     let init: unsafe extern "fastcall" fn(*mut u32) = core::mem::transmute(rl(nv, LIST_INIT));
     init(lst.as_mut_ptr());
-    send_hero(h, msg_id(nv, b"MSG_GETINVENTORYLIST\0"), lst.as_mut_ptr() as usize);
-    let d = lst[1] as usize; let mut k = 0;
-    if ok(d, 12) {
+    let id = match list_id_noted(h) { 0 => msg_id(nv, b"MSG_GETINVENTORYLIST\0"), id => id };
+    send_hero(h, id, lst.as_mut_ptr() as usize);
+    // The list is a chain of blocks of 32 ([+0] previous, [+4] next, [+8] count, [+0xc] the refs; add = 0xfe7e130): the
+    // first lies in the list object itself, the next ones on the heap. Only the first was read until 12-25: with more than
+    // 32 items (giveall) the rest were never seen - not saved, and a gun a load gave 47 to put on the floor was never
+    // found and so never dropped (test_saves_dead_gun --giveall).
+    let mut d = lst[1] as usize; let mut k = 0; let mut blocks = 0;
+    while ok(d, 12) && blocks < 16 {
         let n = u32at(d + 8).min(64);
-        if ok(d, 12 + 4 * n) { for i in 0..n { let w = obj_of(nv, u32at(d + 12 + 4 * i)); if ok(w, 0x74) { out[k] = w; k += 1; } } }
+        if ok(d, 12 + 4 * n) { for i in 0..n { let w = obj_of(nv, u32at(d + 12 + 4 * i)); if ok(w, 0x74) && k < out.len() { out[k] = w; k += 1; } } }
+        d = u32at(d + 4); blocks += 1;
     }
-    if d != 0 && d != lst.as_ptr() as usize + 0x1c && ok(lst[0] as usize, 4) {
-        // the list outgrew its inline storage: let its destructor free the heap block (flag 0 = not the object itself)
+    if blocks > 1 && ok(lst[0] as usize, 4) {
+        // the heap blocks: the list's destructor frees them (it skips the one inside the object; flag 0 = not the object itself)
         let dtor: unsafe extern "thiscall" fn(*mut u32, u32) = core::mem::transmute(u32at(lst[0] as usize));
         dtor(lst.as_mut_ptr(), 0);
     }
-    k
+    Some(k)
 }
 /// The "Items_Group" object (item templates), 0 if the level has none.
 pub(crate) unsafe fn items_group(nv: &Nav) -> usize {
@@ -340,8 +462,8 @@ pub(crate) unsafe fn ck_items(nv: &Nav, h: usize, ck: &Ck) {
     let ni = ck.ni.min(MAX_ITEMS);
     let grp = items_group(nv);
     if grp == 0 { return; }
-    let mut ws = [0usize; 64];
-    let n = inventory(nv, h, &mut ws);
+    let mut ws = [0usize; INV_MAX];
+    let n = match inventory_read(nv, h, &mut ws) { Some(n) => n, None => return };   // (behind hero_ids_ok already: the net)
     let mut have = [false; MAX_ITEMS];
     let (mut added, mut removed) = (0usize, 0usize);
     let rm = msg_id(nv, b"MSG_REMOVEITEMFROMINVENTORY\0");
@@ -369,18 +491,19 @@ pub(crate) unsafe fn ck_items(nv: &Nav, h: usize, ck: &Ck) {
 
 /// A second look a moment after the load's item steps: only REMOVE what 47 holds that the save did not (the start loadout's removal
 /// message can lose a race with the world-item drop; test_saves_double_load C1_4 cycle 2). Adds nothing - the first pass and the
-/// world-item steps own that (a level instance such as the R93 must not be made twice).
+/// world-item steps own that (a level instance such as the R93 must not be made twice). What the player picked up since the
+/// load (saves.rs sv_picked) is his to keep.
 pub(crate) unsafe fn ck_items_trim(nv: &Nav, h: usize, ck: &Ck) {
     let ni = ck.ni.min(MAX_ITEMS);
     let grp = items_group(nv);
     if grp == 0 || ck.ni == usize::MAX { return; }
-    let mut ws = [0usize; 64];
+    let mut ws = [0usize; INV_MAX];
     let n = inventory(nv, h, &mut ws);
     let mut have = [false; MAX_ITEMS];
     let rm = msg_id(nv, b"MSG_REMOVEITEMFROMINVENTORY\0");
     for &w in ws[..n].iter() {
         let tn = obj_name(template_of(grp, w));
-        if tn == 0 { continue; }
+        if tn == 0 || (ok(w - 4, 4) && crate::saves::sv_picked(u32at(w - 4))) { continue; }
         match (0..ni).find(|&i| !have[i] && same_name(tn, &ck.items[i].tmpl)) {
             Some(i) => have[i] = true,
             None => { if ok(w - 4, 4) { let r = u32at(w - 4); if r != 0 { send_hero(h, rm, r); } } }
@@ -423,7 +546,7 @@ unsafe fn ck_ammo(nv: &Nav, h: usize, ck: &Ck) {
     let ni = ck.ni.min(MAX_ITEMS);
     let grp = items_group(nv);
     if grp == 0 { return; }
-    let mut ws = [0usize; 64];
+    let mut ws = [0usize; INV_MAX];
     let n = inventory(nv, h, &mut ws);
     let mut used = [false; MAX_ITEMS]; let mut set = 0usize;
     let put: unsafe extern "thiscall" fn(usize, usize, i32) = core::mem::transmute(u32at(u32at(h) + 0x7dc));
@@ -451,11 +574,70 @@ pub(crate) unsafe fn ck_save() -> bool {
     true
 }
 
+/// The floor a load would find under `p`, asked the way 47's placement asks (vfunc 0x5a0 = HitmanDlc 0xfde1b10: a ray
+/// 400 cm straight down through his own vfunc 0x91c). None = no floor there; the load then keeps the height as it is.
+unsafe fn load_floor(h: usize, p: [f32; 3]) -> Option<f32> {
+    let mut r = [0u32; 0x40];                                     // the engine's ray is 0x4c bytes
+    let b = r.as_mut_ptr() as *mut u8;
+    for i in 0..3 { (b.add(4 * i) as *mut f32).write_unaligned(p[i]); }
+    (b.add(0x10) as *mut f32).write_unaligned(-400.0);
+    (b.add(0x38) as *mut f64).write_unaligned(1.0);
+    let cast: unsafe extern "thiscall" fn(usize, *mut u8) -> u32 = core::mem::transmute(u32at(u32at(h) + 0x91c));
+    if cast(h, b) & 0xff == 0 { return None; }
+    let y = (b.add(0x30) as *const f32).read_unaligned();
+    if y.is_finite() { Some(y) } else { None }
+}
+/// 47's +0x8e8 runs up to 67 cm ahead of his body while he walks, at his body's height. Going up open stairs it lies
+/// under the next steps, and the load put him on the floor below them (C3_1's stairwell: 3.3 m down, 5 of 5;
+/// tasks/notes/stairs-save.md). Where that floor is more than FLOOR_CM under the one at his feet, his body's own x / z is
+/// the place to save. No floor found = as before: the load then keeps his height (C1_4, Lee Hong's stairs: right).
+/// None = the point is good, as nearly always.
+const FLOOR_CM: f32 = 100.0;
+unsafe fn body_instead(h: usize, p: &[f32; 3]) -> Option<[f32; 2]> {
+    let vt = u32at(h);
+    if !ok(vt, 0x920) || !p.iter().all(|v| v.is_finite() && v.abs() < 1.0e7) { return None; }
+    let as_is: unsafe extern "thiscall" fn(usize) -> u32 = core::mem::transmute(u32at(vt + 0x5ac));
+    if as_is(h) & 0xff != 0 { return None; }                      // the placement asks for no floor then
+    let q = own_spot(h);
+    let (dx, dz) = (q[0] - p[0], q[2] - p[2]);
+    if !(dx * dx + dz * dz < 150.0 * 150.0) { return None; }      // (also NaN) not his body's place
+    let there = load_floor(h, *p)?;
+    let feet = load_floor(h, [q[0], p[1], q[2]])?;
+    if feet - there > FLOOR_CM { Some([q[0], q[2]]) } else { None }
+}
+/// C4_1 (12-26): from the start until 47 takes his first step his +0x8e8 stays 0 0 0 while his body (vfunc 0x190) stands
+/// by the river (-14449 303 15222); an F5 there saved 0 0 0 and the load put him in the world's middle (F9 and the main
+/// menu's Load game alike; tools/test-results probe c4save, C2_1 right). Where +0x8e8 lies more than AWAY_CM from his
+/// body (across the ground), his body's place is saved: its x / z, BODY_Y under its point (that point is 100 cm over
+/// +0x8e8's: C4_1 257 / 157 walking, C2_1 114 / 14). None = the point is good, as nearly always.
+const AWAY_CM: f32 = 150.0;
+const BODY_Y: f32 = 100.0;
+unsafe fn feet_instead(h: usize, p: &[f32; 3]) -> Option<[f32; 3]> {
+    if !ok(u32at(h), 0x194) { return None; }
+    let q = own_spot(h);
+    if !q.iter().all(|v| v.is_finite() && v.abs() < 1.0e7) { return None; }
+    let (dx, dz) = (q[0] - p[0], q[2] - p[2]);
+    if dx * dx + dz * dz < AWAY_CM * AWAY_CM { return None; }      // (NaN in p: his body's place)
+    Some([q[0], q[1] - BODY_Y, q[2]])
+}
+static CK_FEET_USED: AtomicUsize = AtomicUsize::new(0);
+/// Tests: saves that took his body's place because +0x8e8 was far from it (C4_1's start), in all.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_feet_used() -> usize { CK_FEET_USED.load(SeqCst) }
+static CK_BODY_USED: AtomicUsize = AtomicUsize::new(0);
+/// Tests: saves that took his body's place instead of the point ahead of him, in all.
+#[no_mangle]
+pub extern "system" fn c47menu_ck_body_used() -> usize { CK_BODY_USED.load(SeqCst) }
+
 /// The checkpoint record of the mission now into `ck` (no file, no counters; saves.rs uses it for its slots).
 pub(crate) unsafe fn ck_capture(nv: &Nav, ck: &mut Ck) -> bool {
     let h = hero(nv);
     if h == 0 || !ok(h, 0x3030) || ((h + 0x3024) as *const i32).read_unaligned() <= 0 { return false; }
+    // between a restart's scenes: no save without 47's items, and nothing written into `ck` (the old checkpoint stays)
+    if items_group(nv) != 0 && inventory_refused(nv, h) { return false; }
     for i in 0..3 { ck.pos[i] = f32at(h + 0x8e8 + 4 * i); }
+    if let Some(q) = feet_instead(h, &ck.pos) { ck.pos = q; CK_FEET_USED.fetch_add(1, SeqCst); }
+    if let Some([x, z]) = body_instead(h, &ck.pos) { ck.pos[0] = x; ck.pos[2] = z; CK_BODY_USED.fetch_add(1, SeqCst); }
     for i in 0..36 { ck.mtx[i] = *((h + 0x8c4 + i) as *const u8); }
     ck.hp = ((h + 0x3024) as *const i32).read_unaligned(); ck.ar = ((h + 0x3028) as *const i32).read_unaligned();
     ck.dress = [0; 48];
@@ -465,7 +647,7 @@ pub(crate) unsafe fn ck_capture(nv: &Nav, ck: &mut Ck) -> bool {
     // inventory: each item's template name + reserve ammo (an empty / failed read keeps the laptop loadout on F8)
     ck.ni = usize::MAX;
     let grp = items_group(nv);
-    let mut ws = [0usize; 64];
+    let mut ws = [0usize; INV_MAX];
     let nw = if grp != 0 { inventory(nv, h, &mut ws) } else { 0 };
     if nw > 0 {
         ck.ni = 0;
@@ -590,13 +772,34 @@ pub(crate) unsafe fn ck_start(h: usize, kill: bool) -> bool {
     if kill && !ql && !rs_kill() { return false; }
     let now = match TICKS { Some(t) => t(), None => return false };
     CK_OLD_HERO.store(old, SeqCst); CK_HERO_GONE.store(0, SeqCst); CK_WHY.store(0, SeqCst); CK_OPT_ESC.store(0, SeqCst); CK_OPT_AT.store(0, SeqCst);
+    CK_MENU_LOAD.store(0, SeqCst);
     CK_SEQ0.store(crate::airport::am_seq(), SeqCst);
     CK_ROW.store(level_row(nv), SeqCst); CK_MR_N.store(0, SeqCst);
     RS_HWND.store(h, SeqCst); RS_AT.store(now.wrapping_add(2500) as usize, SeqCst);
     // the restart route may take long: C1_4 on a busy PC needed 40 s of death screen, then the laptop (playtest 007)
     RS_UNTIL.store(now.wrapping_add(RS_BUDGET_MS) as usize, SeqCst); RS_STATE.store(if ql { 0 } else { 1 }, SeqCst);
     CK_QL_PRE0.store(if ql { crate::airport::am_pre_count() | 1 << 31 } else { 0 }, SeqCst);
-    CK_PHASE.store(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store(now as usize | 1, SeqCst); CK_STEP1.store(0, SeqCst);
+    CK_END.store(0, SeqCst); CK_S2_AT.store(0, SeqCst);
+    CK_PHASE.store(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store((now as usize).max(1), SeqCst); CK_STEP1.store(0, SeqCst);
+    ck_trace_reset(); ck_trace(1, 0);
+    true
+}
+/// saves.rs, the main menu's "Load game" (Q52): a load that starts in the main menu - straight into the menu route
+/// (phase 5: Start game -> the profile -> level-list row `row` (LEVEL_ROWS index + 1) -> Ok), then the replay as for any
+/// load. No 47 to end, no restart.
+pub(crate) unsafe fn ck_menu_start(h: usize, row: usize) -> bool {
+    if !(*core::ptr::addr_of!(CK)).valid || RS_STATE.load(SeqCst) != 0 || CK_PHASE.load(SeqCst) != 0 || row == 0 || row > LEVEL_ROWS.len() { return false; }
+    let now = match TICKS { Some(t) => t(), None => return false };
+    crate::loadscreen::ls_load_start();
+    CK_OLD_HERO.store(0, SeqCst); CK_HERO_GONE.store(1, SeqCst); CK_WHY.store(0, SeqCst); CK_OPT_ESC.store(0, SeqCst); CK_OPT_AT.store(0, SeqCst);
+    CK_SEQ0.store(crate::airport::am_seq(), SeqCst); CK_QL_PRE0.store(0, SeqCst);
+    // tests (SV_SKIP 2048): the route clicks the row below the save's - a route that went wrong (test_saves_main_menu_load_guard)
+    let click = if crate::saves::SV_SKIP.load(SeqCst) & 2048 != 0 && row < LEVEL_ROWS.len() { row + 1 } else { row };
+    CK_ROW.store(click, SeqCst); CK_MR_N.store(0, SeqCst); CK_MR_STEP.store(0, SeqCst); RS_HWND.store(h, SeqCst);
+    CK_MR_AT.store(now.wrapping_add(500) as usize, SeqCst); CK_AT.store(now.wrapping_add(RS_BUDGET_MS) as usize, SeqCst);
+    CK_END.store(0, SeqCst); CK_S2_AT.store(0, SeqCst); CK_MENU_ROUTES.fetch_add(1, SeqCst); CK_MENU_LOAD.store(row, SeqCst); CK_NAME_WRONG.store(0, SeqCst);
+    CK_PHASE.store(5, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store((now as usize).max(1), SeqCst); CK_STEP1.store(0, SeqCst);
+    ck_trace_reset(); ck_trace(1, 2);
     true
 }
 /// A QuitLevel load (bit 31) and the count of _Pre scenes pushed when it started. Playtest 022 checks (test_throw_repeat,
@@ -618,8 +821,11 @@ pub(crate) unsafe fn ck_soft_start(h: usize) -> bool {
     let now = match TICKS { Some(t) => t(), None => return false };
     crate::loadscreen::ls_load_start();
     CK_OLD_HERO.store(0, SeqCst); CK_HERO_GONE.store(0, SeqCst); CK_ROW.store(1, SeqCst); CK_OPT_ESC.store(0, SeqCst); CK_OPT_AT.store(0, SeqCst); CK_MR_N.store(0, SeqCst); RS_HWND.store(h, SeqCst);
+    CK_MENU_LOAD.store(0, SeqCst);
     CK_AT.store(now.wrapping_add(120_000) as usize, SeqCst); CK_RS2_SINCE.store(0, SeqCst);
-    CK_PHASE.store(2, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store(now as usize | 1, SeqCst); CK_STEP1.store(0, SeqCst);
+    CK_END.store(0, SeqCst); CK_S2_AT.store(0, SeqCst);
+    CK_PHASE.store(2, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_LOAD_AT.store((now as usize).max(1), SeqCst); CK_STEP1.store(0, SeqCst);
+    ck_trace_reset(); ck_trace(1, 1);
     true
 }
 
@@ -640,7 +846,7 @@ static CK_BRIEFS: AtomicUsize = AtomicUsize::new(0);
 #[no_mangle]
 pub extern "system" fn c47menu_ck_briefs() -> usize { CK_BRIEFS.load(SeqCst) }
 static CK_CUT_AT: AtomicUsize = AtomicUsize::new(0);           // next skip press allowed (ticks)
-static CK_OPT_AT: AtomicUsize = AtomicUsize::new(0);           // phase 2: a stray Options screen first seen (| 1) / last Esc
+static CK_OPT_AT: AtomicUsize = AtomicUsize::new(0);           // phase 2: a stray Options screen first seen (max 1: Q55) / last Esc
 static CK_OPT_ESC: AtomicUsize = AtomicUsize::new(0);          // this load's Escs at it
 static CK_OPT_ESCS: AtomicUsize = AtomicUsize::new(0);
 /// Tests: Escs phase 2 pressed at a stray Options screen (all loads).
@@ -697,7 +903,7 @@ pub(crate) unsafe fn ck_curtain(g: &Gl, hdc: usize) -> bool {
     if ph == 0 || ph == 4 || CK_NO_CURTAIN.load(SeqCst) != 0 { return false; }   // 5: the menu route
     let now = match TICKS { Some(t) => t(), None => return false };
     let at = CK_LOAD_AT.load(SeqCst);
-    if at == 0 || now.wrapping_sub(at as u32) > CURTAIN_MS { return false; }
+    if at == 0 || crate::saves::el(now, at as u32, 5) > CURTAIN_MS { return false; }
     if crate::loadscreen::ls_pre(g, hdc, !crate::loadscreen::ls_active()) { return false; }   // the level's own loading screen (loadscreen.rs)
     if GL_CLEAR == 0 || GL_CLEAR_COLOR == 0 {
         let gl = module(b"opengl32.dll");
@@ -721,17 +927,72 @@ pub(crate) unsafe fn ck_curtain(g: &Gl, hdc: usize) -> bool {
     true
 }
 
+// ---------------------------------------------------------------- tests: 47's health after the replay wrote it (Q18)
+// playthrough_messy C1_4 step 24 saw 47's health lower than saved after a load. Was it the load, or the game (guards
+// still shooting)? The replay notes the value it wrote and 47; the worker then watches his health for 5 s: the first
+// change (ms after the write, new value), the lowest value and how many changes, for 20 s; also the highest value, the
+// last one, whether hero() stopped being that 47, and the first 8 changes (ms << 16 | value). Read by c47menu_ck_hp.
+static HP_H: AtomicUsize = AtomicUsize::new(0);
+static HP_AT: AtomicUsize = AtomicUsize::new(0);                   // tick of the write (max 1: Q55), 0 = not watching
+static HP_W: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16]; // written, first change ms, its value, lowest, changes,
+                                                                       // highest, last, hero() changed (1) | its health << 8, 8 x change
+static HP_LAST: AtomicUsize = AtomicUsize::new(0);
+unsafe fn hp_watch_start(h: usize, hp: i32) {
+    let t = match TICKS { Some(t) => t(), None => return };
+    HP_H.store(h, SeqCst); HP_LAST.store(hp as u32 as usize, SeqCst);
+    HP_W[0].store(hp as u32 as usize, SeqCst); HP_W[1].store(0, SeqCst); HP_W[2].store(0, SeqCst);
+    HP_W[3].store(hp as u32 as usize, SeqCst); HP_W[4].store(0, SeqCst);
+    HP_W[5].store(hp as u32 as usize, SeqCst); HP_W[6].store(hp as u32 as usize, SeqCst);
+    for k in 7..16 { HP_W[k].store(0, SeqCst); }
+    HP_AT.store((t as usize).max(1), SeqCst);
+}
+unsafe fn hp_watch(now: u32) {
+    let at = HP_AT.load(SeqCst);
+    if at == 0 { return; }
+    let dt = crate::saves::el(now, at as u32, 6);
+    if dt > 20000 { HP_AT.store(0, SeqCst); return; }
+    let h = HP_H.load(SeqCst);
+    if h == 0 || !ok(h, 0x3030) { return; }
+    if HP_W[7].load(SeqCst) == 0 {
+        if let Some(nv) = &NAV {
+            let h2 = hero(nv);
+            if h2 != 0 && h2 != h && ok(h2, 0x3030) { HP_W[7].store(1 | (((h2 + 0x3024) as *const i32).read_unaligned() as u32 as usize & 0xffff) << 8, SeqCst); }
+        }
+    }
+    let hp = ((h + 0x3024) as *const i32).read_unaligned();
+    if hp as u32 as usize == HP_LAST.load(SeqCst) { return; }
+    HP_LAST.store(hp as u32 as usize, SeqCst); HP_W[6].store(hp as u32 as usize, SeqCst);
+    let n = HP_W[4].fetch_add(1, SeqCst);
+    if n == 0 { HP_W[1].store(dt as usize, SeqCst); HP_W[2].store(hp as u32 as usize, SeqCst); }
+    if n < 8 { HP_W[8 + n].store((dt as usize).min(0xffff) << 16 | (hp as u32 as usize & 0xffff), SeqCst); }
+    if hp < HP_W[3].load(SeqCst) as u32 as i32 { HP_W[3].store(hp as u32 as usize, SeqCst); }
+    if hp > HP_W[5].load(SeqCst) as u32 as i32 { HP_W[5].store(hp as u32 as usize, SeqCst); }
+}
+/// Tests: k = 0 the health the last replay wrote, 1 ms after it to the first change, 2 that value, 3 the lowest in
+/// 20 s, 4 how many changes, 5 the highest, 6 the last, 7 hero() another 47 (1 | his health << 8), 8-15 the first 8
+/// changes (ms << 16 | value) (values as i32 bits).
+#[no_mangle]
+pub extern "system" fn c47menu_ck_hp(k: usize) -> usize { if k < 16 { HP_W[k].load(SeqCst) } else { 0 } }
+
 /// Worker, every tick: after the restart, wait until the mission runs, then have the game thread replay.
 pub(crate) unsafe fn ck_tick(now: u32) {
+    hp_watch(now);
     let ph = CK_PHASE.load(SeqCst);
+    // step 2 (phases 3 / 4) has CK_S2_CAP from the last WM_CK 1 post, then the replay gives up (finding 3)
+    if ph == 3 || ph == 4 {
+        let (at, cap) = (CK_S2_AT.load(SeqCst), CK_S2_CAP.load(SeqCst));
+        if at != 0 && cap != 0 && crate::saves::el(now, at as u32, 7) > cap as u32 { ck_trace(8, ph as u32); ck_give_up(CK_END_CAP); return; }
+    }
     if ph == 0 || ph == 4 { return; }
-    let nv = match &NAV { Some(n) => n, None => { CK_PHASE.store(0, SeqCst); return } };
+    let nv = match &NAV { Some(n) => n, None => { ck_give_up(CK_END_INVALID); return } };
     let h = RS_HWND.load(SeqCst);
     if CK_HERO_GONE.load(SeqCst) == 0 {
         let old = CK_OLD_HERO.load(SeqCst);
         let hr = hero(nv);
         if hr != old || (hr != 0 && (!ok(hr, 0x3030) || ((hr + 0x3024) as *const i32).read_unaligned() <= 0)) { CK_HERO_GONE.store(1, SeqCst); }
     }
+    let sq = crate::airport::am_seq();
+    if sq != CK_TR_SEQ.swap(sq, SeqCst) { ck_trace(5, sq as u32); }
     match ph {
         1 => {
             let rs = RS_STATE.load(SeqCst);
@@ -762,14 +1023,14 @@ pub(crate) unsafe fn ck_tick(now: u32) {
                 // "restart?" box opened and restart.rs waited for its OK until it gave up. Press power again after
                 // 1.5 s (was 4 s; playtest 020 load speed).
                 let since = CK_RS2_SINCE.load(SeqCst);
-                if since == 0 { CK_RS2_SINCE.store(now as usize | 1, SeqCst); }
-                else if now.wrapping_sub(since as u32) > 1500 {
-                    rs_press(h, 0x1b, 0x01); CK_RS2_SINCE.store(now as usize | 1, SeqCst); CK_REPOWER.fetch_add(1, SeqCst);
+                if since == 0 { CK_RS2_SINCE.store((now as usize).max(1), SeqCst); }
+                else if crate::saves::el(now, since as u32, 8) > 1500 {
+                    rs_press(h, 0x1b, 0x01); CK_RS2_SINCE.store((now as usize).max(1), SeqCst); CK_REPOWER.fetch_add(1, SeqCst);
                 }
             } else { CK_RS2_SINCE.store(0, SeqCst); }
         }
         2 => {
-            if now.wrapping_sub(CK_AT.load(SeqCst) as u32) < 0x8000_0000 { CK_PHASE.store(0, SeqCst); return; }   // gave up
+            if now.wrapping_sub(CK_AT.load(SeqCst) as u32) < 0x8000_0000 { ck_give_up(CK_END_WAIT); return; }   // gave up
             // playtest 007 "no menuing through the laptop screens after a load": the fresh level's briefing laptop
             // is powered by the load itself ([Saves] AutoBriefing=1; again every 1.5 s while it stays up). Seen by its
             // buttons: laptop_up() missed it under the curtain and the load waited for the player (playtest 020).
@@ -784,8 +1045,8 @@ pub(crate) unsafe fn ck_tick(now: u32) {
             if CK_AUTO_BRIEF.load(SeqCst) != 0 && laptop_buttons(nv) {
                 let at = CK_BRIEF_AT.load(SeqCst);
                 if at == 0 { CK_BRIEF_AT.store(now.wrapping_sub(700) as usize | 1, SeqCst); }    // first press 800 ms after it shows
-                else if now.wrapping_sub(at as u32) > 1500 {
-                    rs_press(h, 0x1b, 0x01); CK_BRIEF_AT.store(now as usize | 1, SeqCst); CK_BRIEFS.fetch_add(1, SeqCst);   // (was now + 1500: wrapped - pressed every tick)
+                else if crate::saves::el(now, at as u32, 9) > 1500 {
+                    rs_press(h, 0x1b, 0x01); CK_BRIEF_AT.store((now as usize).max(1), SeqCst); CK_BRIEFS.fetch_add(1, SeqCst);   // (was now + 1500: wrapped - pressed every tick)
                 }
             } else { CK_BRIEF_AT.store(0, SeqCst); }
             // saves-solid / C5_1: the fresh mission's intro cutscene played over the load (input blocked, and it could
@@ -797,9 +1058,11 @@ pub(crate) unsafe fn ck_tick(now: u32) {
                 let (_, skipped) = crate::skip_hint::cs_skip_for_load(h);
                 if skipped { CK_CUT_AT.store(now.wrapping_add(1000) as usize | 1, SeqCst); CK_CUTSKIP.fetch_add(1, SeqCst); CK_RUN_SINCE.store(0, SeqCst); return; }
             } else if crate::skip_hint::cs_playing() { CK_RUN_SINCE.store(0, SeqCst); why(64); return; }   // just pressed: let it end
+            if crate::skip_hint::cs_playing() && CK_TR_CS.swap(1, SeqCst) == 0 { ck_trace(6, 0); }
             let hr = hero(nv);
             let why_ = if hr == 0 { 1 } else if !new_hero(hr) { 2 } else if !ok(hr, 0x3030) { 4 }
                 else if ((hr + 0x3024) as *const i32).read_unaligned() <= 0 { 8 } else if laptop_up() { 16 } else if menu_up_worker(now) { 32 } else { 0 };
+            if why_ != CK_TR_WHY.swap(why_, SeqCst) { ck_trace(2, why_ as u32); }
             if why_ != 0 {
                 CK_RUN_SINCE.store(0, SeqCst); why(why_);
                 // soak C5_1 (test_playthrough_messy seed 47, step 21): one of the briefing presses above landed just
@@ -810,25 +1073,61 @@ pub(crate) unsafe fn ck_tick(now: u32) {
                 // 1.6 s, 3 times per load at most).
                 if why_ == 32 && !laptop_buttons(nv) && CK_OPT_ESC.load(SeqCst) < 3 {
                     let at = CK_OPT_AT.load(SeqCst);
-                    if at == 0 { CK_OPT_AT.store(now as usize | 1, SeqCst); }
-                    else if now.wrapping_sub(at as u32) > 1600 {
-                        rs_press(h, 0x1b, 0x01); CK_OPT_AT.store(now as usize | 1, SeqCst);
+                    if at == 0 { CK_OPT_AT.store((now as usize).max(1), SeqCst); }
+                    else if crate::saves::el(now, at as u32, 10) > 1600 {
+                        rs_press(h, 0x1b, 0x01); CK_OPT_AT.store((now as usize).max(1), SeqCst);
                         CK_OPT_ESC.fetch_add(1, SeqCst); CK_OPT_ESCS.fetch_add(1, SeqCst);
                     }
                 } else { CK_OPT_AT.store(0, SeqCst); }
                 return;
             }
+            // 47 alive and steady for 1 s - of the LEVEL's running, not only of wall time. Soak C5_1 step 21 (2 of 7
+            // runs, 2026-12-21): the fresh level's 47 is up while its first frame has not run yet - game time 0, the
+            // mission frame count still the old level's - then the briefing laptop comes. When the laptop came later
+            // than 1 s of wall time, the replay ran in that gap: 47 placed and the dead killed before the level's start
+            // ran, which then put 47 back at the start and the dead SWAT men back up (Being.Respawn). The load trace
+            // (c47menu_ck_trace) showed it: a window opened at game 0 with no frames in it. Now the window needs 1 s of
+            // game time and 10 mission frames as well; game time going back (a new level's clock) restarts it. In a
+            // lockstep test the wall second is the short one; for a player at 10 fps the 10 frames are.
+            let gt = (crate::saves::engine_time() * 1000.0) as u32;
+            let fr = crate::items::CUI_FRAMES.load(SeqCst);
             let since = CK_RUN_SINCE.load(SeqCst);
-            if since == 0 { CK_RUN_SINCE.store(now as usize | 1, SeqCst); return; }
-            if now.wrapping_sub(since as u32) < 1000 { return; }
+            if since == 0 || gt < CK_RUN_GT.load(SeqCst) as u32 & 0x7fff_ffff {
+                CK_RUN_SINCE.store((now as usize).max(1), SeqCst); CK_RUN_GT.store(gt as usize, SeqCst); CK_RUN_FR.store(fr, SeqCst);
+                ck_trace(3, hr as u32); return;
+            }
+            if crate::saves::el(now, since as u32, 11) < 1000 { return; }
+            let (dg, df) = (gt.wrapping_sub(CK_RUN_GT.load(SeqCst) as u32 & 0x7fff_ffff), fr.wrapping_sub(CK_RUN_FR.load(SeqCst)));
+            if dg < CK_RUN_GAME_MS || df < CK_RUN_FRAMES {
+                if CK_RUN_GT.fetch_or(1 << 31, SeqCst) >> 31 == 0 { ck_trace(2, 128); CK_RUN_SLOW.fetch_add(1, SeqCst); }
+                why(128); return;
+            }
+            // tests (SV_SKIP 1024): the replay gives up here, as phase 2's 120 s cap would (test_saves_load_fail)
+            if crate::saves::SV_SKIP.load(SeqCst) & 1024 != 0 { ck_trace(8, 2); ck_give_up(CK_END_TEST); return; }
+            // review 12-23: a main-menu load replays only in the mission its route went for (levels.ini's name for the
+            // save). Another one (a row clicked wrong) -> no replay there: CK_END_LEVEL
+            let want = CK_MENU_LOAD.swap(0, SeqCst);
+            if want != 0 {
+                let print = level_print(nv);
+                CK_PRINT_HERE.store(print, SeqCst);
+                if level_row(nv) != want {
+                    CK_NAME_WRONG.store((print == CK_LEVEL.load(SeqCst)) as usize, SeqCst);
+                    ck_trace(8, 3); ck_give_up(CK_END_LEVEL); return;
+                }
+            }
             if hr == CK_OLD_HERO.load(SeqCst) { CK_REUSE.fetch_add(1, SeqCst); }
+            ck_trace(4, (df.min(0xffff) << 16) as u32 | dg.min(0xffff));
+            // the phase first, then the post: the game thread's step-1 deferral (3 -> 2) must not be overwritten by 3
+            CK_S2_AT.store((now as usize).max(1), SeqCst); CK_AT.store(now.wrapping_add(500) as usize, SeqCst); CK_PHASE.store(3, SeqCst);
             (nv.post.unwrap())(h, WM_CK, 1, 0);
-            CK_PHASE.store(3, SeqCst); CK_AT.store(now.wrapping_add(500) as usize, SeqCst);
         }
         3 => {
             crate::skip_hint::cs_skip_release(h);
             if now.wrapping_sub(CK_AT.load(SeqCst) as u32) < 0x8000_0000 {
-                (nv.post.unwrap())(h, WM_CK, 2, 0); CK_PHASE.store(4, SeqCst);
+                // 3 -> 4 only if still 3, and before the post: a step-1 deferral on the game thread (CK_PHASE 2) between
+                // this tick's read and the store used to be overwritten by 4, and nothing ever left phase 4 (finding 3;
+                // CK_S2_CAP is the net); a step-2 deferral (4 -> 3) could likewise come before the 4
+                if CK_PHASE.compare_exchange(3, 4, SeqCst, SeqCst).is_ok() { (nv.post.unwrap())(h, WM_CK, 2, 0); }
             }
         }
         5 => menu_route(nv, h, now),
@@ -1042,7 +1341,7 @@ pub(crate) unsafe fn held_restore(nv: &Nav, h: usize, ck: &Ck, v: u32) {
     let use_: unsafe extern "thiscall" fn(usize, usize) = core::mem::transmute(u32at(u32at(h) + HERO_USE_ITEM));
     let cur = held_wrapper(grp, h);
     let cur_tn = if ok(cur, 0x74) { obj_name(template_of(grp, cur)) } else { 0 };
-    let mut ws = [0usize; 64];
+    let mut ws = [0usize; INV_MAX];
     let n = inventory(nv, h, &mut ws);
     let r = if idx == 0 || idx > ck.ni.min(MAX_ITEMS) {
         // empty hands at the save: put away whatever he holds
@@ -1074,14 +1373,16 @@ pub(crate) unsafe fn ck_message(wp: usize) {
     if wp == WM_CK_PD { pd_message(); return; }                 // pause_diff.rs: the pause menu's difficulty row                   // ragdoll_pose.rs: a restored pose that went bad
     let nv = match &NAV { Some(n) => n, None => return };
     let ck = &*core::ptr::addr_of!(CK);
-    if !ck.valid { CK_PHASE.store(0, SeqCst); return; }           // (phase 4 would otherwise stay set)
+    if CK_PHASE.load(SeqCst) == 0 { return; }                    // a step that comes after the replay gave up (CK_END)
+    if !ck.valid { ck_give_up(CK_END_INVALID); return; }         // (phase 4 would otherwise stay set)
     let vt = rl(nv, VT_TLO);
     if wp == 1 {
         let h = hero(nv);
+        ck_trace(7, h as u32);
         // not 47's scene yet (hero_ids_ok): back to waiting for the running mission (a minute more at most)
         if h != 0 && !hero_ids_ok(nv, h) {
             if let Some(t) = TICKS { CK_AT.store(t().wrapping_add(60_000) as usize, SeqCst); }
-            CK_STEP1.store(0, SeqCst); CK_RUN_SINCE.store(0, SeqCst); CK_PHASE.store(2, SeqCst); CK_DEFER.fetch_add(1, SeqCst);
+            CK_STEP1.store(0, SeqCst); CK_RUN_SINCE.store(0, SeqCst); let _ = CK_PHASE.fetch_update(SeqCst, SeqCst, |p| if p == 3 || p == 4 { Some(2) } else { None }); CK_DEFER.fetch_add(1, SeqCst);   // (3 or 4: never back from a give-up)
             return;
         }
         CK_STEP1.store(1, SeqCst);
@@ -1089,6 +1390,7 @@ pub(crate) unsafe fn ck_message(wp: usize) {
         if h != 0 && ok(h, 0x3030) && sk & 32 == 0 {
             if sk & 256 == 0 { place(h, &ck.mtx, &ck.pos); }     // (tests: bit 256 = not 47's placement)
             ((h + 0x3024) as *mut i32).write_unaligned(ck.hp); ((h + 0x3028) as *mut i32).write_unaligned(ck.ar);
+            hp_watch_start(h, ck.hp);
             // a disguise: what the level start does with strHitmanDress (HitmanDlc 0xfd06840) - vfunc 0x504(dress,
             // "AllLevels/HitmanDress.zip\HitmanDress"), then the "Hitman_ChangedClothes" message for the scripts
             // ... only when he wears something else now (playtest 007: C1_4 starts 47 in a level outfit, which the
@@ -1124,24 +1426,27 @@ pub(crate) unsafe fn ck_message(wp: usize) {
         }
         CK_SHARED.store((CK_SHARED.load(SeqCst) & 0xffff) | mapped.min(0xff) << 16 | killed.min(0xff) << 24, SeqCst);
         CK_DBG.fetch_add((1 << 8) | (killed << 16), SeqCst);
+        crate::playtest::pt_rebase();                              // the session log: these are no new kills / hits
     } else if wp == 2 {
         if CK_STEP1.load(SeqCst) == 0 { return; }                  // a step 2 posted before step 1 was put off
         let h = hero(nv);
-        if h != 0 && !hero_ids_ok(nv, h) {                        // not 47's scene: again in half a second
-            if let Some(t) = TICKS { CK_AT.store(t().wrapping_add(500) as usize, SeqCst); CK_PHASE.store(3, SeqCst); }
+        // tests (SV_SKIP 512): step 2 put off for ever, as when 47's scene never comes back (test_saves_load_fail)
+        if (h != 0 && !hero_ids_ok(nv, h)) || crate::saves::SV_SKIP.load(SeqCst) & 512 != 0 {   // not 47's scene: again in half a second
+            if let Some(t) = TICKS { CK_AT.store(t().wrapping_add(500) as usize, SeqCst); let _ = CK_PHASE.compare_exchange(4, 3, SeqCst, SeqCst); }   // (not after a give-up: 0 stays)
             CK_DEFER.fetch_add(1 << 8, SeqCst);
             return;
         }
         CK_STEP1.store(0, SeqCst);
-        if crate::saves::SV_SKIP.load(SeqCst) & 64 != 0 { CK_PHASE.store(0, SeqCst); return; }
+        if crate::saves::SV_SKIP.load(SeqCst) & 64 != 0 { CK_S2_AT.store(0, SeqCst); CK_END.store(CK_END_DONE, SeqCst); CK_PHASE.store(0, SeqCst); return; }
         if ck.ni != usize::MAX && h != 0 && ok(h, 0x3030) { ck_ammo(nv, h, ck); }
         let body = &*core::ptr::addr_of!(CK_BODY);
         for i in 0..ck.n.min(MAX_DEAD) {
             let t = body[i];
-            if t == 0 || u32at(t) != vt || !ok(t, 0x900) { continue; }
+            if t == 0 || !ok(t, 0x900) || u32at(t) != vt { continue; }   // ok() first: kept since step 1
             // only a body that is more than 1 m off (it fell / slid): a ragdoll moved far tears (see step 1)
-            let p = ck.dead[i].pos; let par = u32at(t + 0x44);
-            let far = !ok(par, 0x14) || { let (x, y, z) = (f32at(par + 8) - p[0], f32at(par + 12) - p[1], f32at(par + 16) - p[2]); !(x * x + y * y + z * z < 100.0 * 100.0) };
+            // (both in the world: the group's +8 is his spot in his room, so in a room off the origin every body counted as fallen)
+            let p = ck.dead[i].pos;
+            let far = match crate::sedative::world_spot(t) { Some(w) => { let (x, y, z) = (w[0] - p[0], w[1] - p[1], w[2] - p[2]); !(x * x + y * y + z * z < 100.0 * 100.0) } None => true };
             if far { place(t, &ck.dead[i].mtx, &p); }
         }
         // stripped bodies: the engine's own MSG_ChangeNude to the body (TLO vfunc 0x268(id, 0, 0); its handler
@@ -1151,7 +1456,7 @@ pub(crate) unsafe fn ck_message(wp: usize) {
         if nude != 0 && h != 0 {
             for i in 0..ck.n.min(MAX_DEAD) {
                 let t = body[i];
-                if t == 0 || u32at(t) != vt || !ok(t, 0x900) || *((t + 0x76e) as *const u8) == 0 || u32at(t + 0x85d) != nude { continue; }
+                if t == 0 || !ok(t, 0x900) || u32at(t) != vt || *((t + 0x76e) as *const u8) == 0 || u32at(t + 0x85d) != nude { continue; }
                 if ck.dead[i].name[STRIPPED_AT] == 1 && !dress_is(t, b"Nude\0") {
                     let f: unsafe extern "thiscall" fn(usize, usize, usize, usize) = core::mem::transmute(u32at(u32at(t) + 0x268));
                     f(t, nude, 0, 0);
@@ -1163,6 +1468,8 @@ pub(crate) unsafe fn ck_message(wp: usize) {
         let ms = LAY_RAGDOLL.load(SeqCst);
         if ms != 0 && LAY_N.load(SeqCst) != 0 { LAY_STAGE.store(0, SeqCst); if let Some(t) = TICKS { LAY_AT.store((t().wrapping_add(ms as u32) | 1) as usize, SeqCst); } } else { LAY_N.store(0, SeqCst); }
         rg_restore(nv);                                          // ragdoll_pose.rs: the saved poses on the re-killed bodies
+        crate::playtest::pt_rebase();
+        CK_S2_AT.store(0, SeqCst); CK_END.store(CK_END_DONE, SeqCst);   // (before the phase: saves.rs reads CK_END once it sees 0)
         CK_PHASE.store(0, SeqCst);
     }
 }
@@ -1172,11 +1479,19 @@ pub(crate) unsafe fn ck_message(wp: usize) {
 // Start game -> the profile -> the mission's row in the level list -> Ok, then phase 2 waits for the fresh 47 as
 // after a laptop restart. Menu items are all named "Button": the screens are told apart by their buttons' places
 // (640x480 layout: main menu 4 in a row at y ~408; profile 5, one row at y < 300; level list 13 rows at x < 300).
+const VT_CHAROBJ: usize = 0x0feb_4b48;
 static CK_ROW: AtomicUsize = AtomicUsize::new(0);          // the mission's row in the level list + 1 (0 = unknown)
 static CK_MR_AT: AtomicUsize = AtomicUsize::new(0);
 static CK_MR_STEP: AtomicUsize = AtomicUsize::new(0);      // 0 cursor to the target, 1 button down, 2 button up
 static CK_MR_N: AtomicUsize = AtomicUsize::new(0);         // screen kind << 8 | clicks made on it
 static CK_MENU_ROUTES: AtomicUsize = AtomicUsize::new(0);
+/// The load in progress came through the menu route (ck_menu_start): the level-list row it went for (LEVEL_ROWS index
+/// + 1, the save's mission by levels.ini), checked against the mission reached before the replay. By mission, not by
+/// fingerprint: a mission's fingerprint changes as it runs (041: two C1_4 saves, same build and difficulty, two prints).
+static CK_MENU_LOAD: AtomicUsize = AtomicUsize::new(0);
+/// A CK_END_LEVEL refusal where the reached mission's fingerprint IS the save's: levels.ini named the wrong mission
+/// (saves.rs then forgets the name). 0 = the route went wrong; the name stays.
+pub(crate) static CK_NAME_WRONG: AtomicUsize = AtomicUsize::new(0);
 static CK_MR_CLICKS: AtomicUsize = AtomicUsize::new(0);
 /// Tests: loads that went back in through the menus | clicks made << 8 | the mission's row + 1 << 16.
 #[no_mangle]
@@ -1193,37 +1508,72 @@ unsafe fn level_row(nv: &Nav) -> usize {
         let nm = u32at(p + 0x34);
         if nm > 0x10000 && nm < 0x7fff_0000 && crate::playtest::level_from(nm, &mut lvl) { have = true; }
     });
+    // C4_1's scene names go on with '_' ("C4_1_River.zip"): level_from finds none there (12-25)
+    if !have { if let Some(l) = crate::playtest::level_from_scene() { lvl = l; have = true; } }
     if !have { return 0; }
     let n = lvl.iter().position(|&c| c == 0).unwrap_or(24);
     LEVEL_ROWS.iter().position(|r| *r == &lvl[..n]).map(|i| i + 1).unwrap_or(0)
+}
+/// A stock menu button's text (its ZCHAROBJ child, +0x44 = parent; +0x10b = char*). false = none.
+unsafe fn button_text(nv: &Nav, btn: usize, out: &mut [u8; 64]) -> bool {
+    let vt = rl(nv, VT_CHAROBJ);
+    let mut got = false;
+    for_objects(nv, &mut |t| {
+        if got || u32at(t) != vt || !ok(t, 0x10f) || u32at(t + 0x44) != btn { return; }
+        let s = u32at(t + 0x10b);
+        let mut n = 0;
+        while n < 63 && ok(s + n, 1) && *((s + n) as *const u8) != 0 { out[n] = *((s + n) as *const u8); n += 1; }
+        got = n > 0;
+    });
+    got
 }
 /// The menu screen up: (kind: 0 none / other, 1 main menu, 2 profile, 3 level list; target x, y in layout units).
 /// The target is the button the route clicks next on it (CK_MR_N counts the clicks made on this screen).
 unsafe fn menu_screen(nv: &Nav) -> (usize, f32, f32) {
     let vt = rl(nv, VT_BUTTON);
     let mut bs = [(0f32, 0f32); 32]; let mut n = 0usize;
+    let mut objs = [0usize; 32];
     for_objects(nv, &mut |b| {
         if n >= 32 || u32at(b) != vt || u32at(b + 0x3c) & SHOWN == 0 { return; }
+        if u32at(b + 0xb4) as usize == crate::saves_menu::SM_ID { return; }   // the main menu's Load game (saves_menu.rs): not a stock button
         let (ox, oy, _) = ancestry(nv, b);
-        bs[n] = (f32at(b + 8) + ox + f32at(b + 0x20), f32at(b + 0xc) + oy + f32at(b + 0x24)); n += 1;
+        bs[n] = (f32at(b + 8) + ox + f32at(b + 0x20), f32at(b + 0xc) + oy + f32at(b + 0x24)); objs[n] = b; n += 1;
     });
     let bs = &mut bs[..n];
     let bottom = bs.iter().filter(|b| b.1 > 395.0).count();
-    let is_row = |b: &(f32, f32)| b.0 < 300.0 && b.1 > 150.0 && b.1 < 395.0;
+    // a list row: left of x 300 (the bottom buttons are right of it: Credits 313, Cancel / Ok 531+), y 150..420 - the
+    // level list's last row (C5_2, centre y ~401) is below 395: it was never a row, a C5_2 load clicked Ok (12-23)
+    let is_row = |b: &(f32, f32)| b.0 < 300.0 && b.1 > 150.0 && b.1 < 420.0;
     let rows = bs.iter().filter(|b| is_row(b)).count();
     let ok_b = bs.iter().filter(|b| b.1 > 395.0).fold((0f32, 0f32), |m, b| if b.0 > m.0 { *b } else { m });
-    let clicks = CK_MR_N.load(SeqCst) & 0xff;
+    // clicks made on THIS screen: menu_route resets CK_MR_N for a new screen only after this call, so the count of
+    // the screen before must not count here (12-23: it did - the profile screen and the level list each got their Ok
+    // first, the list's Ok started its highlighted mission = the profile's current one, whatever row the save wanted)
+    let clicks_on = |kind: usize| { let m = CK_MR_N.load(SeqCst); if m >> 8 == kind { m & 0xff } else { 0 } };
     if n == 4 && bottom == 4 {
         bs.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
         return (1, bs[1].0, bs[1].1);                                  // Credits, Start game, Options, Quit game
     }
-    if n == 5 && rows == 1 {
-        if clicks == 0 { if let Some(r) = bs.iter().find(|b| is_row(b)) { return (2, r.0, r.1); } }
+    // the profile list: Delete, New, Cancel, Ok and one row per profile (12-25: two profiles were "no known screen",
+    // the load waited until it gave up). The row: the profile whose saves are listed, by name - not simply the first
+    if rows >= 1 && rows < 12 && bottom == 4 && n == rows + 4 {
+        if clicks_on(2) == 0 {
+            let mut hit = None; let mut first: Option<(f32, f32)> = None;
+            for (i, b) in bs.iter().enumerate() {
+                if !is_row(b) { continue; }
+                if first.map_or(true, |f| b.1 < f.1) { first = Some(*b); }
+                let mut nm = [0u8; 64];
+                if button_text(nv, objs[i], &mut nm) && crate::profiles::pf_is_current(&nm) { hit = Some(*b); }
+            }
+            // several profiles and none picked yet: no guess, only Ok (the list's own choice; if it has none the route
+            // ends after 4 clicks and the player is on this page)
+            if let Some(r) = hit.or(if rows == 1 { first } else { None }) { return (2, r.0, r.1); }
+        }
         return (2, ok_b.0, ok_b.1);                                    // the profile, then Ok (the rightmost)
     }
     if rows >= 12 {
         let row = CK_ROW.load(SeqCst);
-        if clicks == 0 && row != 0 {
+        if clicks_on(3) == 0 && row != 0 {
             let mut r = [(0f32, 0f32); 32]; let mut k = 0;
             for b in bs.iter() { if is_row(b) { r[k] = *b; k += 1; } }
             let r = &mut r[..k];
@@ -1236,7 +1586,7 @@ unsafe fn menu_screen(nv: &Nav) -> (usize, f32, f32) {
 }
 /// Worker, phase 5: one step of the menu route every few hundred ms.
 unsafe fn menu_route(nv: &Nav, h: usize, now: u32) {
-    if now.wrapping_sub(CK_AT.load(SeqCst) as u32) < 0x8000_0000 { CK_PHASE.store(0, SeqCst); return; }   // gave up
+    if now.wrapping_sub(CK_AT.load(SeqCst) as u32) < 0x8000_0000 { ck_give_up(CK_END_ROUTE); return; }   // gave up
     if now.wrapping_sub(CK_MR_AT.load(SeqCst) as u32) >= 0x8000_0000 { return; }
     let step = CK_MR_STEP.load(SeqCst);
     if step == 1 || step == 2 {                                        // the click, as restart.rs clicks its OK
@@ -1256,7 +1606,7 @@ unsafe fn menu_route(nv: &Nav, h: usize, now: u32) {
     let (kind, x, y) = menu_screen(nv);
     if kind == 0 { CK_MR_AT.store(now.wrapping_add(400) as usize, SeqCst); return; }   // between screens / loading
     if CK_MR_N.load(SeqCst) >> 8 != kind { CK_MR_N.store(kind << 8, SeqCst); }       // a new screen: no clicks on it yet
-    if CK_MR_N.load(SeqCst) & 0xff >= 4 { CK_PHASE.store(0, SeqCst); return; }      // the screen does not react
+    if CK_MR_N.load(SeqCst) & 0xff >= 4 { ck_give_up(CK_END_SCREEN); return; }      // the screen does not react
     match pointer(nv) {
         Some((_, px, py, root)) => {
             if let Some(nvm) = &mut *core::ptr::addr_of_mut!(NAV) { put_cursor(nvm, root, px, py, x, y); nvm.valid = false; }

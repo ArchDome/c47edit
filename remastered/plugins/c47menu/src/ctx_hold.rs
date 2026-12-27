@@ -39,6 +39,12 @@ pub(crate) unsafe fn hc_init(on: bool, ms: i32) {
     HC_MS.store(if ms > 0 && ms < 2000 { ms as usize } else { 200 }, SeqCst);
     HC_ON.store(1, SeqCst);
 }
+/// mouse_turn.rs cfg_reload (a rebind on the stock key list): the Use key again.
+pub(crate) unsafe fn hc_rescan() {
+    if HC_ON.load(SeqCst) == 0 { return; }
+    let sc = cfg_scan(b"\"DoAction\"");
+    if sc > 0 { HC_E.store(sc, SeqCst); }
+}
 
 /// A context menu could open now: something under the crosshair with entries, and it is not open yet.
 unsafe fn available() -> bool {

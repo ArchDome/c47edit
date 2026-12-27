@@ -17,6 +17,7 @@ import headless, foot_probe as fp
 from pe_util import Bin
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47turn", "Move", "FootStance", "0")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 OUT = os.path.join(TOOLS, "test-results", "foot_stance")
 RUNS = [(2, -90), (2, 90), (5, 0), (5, 25), (5, -25), (3, 0), (3, 30)]

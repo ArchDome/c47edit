@@ -20,10 +20,14 @@ from test_elevator_body_ride import CAR, MOVE_TO, houses, name, elev
 
 RUN_ALONE = True
 ASI = tc.ASI
+# the module switch (tests/mutate.py const): c47menu_el_set(0) (= --stock; the test sets it at run time, so an ini
+# sabotage would be dead)
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
 MSG_QUICK, MSG_ELEVATOR = 12, 18
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     shutil.rmtree(ts.SAVES, ignore_errors=True)
     g = headless.Game(None, cmds=["god 1", "invisible 1"], lock=True, timeout=300, own_profile=True, plugins=[ASI])
     call = lambda n, *a: g.plugin_call(ASI, n, a)

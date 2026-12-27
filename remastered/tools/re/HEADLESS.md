@@ -23,8 +23,38 @@ g.close()                            # WM_CLOSE, 0.1 s
 and draws its random numbers from game time. `g.step(frames)`, `g.advance(secs)`, and `hold()` / `press()` count
 frames; input posted between steps is read by the next frame. Two runs with the same inputs end identical (47's
 position and facing to the centimetre; `tests/test_lockstep.py`). Startup is frame-exact too: the level loads during
-engine init (before frame 1), then exactly 64 frames run before the game counts as ready (game time 2.2 s every
+engine init (before frame 1), then exactly 65 frames run before the game counts as ready (game time 65/30 = 2.1667 s every
 time) - readiness must not depend on when Python looks, because 47's 30 Hz turn logic keeps its own phase.
+**System.dll gate (2026-12-21, flaky-2):** until then a few frames ran on the REAL clock before _startup's poll patched
+the clock and the seed (game time 0.01-0.1 s at frame 1, a smoothed dt still converging), so game time at "ready" was
+2.146-2.177 s, different every run, and the NPCs' first random choices too: C4_1 soldiers were 2-30 cm apart at 2.8 s
+with identical inputs (test_hunt_ai attacked after 0.8 s in some runs, 2.6 s in others) and the strangle of
+test_garrote_camera ended on a different heading. Now deterministic games patch hitman.exe's
+`call [LoadLibraryA]("System.dll")` (0x4010c2) while suspended: a stub loads it and spins until _startup has patched
+system.dll (`GATE_SITE`). Game time is 0 at frame 1 and exactly 65/30 = 2.1667 s at ready, and two runs of C4_1 give
+the same positions of every character for 20 s (with and without c47menu). The window may already exist while the
+game thread waits there: never call a blocking window function on it during startup (SetWindowPos is ASYNC).
+The gate also wraps system.dll's window calls before its window exists, so the window was never activated at creation
+(before the gate it was, the wrappers came a few frames late; the real game's is, before any level plays). Its FIRST
+activation runs WM_ACTIVATEAPP 1, WM_ACTIVATE 1, WM_SETFOCUS, a WM_KILLFOCUS to a helper window and WM_SETFOCUS back:
+test_crouch_turn posts WM_ACTIVATE mid-crouch, and c47menu let go of the held crouch on that WM_KILLFOCUS (the stock
+Turn_90_* played). Gated games now get one WM_ACTIVATE(1) at frame 1 (lockstep) / when the window shows, like the real
+game. A gated lockstep game waits for frame 1 only after the gate is open (the outer poll opens it).
+**Several games from one Python process (2026-12-21):** `test_desktop()`, the slot handles and the kill-on-close job are
+created under one lock. test_lockstep starts its two games from two threads at once: the second thread got None from
+test_desktop() and started its game WITHOUT the hidden desktop - from an agent's shell it died at once with exit code
+0xc0000142 ("game exited during startup", about 1 run in 2 on the PC that day, the laptop flake too); from the owner's
+terminal it would have opened on the owner's screen. Now a desktop that can't be opened raises instead. The slot-handle
+race left a thread waiting on a NULL gate handle for ever ("still waiting for the slot gate" with nothing running).
+A game that dies during startup reports its exit code; "no first frame" prints every game thread's stack.
+**A message box at startup = an engine error (2026-12-21):** nobody can press OK on the hidden desktop, so the game
+waited there for ever (main thread in SoftModalMessageBox -> NtUserWaitMessage). `_startup` now looks once a second
+(`message_boxes(pid, desk)`) and fails at once with the box's text. The laptop's "no first frame" with 4 tests at once
+was "ERROR: Game Release only supports packed scenes": the test's private level copy (`rrtest_*.zip`) was GONE - a
+`remote.py` sync of the same checkout (each `remote.py run` syncs first) deleted it as "not on the PC" before the game
+opened it. Syncs now leave `remote.MADE_BY_TESTS` files alone. private_level's 12 h sweep also judged a fresh copy
+by its mtime, which shutil.copy2 takes from the source (an old cache file or TEST install level): it now uses the
+creation time, else two tests in one chapter could delete each other's fresh copy the same way.
 Uncapped: the OpenGL renderer looks up wglSwapIntervalEXT but never calls it, so the driver's vsync held every
 headless run to the monitor refresh (165 fps here at any resolution); lock mode calls wglSwapIntervalEXT(0) on the
 game thread (`game_thread_call`, a slot in the lockstep stub) -> ~600 fps in C1_4 = 20x real time.
@@ -60,8 +90,11 @@ a per-run suffix at the debugger's LOAD_DLL event (`watch.catch_crash(on_load=..
 "ZSystemClassd70", and parallel menu games no longer start each other's levels (menu_smoke uses it). Left with 4 at
 once: 1-2 clicks still miss (the profile's default level starts) - menu_smoke stays serial by default.
 Menu and laptop by mouse (lockstep): `g.menu_point(x, y)` / `g.menu_click(x, y)` put the cursor tip on a 640x480
-screenshot pixel and click. The menu cursor moves by posted deltas from the window centre, linearly (0.32 cursor px
-per posted px, `MENU_SCALE`), so the helpers slam it into the top-left corner and walk it over, one move per
+screenshot pixel and click. The menu cursor moves by posted deltas from the window centre, linearly (0.4 layout
+units per pixel of the game's own DPI-virtualised client = 0.4 * 96 / system DPI per posted px: 0.32 on the owner's
+125 % desktop, 0.4 at 100 %; `MENU_SCALE` is that fallback, and the first `menu_point` of a game MEASURES it from the
+ZWindows root cursor, +0xd6/+0xde - 2026-12-21: the owner's main monitor dropped out overnight, the remaining
+portrait display runs at 100 %, and every menu click landed 1.25x off; `RR_MENU_SCALE` forces a value), so the helpers slam it into the top-left corner and walk it over, one move per
 `MENU_FRAMES` (5) frames; button messages are posted at the centre (a (0,0) lParam would fling the cursor to the
 corner) after a short hover. From the real main menu: `w3,esc,w3,esc,w4,esc,w4,esc,w4,enter,w4,enter,w4` (two
 intros and the cinematic each need an Esc; Enter -> profile -> level list), rows at y = 190 + 18 * i
@@ -97,7 +130,7 @@ with serials at [sysmem+0x9]) for the player class vtable (HitmanDlc 0xfec9eb4, 
 keep a 3x3 rotation at +0x8c4 and the position at +0x8e8. `g.obj(ref)` resolves any script ref.
 Other characters: `g.characters()` lists every scripted character's track-link object (vtable RVA 0x20a998 - what a
 script's TrackLinkObj.Ref() resolves to) and `g.char_pos(tlo)` reads its position at [[tlo + 0x44] + 0x8] (checked:
-110 in C1_4, patrolling ones move 4-9 m in 8 s; a dragged body follows 47 at 20-40 cm, `tests/test_garrote_real.py`).
+110 in C1_4, patrolling ones move 4-9 m in 8 s; a dragged body follows 47 at 20-40 cm, `tests/garrote_setup.py`).
 
 Reverse-engineering helpers (`re/watch.py`): `watch(pid, addr, size, kind, secs)` = who reads/writes an address
 (hardware data breakpoint; DR addresses are aligned down to the size, so a 4-byte watch at +0x21 also catches
@@ -120,6 +153,77 @@ Tools built on it:
 | `python tests/test_tzun_warnings.py --speed 16` | automated behaviour test from the script log (2 s). |
 | `python re/headless_selftest.py` | background simulation, no focus stealing, two instances. |
 | `python tests/run_all.py [--compile] [--smoke]` | every `tests/test_*.py` in parallel (each on its own private level copy, `headless.private_level`) - 4 checks in 21 s. |
+
+## QA guards (2026-12-20; tasks/notes/qa-research.md top 3, rules in tasks/REVIEW_PLAN.md "Tooling")
+- **Blank captures raise.** `Game.shot(path=None, blank_ok=False, expect_change=False)` checks every picture
+  (`re/shotcheck.py`, also in hclib / h2lib / bmlib `shot`): one flat colour or smaller than 8x8 -> saved, then
+  `shotcheck.BlankShot("BLANK SHOT: ...")`. A test that WANTS a black frame (curtain, fade) passes `blank_ok=True`. A
+  picture byte-identical to the game's previous one is marked `img.info["same_as_previous"]` and logs `SHOT SAME`
+  (static menus repeat legitimately); `expect_change=True` makes that raise too.
+- **Log agrees with verdict.** run_all turns a PASS whose output matches `run_all.LOG_DENY` (Traceback, "not up
+  after", "timed out", "could not", "BLANK SHOT", "CRASHLOG: game died", ...) into `FAIL(log)` with the line shown. A
+  test accepts a phrase with one line `LOG_OK = ["phrase"]` plus a comment why. A PASS that printed `SKIP: ...` (no
+  Contracts install, opt-in) is shown as `NORUN`, not counted or cached as a pass.
+- **Can the test fail?** `python tests/lint_tests.py [name]` (static, 2 s; run_all prints its findings first): no
+  non-zero exit outside `--stock`, crash-only, FAIL printed but exit 0, docstring tolerances missing from the code.
+  Accepted exceptions with a reason: `tests/lint_tests_allow.txt`. Measurement-only tests: `MEASUREMENT_ONLY = True`.
+- **Mutation proof.** A test declares `MUTATE = [("feature_off", "recoil"), ("ini", "c47menu", "Menu", "RecoilDeg",
+  "0"), ("no_plugin", "c47menu"), ("const", "MAX_COST_MS", 0.0), ("env", "NAME", "v")]`;
+  `python tests/mutate.py recoil` runs it normally (must PASS) and once per sabotage (must FAIL, with the
+  `MUTATE applied` line seen). headless applies ini / no_plugin from env `C47_MUTATE` (`headless.mutate_plugins`).
+  Results: `test-results/mutation.json` (last proven red). Write or change a test -> run mutate on it once.
+- **Flake ledger.** Every run_all result is appended to `test-results/history.jsonl` (test, st, machine, rc, secs,
+  rerun, flaky, commit, date). `python tests/flakes.py [name] [--last 20] [--all]` = flake rate per test and machine
+  over every checkout's ledger. `tests/QUARANTINE.txt`: those tests still run and are shown (QFAIL block) but don't
+  fail the run; enter at > 10 % flaky, leave after 20 clean runs, at most 4.
+
+## Golden pictures (2026-12-21; `re/golden.py`)
+For picture tests that judge fixed pixel boxes ("the HUD ink is at (10,10)-(112,54)", `FOG_BOX`, "AO buffer rows
+y >= 60"). When the camera, FOV, resolution or load timing changes, such boxes quietly look at something else
+(2026-12-21: plugins loading before the renderer switched the real widescreen FOV on; `test_fog_grade`'s box ended
+up on a near tree trunk). A golden check of the same frame fails loudly instead, with a diff picture.
+```python
+import golden
+res["scene as blessed"] = bool(golden.check("my_test", "scene", img))           # img: g.shot(p), a PIL image or array
+res["HUD panel as blessed"] = bool(golden.check("my_test", "hud", img, region=(0, 0.5, 0.5, 1),   # fractions 0..1
+                                                masks=[(0.02, 0.6, 0.2, 0.7)]))                 # parts that change
+```
+- **Bless:** `python tests/test_my_test.py --bless` (or env `C47_BLESS=1`) writes the goldens. That run reports
+  FAIL on purpose; run again without it. Never blessed under mutate.py. Look at the blessed picture before you trust
+  it. **No golden = FAIL** ("NO GOLDEN at ... run once with --bless"), never a silent pass. A size change (other
+  resolution, widescreen on/off) = FAIL "size changed".
+- **Where:** `tools/test-results/goldens/<COMPUTERNAME>/<test>/<name>.png` + `.json` (size, date, git head, masks,
+  region). Per machine (another GPU renders other pixels), so tests that `import golden` stay on this PC
+  (`remote.local_only`). Git-ignored game imagery: never commit or upload it. Each checkout blesses its own; env
+  `C47_GOLDENS=<dir>` points a worktree at another folder (e.g. the main checkout's) on purpose.
+- **On FAIL:** `tools/test-results/golden_diff/<test>_<name>.png` = golden | now | difference x4, the changed tiles
+  boxed in red. Intended change (new look, moved camera after you re-checked the boxes): re-bless.
+- **Metric:** tiles of 16 px at 480 lines (scaled with the height; `tile=` to override). Per tile and RGB channel:
+  structure = 1 - SSIM (7x7 box windows), colour = mean |diff| / 255. A tile CHANGED when max(structure, 4 x colour)
+  > 0.02 (`TILE_LIMIT`). Score = fraction of judged tiles changed; FAIL above `LIMIT` = 4 %. Tiles more than half
+  masked (or outside `region`) are not judged. numpy + PIL only (the laptop has no cv2 / scipy).
+- **Why a fraction, not the worst tile (measured 2026-12-21, PC, C1_1 / C1_2 at 640x480, 3-6 runs each):** a
+  lockstep run's FIRST shot is usually byte-identical run to run (0 tiles), but not always (1 of 6 post_ssao runs:
+  10 tiles, under load with 4 games at once). Later shots in the same run drift: frames at dt 0 between shots still
+  advance frame-counted things (walkers, signs, leaves), so one tile can change completely (worst tile 0.235) while
+  few tiles change in all. Spread on an unchanged build: 0-25 of 1200 tiles (max 2.1 %). A known small legit
+  change, the whole scene one lockstep frame later (warm 21 instead of 20): 0.5-2.4 %. Real effect changes:
+  bloom strong 31 %, SSAO 45 %, FXAA 64 %, AO buffer view 100 %, C4_1 grade 200 % + fog follow vs stock 100 %.
+  Default-strength bloom vs off is only 2.8 %: below the limit - a golden does not see subtle effects; judge those
+  with the test's own numbers, and golden the exaggerated shot (post_bloom goldens "strong", not "on").
+- **Small things (a HUD panel):** pass `region=`: both pictures are cropped to it (tiles start at its corner), so the
+  fraction is of the panel, not the screen; use a smaller `tile=` (8) if the region is under ~10 tiles across. Mask
+  anything that counts (fps, debug numbers, clocks). Keep the region on the element itself when the camera isn't
+  pinned: tests that reach the mission through the menu (wall-clock waits) see the street behind a HUD corner shift a
+  few px run to run - hud_bars' bottom-left quarter changed 40-50 % on an unchanged build, the bars' own pixels by
+  at most 6 of 255. A region taken from the plugin's own rects (hud_bars) still catches a drawing change.
+- **Converted so far:** post_bloom / post_fxaa / post_ssao ("scene" = the first, all-off shot that the fixed HUD
+  boxes and AO rows were set on, + the effect shot), fog_grade ("scene" + "fog_box" = FOG_BOX itself + "grade200"),
+  hud_bars ("bars": the two bars, cropped to their rects, the gap masked - checks 2-3 only read the rects the plugin
+  reports, so this is the first check of what it draws). The post tests got a `MUTATE` const that leaves their effect
+  bit off (BLOOM / FXAA / AO = 0); fog_grade (STOCK) and hud_bars (ini Meter / SuspicionMeter = 0) kept theirs. All go
+  red under mutate.py with the golden lines among the failures (2026-12-21). `tests/test_golden.py` (static, 1 s)
+  checks golden.py itself: missing = FAIL, bless, masks, region, size change, no blessing under mutate.
 
 ## Second machine (the laptop) - 4 more game slots (2026-12-01)
 `tools/remote.py` adds the owner's laptop as a second pool of headless slots, and `tests/run_all.py` uses it by itself:
@@ -164,6 +268,23 @@ Tools built on it:
   re/place_near_post.py) and `remote.SHARED` files from beside the checkout into C47-slots at the same place
   (`mind palace/tools/c47_to_glb.py`, imported by re/testcopy.py). With the laptop up the RUN_ALONE chain starts AT ONCE
   here instead of after the parallel batch, while the laptop runs the rest. The summary's 3rd column says where.
+- **Laptop gaps closed (2026-12-21 nightly: 26 FLAKY laptop>pc, run time doubled):** the sync now also carries
+  mod/handmade, mod/eax_tuning.ini, plugins/*/src (static source checks), tasks/notes/training-tips.md (bundle `PARTS`)
+  and the two music previews (`remote.FROM_MAIN`: from the main checkout when a worktree lacks them). A new worktree
+  folder takes parts the bundle lacks from `C47-slots\C47` (laptop-local copy, not the network). SHARED files are
+  looked up beside the main checkout too, and never deleted there when this PC can't find them (a `.claude\worktrees`
+  sync used to delete c47_to_glb.py). `remote.LOCAL_ONLY` names what the laptop cannot do: scipy users, other Hitman
+  games' sounds, GPU pixel limits, two wall-clock tests. A long test may raise its laptop limit with one source line
+  `REMOTE_TIMEOUT = 600` (`remote.test_budget`; test_hunt_move, test_jungle_chase: 280 s there alone).
+- **Screenshots on the laptop (2026-12-20):** `tools/laptop_jobs.py` runs tests inside the test account's SIGNED-IN
+  session (sign in as c47runner on the laptop once after each boot, then switch back to your own account). It starts
+  from c47runner's Startup folder (`python remote.py runner-install` puts the .vbs there; works while paused) and
+  beats `C47-slots\jobs\runner.json` every 2 s; while that is fresh the agent hands each test to it (job files in
+  `C47-slots\jobs`) instead of running it in session 0, and `remote.local_only` lets screenshot tests go to the
+  laptop. `python remote.py caps` says whether it is up. `C47_LAPTOP_DIRECT=1` forces the old ssh-session path.
+- **Dashboard:** `pythonw tools/sysmon.pyw` - PC / laptop / Qwen load, game slots here (headless.py writes
+  `test-results/slots/<pid>.json` for each test that holds or waits for a slot), run_all progress, RAM by program;
+  logs every 2 s to `test-results/sysmon/<date>.csv`.
 - By hand: `python remote.py sync`, `python remote.py run tests/test_lockstep.py`, `python remote.py list`,
   `python remote.py drop <name>` (delete a removed worktree's laptop folder; ~0.8 GB each, the laptop has ~78 GB free).
 - Refresh the base bundle on the laptop after big changes (fewer files to send for new worktrees): make_runner_bundle
@@ -195,7 +316,7 @@ sender name the window shows (default: the checkout folder name).
 | game pauses without focus | System.dll frame function `0xffae110` waits for messages while `sysinterface+0x3991` (focus flag, set by WM_SETFOCUS / WM_ACTIVATEAPP) is 0: `jne` at `0xffae12e` -> `jmp` |
 | render DLL grabs focus and the mouse | its imports SetForegroundWindow / SetFocus / SetCapture / ClipCursor / SetCursorPos / ShowCursor -> stubs; ShowWindow -> wrapper forcing SW_SHOWNOACTIVATE. Patched the moment the DLL is mapped (2 ms polling) |
 | window visible | moved to (-4000,-4000) without activation |
-| 3+ instances crash (0xc0000005) | Sound.dll: headless runs leave `SoundDll` out of the ini (`sound=True` keeps it). 6 together start in 5.5 s. NOTE: without Sound.dll the AI hears nothing (no Msg_Sound events: footsteps, shots, impacts) - tests of AI hearing need `sound=True` (and RUN_ALONE) |
+| games with sound crash each other (0xc0000005 at sound.dll+0x764a) | Sound.dll's stream thread waits on named events (`StartStream`, `StopStream`, `TerminateStreamThread`) that all programs of the Windows session share, the owner's game too: each game with a `SoundDll` line gets its own names when the DLL is mapped (`stream_name_patches`, 2026-12-25). By default headless runs leave `SoundDll` out of the ini (`sound=True` keeps it). NOTE: without Sound.dll the AI hears nothing (no Msg_Sound events: footsteps, shots, impacts) - tests of AI hearing need `sound=True` (and RUN_ALONE) |
 | sound=True also loads the shipped plugins | the widescreen fix's ASI loader is dsound.dll (pulled in by Sound.dll), so with sound the TEST install's scripts\*.asi load like in a player's game: don't inject the same plugins too. `tests/test_real_loader.py` checks that path (loader brings c47hud/c47menu/c47turn/h1w, V and quick keys work) |
 | A posted key press does nothing | a `plugin_call()` (remote thread) between presses in lockstep makes the next posted key press get lost: in input tests read plugin exports only at the end (shot() is fine) |
 | `remote call timed out` while loading plugins | remote calls suspend every game thread; a plugin worker caught inside the loader lock (e.g. c47menu loading user32 at start) deadlocks the next remote LoadLibrary. Load c47menu (any plugin with a start-up worker) LAST. Harness-only: the real game never suspends threads |
@@ -237,7 +358,7 @@ Other findings on the way: `sysinterface+0x38f1` set = fixed 1/30 s timestep per
   (the laptop is centred in the wide logical screen like the menus; the old "4:3 laptop" note was a screenshot-crop
   artefact, see the C47_WIDE screenshots note below).
 - Lockstep `shot()` runs frames with dt = 0. Don't take one in the middle of an animation you then keep playing with
-  capture_log on: test_garrote_drag crashed the engine's pool allocator (system.dll 0ffc767e) 4/4 that way and 0/4
+  capture_log on: test_garrote_drag (removed 2026-12-20) crashed the engine's pool allocator (system.dll 0ffc767e) 4/4 that way and 0/4
   with the shot moved after the walk. Not reachable in real play (frame time is never 0).
 - Real ASI loader + sound (Game(..., sound=True) on the test install, menu keys): the game sometimes dies with an
   access violation (EIP mid-instruction in HitmanDlc 0fdb7e40, called from 0fdb72c2; registers zeroed) - also with
@@ -261,7 +382,10 @@ game input is message-based (keymaps, laptop pages); the polled path matters for
 - C47_CRASHLOG=1 (run_all sets it for every test, 2026-11-30): each game gets the crash catcher (debugger) and
   close() prints `CRASHLOG: game died - exception ... at module+offset` when the game is gone; run_all shows it in
   FLAKY / FAIL lines. Tests that attach their own debugger (watch.trace_calls) set C47_CRASHLOG=0 (one debugger
-  per process). `re/soak.py --f5` also presses F5 (checkpoint save); it shares <game>\c47_checkpoint.bin with
+  per process). "game died" = `headless.crash_verdict` (2026-12-21): an UNHANDLED (second-chance) fatal exception, an
+  NTSTATUS exit code, or a fatal exception the game caught in its last 2 s outside kernel32's IsBad*Ptr probes. Before,
+  the last handled first-chance exception of the run counted (c47menu's IsBadReadPtr probes made clean exits look like
+  crashes, tasks/notes/exit-vs-crash.md). `re/soak.py --f5` also presses F5 (checkpoint save); it shares <game>\c47_checkpoint.bin with
   tests/test_checkpoint.py - never run them together.
 
 - OPEN (2026-11-30): "read failed at 1d10a0" while the game is still ALIVE (test_shop_buy flakes; soak C2_1 on the

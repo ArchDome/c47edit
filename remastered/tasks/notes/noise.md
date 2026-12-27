@@ -81,7 +81,7 @@ test_lure already says it: without Sound.dll the AI hears nothing. The hook site
   test's copy. Its hooks check the original bytes and should stay off. If the run misbehaves, point `C47_GAME` at an
   install without that plugin.
 - noise.rs: no code change needed; its header comment is corrected.
-- Same rule for the in-game tests still to write: door_notice and any other "guards hear X" test need `sound=True`.
+- Same rule for the in-game tests still to write: any "guards hear X" test needs `sound=True`.
 
 **Breakpoint recipe (sound ON, a TEST copy, C1_2, 47 within 10 m of a guard):**
 1. Break on Sound.dll `0x0ff346d9`: an event within range was added for a listener. `esi` = the event: `+4` kind,
@@ -112,7 +112,7 @@ test_lure already says it: without Sound.dll the AI hears nothing. The hook site
 
 ## Rank 9 (thrown-item lure): first question, answered by a test (static work 2026-12-03)
 - **Question:** does a dropped item already make a sound record?
-  - If yes, rank 9 is a Guard.sdl case like `rr_door_notice.py`: react to that type near an idle guard. Script-only,
+  - If yes, rank 9 is a new sound case in Guard.sdl: react to that type near an idle guard. Script-only,
     no emitter work.
   - If no, it needs the emitter (step 5 above).
 - **New export** `c47menu_noise_types[20]` (noise.rs; counts only while `[Noise] Enabled=1`):

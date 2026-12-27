@@ -107,6 +107,23 @@ MIRRORED = [("RR_Walk_Strafe_Right_Mir", "RR_Walk_Strafe_Left", "Walk_Right", Tr
 # C47's own clips mirrored (no Contracts data): (new name, source). The reload clips are chosen per weapon type (hero
 # +0x2dc.. slots, FUN_0fda0060); c47menu dual_reload.rs swaps a queued LEFT-gun reload to "RR_Mir_" + its clip's name.
 OWN_MIRRORED = [("RR_Mir_UB_Reload_Gun", "UB_Reload_Gun"), ("RR_Mir_Ub_Reload_Gun02", "Ub_Reload_Gun02")]
+# C47's own looping clips started k frames later (no Contracts data, no mirror; anm_mirror.shift): (new name, source, k).
+# C47's Walk_Right is Walk_Left mirrored frame for frame (best_shift 0). Where its loop starts decides how the engine's
+# step analysis (vfunc 0x80c) plans the steps: as shipped the leading right foot is held ~15 frames (165 fps) late and
+# dragged back at ~2x the ground speed meanwhile (test_walk_feet --ported strafe_r 95 % 0.93 cm a frame; 0.91 with no
+# plugins at all). Scanned 2026-12-21 (StrafeRightPace=107; strafe_r slide 95 % cm a frame / test_strafe_pose mean error
+# cm / worst ankle step cm): k 4 0.14/4.1/17.1, 8 0.19/9.1/11.8, 11 0.18/9.4/16.6, 15 (= Walk_Left's foot order)
+# 0.14/8.6/19.2 (feet held ~6 frames too long, then they snap), 19 0.12/10.6/19.5, 21 0.20/6.1/18.1, 22 0.33/3.8/16.5,
+# 23 0.38/3.1/15.3, 24 1.40/8.3/13.4, 25-26 ~2.0/9+/14. Only 23 passes both (limits 0.6 / 5 / 16). Same stock animation,
+# its loop started 23 of 29 frames on. c47turn plays it in the walk-right slot with [Move] StrafeRightClip=3.
+OWN_SHIFTED = [("RR_Walk_Right_Shift", "Walk_Right", 23)]
+# C47's own full-body clips cut down to an upper-body layer (no Contracts data, same keys): (new name, source, bones).
+# Knife stab while walking (owner 12-23, c47menu knife_aim.rs): "Stabbing" animates all 29 bones, so the engine plays it
+# full-body and locks 47; the same frames on the bones of C47's own Ub_Stab_Injektion (spine, neck, head, both arms)
+# play as a layer over the walk, like the reloads. Frame numbers are kept (0..217): the stab's frame windows still fit.
+UB_BONES = ["Spine", "Spine1", "Neck", "Head", "LClavicle", "LUpperArm", "LLowerArm", "LHand", "LFinger0", "LFinger1",
+            "LFinger2", "RClavicle", "RUpperArm", "RLowerArm", "RHand", "RFinger0", "RFinger1", "RFinger2"]
+OWN_UPPER = [("RR_Stab_UB", "Stabbing", UB_BONES)]
 REF = "Walk_Forward"  # exists in both games with identical root motion: used to measure the retarget
 # Contracts clips that leave bones out are layers over a base pose (Crouch_Ambient animates only the pelvis, spine 1,
 # head and arms: in Contracts the legs come from the crouch base). A bone with no track in such a clip takes the base
@@ -364,8 +381,10 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
     st, _, _, _ = clip(c, "Stand_Relaxed")
     rest = ({b: st[b][0][0] for b in order}, {b: st[b][1][0] for b in order})
     for new, srcname, tmpl, shifted in MIRRORED:
-        if new in existing: raise SystemExit("%s already in set 0 (input already ported?)" % new)
+        # first: the walk port comes after the crouch port (installer walk_step) and does not build the source. With the checks the other way
+        # round contracts_walk failed on all 13 levels, a line in the install's output that nobody read (2026-12-25)
         if srcname not in built: print("skip %s: %s not ported" % (new, srcname)); continue
+        if new in existing: raise SystemExit("%s already in set 0 (input already ported?)" % new)
         tracks, nfr = built[srcname]
         mt = MR.mirror(tracks, order, rest)
         k = MR.best_shift(tracks, mt, order) if shifted else 0
@@ -376,8 +395,10 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
     # C47's own reload clips mirrored (owner 040: the LEFT gun of dual pistols needs its own reload, "just flip the
     # animation from the right hand"): same bones as the source clip (a layer over the walk), left <-> right swapped
     own = []
-    for new, srcname in OWN_MIRRORED:
-        if new in existing: raise SystemExit("%s already in set 0 (input already ported?)" % new)
+    for new, srcname, k in [(n, s_, None) for n, s_ in OWN_MIRRORED] + OWN_SHIFTED:
+        # C47's own clips (and the generated side steps below) are already in build_mod's levels since Q23: kept as
+        # they are, the installer's crouch step and the tests' Contracts ports add only what is missing
+        if new in existing: print("kept %s: already in this level" % new); continue
         try: sc, srec, sbones, _ = clip(c, srcname)
         except SystemExit: print("skip %s: not in this level" % srcname); continue
         nfr = srec["last_frame"] - srec["first_frame"] + 1
@@ -386,14 +407,25 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
         for b in order:                                       # bones the clip leaves out: C47's standing pose (feeds the mirror's FK only)
             if b in sc: full[b] = (list(sc[b][0]), list(sc[b][1]))
             else: full[b] = ([rest_rot[b]] * nfr, [rest_pos[b]] * nfr)
-        mt = MR.mirror(full, order, rest)
+        if k is None: mt = MR.mirror(full, order, rest)
+        else:                                                 # OWN_SHIFTED: the same clip, its loop started k frames on
+            if os.environ.get("C47_OWN_SHIFT"): k = int(os.environ["C47_OWN_SHIFT"])   # experiments only
+            mt = MR.shift(full, k)
         root = append(new, srcname, mt, nfr, [b for b in have if b != "Ground"] + (["Ground"] if "Ground" in have else []))
         own.append((new, srcname, nfr, have, mt))
+    for new, srcname, ub in OWN_UPPER:                       # upper-body layers of C47's own clips (OWN_UPPER)
+        if new in existing: print("kept %s: already in this level" % new); continue
+        try: sc, srec, _, _ = clip(c, srcname)
+        except SystemExit: print("skip %s: not in this level" % srcname); continue
+        nfr = srec["last_frame"] - srec["first_frame"] + 1
+        have = [b for b in ub if b in sc]
+        tracks = {b: (list(sc[b][0]), list(sc[b][1])) for b in have}
+        append(new, srcname, tracks, nfr, have)
+        own.append((new, srcname, nfr, have, tracks))
     # generated: a real side-step (tools/anm_sidestep.py; C47's own standing pose, no Contracts data)
     gen = []
     for new, side, tmpl in GENERATED:
-        if new in existing:
-            raise SystemExit("%s already in set 0 (input already ported?)" % new)
+        if new in existing: print("kept %s: already in this level" % new); continue
         tracks, gorder, nfr = SS.build(c, side, clip)
         if set(gorder) != set(order): raise SystemExit("bones differ: %s" % new)
         root = append(new, tmpl, tracks, nfr)
@@ -423,9 +455,9 @@ def port(c47_zip, out_zip, contracts_zip, member, game=E.TEST_GAME):
     for new, srcname, nfr, have, mt in own:                  # own mirrored clips: the same bones as the source, unit quats, mirror of the source's pose
         bc, brec, _, _ = clip(b, new); sc, srec, _, _ = clip(b, srcname)
         qerr = max(abs(math.sqrt(sum(x * x for x in q)) - 1) for r, _, _ in bc.values() for q in r)
-        okc = set(bc) == set(have) and qerr < 1e-3 and brec["last_frame"] == srec["last_frame"]
+        okc = set(bc) == set(have) and qerr < 1e-3 and brec["last_frame"] - brec["first_frame"] == srec["last_frame"] - srec["first_frame"]
         ok &= okc
-        print("%-26s %4d frames, bones %d (source %d), mirror of %s, |q|err %.4f %s" % (new, nfr, len(bc), len(sc), srcname, qerr, "" if okc else "FAIL"))
+        print("%-26s %4d frames, bones %d (source %d), from %s, |q|err %.4f %s" % (new, nfr, len(bc), len(sc), srcname, qerr, "" if okc else "FAIL"))
     if not ok: raise SystemExit("own mirrored clips FAILED")
 
 
@@ -510,7 +542,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("c47_zip"); ap.add_argument("out_zip")
     ap.add_argument("--contracts", default=CONTRACTS)
-    ap.add_argument("--own-only", action="store_true", help="no Contracts: only C47's own mirrored clips (reloads)")
+    ap.add_argument("--own-only", action="store_true", help="no Contracts: only C47's own mirrored / shifted clips (reloads, Walk_Right)")
     ap.add_argument("--member", default="SCENES/C02-1/C02-1_MAIN.ANM")
     ap.add_argument("--game", default=E.TEST_GAME, help="folder with Repeat.ANM (for PackRepeat-only levels)")
     a = ap.parse_args()

@@ -17,6 +17,7 @@ import test_skip_smith_cutscene as T
 RUN_ALONE = True
 MENU = os.environ.get("C47_OLD_ASI") or T.PLUGINS[-1]
 PLUGINS = T.PLUGINS[:-1] + [MENU]
+MUTATE = [("ini", "c47menu", "Menu", "Messages", "0")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)   # no overlay: the prompt is never drawn
 
 def counts(g):
     v = g.plugin_call(MENU, "c47menu_cutscene")

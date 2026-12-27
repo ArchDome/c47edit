@@ -16,6 +16,10 @@ import test_quick_items as Q
 from test_saves_ammo import fire
 import rr_armory_groups as RA
 
+# mutate.py: PLAY_BUILT False = the groups zip is still built and checked, but the STOCK C1_2 is played - the in-game
+# checks (given / held / fires) must catch it (the audit's proposal WEAPONS = {} left nothing to judge and passed)
+PLAY_BUILT = True
+MUTATE = [("const", "PLAY_BUILT", False)]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True
 ASI = tc.ASI
 FRESH = os.path.join(os.path.dirname(os.path.dirname(TOOLS)), "C47", "Hitman Codename 47 GOG FRESH")
@@ -78,7 +82,7 @@ def main():
         path, rel = headless.cached_level("C1_HongKong", build, key=("armory_groups", 1),
                                           depends=[SRC, os.path.join(TOOLS, "rr_armory_groups.py"), os.path.join(TOOLS, "c47lvl.py")])
         lv = RA.L.open_level(path); added = RA.weapon_groups(lv).keys(); BUTTON.update({w: b.name for w, b in RA.buttons_of(lv).items()})
-        rel = rel.replace(os.sep, "/")
+        rel = rel.replace(os.sep, "/") if PLAY_BUILT else "C1_HongKong/C1_2.zip"
     res = {"zip has them": all(w in added for w in WEAPONS)}
     g = headless.Game(rel, lock=True, timeout=300, cmds=["god 1", "invisible 1"], plugins=[ASI])
     call = lambda name, *a: g.plugin_call(ASI, name, a)

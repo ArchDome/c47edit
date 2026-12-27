@@ -35,6 +35,7 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 #[path = "../../common/build_map.rs"] mod build_map;          // per-build address shifts (GOG / Steam), generated
+#[path = "../../common/vprot.rs"] mod vprot;                  // patching that can't crash at start-up (Q28)
 pub(crate) use build_map::rb;
 mod focus;
 mod startlog;                                        // Feedback\startup_<hhmmss>.txt start-up stages (startlog.rs)
@@ -207,7 +208,8 @@ unsafe fn api() -> bool {
     let user = load(b"user32.dll\0".as_ptr());
     let ed = export(user, b"EnumDisplaySettingsA");
     if ed == 0 { return false; }
-    SLEEP = Some(core::mem::transmute(sl)); VPROT = Some(core::mem::transmute(vp)); FLUSH = fi;
+    vprot::init(vp, f(b"WriteProcessMemory"), f(b"GetEnvironmentVariableA"), sl, f(b"VirtualQuery"));   // Q28: no plugin re-protects a page
+    SLEEP = Some(core::mem::transmute(sl)); VPROT = Some(vprot::vp_fn()); FLUSH = fi;
     GMFN = Some(core::mem::transmute(gm)); GPPI = Some(core::mem::transmute(gp)); WPPS = Some(core::mem::transmute(wp));
     ENUM_DS = Some(core::mem::transmute(ed)); BADPTR = Some(core::mem::transmute(bp));
     read_ini_resolution();                              // before the game can rewrite the file
@@ -227,11 +229,8 @@ unsafe fn patch(site: usize, orig: &[u8], new: &[u8]) -> bool {
     for i in 0..orig.len() { if *p.add(i) != orig[i] { same = false; } if *p.add(i) != new[i] { done = false; } }
     if done { return true; }
     if !same { return false; }
-    let mut old = 0u32;
-    let Some(vp) = VPROT else { return false };
-    if vp(p, new.len(), 0x40, &mut old) == 0 { return false; }
-    for i in 0..new.len() { *p.add(i) = new[i]; }
-    vp(p, new.len(), old, &mut old);
+    if VPROT.is_none() { return false; }
+    if !vprot::write_code(p, new) { return false; }                 // Q28: never faults (common/vprot.rs)
     if FLUSH != 0 { let f: FnFlushIC = core::mem::transmute(FLUSH); f(-1, p, new.len()); }
     true
 }
@@ -589,24 +588,34 @@ type FnGetClassNameA = unsafe extern "system" fn(usize, *mut u8, i32) -> i32;
 static mut GCN: Option<FnGetClassNameA> = None;
 static mut GWTP: Option<unsafe extern "system" fn(usize, *mut u32) -> u32> = None;
 static mut ME_PID: u32 = 0;
-unsafe extern "system" fn find_game_cb(h: usize, _: isize) -> i32 {
+unsafe fn is_game_win(h: usize) -> bool {
     let mut pid = 0u32; (GWTP.unwrap())(h, &mut pid);
-    if pid != ME_PID { return 1; }
+    if pid != ME_PID { return false; }
     let mut b = [0u8; 32];
     let n = (GCN.unwrap())(h, b.as_mut_ptr(), 32) as usize;
-    if n >= 12 && &b[..12] == b"ZSystemClass" { FOUND_WIN.store(h, SeqCst); return 0; }
+    n >= 12 && &b[..12] == b"ZSystemClass"
+}
+unsafe extern "system" fn find_game_cb(h: usize, _: isize) -> i32 {
+    if is_game_win(h) { FOUND_WIN.store(h, SeqCst); return 0; }
     1
 }
+/// a3-frame: the last window found. Borderless mode and the background focus code ask every 10 ms; EnumWindows over
+/// every desktop window (+ 4 export look-ups) each time was 0.2-0.6 ms. A handle that is no longer a ZSystemClass
+/// window of this process (closed, or reused by another window) fails is_game_win and the full search runs again.
+static WIN_CACHE: AtomicUsize = AtomicUsize::new(0);
 /// The game window (System.dll's "ZSystemClass..." top-level window of this process; measured: not on the thread
 /// that runs the ini writer, so EnumThreadWindows there finds nothing).
 unsafe fn game_window(u: usize) -> usize {
+    let c = WIN_CACHE.load(SeqCst);
+    if c != 0 && GCN.is_some() && GWTP.is_some() && is_game_win(c) { return c; }
     let (ew, gc, tp, pid) = (export(u, b"EnumWindows"), export(u, b"GetClassNameA"), export(u, b"GetWindowThreadProcessId"),
                              export(module(b"kernel32.dll"), b"GetCurrentProcessId"));
     if ew == 0 || gc == 0 || tp == 0 || pid == 0 { return 0; }
     GCN = Some(core::mem::transmute(gc)); GWTP = Some(core::mem::transmute(tp));
     ME_PID = (core::mem::transmute::<usize, FnU32>(pid))(); FOUND_WIN.store(0, SeqCst);
     (core::mem::transmute::<usize, FnEnumWindows>(ew))(find_game_cb, 0);
-    FOUND_WIN.load(SeqCst)
+    let w = FOUND_WIN.load(SeqCst); WIN_CACHE.store(w, SeqCst);
+    w
 }
 /// Test export: make the game window topmost like a fullscreen game (from inside the process); returns its ex style.
 #[no_mangle]
@@ -937,7 +946,8 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
     let mut t = 0u32;
     while module(b"hitmandlc.dlc") == 0 && module(b"renderopengl.dll") == 0 { sleep(1); t += 1; if t > 300_000 { return 1; } }
     if !api() { return 1; }
-    if startlog::init() { startlog::stage(b"c47gfx loaded (worker running), game DLLs mapped:", Some(RGL0.load(SeqCst))); }
+    focus::early();                                          // the display mode gate, before any file is read
+    if startlog::init() { startlog::stage(b"c47gfx loaded (worker running), game DLLs mapped:", Some(RGL0.load(SeqCst))); startlog::hook_exit(); }
     focus::setup(core::ptr::addr_of!(INI) as *const u8);   // window focus / background (focus.rs)
     post::setup(core::ptr::addr_of!(INI) as *const u8);    // post-processing settings (post.rs)
     pixfmt::setup(core::ptr::addr_of!(INI) as *const u8);  // [Render] BetterDepth (pixfmt.rs)
@@ -992,6 +1002,41 @@ unsafe extern "system" fn worker(_: *mut u8) -> u32 {
 /// 512 OpenGL driver label "(recommended)".
 #[no_mangle]
 pub extern "system" fn c47gfx_state() -> usize { unsafe { STATE.load(SeqCst) | if h1w_loaded() { 256 } else { 0 } } }
+/// Test export (Q28, test_vp_race): two threads each patch one page `iters` times the way every patch site did
+/// (unprotect, write, put the protection back) through this plugin's VirtualProtect. Returns the loops both ran
+/// (2 x iters = no fault); with C47_RAW_VP=1 the game dies of an access violation instead. 0 = could not set up.
+#[no_mangle]
+pub extern "system" fn c47gfx_vp_race(iters: usize) -> usize {
+    unsafe {
+        type FnVA = unsafe extern "system" fn(*mut u8, usize, u32, u32) -> *mut u8;
+        let k = module(b"kernel32.dll");
+        let (va, ct) = (export(k, b"VirtualAlloc"), export(k, b"CreateThread"));
+        let Some(sleep) = SLEEP else { return 0 };
+        if va == 0 || ct == 0 { return 0; }
+        let page = (core::mem::transmute::<usize, FnVA>(va))(core::ptr::null_mut(), 4096, 0x3000, 0x04);
+        if page.is_null() { return 0; }
+        RACE_PAGE.store(page as usize, SeqCst); RACE_ITERS.store(iters, SeqCst); RACE_DONE.store(usize::MAX, SeqCst);
+        unsafe extern "system" fn other(_: *mut u8) -> u32 {
+            let n = vprot::race_loop(RACE_PAGE.load(SeqCst) as *mut u8, RACE_ITERS.load(SeqCst), 2);
+            RACE_DONE.store(n, SeqCst); 0
+        }
+        let ct: FnCreateThread = core::mem::transmute(ct);
+        if ct(core::ptr::null_mut(), 0, other, core::ptr::null_mut(), 0, core::ptr::null_mut()).is_null() { return 0; }
+        let mine = vprot::race_loop(page, iters, 1);
+        let mut w = 0; while RACE_DONE.load(SeqCst) == usize::MAX && w < 60_000 { sleep(1); w += 1; }
+        let theirs = RACE_DONE.load(SeqCst);
+        if theirs == usize::MAX { 0 } else { mine + theirs }
+    }
+}
+static RACE_PAGE: AtomicUsize = AtomicUsize::new(0);
+static RACE_ITERS: AtomicUsize = AtomicUsize::new(0);
+static RACE_DONE: AtomicUsize = AtomicUsize::new(0);
+/// Test export (Q28): [0] protection restores skipped, [1] write retries, [2] write failures, 3 = 1 when C47_RAW_VP=1.
+#[no_mangle]
+pub extern "system" fn c47gfx_vp_counts(i: usize) -> usize {
+    if i == 3 { return vprot::raw() as usize; }
+    if i < 3 { vprot::COUNTS[i].load(SeqCst) } else { usize::MAX }
+}
 /// Test export: number of listed modes.
 #[no_mangle]
 pub extern "system" fn c47gfx_modes() -> usize { unsafe { NMODES } }
@@ -1041,6 +1086,7 @@ pub extern "system" fn c47gfx_dpi() -> usize { DPI.load(SeqCst) }
 
 #[no_mangle]
 pub extern "system" fn DllMainCRTStartup(h: usize, reason: u32, _r: *mut u8) -> i32 {
+    if reason == 0 && !_r.is_null() { unsafe { startlog::detach(); } }   // process exit (Q40): the start-up record says so
     if reason == 1 {
         unsafe {
             dpi_aware();

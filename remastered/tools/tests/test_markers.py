@@ -17,6 +17,7 @@ import test_checkpoint as tc
 from test_profiles import key_for
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Profiles", "Enabled", "0")]   # markers draw only with a profile (markers.rs PF_ON; batch 7 notes)
 NAME = "RR Test M"
 PLUG = os.path.join(TOOLS, "test-results", "markers_plugin")
 ASI = os.environ.get("C47_SUS_ASI") or tc.ASI
@@ -35,6 +36,7 @@ def main():
     try:
         tc.run(g, 1.0)
         call("c47menu_profile_pick", g.remote.alloc(NAME.encode() + b"\0"))
+        os.makedirs(pdir, exist_ok=True)   # (the pick made it; with [Profiles] Enabled=0 it did not: judged below, not a crash)
         with open(os.path.join(pdir, "progress.ini"), "w") as f:
             f.write("[C1_1]\nSA_1=1\nBA_0=1\n[C2_1]\nSA_2=1\n[C5_2]\nBA_1=1\n")
         for s in g.MENU_TO_LEVEL_LIST.split(","):

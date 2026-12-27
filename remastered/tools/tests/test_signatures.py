@@ -25,25 +25,64 @@ class PE:
         for ins in md.disasm(self.d[o:o + 0x2000], va):
             if ins.mnemonic == "ret": return int(ins.op_str, 16) if ins.op_str else 0
 dlc, rgl, eng = PE("HitmanDlc.dlc"), PE("RenderOpenGL.dll"), PE("EngineData.dll")
+sysd = PE("system.dll")
 HERO_VT = 0x0fec9eb4
 # (what, module, address, declared stack args)
 checks = [
     ("c47menu restart hero 0x920(i32)", dlc, dlc.u32(HERO_VT + 0x920), 1),
+    ("c47menu save_state hero 0x23c(name) event slot", dlc, dlc.u32(HERO_VT + 0x23c), 1),
+    ("c47menu save_state hero 0x270(to, id, data) message", dlc, dlc.u32(HERO_VT + 0x270), 3),
+    ("c47menu save_state hero 0x26c(ref, id, data) message", dlc, dlc.u32(HERO_VT + 0x26c), 3),
+    ("c47menu save_state LevelControl2_1 Init(a, b) (hooked)", dlc, dlc.u32(0x0feb2584 + 8), 2),
+    ("c47menu save_state LevelControl1_4 Init(a, b) (hooked)", dlc, dlc.u32(0x0feb249c + 8), 2),
+    ("c47menu save_state ZITEM 0x54(ref) SetRefPosition (the jade's, argument rewritten)", dlc, dlc.u32(0x0fec78fc + 0x54), 1),
     ("c47menu dual_reload hero 0x61c() reload done (wrapped)", dlc, dlc.u32(HERO_VT + 0x61c), 0),
     ("c47menu dual_reload hero 0x6dc(item) reload this item (wrapped)", dlc, dlc.u32(HERO_VT + 0x6dc), 1),
     ("c47menu dual_reload hero 0x624(item) refill an item's clip", dlc, dlc.u32(HERO_VT + 0x624), 1),
     ("c47menu dual_reload hero 0x65c(item) reload start (wrapped)", dlc, dlc.u32(HERO_VT + 0x65c), 1),
     ("c47menu dual_reload hero 0x7d8(item) reserve ammo", dlc, dlc.u32(HERO_VT + 0x7d8), 1),
+    ("c47menu dual_reload input manager 0x24(name, caller) action pressed", sysd, 0x0ffa2380, 2),
     ("c47menu dual_reload Item 0x4c0() weapon type", dlc, dlc.u32(0x0fec78fc + 0x4c0), 0),
     ("c47menu ck hero 0x508()", dlc, dlc.u32(HERO_VT + 0x508), 0),
     ("c47menu ck hero 0x504(name, path)", dlc, dlc.u32(HERO_VT + 0x504), 2),
     ("c47menu ck hero 0x5a0(mtx, pos)", dlc, dlc.u32(HERO_VT + 0x5a0), 2),
+    ("c47menu knife_aim hero 0x190(&mtx, &pos) get", dlc, dlc.u32(HERO_VT + 0x190), 2),
+    ("c47menu knife_aim hero 0x8a8(item) the stab (wrapped)", dlc, dlc.u32(HERO_VT + 0x8a8), 1),
+    ("c47menu knife_aim hero 0x52c(clip, flags, f64 from, f64 to, f64 blend, f64 speed) play (wrapped)", dlc, dlc.u32(HERO_VT + 0x52c), 10),
+    ("c47menu knife_aim hero 0x8a0(4 event args) blade test (wrapped)", dlc, dlc.u32(HERO_VT + 0x8a0), 4),
     ("c47menu ck/saves character (TLO) 0x5a0(mtx, pos) bodies + living", dlc, dlc.u32(0x0feca998 + 0x5a0), 2),
     ("c47menu saves character (TLO) 0x190(&mtx, &pos) get", dlc, dlc.u32(0x0feca998 + 0x190), 2),
     ("c47menu drop_spot Item 0x160(&mtx, &pos) (stub jumps to it from the drop 0xfd9e5c9)", dlc, dlc.u32(0x0fec78fc + 0x160), 2),
+    ("c47menu wall_blood shot 0x468(hit record) impact (wrapped)", dlc, dlc.u32(0x0fec9db4), 1),
+    ("c47menu wall_blood TLO 0x6c0(&out, &pos, &dir) zone", dlc, dlc.u32(0x0feca998 + 0x6c0), 3),
+    ("c47menu wall_blood hero 0x6c0(&out, &pos, &dir) zone", dlc, dlc.u32(HERO_VT + 0x6c0), 3),
+    ("c47menu wall_blood weapon 0x4e0(f32 distance) damage", dlc, dlc.u32(0x0fec827c + 0x4e0), 1),
+    ("c47menu wall_blood ZSTDOBJ 0x324(kind) is", dlc, dlc.u32(0x0fec46c8 + 0x324), 1),
+    ("c47menu wall_blood ZSTDOBJ 0x330(poly, 1) material", dlc, dlc.u32(0x0fec46c8 + 0x330), 2),
+    ("c47menu wall_blood ZSTDOBJ 0x3c4(&point, &normal, poly)", dlc, dlc.u32(0x0fec46c8 + 0x3c4), 3),
+    ("c47menu wall_blood ZSTDOBJ 0x178(&pos) get", dlc, dlc.u32(0x0fec46c8 + 0x178), 1),
+    ("c47menu wall_blood ZSTDOBJ 0x180(&mtx) get", dlc, dlc.u32(0x0fec46c8 + 0x180), 1),
+    ("c47menu wall_blood ZSTDOBJ 0x14c(&pos) set", dlc, dlc.u32(0x0fec46c8 + 0x14c), 1),
+    ("c47menu wall_blood ZSTDOBJ 0x148(&mtx) set", dlc, dlc.u32(0x0fec46c8 + 0x148), 1),
+    ("c47menu wall_blood ZSTDOBJ 0x1b0(&point) world to local", dlc, dlc.u32(0x0fec46c8 + 0x1b0), 1),
+    ("c47menu wall_blood ZSTDOBJ 0x1c0(&dir) world to local", dlc, dlc.u32(0x0fec46c8 + 0x1c0), 1),
+    ("c47menu wall_blood ZSTDOBJ 0x220(set, clear) flags", dlc, dlc.u32(0x0fec46c8 + 0x220), 2),
+    ("c47menu wall_blood ZSTDOBJ 0x450(surface, corners, &dir, &centre, f32 half, tex) cut a decal", dlc, dlc.u32(0x0fec46c8 + 0x450), 6),
+    ("c47menu wall_blood ZSTDOBJ 0x368(1) delete", dlc, dlc.u32(0x0fec46c8 + 0x368), 1),
+    ("c47menu wall_blood group 0x444(name, class, 0) new object", dlc, 0x0fd6c5f0, 3),
+    ("c47menu wall_blood group 0x3fc(name, 0) find", dlc, 0x0fd6ecc0, 2),
+    ("c47menu wall_blood engine data 4(ref, f32, i32, i32, 0, timed) decal manager", eng, 0x0ff645d0, 6),
+    ("c47menu footstep_turn TLO 0x888() walk + root motion (wrapped)", dlc, dlc.u32(0x0feca998 + 0x888), 0),
+    ("c47menu footstep_turn TLO 0x8ac() what he sees (wrapped)", dlc, dlc.u32(0x0feca998 + 0x8ac), 0),
+    ("c47menu footstep_turn TLO 0x82c(clip, flags, own, f64 from, f64 to, f64 speed) play", dlc, dlc.u32(0x0feca998 + 0x82c), 9),
+    ("c47menu footstep_turn TLO 0x824(clip) its record", dlc, dlc.u32(0x0feca998 + 0x824), 1),
+    ("c47menu footstep_turn TLO 0x160(&mtx, &pos) set", dlc, dlc.u32(0x0feca998 + 0x160), 2),
+    ("c47menu footstep_turn TLO 0x1a0(&dir) to the world", dlc, dlc.u32(0x0feca998 + 0x1a0), 1),
     ("c47menu disarm TLO 0x7ac() detach the hand item (the dead-guard drop)", dlc, dlc.u32(0x0feca998 + 0x7ac), 0),
     ("c47menu disarm Item 0x4a8(state, block)", dlc, dlc.u32(0x0fec78fc + 0x4a8), 2),
     ("c47menu fp_hands hero 0x5b0(bit, item) queue an action", dlc, dlc.u32(HERO_VT + 0x5b0), 2),
+    ("c47menu fp_hands hero 0x554(saved pose, f64 weight) blend it back in (wrapped)", dlc, dlc.u32(HERO_VT + 0x554), 3),
+    ("c47menu fp_hands 0xfdb4b30(flag) model-space bones from the relative ones", dlc, 0x0fdb4b30, 1),
     ("c47menu fp_hands hero 0x790() right-hand item type", dlc, dlc.u32(HERO_VT + 0x790), 0),
     ("c47menu fp_hands hero 0x794() left-hand item type", dlc, dlc.u32(HERO_VT + 0x794), 0),
     ("c47menu disarm Item 0x4c4(owner, p, b)", dlc, dlc.u32(0x0fec78fc + 0x4c4), 3),
@@ -56,13 +95,20 @@ checks = [
     ("c47menu disarm Item 0x284(name) remove component", dlc, dlc.u32(0x0fec78fc + 0x284), 1),
     ("c47menu disarm character (TLO) 0x690(name) find clip", dlc, dlc.u32(0x0feca998 + 0x690), 1),
     ("c47menu disarm TLO 0x78c() hand item (test export)", dlc, dlc.u32(0x0feca998 + 0x78c), 0),
+    # saves.rs (Q26 / Q45, added by a3-sigs after the 12-23 review)
+    ("c47menu saves TLO 0x884() walk result handler (pw_sweep, walker_watch)", dlc, dlc.u32(0x0feca998 + 0x884), 0),
+    ("c47menu saves SetObjective 0x0fd07530(name, done) (stdcall)", dlc, 0x0fd07530, 2),
+    ("c47menu saves objective serializer 0x0fd23720 (fastcall ecx buf, edx size)", dlc, 0x0fd23720, 0),
+    ("c47menu saves C1_3 LevelControl event (vt 0x0feb23b4+0x2c)(ev) (hooked)", dlc, dlc.u32(0x0feb23b4 + 0x2c), 1),
     ("c47menu disarm / hunt ref -> object 0x0fdf3380 (fastcall, ecx = ref)", dlc, 0x0fdf3380, 0),
     ("c47menu badass TLO 0x6c0(out, &pos, &dir) hit zone", dlc, dlc.u32(0x0feca998 + 0x6c0), 3),
     ("c47menu ck hero 0x7d8(w)", dlc, dlc.u32(HERO_VT + 0x7d8), 1),
     ("c47menu ck hero 0x7dc(w, n)", dlc, dlc.u32(HERO_VT + 0x7dc), 2),
     ("c47menu ck hero 0x268(id, p, p2)", dlc, dlc.u32(HERO_VT + 0x268), 3),
     ("c47menu ck Die native()", dlc, 0x0fe009c0, 0),
-    ("c47menu knives / syringe test TLO message handler (id, block)", dlc, 0x0fdf34d0, 2),
+    ("c47menu knives / syringe test / stun gun TLO message handler (id, block)", dlc, 0x0fdf34d0, 2),
+    ("c47menu stungun hero 0x818() fire (wrapped)", dlc, dlc.u32(HERO_VT + 0x818), 0),
+    ("c47menu stungun character (TLO) 0x47c(name) find clip", dlc, dlc.u32(0x0feca998 + 0x47c), 1),
     ("c47menu throw_any impact sound: group 0x3b8 play sound at (mat, pos, ref, 0, 0, 0)", dlc, 0x0fd6ffc0, 6),
     ("c47menu throw_any impact sound: handle resolve (ecx = handle)", dlc, 0x0fe4f730, 0),
     ("c47menu knives character (TLO) 0x8e4(name) PlaySound", dlc, dlc.u32(0x0feca998 + 0x8e4), 1),
@@ -80,14 +126,29 @@ checks = [
     ("c47menu elevator knife Item 0x4a0() sound info (SetSndInfo)", dlc, dlc.u32(0x0fec78fc + 0x4a0), 0),
     ("c47menu elevator knife Item 0x248(name, n) QRigidBody", dlc, dlc.u32(0x0fec78fc + 0x248), 2),
     ("c47menu elevator knife car room (ZROOM 0x0fec3510) 0x190(&mtx, &pos) get", dlc, dlc.u32(0x0fec3510 + 0x190), 2),
+    ("c47menu keyhole door geometry (0x0febfe48, C1_4 DDoor12_03) 0x190(&mtx, &pos) get", dlc, dlc.u32(0x0febfe48 + 0x190), 2),
+    ("c47menu coin hero 0x10c(0) his room", dlc, dlc.u32(HERO_VT + 0x10c), 1),
+    ("c47menu coin ZROOM 0x3a0(&mtx, &pos, sound ref) a 3D sound", dlc, dlc.u32(0x0fec3510 + 0x3a0), 3),
+    ("c47menu coin ZROOM 0x1b0(&pos) world -> room", dlc, dlc.u32(0x0fec3510 + 0x1b0), 1),
+    ("c47menu coin ZSTDOBJ 0x160(&mtx, &pos) world place", dlc, dlc.u32(0x0fec46c8 + 0x160), 2),
+    ("c47menu coin ZSTDOBJ 0x214(hide)", dlc, dlc.u32(0x0fec46c8 + 0x214), 1),
+    ("c47menu coin StateEquipment 0x8(a, b) the shop's fill (hooked)", dlc, dlc.u32(0x0feb69b0 + 0x8), 2),
+    ("c47menu coin StateEquipment 0xbc(f64) 47's money", dlc, dlc.u32(0x0feb69b0 + 0xbc), 2),
     ("c47menu elevator sill car room (ZROOM) 0x43c(geom, 0, 0) take a child (47's drop 0x0fd9e516)", dlc, dlc.u32(0x0fec3510 + 0x43c), 3),
     ("c47turn swap_slot hero 0x80c(slot, 1) per-slot step analysis (SlotRecalc)", dlc, dlc.u32(HERO_VT + 0x80c), 2),
+    ("c47turn heavy_in_hand hero 0x78c() right-hand item (HeavyWalk)", dlc, dlc.u32(HERO_VT + 0x78c), 0),
     ("c47turn feet hero 0x86c(mat, pos) foot plant / unplant (hooked slot)", dlc, 0x0fdeea00, 2),
+    ("c47menu saves_menu Intro state 0x94(button, arg) main-menu button handler (hooked slot)", dlc, dlc.u32(0x0feb5044 + 0x94), 2),
     ("c47turn feet hero 0x918(pos, out) floor height", dlc, dlc.u32(HERO_VT + 0x918), 2),
     ("c47turn feet hero 0x888(mat, pos) balance test", dlc, dlc.u32(HERO_VT + 0x888), 2),
     ("c47turn feet foot link 0x30(mat out, pos out, mat, pos) get", dlc, dlc.u32(0x0fec9874 + 0x30), 4),
     ("c47turn feet foot link 0x4c(mat, pos, f64) set", dlc, dlc.u32(0x0fec9874 + 0x4c), 4),
     ("c47turn feet foot link 0x54(parent) attach", dlc, dlc.u32(0x0fec9874 + 0x54), 1),
+    ("c47turn crouch_legs hero 0x734(0, pos, f64 blend, 0) left leg IK on (hooked slot)", dlc, 0x0fda0b40, 5),
+    ("c47turn crouch_legs hero 0x738(0, pos, f64 blend, 0) right leg IK on (hooked slot)", dlc, 0x0fda0ec0, 5),
+    ("c47turn crouch_legs hero 0x73c(f64 blend, 0) left leg IK off", dlc, dlc.u32(HERO_VT + 0x73c), 3),
+    ("c47turn crouch_legs hero 0x740(f64 blend, 0) right leg IK off", dlc, dlc.u32(HERO_VT + 0x740), 3),
+    ("c47turn crouch_legs hero 0x848(slot out, f64, n, pos) move clip phase (hooked slot)", dlc, 0x0fde1fa0, 5),
     ("c47menu subtitles SubTitles window 0x214(hide)", dlc, dlc.u32(0x0feba088 + 0x214), 1),
     ("c47menu ck Items_Group 0x3fc(name, 0)", dlc, dlc.u32(0x0febfe48 + 0x3fc), 2),
     ("c47gfx cloud_speed ScrollTexture update (ecx), patch at +0x1c7 fsub/fst", dlc, 0x0fe303b0, 1),
@@ -132,9 +193,26 @@ checks = [
     ("c47menu native_keys page 0xd8() duplicates (wrapped)", dlc, dlc.u32(0x0feb5aac + 0xd8), 0),
     ("c47menu native_keys ZBUTTON 0x4c4() id", dlc, dlc.u32(0x0feb8be8 + 0x4c4), 0),
     ("c47menu native_keys ZScrollArea 0x498(pos, update) scroll the key list", dlc, dlc.u32(0x0febb4a4 + 0x498), 2),
+    ("c47menu dual_buy page 0x30() the laptop closes (wrapped)", dlc, dlc.u32(0x0feb69b0 + 0x30), 0),
+    ("c47menu dual_buy page 0x80() build (wrapped)", dlc, dlc.u32(0x0feb69b0 + 0x80), 0),
+    ("c47menu dual_buy page 0x84(arg) activate (wrapped)", dlc, dlc.u32(0x0feb69b0 + 0x84), 1),
+    ("c47menu dual_buy page 0x94(button, arg) (wrapped)", dlc, dlc.u32(0x0feb69b0 + 0x94), 2),
+    ("c47menu dual_buy page 0xbc(f64) money", dlc, dlc.u32(0x0feb69b0 + 0xbc), 2),
+    ("c47menu dual_buy page 0xfd32c60(flags) tick / untick a row", dlc, 0x0fd32c60, 1),
+    ("c47menu dual_buy ZBUTTON 0x498(state)", dlc, dlc.u32(0x0feb8be8 + 0x498), 1),
+    ("c47menu dual_buy 0xfe7fc40(name) add to the bought items", dlc, 0x0fe7fc40, 1),
 ]
 VT_CFG = 0x0feb5b88                       # c47gfx: the Graphics screen (StateConfigDisplay)
 checks.append(("c47gfx screen (vt+0xc0)() changed", dlc, dlc.u32(VT_CFG + 0xc0), 0))
+# playtest.rs: the music player's mood call ([sysi+0x38f5]+0x1c; HitmanDlc calls vfunc 0x104(5) for the menu theme), hooked
+# for the session log. Sound.dll vtable 0x0ff50bfc (0x0ff51024 / 0x0ff51288 share the slot); live games here have no Sound.dll.
+snd = PE("Sound.dll")
+checks.append(("c47menu playtest music player 0x104(mood) (hooked)", snd, snd.u32(0x0ff50bfc + 0x104), 1))
+# bomb_save.rs (C2_2's bomb after a load): event by name on 47 and on the TimerBox (ZSTDOBJ), the TimerBox's messages
+checks.append(("c47menu bomb_save hero 0x23c(name) event slot", dlc, dlc.u32(HERO_VT + 0x23c), 1))
+checks.append(("c47menu bomb_save ZSTDOBJ 0x23c(name) event slot", dlc, dlc.u32(0x0fec46c8 + 0x23c), 1))
+checks.append(("c47menu bomb_save ZSTDOBJ 0x270(to, id, data) message", dlc, dlc.u32(0x0fec46c8 + 0x270), 3))
+checks.append(("c47menu bomb_save ZSTDOBJ 0x26c(ref, id, data) message", dlc, dlc.u32(0x0fec46c8 + 0x26c), 3))
 
 class Live:
     """Functions only reachable through live objects: a short lockstep boot."""
@@ -157,9 +235,11 @@ try:
                ("c47menu npc_collide scene 0x3dc(iterator) release", live, vf(scene, 0x3dc), 1),
                ("c47menu ck mgr 0xf8(name, file, line)", live, vf(mgr, 0xf8), 3),
                ("c47menu ck mgr 0x30() db", live, vf(mgr, 0x30), 0),
+               ("c47menu save_state db 0x5c(name, v) set bool", live, vf(g.remote.call(vf(mgr, 0x30), (), this=mgr), 0x5c), 2),
                ("c47menu airport mgr 0x88(name, 0, 0) load scene (hooked)", live, vf(mgr, 0x88), 3)]
     db = g.remote.call(vf(mgr, 0x30), (), this=mgr)
     checks.append(("c47menu ck db 0x9c(name, &ref)", live, vf(db, 0x9c), 2))
+    checks.append(("c47menu bomb_save db 0x64(name, f, 3) set float", live, vf(db, 0x64), 3))
     bad = 0
     for what, m, va, n in checks:
         r = m.first_ret(va); okk = r == 4 * n; bad += not okk

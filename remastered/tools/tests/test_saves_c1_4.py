@@ -20,6 +20,10 @@ import test_saves as ts
 import test_saves_alert as ta
 
 RUN_ALONE = True
+# mutate.py: [Saves] Members=0 (saves.rs:152 SV_MEM_ON: no member block written back) -> red at "her iPositionState
+# back" / the Madam's ints; saves off -> red at "saved" / "load done". The plugin copy is private (test-results), so
+# the ini edit reaches it
+MUTATE = [("ini", "c47menu", "Saves", "Members", "0"), ("feature_off", "saves")]
 TL = []                                               # timeline of the load (--trace)
 MANUAL = [0]                                          # briefing-laptop presses the test had to make
 ASI = tc.ASI
@@ -44,7 +48,7 @@ def plugin_copy():
     """The plugin in a folder of its own with the test install's c47menu.ini + [Menu] LoadScreen=1 (default off) and a
     test tone as the loading track - c47menu reads the ini next to the .asi."""
     import math, wave
-    d = os.path.join(TOOLS, "test-results", "saves_c1_4_plugin"); os.makedirs(d, exist_ok=True)
+    d = os.path.join(TOOLS, "test-results", "saves_c1_4_plugin" + ("_2" if os.environ.get("C47_GAME") else "")); os.makedirs(d, exist_ok=True)
     shutil.copy2(tc.ASI, os.path.join(d, "c47menu.asi"))
     ini = open(os.path.join(headless.GAME, "scripts", "c47menu.ini"), encoding="latin-1").read()
     track = os.path.join(d, "track.wav")
@@ -61,7 +65,7 @@ def to_level(g, row=4):
         if s.startswith("w"): g.advance(float(s[1:]))
         else: g.press(s); g.advance(0.4)
     for k in ["arrowdown"] * (row + 1) + ["enter", "enter"]: g.press(k); g.advance(0.6)
-    g.advance(4); g.press("esc"); g.advance(10)
+    g.advance(4); g.briefing_power(); g.advance(10)
 
 def moved(g, secs):
     """{character name: cm moved (x/z) over `secs` of game time}, living characters only."""
@@ -97,7 +101,7 @@ def wait_load(g, call, loads0, tag):
                     n2[0] += 1
                     if n2[0] in (2, 5):
                         os.makedirs(os.path.join(TOOLS, "test-results"), exist_ok=True)
-                        g.shot().save(os.path.join(TOOLS, "test-results", "saves_c1_4_rs2_%d.png" % n2[0]))
+                        g.shot(blank_ok=True).save(os.path.join(TOOLS, "test-results", "saves_c1_4_rs2_%d.png" % n2[0]))
             except TimeoutError: TL.append((round(last_ph - t0, 1), "(remote call timed out)"))
         # no plugin calls during the restart: a remote call is a new thread, which waits for the loader lock the level
         # load holds - the test (and so the lockstep game) then stood still for a minute per call
@@ -173,7 +177,7 @@ def main():
         def save_load(tag):
             """F5, F9 through the restart; the checks of the load itself. -> (characters, states) after it"""
             g.press("f5"); tc.run(g, 1.5)
-            checks[tag + ": saved"] = len(glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)) >= 1
+            checks[tag + ": saved"] = len(ts.quick_saves()) >= 1
             save_pos = np.array(g.hero_pos())
             loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
             g.take_log(); g.press("f9"); T0[0] = time.time()
@@ -250,6 +254,7 @@ def main():
                 still = {n: w1[n][1] for n in w0 if n in w1 and np.linalg.norm(w0[n][0] - w1[n][0]) < 30}
                 print("REF waiters (round %d): flagged %d, still waiting and under 30 cm after 8 s: %d %s" % (rnd, len(w0), len(still), still))
                 tc.run(g, 20.0)
+        pos_room = np.array(g.char_pos(lei))          # again: she may have set off in the seconds since (laptop 12-26: 628 cm, no fault of the load)
         cs2, after = (tc.chars(g), states(g)) if os.environ.get("C1_4_REF") else save_load("rollback")      # C1_4_REF=1: no save / load (reference: who idles that long anyway?)
         lei_now = np.array(g.char_pos(cs2.get("Concubine"))) if cs2.get("Concubine") else None   # before she walks on
         mb1 = g.p.u32(g.p.u32(cs2["BrothelMadame"] + 0xa43) + 0xe0)

@@ -20,6 +20,8 @@ from c47_transplant import find_by_suffix
 import build_mod as B
 
 RUN_ALONE = True
+YES = True   # the choice the "silverballer = yes" build gets; tests/mutate.py: False = the build ignoring the choice
+MUTATE = [("const", "YES", False)]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 OUT = os.path.join(TOOLS, "test-results", "gun_choice")
 FRAME, SLIDE, SLIDE2 = B.SILVERBALLER_PARTS[:3]
 SD = B.SILVERBALLER_PARTS[3]
@@ -41,6 +43,20 @@ def build(choice):
     B.patch_locale(os.path.join(B.HANDMADE, "Setup", "locale.zip"), loc)
     return out, notes, names(loc)
 
+def shop_pistols():
+    """C1_2's hand-made laptop has a Silverballer in both pistol previews; with the original guns its shop must show the
+    game's own Hardballer and Beretta 92SD (2026-12-24). build_mod's step on a copy, compared with the clean laptop."""
+    import shutil
+    import rr_laptop_silverballer as R
+    rel = os.path.join("C1_HongKong", "C1_2_Laptop.zip"); clean = os.path.join(B.FRESH, rel); z = os.path.join(OUT, "C1_2_Laptop.zip")
+    shutil.copy2(os.path.join(B.HANDMADE, rel), z); same = lambda: [mesh(S.Level(z), s) == mesh(S.Level(clean), s) for s in (R.HIRES, R.SD_HIRES)]
+    before = same(); R.stock_pistols(z, clean, B.FRESH); after = same()
+    built = os.path.join(B.RELEASE, rel); note = ""
+    if os.path.exists(built) and not B.load_features(B.FEATURES).get("silverballer"):
+        z = built; b = same(); note = "; build/release %s" % b; after += b
+    print("original guns, C1_2 shop previews = the game's own: hand-made file %s, after the build's step %s%s" % (before, after[:2], note))
+    return all(after)
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     hm = S.Level(B.HARDBALLER_DONOR); sbd = S.Level(B.SILVERBALLER_DONOR)
@@ -57,7 +73,7 @@ def main():
     good = all(same.values()) and o_names == FRESH_NAMES and not any("icon" in n for n in o_notes)
     print("original: hand-made hi-res parts %s; names %s; notes %s" % (same, o_names, [n for n in o_notes if "model" in n or "icon" in n or "SD" in n]))
     ok = ok and good
-    s_zip, s_notes, s_names = build(True)
+    s_zip, s_notes, s_names = build(YES)
     lv = S.Level(s_zip)
     nframe = len(mesh(lv, FRAME)) // 12; nslide = len(mesh(lv, SLIDE)) // 12
     sd_same = mesh(lv, SD) == mesh(sbd, SD) + (mesh(sbd, SD + "_Slide") if baked else b"")
@@ -66,6 +82,7 @@ def main():
     print("silverballer: frame %d verts, slide %d (final model 540, + 347 when baked / 347), SD from C1_3 %s; names %s; notes %s"
           % (nframe, nslide, sd_same, s_names, [n for n in s_notes if "model" in n or "icon" in n or "SD" in n]))
     ok = ok and good
+    good = shop_pistols(); ok = ok and good
     if "--no-game" not in sys.argv:
         import test_glb_import as T
         ok = T.part3(o_zip, key="gun_choice_original", out=os.path.join(OUT, "original")) and ok

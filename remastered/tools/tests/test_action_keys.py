@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 import numpy as np
 from pe_util import Bin
+MUTATE = [("no_plugin", "c47menu"), ("ini", "c47turn", "Move", "SprintBreaksDrag", "0"), ("ini", "c47menu", "Menu", "BulletTimeKey", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = False
 os.environ.setdefault("C47_CRASHLOG", "0")
 PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")

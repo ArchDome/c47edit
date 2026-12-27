@@ -31,6 +31,7 @@
 //! core and the GPU. The harness's own patch is the plain `jne` -> `jmp` at 0xffae12e (no sleep).
 //!
 //! Settings: c47gfx.ini next to the plugin, [Window] FocusFix=1, RunInBackground=1, BackgroundFps=30, ConsoleScale=0,
+//! FullscreenFallback=0 (g_cds: 1 = borderless for this run when Windows refuses fullscreen),
 //! ScreenSway=1, SwayStrength=50 (sway.rs) (missing = these).
 //! Env (tests): C47GFX_ASSUME_FOCUS=1 (set by the harness for every test game: posted test input must reach a game on
 //! the hidden desktop, which is never in front) = treat the game as always in front; C47GFX_FOCUS_FIX=0 = gates off
@@ -114,20 +115,97 @@ unsafe extern "system" fn g_cc(r: usize) -> usize {
 }
 /// ChangeDisplaySettingsA gate: borderless mode never switches the display mode (borderless.rs).
 /// A failed switch TO fullscreen is retried for up to ~3 s (owner, playtest 030: "Unable to switch to fullscreen"
-/// at start after a resolution change, the second start worked: the display was still busy restoring the previous
-/// exit's mode, and RenderOpenGL 0xfb9b8.. throws after two immediate tries).
+/// at start, the second start worked; RenderOpenGL 0xfb720b0 throws after two immediate tries).
+/// It came back in playtest 042 with the retries in, so (12-24): every switch is written to the start-up record
+/// (startlog.rs): size, depth, Windows' answer (0 ok, -1 failed, -2 = BADMODE: no such mode), retries; a wrong size is
+/// put right first (real_size below: a cause the retries can never cure); and [Window] FullscreenFallback=1 (default 0:
+/// the owner has not decided) starts borderless for this run when the last retry failed too.
 pub(crate) static CDS_RETRIES: AtomicUsize = AtomicUsize::new(0);
+static FALLBACK: AtomicUsize = AtomicUsize::new(0);     // ini [Window] FullscreenFallback
+static READY: AtomicUsize = AtomicUsize::new(0);        // the ini has been read (setup)
 unsafe extern "system" fn g_cds(dm: usize, fl: u32) -> usize {
+    if let Some(sleep) = crate::SLEEP {                   // gated before the ini was read (early): wait for DisplayMode
+        let mut n = 0;
+        while READY.load(SeqCst) == 0 && n < 3000 { sleep(1); n += 1; }
+    }
+    let wrong = if dm != 0 { real_size(dm) } else { None };
     if crate::borderless::skip_switch(dm) { return 0; }   // DISP_CHANGE_SUCCESSFUL
     let f = core::mem::transmute::<usize, unsafe extern "system" fn(usize, u32) -> usize>(O_CDS);
-    let mut r = f(dm, fl);
-    if dm != 0 && fl & 4 != 0 {                           // CDS_FULLSCREEN with a mode
+    let first = f(dm, fl);
+    if dm == 0 { return first; }                          // back to the desktop's own mode
+    let (mut r, mut n) = (first, 0);
+    if fl & 4 != 0 {                                      // CDS_FULLSCREEN with a mode
         if let Some(sleep) = crate::SLEEP {
-            let mut n = 0;
             while r != 0 && n < 12 { sleep(250); r = f(dm, fl); n += 1; CDS_RETRIES.fetch_add(1, SeqCst); }
         }
     }
+    log_switch(dm, wrong, first as i32, r as i32, n);
+    if r != 0 && fl & 4 != 0 && FALLBACK.load(SeqCst) != 0 { crate::borderless::start_for_this_run(); return 0; }
     r
+}
+
+/// The size the engine asks for can be the HUD's: RenderOpenGL's window setup (0xfb9b8d0) writes the real size to
+/// sysinterface +0x19 / +0x1d and copies it to +0x21 / +0x25 (0xfb9ba29), then moves the window and reads +0x1d / +0x19
+/// AGAIN (0xfb9bbb9) for the device's size (vfunc 0xa8 = 0xfb971e0: device +0x83 / +0x87), which is the mode asked for
+/// (0xfb728f3). c47hud's thread looks every ~1 ms and, once +0x19 / +0x1d equal the copy, replaces them by its HUD layout
+/// size (2560x1440 -> 853x480). If that lands while the window is being moved, Windows is asked for 853x480: BADMODE, "Unable
+/// to switch to fullscreen", however often it is retried - and the next start is lucky again.
+/// This runs on the engine's thread right after both reads: the copy is the real size, so the mode and the device get it.
+/// The mode block is part of the device (+0x976). Returns the wrong size that was asked for.
+unsafe fn real_size(dm: usize) -> Option<(i32, i32)> {
+    let g = module(b"renderopengl.dll");
+    if g == 0 || dm < 0x10976 { return None; }
+    let p = u32at(rl(0x0fb9_f028, RGL_PREF, g));          // &g_pSysInterface (RenderOpenGL's import)
+    if p < 0x0040_0000 || !ok(p, 4) { return None; }
+    let si = u32at(p);
+    let dev = dm - 0x976;
+    if !ok(si, 0x29) || !ok(dev + 0x83, 8) || !ok(dm, 156) { return None; }
+    let real = (i32at(si + 0x21), i32at(si + 0x25));
+    let asked = (i32at(dm + 108), i32at(dm + 112));       // DEVMODEA dmPelsWidth, dmPelsHeight
+    if env_is(b"C47GFX_SIZEFIX\0", b'0') { return None; }  // tests/mutate.py: the size is not put right
+    if asked == real || real.0 < 320 || real.1 < 200 || real.0 > 16384 || real.1 > 16384 { return None; }
+    if (i32at(dev + 0x83), i32at(dev + 0x87)) != asked { return None; }        // not the device this code knows
+    put32(dev + 0x83, real.0); put32(dev + 0x87, real.1);
+    put32(dm + 108, real.0); put32(dm + 112, real.1);
+    Some(asked)
+}
+
+/// The start-up record's line for a mode switch; after a failure also the desktop's mode and whether Windows lists the size.
+unsafe fn log_switch(dm: usize, wrong: Option<(i32, i32)>, first: i32, code: i32, retries: usize) {
+    if !crate::startlog::on() { return; }
+    let size = |l: &mut crate::startlog::Line, p: usize| {
+        l.dec(u32at(p + 108)); l.s(b"x"); l.dec(u32at(p + 112)); l.s(b" "); l.dec(u32at(p + 104)); l.s(b" bpp ");
+        l.dec(u32at(p + 120)); l.s(b" Hz");
+    };
+    let mut l = crate::startlog::Line::new(); crate::startlog::head(&mut l);
+    l.s(b"display mode "); size(&mut l, dm);
+    if u32at(dm + 40) & 0x40_0000 == 0 { l.s(b" (not asked for)"); }        // dmFields: DM_DISPLAYFREQUENCY
+    l.s(b": code "); l.int(code); l.s(b" after "); l.dec(retries); l.s(b" retries");
+    if first != 0 { l.s(b", first code "); l.int(first); }
+    if let Some((w, h)) = wrong { l.s(b"; the game asked for "); l.int(w); l.s(b"x"); l.int(h); l.s(b" (HUD layout size), put right"); }
+    crate::startlog::emit(&mut l);
+    if code == 0 { return; }
+    let Some(en) = crate::ENUM_DS else { return };
+    let mut b = [0u8; 220];
+    let read = |b: &mut [u8; 220], i: u32| { (b.as_mut_ptr().add(36) as *mut u16).write_unaligned(156); en(core::ptr::null(), i, b.as_mut_ptr()) != 0 };
+    let mut l = crate::startlog::Line::new(); crate::startlog::head(&mut l);
+    l.s(b"display mode failed: the desktop is at ");
+    if read(&mut b, 0xffff_ffff) { size(&mut l, b.as_ptr() as usize); } else { l.s(b"(no answer)"); }
+    let (mut i, mut listed) = (0u32, false);
+    while i < 2000 && !listed && read(&mut b, i) {
+        let p = b.as_ptr() as usize;
+        listed = u32at(p + 108) == u32at(dm + 108) && u32at(p + 112) == u32at(dm + 112);
+        i += 1;
+    }
+    l.s(if listed { b", Windows lists the size asked for" } else { b", Windows does NOT list the size asked for" });
+    crate::startlog::emit(&mut l);
+}
+
+/// Worker, before any file is read: the mode switch gate goes in as soon as the renderer is there. The engine opens its
+/// window ~100 ms after the plugins are loaded; reading the inis first (slow in a new folder) could miss the switch.
+pub(crate) unsafe fn early() {
+    let r = module(b"renderopengl.dll");
+    if r != 0 { gate_slot(iat_slot(r, b"ChangeDisplaySettingsA"), core::ptr::addr_of_mut!(O_CDS), g_cds as usize); }
 }
 type FnClientToScreen = unsafe extern "system" fn(usize, *mut i32) -> i32;
 type FnGetClientRect = unsafe extern "system" fn(usize, *mut i32) -> i32;
@@ -162,10 +240,27 @@ fn is_press(m: u32) -> bool {
         | 0x020A | 0x020B | 0x020D | 0x020E)                         // wheel, X buttons, horizontal wheel
 }
 
+static mut O_DW: usize = 0;
+static mut O_PQ: usize = 0;
+unsafe extern "system" fn g_destroy(h: usize) -> i32 {
+    let mark = 0usize;
+    crate::startlog::note_call(b"DestroyWindow (System.dll), hwnd", h, core::ptr::addr_of!(mark) as usize);
+    (core::mem::transmute::<usize, unsafe extern "system" fn(usize) -> i32>(O_DW))(h)
+}
+unsafe extern "system" fn g_postquit(code: i32) {
+    let mark = 0usize;
+    crate::startlog::note_call(b"PostQuitMessage (System.dll's WM_DESTROY or the quit command),", code as usize, core::ptr::addr_of!(mark) as usize);
+    (core::mem::transmute::<usize, unsafe extern "system" fn(i32)>(O_PQ))(code)
+}
+
 unsafe extern "system" fn g_getmsg(m: *mut u32, h: usize, a: u32, b: u32) -> i32 {
     let r = (core::mem::transmute::<usize, FnGetMessageA>(O_GM))(m, h, a, b);
+    // startup-death-1224: the start-up record names what ends the game through its own main loop
+    if r == 0 { crate::startlog::note_msg(b"WM_QUIT taken from the queue by System.dll's pump, exit code", if m.is_null() { 0 } else { *m.add(2) as usize }); }
     if r <= 0 || m.is_null() { return r; }
     let msg = *m.add(1);
+    if msg == 0x0010 { crate::startlog::note_msg(b"WM_CLOSE posted to the game window, hwnd", *m as usize); }
+    if msg == 0x0112 && *m.add(2) & 0xfff0 == 0xf060 { crate::startlog::note_msg(b"WM_SYSCOMMAND SC_CLOSE posted (Alt+F4 / close box), hwnd", *m as usize); }
     if FIX.load(SeqCst) != 0 && is_press(msg) && !in_front() {
         *m.add(1) = 0;                                    // WM_NULL: dispatched to nobody's harm
         DROPPED.fetch_add(1, SeqCst);
@@ -243,12 +338,8 @@ unsafe fn gate_slot(slot: usize, keep: *mut usize, new: usize) -> bool {
     if cur == new { return true; }
     if cur == 0 { return false; }
     *keep = cur;                                          // user32's function (or the test harness's stub)
-    let mut old = 0u32;
-    let Some(vp) = VPROT else { return false };
-    if vp(slot as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
-    (slot as *mut u32).write_unaligned(new as u32);
-    vp(slot as *mut u8, 4, old, &mut old);
-    true
+    if VPROT.is_none() { return false; }
+    crate::vprot::write_slot(slot as *mut usize, new)            // startup-death-1224: can't fault if the page is taken back (vprot.rs write_slot)
 }
 
 unsafe fn gate_render(base: usize) -> bool {
@@ -267,6 +358,9 @@ const SYS_PREF: usize = 0x0ffa_0000;
 unsafe fn install_system(s: usize) -> usize {
     let mut bits = 0;
     if gate_slot(rl(0x0ffd_31f4, SYS_PREF, s), core::ptr::addr_of_mut!(O_GM), g_getmsg as usize) { bits |= 2; }
+    // record only (pass-through): who destroys the game window and who posts WM_QUIT (startlog::note_call)
+    gate_slot(iat_slot(s, b"DestroyWindow"), core::ptr::addr_of_mut!(O_DW), g_destroy as usize);
+    gate_slot(iat_slot(s, b"PostQuitMessage"), core::ptr::addr_of_mut!(O_PQ), g_postquit as usize);
     if BG.load(SeqCst) != 0 {
         let fps = BG_FPS.load(SeqCst);
         let ms = if fps == 0 { 0 } else { (1000 / fps).min(127) } as u8;
@@ -306,12 +400,14 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             BG.store((gp(b"Window\0".as_ptr(), b"RunInBackground\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
             BG_FPS.store(gp(b"Window\0".as_ptr(), b"BackgroundFps\0".as_ptr(), 30, ini) as usize, SeqCst);
             crate::borderless::MODE.store((gp(b"Window\0".as_ptr(), b"DisplayMode\0".as_ptr(), 0, ini) == 1) as usize, SeqCst);
+            FALLBACK.store((gp(b"Window\0".as_ptr(), b"FullscreenFallback\0".as_ptr(), 0, ini) == 1) as usize, SeqCst);
             crate::sway::SWAY.store((gp(b"Window\0".as_ptr(), b"ScreenSway\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
             crate::sway::STRENGTH.store((gp(b"Window\0".as_ptr(), b"SwayStrength\0".as_ptr(), 50, ini) as usize).min(100), SeqCst);
             crate::cloud::PCT.store((gp(b"Render\0".as_ptr(), b"CloudSpeed\0".as_ptr(), 50, ini) as usize).min(100), SeqCst);
             CON_SCALE.store((gp(b"Window\0".as_ptr(), b"ConsoleScale\0".as_ptr(), 0, ini) as usize).min(8), SeqCst);
         }
     }
+    READY.store(1, SeqCst);                               // g_cds may answer now
     if env_is(b"C47GFX_FOCUS_FIX\0", b'0') { FIX.store(0, SeqCst); }
     if let Some(v) = env_num(b"C47GFX_CLOUD_PCT\0") { crate::cloud::PCT.store(v.min(100), SeqCst); }  // test: CloudSpeed
     if env_is(b"C47GFX_SWAY\0", b'0') { crate::sway::SWAY.store(0, SeqCst); }       // test: ScreenSway=0

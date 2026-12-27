@@ -82,6 +82,7 @@ pub(crate) unsafe extern "stdcall" fn ns_decide(watcher: usize, rec: usize, emit
     let Some(nv) = &NAV else { return 2 };
     let t = u32at(rec + 0xc) as u32;
     if NS_VICTIM.load(SeqCst) != 0 && victim_drop(t, emitter, sus_now(nv)) { *dbg(11) += 1; return 0; }
+    if t == T_FOOT && crate::footstep_turn::FT_ON.load(SeqCst) != 0 { foot_turn(nv, watcher, rec, emitter); }
     if NS_ON.load(SeqCst) == 0 { return 2; }
     let d = ((rec + 0x10) as *const f64).read_unaligned() as f32;
     *dbg(10) = t; *dbg(5) = d.max(0.0) as u32;
@@ -106,6 +107,16 @@ pub(crate) unsafe extern "stdcall" fn ns_decide(watcher: usize, rec: usize, emit
         if delivered { heard(nv, watcher, t, d); }
     }
     verdict
+}
+
+/// footstep_turn.rs: 47's walk / run step within the walk / run radius of this watcher ([Noise] FootWalk / FootRun; also with
+/// [Noise] Enabled=0, where the stock 10 m still decides who hears what).
+unsafe fn foot_turn(nv: &Nav, watcher: usize, rec: usize, emitter: usize) {
+    let hero = sus_hero_ptr(nv);
+    if hero == 0 || emitter != hero || !ok(hero, 0x3040) { return; }
+    let s = stance(hero);
+    let d = ((rec + 0x10) as *const f64).read_unaligned() as f32;
+    if s >= 3 && d <= FOOT[SUS_DIFF.load(SeqCst).min(2)][s] { crate::footstep_turn::ft_step(nv, watcher, hero); }
 }
 
 /// One investigator per thrown-item sound (tasks/notes/one-investigator.md): a character hit by a thrown item
@@ -152,7 +163,24 @@ pub extern "system" fn c47menu_noise_rule(t: u32, d_cm: u32, from_hero: u32, sta
     }
 }
 
+// alert.rs's "shots heard" (bughunt-ai.md 2): Sound.dll gives every listener within 100 m its own record of one shot, so
+// counting records made one shot heard by 3 guards = 3 = Level2HeardShots (lockdown), and the count lived for the whole
+// plugin run (never lowered by a load, never reset by a new mission). Now: once per shot - per game frame 47's shot code
+// ran (shot.rs SHOT_HERO; without that hook, at most once per 0.5 s of game time) - in the scene int RR_StShotsHeard, which
+// a new mission starts at 0 and saves.rs restores with the other scene values. Counted with Suspicion off too.
+static mut SHOT_COUNTED: usize = usize::MAX;
+static mut SHOT_COUNTED_T: f32 = -100.0;
+unsafe fn count_shot(nv: &Nav) {
+    let s = SHOT_HERO.load(SeqCst);
+    let now = sus_now(nv);
+    let new = if s != 0 { s != SHOT_COUNTED } else { now < SHOT_COUNTED_T || now - SHOT_COUNTED_T > 0.5 };
+    if !new { return; }
+    SHOT_COUNTED = s; SHOT_COUNTED_T = now;
+    crate::rating::set_scene_int(nv, b"RR_StShotsHeard\0", scene_int(nv, b"RR_StShotsHeard\0") + 1);
+}
+
 unsafe fn heard(nv: &Nav, watcher: usize, t: u32, d: f32) {
+    if t == T_SHOT { count_shot(nv); }                                // alert.rs: 47 was heard firing (once per shot)
     if SUS_ON.load(SeqCst) == 0 || t as usize >= 10 { return; }
     let base = HEARD[t as usize];
     if base <= 0.0 { return; }
@@ -160,7 +188,6 @@ unsafe fn heard(nv: &Nav, watcher: usize, t: u32, d: f32) {
     let lim = match t { T_FOOT => FOOT[df][4].max(1.0), T_SHOT => SHOT[df], T_STRANGLE => STRANGLE[df], T_SILENT => SILENT[df], T_IMPACT => 1500.0, _ => 3000.0 };
     let amt = base * (1.0 - (d / lim).min(1.0) * 0.7);              // 100 % close up, 30 % at the edge
     let gap = if t == T_FOOT { FOOT_GAP } else { 0.0 };
-    if t == T_SHOT { AL_SHOTS_HEARD.fetch_add(1, SeqCst); }          // alert.rs: a guard heard 47 fire
     if sus_heard(nv, watcher, amt, gap) { *dbg(3) += 1; }
 }
 
@@ -173,7 +200,8 @@ pub(crate) unsafe fn ns_init(dlc: usize, valloc: FnVirtualAlloc, vprot: FnVirtua
     let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
     let victim = f(b"Throw\0".as_ptr(), b"Enabled\0".as_ptr(), 0, ini) != 0 && f(b"Throw\0".as_ptr(), b"OneInvestigator\0".as_ptr(), 1, ini) != 0;
     let rules = f(b"Noise\0".as_ptr(), b"Enabled\0".as_ptr(), 0, ini) != 0;
-    if !rules && !victim { return; }
+    let turn = crate::footstep_turn::ft_init(f, ini, dlc, vprot, fic);
+    if !rules && !victim && !turn { return; }
     let int = |key: &[u8], def: i32| f(b"Noise\0".as_ptr(), key.as_ptr(), def, ini) as i32 as f32;
     let s: FnGetPrivateProfileStringA = core::mem::transmute(gps);
     let triple = |key: &[u8], def: [f32; 3]| -> [f32; 3] {

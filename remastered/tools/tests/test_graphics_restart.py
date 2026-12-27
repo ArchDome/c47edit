@@ -28,6 +28,9 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True      # menu clicks (see HEADLESS.md)
+STOCK = "--stock" in sys.argv   # without c47gfx (expected FAIL). c47gfx has no ini / env switch for the question, and
+                                # no_plugin c47gfx would only crash (plugin_call); c47menu (GraphicsMenu) is not loaded here
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 APPLY = (553, 358)                # Options > Graphics: Apply (Ok is G.OK)
 D3D_BOX = (G.BOX_X, 164)          # display driver boxes: Direct3D, OpenGL (184), 3DFX/Glide (204)
 u32 = ctypes.windll.user32
@@ -82,9 +85,10 @@ def driver_round(g, answer, tag, out, via=None, topmost=False):
     # harness deadlocks) - so press, release, then let frames run freely while the watcher answers
     seen, stop = [], threading.Event()
     t = threading.Thread(target=watcher, args=(g, answer, seen, stop), daemon=True); t.start()
-    if topmost:
+    if topmost and not STOCK:
         g.plugin_call(G.GFX, 'c47gfx_test_topmost'); g.step(4)
-        print('  topmost now: ex style %#x' % (u32.GetWindowLongW(g.hwnd, -20) & 0xffffffff))       # like the fullscreen game: WS_EX_TOPMOST
+        print('  topmost now: ex style %#x' % (u32.GetWindowLongW(g.hwnd, -20) & 0xffffffff))       # like the fullscreen game: WS_EX_TOPMOST
+
     g.menu_point(*(via or G.OK)); g.step(6)
     r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)
     u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, c)
@@ -137,11 +141,23 @@ def one_game(stock, answer, tag, out, checks, first, via=None, topmost=False):
         g.close()
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     out = os.path.join(TOOLS, "test-results", "graphics_restart"); os.makedirs(out, exist_ok=True)
     tag = "stock_" if stock else ""
     os.environ["C47GFX_RELAUNCH_DRY"] = "1"                  # inherited by the game: a Yes starts nothing
     checks = {}
+    # Options -> Ok writes the TEST install's Hitman.cfg (shared by every test): put it back afterwards (as
+    # test_graphics_resolution; run_all's state guard: "LEAK: Hitman.cfg changed")
+    cfg = os.path.join(headless.GAME, "Hitman.cfg"); cfg_keep = open(cfg, "rb").read()
+    try: games(stock, tag, out, checks)
+    finally: open(cfg, "wb").write(cfg_keep)
+    checks["no restart helper"] = (not stock) and no_helper()
+    for k, v in checks.items(): print("%-24s %s" % (k, "ok" if v else "FAIL"))
+    ok = bool(checks) and all(checks.values())
+    print("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+def games(stock, tag, out, checks):
     one_game(stock, 7, tag + "1_no", out, checks, True)
     one_game(stock, 6, tag + "2_yes", out, checks, False)
     for k in [k for k in checks if k.startswith("box on top") or k.startswith("asked")]:
@@ -152,11 +168,6 @@ def main():
     one_game(stock, 7, tag + "4_fullscreen", out, checks, False, topmost=True)
     for k in [k for k in ("box on top, No", "asked, No")]:
         checks[k + " (fullscreen-like)"] = checks.pop(k)
-    checks["no restart helper"] = (not stock) and no_helper()
-    for k, v in checks.items(): print("%-24s %s" % (k, "ok" if v else "FAIL"))
-    ok = bool(checks) and all(checks.values())
-    print("PASS" if ok else "FAIL")
-    sys.exit(0 if ok else 1)
 
 if __name__ == "__main__":
     main()

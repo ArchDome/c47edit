@@ -23,8 +23,11 @@ from test_suspicion import GUARD, SPOT, place, sym
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 if os.environ.get("C47_SUS_ASI"): ASI = os.environ["C47_SUS_ASI"]       # a private build under test
-STOCK = "--stock" in sys.argv
-ALL = ["d1", "d15", "d3", "other"]
+STOCK = "--stock" in sys.argv     # (its --stock exits FAIL before any check: red by construction - lesson 24)
+# tests/mutate.py: lib.rs:494 Suspicion=0 -> d1 / d15 never fill (red). The "nobody else examines him" half (d3, other)
+# has no switch: the exam keys ([Detection] ExamCm ...) are only read with [Detection] Enabled=1
+MUTATE = [("ini", "c47menu", "Menu", "Suspicion", "0")]
+ALL =["d1", "d15", "d3", "other"]
 CASES = [a for a in sys.argv[1:] if a in ALL] or ALL
 DIST = {"d1": 100.0, "d15": 150.0, "d3": 300.0, "other": 100.0}
 GPOS = (-2020.0, 200.0, 2733.0)                     # the guard (test_suspicion SPOT comment)

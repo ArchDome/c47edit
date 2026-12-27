@@ -29,6 +29,7 @@ from test_throwing_knives import build_level
 RUN_ALONE = False
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "knife_flight_plugins")
+MUTATE = [("ini", "c47menu", "Throw", "KnifeFlight", "0")]   # tests/mutate.py: throw_any.rs (= its --stock; batch 6 notes)
 SHOT = os.path.join(TOOLS, "test-results", "knife_flight_midair.png")
 for k, v in {"one": (0x31, 0x02), "g": (0x47, 0x22)}.items():
     headless.Game.KEYS.setdefault(k, v)

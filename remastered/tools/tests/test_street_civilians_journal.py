@@ -7,7 +7,7 @@ python tools/tests/test_street_civilians_journal.py --stock   the journal withou
 
 Checks per RRStreetCivilian1..4: Pedestrian.sdl in the zip; Ground's LODClipGroup = the imported RegAsianMale mesh;
 script Path = <clip>/EnemyPoses/RRStreetWalkN (Looping 1), whose points sit in order at the dense route
-(rr_street_civilians.dense_route of ROUTES); HelpPoints / SafePoints = Lists/Safepoints; LevelControl = the hero.
+(rr_street_civilians.dense_route of ROUTES, each point twice); HelpPoints / SafePoints = Lists/Safepoints; LevelControl = the hero.
 Also: the journal on disk is what rr_street_civilians.journal() writes (no hand edits lost on regeneration).
 """
 import json, os, sys, zipfile
@@ -18,8 +18,11 @@ import c47ed as E, c47lvl as L, rr_street_civilians as R
 OUT = os.path.join(TOOLS, "re", "headless_runs", "test_street_civilians_journal.zip")
 
 
+STOCK = "--stock" in sys.argv          # module switch for tests/mutate.py: the journal without its script Path ops
+MUTATE = [("const", "STOCK", True)]
+
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     checks = []
     def check(name, ok, detail=""):
@@ -36,7 +39,7 @@ def main():
     safe = E.resolve(lv, "Lists/Safepoints").id
     cells = R.street_cells()
     for i, (civ, lod, path, coarse) in enumerate(R.ROUTES, 1):
-        pts = [(x, z) for x, y, z in R.dense_route(coarse, cells)]
+        pts = [(x, z) for x, y, z in R.dense_route(coarse, cells) for _ in (0, 1)]   # each point twice (rr_street_civilians)
         g = L.find_path(lv, "Characters/RRStreetCivilian%d/Ground" % i)
         if g is None: check("civilian %d" % i, False, "missing"); continue
         d, names = L.script_vars(g)

@@ -16,6 +16,10 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, rr_street_civilians as R
 
 NAMES = ["RRStreetCivilian%d" % i for i in range(1, 5)]
+# module switch for tests/mutate.py: the built C1_4 without the journal (features.ini street_civilians = no, so the
+# test install's C1_4 has none of its own; check that before proving if the feature is ever switched on - lesson 21)
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
 
 
 def name_of(g, t):
@@ -35,12 +39,15 @@ def to_route(p, pts):
 
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     path, rel = headless.private_level("C1_HongKong")
     shutil.copyfile(os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), path)
     ok = False
     try:
-        if not stock: print("journal:", R.apply_zip(path, os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH"), headless.GAME))
+        import c47spk
+        there = sum(o.name in NAMES for o in c47spk.Level(path).objects)      # a build with street_civilians on: his own four, not eight
+        print("in the build already: %d" % there)
+        if not stock and not there: print("journal:", R.apply_zip(path, os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH"), headless.GAME))
         g = headless.Game(rel.replace("\\", "/"), cmds=["god 1"], lock=True, timeout=150)
         try:
             g.advance(5)
@@ -68,6 +75,10 @@ def main():
                 dead = g.p.read(found[n] + 0x76e, 1)[0]
                 print("  %s: 5 s %s, 80 s %s; pace %.0f / %.0f cm/s; biggest 1 s step %.0f cm; up to %.0f cm off its route; south %s; dead %d" % (
                     n, [round(v) for v in xz[0]], [round(v) for v in xz[-1]], early, late, jump, near, south, dead))
+                for k, d in enumerate(steps):                # where each pop happens (level-editor note, next step c)
+                    if d > 400 or to_route(xz[k + 1], route) > 500:
+                        print("    %d s: %s -> %s (%.0f cm; %.0f cm off the route)" % (
+                            tr[k + 1][0], [round(v) for v in xz[k]], [round(v) for v in xz[k + 1]], d, to_route(xz[k + 1], route)))
                 good = good and 30 <= early < 300 and 30 <= late < 300 and jump <= 400 and near <= 500 and south and not dead
             ok = good
         finally:

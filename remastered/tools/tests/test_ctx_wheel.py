@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47menu", "Menu", "WheelItems", "0"), ("no_plugin", "c47menu")]
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 u32 = ctypes.windll.user32
 
@@ -28,10 +29,13 @@ def main():
     ok = False
     try:
         g.step(10)
-        cui = g.plugin_call(ASI, "c47menu_ctx") & 0x7fffffff if not stock else 0
+        have = not stock and ASI in g.plugin_handles      # no c47menu (a sabotage): judge it, don't die in plugin_call
+        if not stock and not have: print("c47menu is not loaded")
+        cui = g.plugin_call(ASI, "c47menu_ctx") & 0x7fffffff if have else 0
         a0 = acc(g); notch(g); a1 = acc(g)
         print("menu closed: accumulator %+.0f -> %+.0f" % (a0, a1))
-        if not stock:
+        if have and not cui: print("no CUI pointer from c47menu_ctx: the open-menu step can't run")
+        if have and cui:
             cs = g.p.u32(cui + 0xc); old = g.p.read(cs + 4, 1)
             g.p.write(cs + 4, b"\x01")
             b0 = acc(g); notch(g); b1 = acc(g)

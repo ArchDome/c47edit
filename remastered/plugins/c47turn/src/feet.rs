@@ -52,6 +52,7 @@ fn seg_dist(p: &[f32; 3], a: &[f32; 3], b: &[f32; 3]) -> f32 {
     sqrt(q)
 }
 
+const HOLD_MAX_CM: f32 = 80.0;                         // a held foot further than this from his position is stale
 static mut ORIG: usize = 0;                            // the engine's vfunc 0x86c
 static mut STILL_T: f64 = -1.0;                        // game time he stopped (-1 = moving)
 static mut DONE: bool = false;                         // this stop's stance is judged
@@ -111,20 +112,27 @@ unsafe extern "thiscall" fn foot_hook(hero: usize, m: *const f32, q: *const f32)
     r
 }
 
+static mut GEN: u32 = 0;                               // hero_gen the state below belongs to
+unsafe fn forget() {
+    STILL_T = -1.0; DONE = false; STEPS = [(-1, [0.0; 3], [0.0; 3]); 2]; STEP_T = -1.0; HOLD = [(-1, [0.0; 3], [0.0; 9]); 2];
+}
 unsafe fn stance(hero: usize, m: *const f32, q: *const f32) {
     let dbg = core::ptr::addr_of_mut!(c47turn_feet) as *mut u32;
     let now = game_time();
     let link = [(hero + FOOT[0]) as *const usize, (hero + FOOT[1]) as *const usize].map(|p| p.read_unaligned());
     if link[0] < 0x10000 || link[1] < 0x10000 { return; }
-    if !still(hero) {
-        STILL_T = -1.0; DONE = false; STEPS = [(-1, [0.0; 3], [0.0; 3]); 2]; STEP_T = -1.0; HOLD = [(-1, [0.0; 3], [0.0; 9]); 2];
-        return;
-    }
+    // a3-fix2: a load / restart while he stood still kept the old level's held feet (world positions) and step queue
+    let g = crate::hero_gen(hero);
+    if g != GEN { GEN = g; forget(); }
+    if !still(hero) { forget(); return; }
     if STILL_T < 0.0 { STILL_T = now; *dbg.add(11) = 0; }
     // feet already put down stay there while he stands (the engine pulls a re-placed foot back beside the other one)
     for i in 0..2 {
         let (k, p, mat) = HOLD[i];
         if k < 0 { continue; }
+        // a held foot far from him is not his any more (moved by the game: a teleport, a cut scene): let go of both
+        let (rx, rz) = (p[0] - *q, p[2] - *q.add(2));
+        if rx * rx + rz * rz > HOLD_MAX_CM * HOLD_MAX_CM { forget(); return; }
         let (_, cur) = link_get(link[k as usize], m, q);
         if ((link[k as usize] + 0x100) as *const u32).read_unaligned() & 8 == 0 { *dbg.add(17) = (*dbg.add(17)).wrapping_add(1); }
         let r = [p[0] - *q, p[1] - *q.add(1), p[2] - *q.add(2)];
@@ -243,14 +251,11 @@ unsafe fn stance(hero: usize, m: *const f32, q: *const f32) {
 }
 
 /// Point hero vtable slot 0x86c at foot_hook (the slot must still hold the engine's 0xfdeea00).
-pub(crate) unsafe fn install(dlc: usize, vprot: FnVirtualProtect) {
+pub(crate) unsafe fn install(dlc: usize, _vprot: FnVirtualProtect) {
     let slot = (rb(HERO_VTABLE, PREF_BASE, dlc) + VF_FOOT) as *mut usize;
     let orig = rb(0x0fde_ea00, PREF_BASE, dlc);
     if slot.read_unaligned() != orig { return; }
-    let mut old = 0u32;
-    if vprot(slot as *mut u8, 4, 0x04, &mut old) == 0 { return; }
     ORIG = orig;
-    slot.write_unaligned(foot_hook as usize);
-    vprot(slot as *mut u8, 4, old, &mut old);
+    if !crate::vprot::write_slot(slot, foot_hook as usize) { return; }  // can't fault (startup-death-1224)
     (*core::ptr::addr_of_mut!(c47turn_feet))[6] = 1;
 }

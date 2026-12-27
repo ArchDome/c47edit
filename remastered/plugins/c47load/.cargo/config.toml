@@ -6,4 +6,4 @@ target = "i686-pc-windows-gnu"
 [target.i686-pc-windows-gnu]
 linker = "rust-lld"
 rustflags = ["-C", "linker-flavor=ld.lld", "-C", "panic=abort", "-C", "link-arg=-mi386pe",
-             "-L", "J:/GameDev/C47/plugins/stublibs", "-C", "link-arg=J:/GameDev/C47-wt/levels/plugins/c47load/c47load.def"]
+             "-L", "J:/GameDev/C47/plugins/stublibs", "-C", "link-arg=J:/GameDev/C47/plugins/c47load/c47load.def"]

@@ -24,6 +24,9 @@ import numpy as np
 GUARD = "AsianBodyguard_YoungGardenNearMeetingRoom"
 POST = np.array([-5120.0, 13.0, 4111.0]); DOOR = np.array([-4776.0, 279.0, 4126.0]); BOX = np.array([-4952.0, 153.0, 4227.0])
 FRESH = os.path.join(TOOLS, "..", "Hitman Codename 47 GOG FRESH", "C1_HongKong", "C1_4.zip")
+# the module switch (tests/mutate.py const): the door watch off, 47 dialog actor B as before (= --stock)
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
 OLD_ACTORS = "\t\tDialog.SetActorA(DialogActorA);\n\t\tDialog.SetActorB(DialogActorB);\n"
 
 def door_guard_text(stock):
@@ -109,7 +112,7 @@ def run(rel, walk_in):
     return res
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     src = os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")
     path, rel = headless.cached_level("C1_HongKong", lambda p: build(p, stock), key=("door_guard", stock, door_guard_text(stock)),
         depends=[src, os.path.join(TOOLS, "re", "place_near_post.py"), os.path.join(TOOLS, "rr_door_guard.py"), os.path.join(TOOLS, "rr_free_speech.py")])

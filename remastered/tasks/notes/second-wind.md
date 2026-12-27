@@ -2,7 +2,7 @@
 
 ## Second Wind (feature `second_wind`, default off) - plugins/c47menu/src/second_wind.rs
 A fatal gunshot opens a window (c47menu.ini `[SecondWind]`: Enabled, Seconds=10, Headshots=3, TimeScalePercent=25,
-ReviveHealth=25, RedPercent=55): time slows (ZSysInterface +0x398d, like the weapon wheel; left alone if fast-forward /
+ReviveHealth=40, RedPercent=55): time slows (ZSysInterface +0x398d, like the weapon wheel; left alone if fast-forward /
 bullet time is on), a red quad fades in over the window, a hint "HEADSHOTS [X][ ][ ]  7 s" shows. 3 headshots on NPCs =
 back to normal speed, health = ReviveHealth, once per mission (re-armed by a new mission / load). Time out, or any
 further fatal hit during the window = the normal death (the same die slot, so respawn / death screen are unchanged).

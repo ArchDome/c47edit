@@ -73,6 +73,7 @@ unsafe extern "thiscall" fn nv_start(this: usize) {
     orig(this);
     NV_MADE.fetch_add(1 << 16, SeqCst);
     nv_build(this);
+    crate::saves_menu::sm_build(this);                       // saves_menu.rs: the "Load game" button (Q52)
 }
 
 unsafe extern "thiscall" fn nv_activate(this: usize, a: usize) {
@@ -80,6 +81,7 @@ unsafe extern "thiscall" fn nv_activate(this: usize, a: usize) {
     orig(this, a);
     NV_ACTS.fetch_add(1, SeqCst);
     nv_build(this);
+    crate::saves_menu::sm_build(this);                       // saves_menu.rs: the "Load game" button (Q52)
 }
 
 /// Game thread: make the text in the shown StateIntro window (once per window).

@@ -20,6 +20,7 @@ import rating_targets
 from test_profiles import key_for
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Notoriety", "Enabled", "0")]    # notoriety.rs:115 (NT_ON stays 0); --stock (main's asi) has the module now
 NAME = "RR Noto 1"
 PLUG = os.path.join(TOOLS, "test-results", "notoriety_plugin")
 STOCK_ASI = r"J:\GameDev\C47\mod\assets\plugins\c47menu.asi"

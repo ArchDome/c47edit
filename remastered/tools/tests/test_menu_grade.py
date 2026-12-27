@@ -11,6 +11,7 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("no_plugin", "c47menu")]   # modern.rs lvl_tick sends the flag with no ini switch: without c47menu nobody does (batch 7 notes)
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "menu_grade_plugin")
 
@@ -23,7 +24,7 @@ def main():
     res = {}
     try:
         def flag():
-            v = g.plugin_call(gfx, "c47gfx_post_count", (13,)); d = g.plugin_call(asi, "c47menu_menu_flag")
+            v = g.plugin_call(gfx, "c47gfx_post_count", (13,)); d = g.plugin_call(asi, "c47menu_menu_flag") if asi in g.plugin_handles else 0
             print("  c47gfx flag %d; c47menu sent %d, sends %d, checks %d" % (v, d & 1, d >> 8 & 0xff, d >> 16))
             return v
         def settled(want, secs=3.0):

@@ -11,7 +11,7 @@ screen on, [ProfileTrophies] C1_2=100000,200000,300000 (any time earns gold).
      trophies.ini [C1_2] Tier_<diff> = 1; progress.ini [C1_2] SA_<diff> = 1 and the BA_<diff> = 1 written before the
      run is still there (write-once); screenshot test-results/profiles_screen.png (the profile lines under the stats).
   4. cleanup: the test profile folder is removed (only that folder; profiles.ini restored as it was).
-`--stock`: the main checkout's c47menu.asi (no profiles module) - expected to FAIL.
+Sabotage (tests/mutate.py): [Profiles] Enabled=0. (The old --stock copied main's plugin, which has profiles now: removed, Q6.)
 """
 import os, shutil, sys, configparser
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -22,8 +22,8 @@ import rating_targets
 
 RUN_ALONE = True
 NAME = "RR Test 1"
+MUTATE = [("ini", "c47menu", "Profiles", "Enabled", "0")]   # tests/mutate.py (profiles.rs:429; audit batch 9)
 PLUG = os.path.join(TOOLS, "test-results", "profiles_plugin")
-STOCK_ASI = r"J:\GameDev\C47\mod\assets\plugins\c47menu.asi"
 
 def key_for(name):
     """Python mirror of profiles.rs pf_key_for."""
@@ -38,9 +38,8 @@ def key_for(name):
     return s + "~%04x" % (h & 0xffff) if changed else s
 
 def main():
-    stock = "--stock" in sys.argv
     os.makedirs(PLUG, exist_ok=True)
-    shutil.copy2(STOCK_ASI if stock else tc.ASI, os.path.join(PLUG, "c47menu.asi"))
+    shutil.copy2(tc.ASI, os.path.join(PLUG, "c47menu.asi"))
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f:
         f.write("[Menu]\nRating=1\nRatingCircle=1\nRatingScreen=1\nWaitAfterDeath=1\n" + rating_targets.ini_text()
                 + "[Profiles]\nEnabled=1\nPickAtStart=0\n[ProfileTrophies]\nC1_2=100000,200000,300000\n")
@@ -64,6 +63,7 @@ def main():
         checks["folder + profile.ini + [Last]"] = (r == 1 and os.path.isdir(pdir) and cp.get("Profile", "Name", fallback="") == NAME
                                                   and lp.get("Last", "Key", fallback="") == key)
         # Silent Assassin progress (2026-12-12): three other missions already SA in this profile; C1_2 ends clean
+        os.makedirs(pdir, exist_ok=True)    # no pick (module off: the check above failed) - seed anyway, so the run ends in its verdict
         with open(os.path.join(pdir, "times.ini"), "w") as f:
             f.write("".join("[%s]\nBestRating_1=0\n" % m for m in ("C1_1", "C2_1", "C4_3")) + "[C3_1]\nBestRating_1=2\n")
         # progress.ini (meta progression phase 1): Badass already earned on C1_2 on every difficulty - this clean run

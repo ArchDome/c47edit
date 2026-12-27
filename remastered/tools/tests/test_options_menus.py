@@ -17,6 +17,7 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "OptionsRows", "0")]    # options.rs op_init (lib.rs [Menu] OptionsRows): no rows; --stock exits FAIL before any check
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "options_menus_plugins")
 SOUND, KEYS = (191, 168), (207, 250)
@@ -33,6 +34,10 @@ def main():
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nSubtitles=1\n[HUD]\nCenterDot=1\n")
     with open(os.path.join(PLUG, "c47hud.ini"), "w") as f: f.write("[HUD]\nScale=auto\n")
     asi = os.path.join(PLUG, "c47menu.asi")
+    # the item-keys rebinds below also go into the test install's Hitman.cfg when it has RR mappings (native_keys.rs
+    # nk_panel_key) and Hitman.cfg wins over any ini at the next start: 2026-12-21 nightly, the left-over swap (RRSlot1 =
+    # 7, RRSlot2 = 1) broke every later "giveall" item test (quick_items, shop_fill, saves_many_items, ...). Put it back.
+    cfg = os.path.join(headless.GAME, "Hitman.cfg"); cfg_keep = open(cfg, "rb").read()
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, text=True,
                       plugins=[] if stock else [asi, os.path.join(PLUG, "c47hud.asi")])
     res = {}
@@ -91,6 +96,7 @@ def main():
         res["alive"] = g.alive()
     finally:
         g.close()
+        open(cfg, "wb").write(cfg_keep)
     print(res)
     ok = all(res.values()) and len(res) >= 12
     print("PASS" if ok else "FAIL")

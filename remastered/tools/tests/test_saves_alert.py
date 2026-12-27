@@ -19,6 +19,10 @@ import test_checkpoint as tc
 import test_saves as ts                           # F6 key, save folder
 
 RUN_ALONE = True      # real menu route + wall-clock plugin logic
+# mutate.py: SV_SKIP 2 = the load leaves the characters' states + members out (saves.rs sv_place_living,
+# c47menu_sv_skip) -> red at "A alert again" / "states restored"; saves off -> F6 opens nothing -> red at "saved"
+MUTATE = [("const", "SV_SKIP", 2), ("feature_off", "saves")]
+SV_SKIP = 0
 ASI = tc.ASI
 ALERT = ("Alert", "Attack", "Hunt")
 
@@ -68,6 +72,7 @@ def main():
         checks["saved"] = saved >= 1
         # load
         loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff; st0 = call("c47menu_sv_states")
+        if SV_SKIP: call("c47menu_sv_skip", SV_SKIP)
         g.press("f6"); tc.run(g, 1.2); g.press("arrowdown"); tc.run(g, 0.4)
         g.take_log(); g.press("enter")
         seen = []; logall.clear()

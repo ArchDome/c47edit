@@ -15,6 +15,7 @@ from world_items_probe import wrappers
 from item_msg_probe import inv
 RUN_ALONE = True
 ASI = tc.ASI
+MUTATE = [("feature_off", "saves")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 lvl = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else "C1_4"
 shutil.rmtree(ts.SAVES, ignore_errors=True)
 g = headless.Game(None, cmds=["god 1", "invisible 1"], lock=True, timeout=240, own_profile=True, plugins=[ASI])
@@ -45,7 +46,7 @@ try:
     tc.keep_alive(g)        # a living 47 topped up 20x a second (the ship re-run: killed between top-ups)
     for i in range(6):
         if not (call("c47menu_sv_state") >> 1) & 1: break
-        g.press("esc"); tc.run(g, 5.0)
+        g.briefing_power(); tc.run(g, 5.0)
     tc.run(g, 2.0)
     if lvl == "C1_2": tc.wait_limo(g)                  # C1_2's limo window: F5 is refused until the passengers left the car
     for it in []:
@@ -157,3 +158,4 @@ try:
     ok = all(checks.values()); print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)
 finally:
     g.close()
+    shutil.rmtree(ts.SAVES, ignore_errors=True)         # the shared test install's C47Saves (batch 11: was left full)

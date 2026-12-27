@@ -70,11 +70,12 @@ FUNCS = """	// R&R: where is 47 relative to the door this guard keeps? 2 = at th
 	{
 		float fRRTime;
 		float fRRUntil;
-		Dialog.SetActorA(TrackLinkObj.Ref());
-		Dialog.SetActorB(0);
 		while (System.GetTime() < Com.GetSceneFloat("RR_SpeechUntil")) {
 			sleep(0.25);
 		}
+		// the dialog actor is global: set after the wait, another speaker may have set his own (Antigravity 12-25)
+		Dialog.SetActorA(TrackLinkObj.Ref());
+		Dialog.SetActorB(0);
 		System.print("RRSAY " # sRRLine);
 		fRRTime = Dialog.ShowText(sRRLine);
 		fRRUntil = System.GetTime() + fRRTime;

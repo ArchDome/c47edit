@@ -75,7 +75,8 @@ unsafe fn cps_of(t: usize) -> usize {
 }
 /// The character's CRagDoll (a routine lookup by name, no allocation), or 0.
 unsafe fn ragdoll_of(t: usize) -> usize {
-    if !ok(t, 0x900) || !ok(u32at(t), 0x244) { return 0; }
+    let Some(nv) = &NAV else { return 0 };
+    if !ok(t, 0x900) || u32at(t) != rl(nv, VT_TLO) { return 0; }   // rg_check runs 1.5 s after RG_TLO was filled: a restart frees them
     let state: unsafe extern "thiscall" fn(usize, *const u8) -> usize = core::mem::transmute(u32at(u32at(t) + 0x240));
     let rd = state(t, NAME.as_ptr());
     if !ok(rd, 0x1c0) || u32at(rd + 8) != t { return 0; }

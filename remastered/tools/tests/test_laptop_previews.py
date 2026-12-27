@@ -16,6 +16,8 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless
 
 RUN_ALONE = True      # menu clicks (see HEADLESS.md)
+STOCK = "--stock" in sys.argv   # the clean install's laptops (no hi-res models)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 6 notes)
 FRESH = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH")
 OUT = os.path.join(TOOLS, "test-results", "laptop_previews")
 LAPTOPS = ["C1_HongKong/C1_4_Laptop.zip", "C2_RotterdamHarbor/C2_2_Laptop.zip", "C3_BudapestHotel/C3_1_Laptop.zip",
@@ -107,7 +109,7 @@ def page_reached(g):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    stock = "--stock" in sys.argv
+    stock = STOCK
     ok = True
     for rel in LAPTOPS:
         rows, page = check(rel, stock)

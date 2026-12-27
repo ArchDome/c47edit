@@ -1,0 +1,11 @@
+stale=../scratch/tr_tee.py stale test_c5_swat_lockup.py --stale
+spotted=../scratch/tr_tee.py spotted test_c5_swat_lockup.py --spotted
+gun=../scratch/tr_tee.py gun test_c5_swat_ids.py gun
+patdown=test_patdown.py
+search3=../scratch/tr_tee.py search3 test_c5_swat_search.py
+orderly=../scratch/tr_tee.py orderly test_c5_swat_ids.py orderly
+walk=../scratch/tr_tee.py walk test_c5_swat_ids.py walk
+kfound=../scratch/tr_tee.py kfound test_c5_swat_ids.py kovacs_found
+patient=../scratch/tr_tee.py patient test_c5_swat_ids.py patient
+kovacs=../scratch/tr_tee.py kovacs test_c5_swat_ids.py kovacs
+bark_old=../scratch/bark_in_dialog.py --old

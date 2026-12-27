@@ -26,6 +26,7 @@ import numpy as np
 from test_menu_keys import pointer
 
 RUN_ALONE = True      # menu route + wall-clock pad polling
+MUTATE = [("ini", "c47menu", "Controller", "Gameplay", "0")]    # pad_game.rs:114: the pad drives no gameplay
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 VIEW, START, RS = 0x20, 0x10, 0x80
 

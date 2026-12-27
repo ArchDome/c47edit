@@ -1,10 +1,10 @@
-"""Probe: take the clothes of a body 47 is dragging (real fibre-wire kill set-up of test_garrote_real -> drag).
+"""Probe: take the clothes of a body 47 is dragging (real fibre-wire kill + test-only drag of tests/garrote_setup.py).
 Prints per 5 frames: state word, c47turn_disguise counters (starts, swaps, dropped), drag bit, the playing slot.
 usage: mv_drag_clothes.py [old] [walk]   (walk = hold forward from the action press)"""
 import os, re, shutil, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, os.path.join(TOOLS, "tests"))
-import headless, test_garrote_real as T
+import headless, garrote_setup as T
 from pe_util import Bin
 
 PD = os.path.join(r"J:\GameDev\C47" if "old" in sys.argv else C47, "mod", "assets", "plugins")
@@ -13,8 +13,7 @@ src = os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")
 def build(p):
     shutil.copy2(src, p); T.place_behind(p, 60.0, True); T.add_check(p)
 path, rel = headless.cached_level("C1_HongKong", build, key=("garrote_real", 60.0, True, False, T.CHECK),
-    depends=[src, os.path.abspath(T.__file__), os.path.join(TOOLS, "re", "testcopy.py"), os.path.join(TOOLS, "c47spk.py"),
-             os.path.join(TOOLS, "rr_garrote_drag.py")])
+    depends=[src, os.path.abspath(T.__file__), os.path.join(TOOLS, "re", "testcopy.py"), os.path.join(TOOLS, "c47spk.py")])
 b = Bin(TURN); exp = b.exports.get("c47turn_disguise")
 g = headless.Game(rel.replace("\\", "/"), cmds=["god 1", "invisible 1", "giveall"], timeout=120, lock=True, plugins=[TURN])
 try:

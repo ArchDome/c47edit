@@ -16,6 +16,7 @@ import headless
 from test_hold_context import wall
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
+MUTATE = [("ini", "c47menu", "HUD", "HUDToggleKey", "0")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True                    # wall-clock plugin timing
 PLUG = os.path.join(TOOLS, "test-results", "hud_toggle_plugin")
 OUT = os.path.join(TOOLS, "test-results")

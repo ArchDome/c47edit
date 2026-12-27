@@ -172,6 +172,32 @@ Measured (`tools/capture_bvh.py strafe_l strafe_r`, then pose-matching every gam
 `tools/walk_gifs.py` (new), `tools/capture_bvh.py` (sneak / crouch scenarios, `--set`, turned-round back phases, x/z fix),
 `tools/capture_gif.py` (`walk` mode), this note. GIFs: tools/test-results/walk-gifs/ (local only).
 
+## 6. Test card 1 (2026-12-20): Contracts filmed in game, every state
+
+`python tools/movement_card.py contracts | mod | skeleton | page` -> `tools/test-results/cards/movement/index.html` (main checkout,
+local only). Contracts: C01-1's white dream room (open, plain background), hidden desktop, scripted input, 30 fps cap, 1024x768
+(1280x960 ended the game at start), its follow camera tilted up with the mouse so the feet show; speed from 47's world matrix.
+Mod: the crouch-ported C1_4 street, 47 turned 90 deg so he walks along the street, three views (behind / side / front),
+1280x960, lossless stills at foot plant / mid stride / worst pop.
+
+**Contracts in game (G, cm/s while the key is held):** walk 155, back 169, strafe L / R 129 / 129, W+A / W+D 155 / 155, run 535,
+sneak (Space is a TOGGLE in Contracts) W 132, S 68, A / D 87 / 87, W+A 132, W+D 110, crouch (Ctrl held) W 37, S 33, A 37, D 35,
+W+A 36, W+D 37.
+- **Contracts plays sneak / strafe / crouch at the clip's own 25 frames a second** (these speeds are the clip numbers in section 2
+  exactly); only walk / back / diagonals run at ~31. The mod plays all at ~31, so its strafes are +20 %, sneaks +15..52 %, crouches
+  +5..44 % faster than Contracts. Section 2's note "both games play these clips at about 31" holds for the walk only.
+- **Crouch kneel (4c question 3): yes.** In every Contracts crouch-walk GIF one shin lies on the floor all cycle; the other leg
+  steps. The mod kneels too, but the kneeling leg is lifted by the foot IK and snaps back once a cycle (stills crouch_pop0 / _pop).
+  So 4c option 1 (let the clip's contacts win on the crouch slots) is what matches Contracts.
+- Crouch hips: forward / back / left / forward-right now within 2 cm of Contracts (41.9 vs 41.9 forward); right (+13) and
+  forward-left (+13) still high.
+- Strafe right unchanged (11.7 cm / 26.5 cm pop); strafe left 3.0 / 10.8 (today's test_strafe_pose log had 19.7 for left: the
+  16 cm limit sits near the run-to-run noise).
+
+Tooling found on the way (not fixed, not mine): `plugins/c47load/.cargo/config.toml` links `J:/GameDev/C47-wt/levels/...c47load.def`
+(a worktree that no longer has it) so build_plugins fails in new worktrees; `tools/c47_pics.py` finds c47_to_glb via
+`../../mind palace/tools`, which only resolves from the main checkout (worktrees under .claude/worktrees need PYTHONPATH).
+
 ## 4c. Crouch right foot (2026-12-17, offline)
 
 The float is in the Contracts source, not the port. Raw `Crouch_Forward` (C02-1_MAIN.ANM) forward kinematics with C47 Skeleton_01 bone lengths match the ported `RR_Crouch_Forward` to 0.1 cm. The authored pose is a half-kneel: the right knee stays 1-3 cm off the floor (11 cm near frame 40), so the right toe sits at 9-10 cm all cycle. The left leg does the stepping (toe 0.5 cm planted, 8.6 cm in swing). Every crouch clip shows the same pattern (right toe min: Forward 8.9, strafes 8.2 / 9.3, 45s 9.2 / 8.9, Backwards 4.8, Ambient 3.6, turns 1.6 / 2.5); walk / sneak / run are fine. C47's foot IK pins both feet, which drags the kneeling right shin down and out: hence the 12-18 cm joint error.

@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 import test_quick_items as Q
 RUN_ALONE = True        # wall-clock plugin timing
+MUTATE = [("ini", "c47menu", "Menu", "DualKey", "0")]   # no dual-wield key: Tab is the game's map again
 
 # quick slot 2 = key "2": c47menu's default (lib.rs) unless the ini next to the plugin says otherwise
 QUICK2 = "GunBeretta92Silenced,GunBeretta92_Silenced,GunHardBaller,-GunSawnOff*,Gun*"

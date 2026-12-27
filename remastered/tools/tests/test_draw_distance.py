@@ -15,6 +15,7 @@ import headless
 import numpy as np
 
 RUN_ALONE = True      # frame timing
+MUTATE = [("ini", "c47menu", "Menu", "DrawDistance", "100")]   # 100 = the level's own Far ([Menu], lib.rs)
 FAR_X = 2.5           # c47menu DrawDistance default 250 (lib.rs, build_mod.py; owner 2026-12-07)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 OUT = os.path.join(TOOLS, "test-results", "drawdist")
@@ -57,8 +58,9 @@ def main():
     for lvl in ("C1_HongKong/C1_2.zip", "C1_HongKong/C1_4.zip"):
         far, rep, ms = one(lvl, stock)
         _, _, ms0 = one(lvl, True) if not stock else (None, None, ms)
-        good = rep is not None and rep[0] and abs(far - FAR_X * rep[1]) < 1 and (ms < ms0 * 1.5 or ms - ms0 < 2.0)
-        print("  %s: Far x%.2f, frame %.2f ms vs %.2f ms without the plugin: %s" % (lvl, far / (rep[1] if rep else far), ms, ms0, "ok" if good else "BAD"))
+        # (rep[1] = 0: the plugin left the camera alone, e.g. DrawDistance=100 - a FAIL, not a ZeroDivisionError)
+        good = rep is not None and rep[0] and rep[1] > 0 and abs(far - FAR_X * rep[1]) < 1 and (ms < ms0 * 1.5 or ms - ms0 < 2.0)
+        print("  %s: Far x%.2f, frame %.2f ms vs %.2f ms without the plugin: %s" % (lvl, far / (rep[1] if rep and rep[1] else far), ms, ms0, "ok" if good else "BAD"))
         ok = ok and good
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

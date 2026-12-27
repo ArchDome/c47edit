@@ -15,9 +15,13 @@ import numpy as np
 headless.Game.KEYS.setdefault("two", (0x32, 0x03))
 
 RUN_ALONE = True      # Sound.dll: 3+ instances with sound crash
+SKIP = ""             # an install script the loader maps but never starts (headless.SKIP_SCRIPTS; nothing renamed)
+# tests/mutate.py (audit batch 9): c47menu mapped but dead -> V and quick key 2 must fail. The loader itself has no switch
+MUTATE = [("const", "SKIP", "c47menu.asi")]
 
 def main():
     ok = False
+    if SKIP: headless.SKIP_SCRIPTS.add(SKIP)
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1", "giveall"], sound=True)
     try:
         g.advance(2)

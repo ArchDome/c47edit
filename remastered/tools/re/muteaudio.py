@@ -4,7 +4,9 @@ A headless test game that keeps its sound (sound=True: Sound.dll / counters / th
 owner. mute_pid(pid) sets ISimpleAudioVolume::SetMute(TRUE) on every audio session of exactly that process id on the default
 render endpoint; start_muter(pid, hproc) does it on a daemon thread (every 0.5 s for the first 20 s - the session appears when
 the game plays its first sound - then every 2 s) until the process ends. It never touches the system master volume, the
-default device, or any other process. Escape hatch: environment C47_TEST_AUDIBLE=1 (nothing is muted).
+default device, or any other process. Escape hatch: environment C47_TEST_AUDIBLE=1 (nothing is muted). While a recorder
+holds the pid (hold(pid), tools/procloop.py) the muter leaves it alone: a process loopback records what is left after the
+session's mute, so muting in between cuts the recording into pieces (footstep test, 2026-12-24).
 
     python tools/re/muteaudio.py --selftest      starts a silent tone player in a child process and checks IsMuted for its pid
 """
@@ -107,6 +109,22 @@ def mute_pid(pid):
     return n
 
 
+def unmute_pid(pid):
+    """Un-mute every audio session of `pid` (Windows keeps a session's mute per program path between runs: a test game or
+    python once muted stays muted, and a C47_TEST_AUDIBLE run or a process-loopback recording then gets silence).
+    Returns the number of sessions now audible."""
+    n = 0
+    with _Com():
+        for p, vol in _sessions(pid):
+            try:
+                if p != pid: continue
+                _check(_fn(vol, 5, wintypes.BOOL, ctypes.c_void_p)(vol, False, None), "SetMute")
+                n += 1
+            finally:
+                _release(vol)
+    return n
+
+
 def is_muted(pid):
     """True / False for the session(s) of `pid` (False if any is audible), None if it has no session."""
     state = None
@@ -161,13 +179,24 @@ def _alive(hproc):
     return k32.WaitForSingleObject(hproc, 0) == 0x102                       # WAIT_TIMEOUT: still running
 
 
+_HELD = set(); _HOLD_LOCK = threading.Lock()
+
+
+def hold(pid, on=True):
+    """on: start_muter's thread stops muting `pid` (a mute pass under way ends first); off: it mutes again from its next
+    pass (at most 2 s later)."""
+    with _HOLD_LOCK: (_HELD.add if on else _HELD.discard)(pid)
+
+
 def start_muter(pid, hproc):
     """Daemon thread: keep `pid` muted until it exits. No-op with C47_TEST_AUDIBLE=1 (returns None)."""
     if os.environ.get("C47_TEST_AUDIBLE") == "1" or os.name != "nt": return None
     def run():
         t0 = time.time()
         while _alive(hproc):
-            try: mute_pid(pid)
+            try:
+                with _HOLD_LOCK:
+                    if pid not in _HELD: mute_pid(pid)
             except Exception: pass                                           # no audio device / no session yet: try again
             time.sleep(0.5 if time.time() - t0 < 20 else 2.0)
     th = threading.Thread(target=run, name="c47-mute-%d" % pid, daemon=True); th.start()

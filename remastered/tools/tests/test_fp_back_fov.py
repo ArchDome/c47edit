@@ -8,11 +8,13 @@ import math, os, shutil, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
+from test_quick_items import to_row
 os.environ["C47_CRASHLOG"] = "0"
 from headless import u32, wintypes, ctypes
 from pe_util import Bin
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "FirstPersonBack", "0")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 
 def plugin_dir(kv):
@@ -38,7 +40,7 @@ def main():
     try:
         g.advance(2)
         r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)
-        for _ in range(3): g.press("pagedown"); g.step(3)
+        to_row(g, "GunBeretta92Silenced")     # by name: the 3rd row became the syringe (8d61930e, 2026-12-23)
         u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.step(3); u32.PostMessageW(g.hwnd, 0x0202, 0, c); g.advance(2)
         g.press("f1"); g.advance(3)
         b = Bin(asi); base = g.p.modules()["c47menu.asi"] - b.base

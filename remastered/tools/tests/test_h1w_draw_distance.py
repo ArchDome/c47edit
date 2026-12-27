@@ -21,6 +21,9 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 import test_checkpoint as tc
 
+MUTATE = [("no_plugin", "c47menu")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
+# (not [Menu] DrawDistance=100: first_person.rs h1w_undo puts the bytes back whatever DrawDistance says. Not FirstPerson=0
+#  either since a3-camkeys: fp_record and h1w_undo now run whatever FirstPerson says, so that mutant survived; a3-review 12-24)
 RUN_ALONE = True
 OUT = os.path.join(TOOLS, "test-results", "h1w_dd")
 SETUP = os.path.join(C47, "mod", "setup", "scripts")

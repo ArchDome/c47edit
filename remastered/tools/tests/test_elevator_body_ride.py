@@ -26,6 +26,10 @@ import test_checkpoint as tc
 import test_saves_ragdoll as rgt
 
 ASI = tc.ASI
+# the module switch (tests/mutate.py const): c47menu_el_set(0) = the feature off (= --stock). An ini sabotage
+# ([Elevator] BodyRide=0) would be dead here: the test turns the feature on at run time with el_set(1)
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
 CAR = (-4861.0, 730.0, 1797.0)          # C1_4 Shaft04 car (scratch/elev_probe.py); its door faces -x (door line x -5000)
 HOUSE_VT, MOVE_TO = 0x0feb0598, 0x0fccb620
 DRAG = 0x200000
@@ -137,7 +141,7 @@ def ride(g, h, house, geom, body, levs, down, checks):
     checks[tag + ": let go, it stays on the car floor"] = low is not None and np.isfinite(low) and low > g.hero_pos()[1] - 50
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     path, rel = headless.cached_level("C1_HongKong", build, key=("elevator_body_ride", CAR),
         depends=[os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), os.path.join(TOOLS, "re", "testcopy.py")])
     checks = {}

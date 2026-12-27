@@ -12,7 +12,19 @@ Three games:
   D. in a mission (C1_2, c47gfx + c47menu's InGameGraphics): Esc -> Graphics -> 1280x720 Ok -> again -> 640x480 Ok. The game
      switches live both ways and stays in the mission (c47gfx's rasteriser wrappers are live in a 3D level: until 2026-12-12
      rast.rs re-read the renderer's lookup array from the watcher thread while a device restart freed it - access violation)
+     Turntable (gfx-fix 2026-12-22, bughunt-gfx #1): c47menu runs with LoadScreen=1 (a private copy + ini). The load
+     curtain is shown (c47menu_ls_show / ls_hide: the same draw as a level load's curtain) before the switch and after
+     each switch. After a switch that gave RenderOpenGL a new GL context (a new handle, or the same handle value with
+     the turntable texture gone: c47menu marks it with a texture priority nobody else sets), the turntable's texture
+     must be generated again IN that context (c47menu_ls_tt_gl: generated-in context == the context of the last draw,
+     a new name counted) and it must not have written into a texture of the new context (count 0) - before the fix the
+     name was made once per process and the curtain painted its frame into whatever engine texture had that name.
+     Measured 2026-12-22 (gfx-fix): the live switch (640x480 <-> 720x1280, windowed) KEEPS its GL context - same
+     handle, and the turntable texture still there with its mark - so this path never had the overwrite; the checks
+     stay as a guard (the turntable still draws after a switch, never into another texture). TT_OLD is not in MUTATE
+     because no context change happens here to make it red.
 `--stock`: without c47gfx (expected to FAIL).
+SKIP (not FAIL) when the primary display does not offer 1280x720 and 1920x1080 (the owner's main monitor asleep, Q22).
 """
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -22,6 +34,11 @@ import gfx_common as G
 import test_menu_keys
 
 RUN_ALONE = True      # menu clicks / keys (see HEADLESS.md)
+STOCK = "--stock" in sys.argv   # without c47gfx (expected FAIL); part C's comes in through the ASI loader (no_plugin
+                                # can't reach it, lesson 13): headless.SKIP_SCRIPTS
+TT_OLD = False        # True = c47menu_ls_tt_ctxfix(0), the turntable's old one-name-per-process texture (not a MUTATE entry: the live switch keeps the GL context, see part D)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
+PARTS = os.environ.get("C47_GFXRES_PARTS", "ABDC").upper()   # only these parts (e.g. D while working on part D); the full test = ABDC
 
 def h47(path):
     vals = {}
@@ -96,13 +113,14 @@ def run_b(stock, out, checks):
 
 def run_c(stock, out, checks):
     # the real ASI loader (the widescreen fix's dsound.dll, pulled in by Sound.dll) loads every scripts\*.asi of the
-    # test install: h1w, c47hud, c47menu, c47turn, c47gfx - the owner's setup. --stock hides c47gfx.asi meanwhile.
-    asi = os.path.join(headless.GAME, "scripts", "c47gfx.asi"); hidden = asi + ".off"
-    if stock and os.path.exists(asi): os.replace(asi, hidden)
+    # test install: h1w, c47hud, c47menu, c47turn, c47gfx - the owner's setup. --stock: the install's c47gfx.asi is mapped
+    # but its DllMain made a no-op (headless.SKIP_SCRIPTS). It used to be RENAMED in the shared test install for the
+    # start, so any other game starting meanwhile lost it too (batch 5 audit; test_dpi_aware had the same in batch 3)
+    if stock: headless.SKIP_SCRIPTS.add("c47gfx.asi")
     try:
         g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, res="640x480", sound=True)
     finally:
-        if os.path.exists(hidden): os.replace(hidden, asi)
+        headless.SKIP_SCRIPTS.discard("c47gfx.asi")
     try:
         G.boot(g)
         obj = None
@@ -122,46 +140,96 @@ def run_c(stock, out, checks):
     finally:
         g.close()
 
+def menu_copy():
+    """c47menu with the load curtain on (LoadScreen=1, default off), in its own folder."""
+    import shutil
+    d = os.path.join(TOOLS, "test-results", "graphics_resolution_menu"); os.makedirs(d, exist_ok=True)
+    shutil.copy2(os.path.join(G.PLUGINS, "c47menu.asi"), os.path.join(d, "c47menu.asi"))
+    with open(os.path.join(d, "c47menu.ini"), "w") as f: f.write("[Menu]\nLoadScreen=1\n")
+    return os.path.join(d, "c47menu.asi")
+
+def curtain(g, menu):
+    """The load curtain up for a moment (the turntable draws on it), then down; the turntable's GL bookkeeping."""
+    import time
+    g.plugin_call(menu, "c47menu_ls_show"); g.advance(0.6); time.sleep(0.3); g.step(3)
+    tt = {k: g.plugin_call(menu, "c47menu_ls_tt_gl", (i,)) for i, k in enumerate(("name", "gen_ctx", "draw_ctx", "gens", "clobber", "stale", "mark", "taken"))}
+    tt["draws"] = g.plugin_call(menu, "c47menu_ls_tt") >> 16
+    g.plugin_call(menu, "c47menu_ls_hide"); g.advance(1.0)
+    return tt
+
 def run_d(stock, out, checks):
-    plugins = ([] if stock else [G.GFX]) + [os.path.join(G.PLUGINS, "c47menu.asi")]
+    menu = menu_copy()
+    plugins = ([] if stock else [G.GFX]) + [menu]
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, res="640x480", plugins=plugins)
     size = lambda: (g.p.u32(g.sysinterface() + 0x21), g.p.u32(g.sysinterface() + 0x25))
     try:
         G.boot(g)
         g.menu_start_level("C1_2"); g.menu_click(503, 413); g.advance(10)
-        for target in ((1280, 720), (640, 480)):
+        if TT_OLD: g.plugin_call(menu, "c47menu_ls_tt_ctxfix", (0,))
+        t0 = curtain(g, menu)
+        print("D: turntable before the switch: %s" % t0)
+        # env C47_GFXRES_D_SIZE=WxH: the first size picked (default 1280x720; the machine's mode list decides what is
+        # listed - 2026-12-22 05:30 the desktop was portrait, every mode HxW, and 1280x720 was not in the list)
+        big = tuple(int(v) for v in os.environ.get("C47_GFXRES_D_SIZE", "1280x720").lower().split("x"))
+        for target in (big, (640, 480)):
             tag = "D %dx%d" % target
             g.press("esc"); g.advance(2.5)
-            obj = None; first = target == (1280, 720)
+            obj = None; first = target == big
             for _ in range(3 if first else 1):
                 g.menu_click(*G.GRAPHICS); g.advance(1.5)
                 if not first or G.on_graphics(g): obj = G.find_screen(g); break   # (the pixel check knows 640x480 only)
             if not obj: checks[tag + " screen opened"] = False; return
             checks[tag + " pickable"] = G.drag_resolution(g, obj, target)
+            g.shot(os.path.join(out, ("stock_" if stock else "") + "D_graphics_%dx%d.png" % target))
+            if not checks[tag + " pickable"]:
+                modes = G.mode_table(g); print("D: %s not picked: %d sizes, listed %s, slider index %s; sizes %s" % (
+                    target, len(modes), target in modes, G.screen_state(g, obj).get("index"), modes))
             g.menu_click(*G.OK); g.advance(3)
             g.press("esc"); g.advance(5)                                   # back into the mission
             g.shot(os.path.join(out, ("stock_" if stock else "") + "D_mission_%dx%d.png" % target))
             print("D: after Ok at %s the game renders %s, alive %s" % (target, size(), g.alive()))
             checks[tag + " switched, alive"] = g.alive() and size() == target
+            if not g.alive(): return
+            t = curtain(g, menu)
+            # a new context: a new handle, or (seen 2026-12-22) the same handle value with our texture gone (the priority
+            # mark c47menu puts on it, `stale`)
+            new_ctx = t["draw_ctx"] != t0["draw_ctx"] or t["stale"] > t0["stale"]
+            print("D: turntable after the switch to %s: %s (GL context %s)" % (target, t, "NEW" if new_ctx else "the same"))
+            checks[tag + " turntable drawn"] = t["draws"] > t0["draws"]
+            # its texture name is from the context it draws in; a new context = a new name generated there
+            checks[tag + " turntable texture of this GL context"] = t["gen_ctx"] == t["draw_ctx"] != 0 and (t["gens"] > t0["gens"] if new_ctx else True)
+            checks[tag + " no engine texture overwritten"] = t["clobber"] == 0
+            t0 = t
     finally:
         g.close()
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
+    # Q22: parts A / D pick 1280x720 (or C47_GFXRES_D_SIZE), B 1920x1080 - sizes only a landscape primary display lists
+    d_size = tuple(int(v) for v in os.environ.get("C47_GFXRES_D_SIZE", "1280x720").lower().split("x"))
+    why = G.no_wide_display([(1280, 720), (1920, 1080), d_size])
+    if why: print("SKIP: " + why); sys.exit(0)
     out = os.path.join(TOOLS, "test-results", "graphics_resolution"); os.makedirs(out, exist_ok=True)
     checks = {}
-    for run in (run_a, run_b, run_d): run(stock, out, checks)
+    # Options -> Ok writes the TEST install's Hitman.cfg (shared by every test): put it back after each game, also when
+    # one dies (run_all's state guard: "LEAK: Hitman.cfg changed", 2026-12-21)
+    cfg = os.path.join(headless.GAME, "Hitman.cfg"); cfg_keep = open(cfg, "rb").read()
+    def kept(run):
+        try: run(stock, out, checks)
+        finally: open(cfg, "wb").write(cfg_keep)
+    for run in (run_a, run_b, run_d):
+        if run.__name__[-1].upper() in PARTS: kept(run)
     # part C runs the real ASI loader WITH sound: the game itself sometimes dies there under the harness (access
     # violation in HitmanDlc 0fdb7e40's call chain with zeroed registers) - also with NONE of our plugins loaded
     # (scratch/gfx_c_crash.py --bare), so it is not this mod. A dead process = one more try, up to 3; a failed
     # CHECK is never retried.
-    for attempt in range(3):
+    for attempt in range(3 if "C" in PARTS else 0):
         try:
-            run_c(stock, out, checks); break
+            kept(run_c); break
         except (OSError, RuntimeError) as e:
             print("C: game process died (%s) - environment crash, retrying (%d/3)" % (str(e)[:60], attempt + 1))
     else:
-        checks["C ran (3 process deaths)"] = False
+        if "C" in PARTS: checks["C ran (3 process deaths)"] = False
     for k, v in checks.items(): print("%-26s %s" % (k, "ok" if v else "FAIL"))
     ok = bool(checks) and all(checks.values())
     print("PASS" if ok else "FAIL")

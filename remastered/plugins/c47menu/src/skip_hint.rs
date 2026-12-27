@@ -19,12 +19,17 @@ static CS_SEEN_AT: AtomicUsize = AtomicUsize::new(0);                        // 
 static CS_UNTIL: AtomicUsize = AtomicUsize::new(0);                          // the prompt shows until
 static CS_KEY: AtomicUsize = AtomicUsize::new(0x1_001b);                     // DropCutSequence: vk | scan code << 16 (Esc)
 static CS_SHOWN: AtomicUsize = AtomicUsize::new(0);                          // tests: frames the prompt was wanted
-static CS_PRESS_AT: AtomicUsize = AtomicUsize::new(0);                       // a press when no cutscene was seen yet (| 1)
+static CS_PRESS_AT: AtomicUsize = AtomicUsize::new(0);                       // a press when no cutscene was seen yet (min 1)
 static mut CS_TXT: [u8; 32] = [0; 32];
 static mut CS_TXT_PAD: [u8; 32] = [0; 32];
 
 /// Worker, at start: the stub on the update slot, the key's name.
 pub(crate) unsafe fn cs_init(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) {
+    cs_key_init();
+    cs_hook(mem, dlc, vprot);
+}
+/// The DropCutSequence key and the prompt's text (also mouse_turn.rs cfg_reload, after a rebind on the stock list).
+pub(crate) unsafe fn cs_key_init() {
     let sc = cfg_scan(b"\"DropCutSequence\"");
     let mut name = [0u8; 12];
     let mut vk = 0x1b;
@@ -41,6 +46,8 @@ pub(crate) unsafe fn cs_init(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) 
     t[..n].copy_from_slice(&name[..n]); t[n..n + 9].copy_from_slice(b" to skip\0");
     p[..n].copy_from_slice(&name[..n]); p[n..n + 15].copy_from_slice(b" / Start to skip\0"[..15].as_ref());
     p[n + 15] = 0;
+}
+unsafe fn cs_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect) {
     if mem.is_null() { return; }
     let slot = rb(VT_CUTSEQ_UPDATE, PREF_BASE, dlc) as *mut u32;
     let orig = rb(CUTSEQ_UPDATE, PREF_BASE, dlc);
@@ -106,7 +113,7 @@ pub(crate) unsafe fn cs_press() {
     if CS_CNT.load(SeqCst) != 0 && CS_MUST.load(SeqCst) & 0xff != 0 { return; }
     let now = t();
     if CS_CNT.load(SeqCst) != 0 && cs_playing() { CS_UNTIL.store(now.wrapping_add(4000) as usize, SeqCst); }
-    else { CS_PRESS_AT.store(now as usize | 1, SeqCst); }
+    else { CS_PRESS_AT.store(now.max(1) as usize, SeqCst); }
 }
 
 /// Is this text the cutscene prompt (drawn bottom left)?

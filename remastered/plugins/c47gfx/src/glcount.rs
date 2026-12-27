@@ -114,11 +114,9 @@ pub(crate) unsafe fn tick() {
         if slot == 0 { continue; }
         let cur = u32at(slot);
         if cur == wrap { continue; }
-        let mut old = 0u32;
-        if vp(slot as *mut u8, 4, 0x04, &mut old) == 0 { continue; }
+        let _ = vp;
         O[idx] = cur;
-        (slot as *mut u32).write_volatile(wrap as u32);
-        vp(slot as *mut u8, 4, old, &mut old);
+        if !crate::vprot::write_slot(slot as *mut usize, wrap) { continue; }   // startup-death-1224: can't fault if the page is taken back (vprot.rs write_slot)
     }
     PATCHED.store(b, SeqCst);
 }

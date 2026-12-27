@@ -21,6 +21,8 @@ BASE = os.path.join(FRESH, "C1_HongKong", "C1_1.zip")
 DONOR = os.path.join(FRESH, "C3_BudapestHotel", "C3_1.zip")
 SCANNER = "C3_BudapestHotel/C3_1_Facade.zip/C3-1_Facade/Security scanner"
 OUT = os.path.join(TOOLS, "re", "headless_runs", "test_level_edit_ops.zip")
+STOCK = "--stock" in sys.argv   # the saved level broken like the old tools did: the gate must refuse it
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 6 notes: tasks/notes/test-audit-antigravity.md)
 
 
 def build(out):
@@ -71,7 +73,7 @@ def break_like_old_tools(path):
 
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     checks = []
     def check(name, ok, detail=""):

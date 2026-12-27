@@ -14,6 +14,9 @@ the pause on the front steps and the final stop round the corner; the previous r
 stairwell and 1.5 s at the T junction), at least one guard shoots at him (RRSMITH shoot <guard>), he still gets away
 (invincible: "RRSMITH gone <his hit points>") and exactly one "Damn you!" (RRSAY .../Action/12G), within 6 s of him reaching the
 front steps (RRSMITH out; playtest 007: it came only when he vanished).
+Second game (calm, 2026-12-24): the patrolling body guards go through RRShootSmith at once (test copy, no Smith needed).
+Back on patrol they must be calm (iStatus 0), and a man who had his gun away has it away again (MayHolsterWeapon 0: the level
+keeps the gun in his hand, as in the original). UNFIX (--unfix): without the two lines at its end.
 """
 import os, re, sys, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -26,6 +29,11 @@ CELL = np.array([1791.0, -602.0, 1993.0])
 CORNER = np.array(rr_smith_escape.CORNER[:3])
 SAWHORSES = [(-4586, -493), (-4575, -314), (-4574, -182), (-4620, -91), (-4699, -2), (-4792, 205)]
 OLD_WAIT = "\t\tTrackLinkObj.SetMovementControl( 0 );\n\t\t// WaitforEvent( CheckInsideEnter );\n\t\tSwitchState( DoNothing );"
+FRESH = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH")
+PATCH = True   # False = the clean install's CIA agent script (no escape) judged by the FIXED verdict (--stock judges the stock
+               # behaviour as a pass and refuses a build with smith_escape on, so it is no sabotage)
+UNFIX = "--unfix" in sys.argv
+MUTATE = [("const", "PATCH", False), ("const", "UNFIX", True)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 NEW_WAIT = "\t\tSleep(2.0);\n\t\tbFree = true;\n\t\tSwitchState( Leaving );"
 
 def build(p, stock):
@@ -34,6 +42,9 @@ def build(p, stock):
     nl = "\r\n" if "\r\n" in t else "\n"
     if stock:
         if "R&R: run through the basement" in t: raise SystemExit("--stock needs a build with smith_escape off")
+    elif not PATCH:                                       # const sabotage: the clean script, no escape patch
+        z = zipfile.ZipFile(os.path.join(FRESH, "C1_HongKong", "C1_4.zip"))
+        t = z.read(rr_smith_escape.MEMBER).decode("latin-1"); z.close(); nl = "\r\n" if "\r\n" in t else "\n"
     elif rr_smith_escape.NEW.replace("\n", nl) not in t:  # build without (this version of) the patch: patch the clean source
         z = zipfile.ZipFile(os.path.join(TOOLS, "..", "Hitman Codename 47 GOG FRESH", "C1_HongKong", "C1_4.zip"))
         t = rr_smith_escape.patch_text(z.read(rr_smith_escape.MEMBER).decode("latin-1")); z.close()
@@ -41,9 +52,65 @@ def build(p, stock):
     t = t.replace(OLD_WAIT.replace("\n", nl), NEW_WAIT.replace("\n", nl))
     testcopy.make(p, p, drop=("",), scripts={rr_smith_escape.MEMBER: t.encode("latin-1")})
 
+def calm():
+    def make(p):
+        src = os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"); z = zipfile.ZipFile(src); out = {}
+        for n in z.namelist():
+            b = n.replace("\\", "/").lower().rsplit("/", 1)[-1]
+            if b not in ("c1_4_patrolbodyguard.sdl", "c1_4_alarmguard.sdl"): continue
+            t = z.read(n).decode("latin-1"); nl = "\r\n" if "\r\n" in t else "\n"; t = t.replace("\r\n", "\n")
+            if b == "c1_4_patrolbodyguard.sdl":
+                a = "\tstate Patrol() {\n"; assert t.count(a) == 1
+                t = t.replace(a, a + """\t\tif (iRRTestN < 2) {
+\t\t\tif (iRRTestN == 0) { sleep(6.0); }
+\t\t\tint iRRTestA = TrackLinkObj.IsObjectArmed(iRefThis);
+\t\t\tSystem.print("RRTEST patrol " # iRefThis # " n " # iRRTestN # " status " # iStatus # " armed " # iRRTestA # " drawn " # WeaponDrawn # " may " # MayHolsterWeapon);
+\t\t\tiRRTestN = iRRTestN + 1;
+\t\t\tif (iRRTestN == 1) {
+\t\t\t\tsleep(3.0);
+\t\t\t\tswitchState(RRShootSmith);
+\t\t\t}
+\t\t}
+""")
+                a = "\tconstructor()"; assert t.count(a) == 1; t = t.replace(a, "\tint iRRTestN = 0;\n" + a)
+            elif UNFIX:
+                t, k = re.subn(r"(\t\t// as Alert\.StandDown does:[^\n]*\n[^\n]*\n)\t\tiStatus = 0;\n\t\tHolsterWeapon\(\);\n", r"\1", t); assert k == 1
+            out[n] = t.replace("\n", nl).encode("latin-1")
+        z.close(); assert len(out) == 2; testcopy.make(src, p, scripts=out)
+    path, rel = headless.cached_level("C1_HongKong", make, key=("smith_calm", UNFIX),
+        depends=[os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), os.path.abspath(__file__)])
+    log = []
+    try:
+        g = headless.Game(rel.replace("\\", "/"), lock=True, cmds=["god 1", "invisible 1"])
+        try:
+            g.capture_log()
+            for _ in range(50): g.advance(0.5); log += g.take_log()
+        finally: g.close()
+    finally:
+        if os.path.exists(path): os.remove(path)
+    r = {}; shot = set()
+    for l in log:
+        m = re.search(r"RRTEST patrol (\d+) n (\d) status (\d+) armed (\d+) drawn (\d+) may (\d+)", l)
+        if m: r.setdefault(m.group(1), {})[int(m.group(2))] = tuple(int(m.group(i)) for i in (3, 4, 5, 6))
+        m = re.search(r"RRSMITH shoot (\d+)", l)
+        if m: shot.add(m.group(1))
+    # (status, IsObjectArmed, WeaponDrawn, MayHolsterWeapon). Most of these men are set up by the level with MayHolsterWeapon 0:
+    # the original draws their gun in the constructor and HolsterWeapon() does nothing for them, so the gun in hand is right
+    # there, and IsObjectArmed (it says 0 for 13 men with the gun drawn) judges nothing. The claim: calm, and his gun as before.
+    men = {k: v for k, v in r.items() if 0 in v and 1 in v and k in shot}
+    put = [k for k, v in men.items() if v[1][3]]
+    busy = [k for k, v in men.items() if v[1][0] != 0]; gun = [k for k, v in men.items() if v[1][2] != v[0][2]]
+    good = len(men) >= 10 and bool(put) and not busy and not gun and all(v[0][2] == (0 if v[0][3] else 1) for v in men.values())
+    print("%s back on patrol after the shots at Smith: %d men, %d of them holster their gun; not calm: %s; gun not as before: %s; %s scripts"
+          % ("ok  " if good else "FAIL", len(men), len(put), busy, gun, g.scripts))
+    for k, v in r.items(): print("   %s before %s after %s%s" % (k, v.get(0), v.get(1), "" if k in shot else " (did not shoot)"))
+    return good
+
 def main():
+    if UNFIX:                          # (Smith's own run does not touch the fix: not again)
+        ok = calm(); print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)
     stock = "--stock" in sys.argv
-    path, rel = headless.cached_level("C1_HongKong", lambda p: build(p, stock), key=("smith_escape", stock, rr_smith_escape.NEW, rr_smith_escape.FUNC, OLD_WAIT),
+    path, rel = headless.cached_level("C1_HongKong", lambda p: build(p, stock), key=("smith_escape", stock, PATCH, rr_smith_escape.NEW, rr_smith_escape.FUNC, OLD_WAIT),
         depends=[os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), os.path.join(TOOLS, "rr_smith_escape.py")])
     ok = False
     try:
@@ -104,6 +171,7 @@ def main():
             g.close()
     finally:
         if os.path.exists(path): os.remove(path)
+    if not stock and PATCH: ok = calm() and ok
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

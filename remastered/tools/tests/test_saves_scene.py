@@ -17,6 +17,8 @@ import test_saves as ts
 
 RUN_ALONE = True      # real menu route + wall-clock plugin logic
 ASI = tc.ASI
+SV_SKIP = 0           # c47menu_sv_skip mask for the loads (16 = scene values not restored); 0 = the normal run
+MUTATE = [("feature_off", "saves"), ("const", "SV_SKIP", 16)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 
 def store(g):
     p = g.p; mgr = p.u32(g.sysinterface() + 0x59)
@@ -43,6 +45,7 @@ def main():
         tc.to_mission(g)
         tc.wait_limo(g)                                      # C1_2's limo window: F5/F6 saves are refused until the passengers left the car
         call("c47menu_sv_set_difficulty", 0)
+        if SV_SKIP: call("c47menu_sv_skip", SV_SKIP)
         end = time.time() + 15                           # the plugin's baseline (2 s after a new 47 is in play)
         while not stock and time.time() < end and call("c47menu_sv_scene") & 0xfff == 0: tc.run(g, 0.5)
         tc.run(g, 1.0)

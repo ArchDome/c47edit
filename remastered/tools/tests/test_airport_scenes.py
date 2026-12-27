@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, c47ed as E
 from objectives_probe import find_level_control, read_tables
 
+MUTATE = [("ini", "c47menu", "Menu", "AirportMission", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 OUT = os.path.join(TOOLS, "test-results")

@@ -48,6 +48,9 @@ pub(crate) unsafe fn keys_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Optio
     // c47menu_keys[3] = that Ctrl is held: c47hud's Ctrl + '=' / '-' (HUD size) reads it, as it never sees the key.
     if wp == 0x11 && wk != 0 && wk != 0x11 {
         *(core::ptr::addr_of_mut!(c47menu_keys) as *mut u32).add(3) = (msg == 0x0100) as u32;
+        // Options > Mouse & Keyboard: the stock key capture must see it (Antigravity 12-25: Right Ctrl could not be
+        // bound; the capture skips Left Ctrl's scan code 0x1d itself, HitmanDlc 0x0fd28d50)
+        if crate::OP_SCREEN.load(SeqCst) == 3 { return None; }
         return Some(0);
     }
     if wp != dk && wp != bk && wp != wk { return None; }

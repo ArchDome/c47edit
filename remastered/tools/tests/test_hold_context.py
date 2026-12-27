@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
+MUTATE = [("ini", "c47menu", "Menu", "HoldContext", "0")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = "timing"              # the hold time is wall-clock (worker)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 u32 = headless.u32
@@ -43,6 +44,7 @@ def setup(g):
         u32.PostMessageW(g.hwnd, 0x001C, 1, 0); u32.PostMessageW(g.hwnd, 0x0006, 1, 0)
         g.turn(-e * 4, 0); g.step(4)
         if abs(he()) > abs(e): g.turn(e * 8, 0); g.step(4)
+    return body, off                     # take_menu_lock (Q60) faces 47 onto the body itself
 
 def dress(g):
     """47's outfit name (player vfunc 0x508, as test_checkpoint reads it)."""

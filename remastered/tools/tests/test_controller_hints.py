@@ -16,6 +16,9 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+# (no [Controller] Enabled=0 sabotage since a3-camkeys: with Gameplay=1 the pad plays missions without "Controller in
+# menus", so the mission hints rightly follow it; the pad off needs Enabled=0 AND Gameplay=0, one ini key per sabotage)
+MUTATE = [("ini", "c47menu", "Menu", "KeyHints", "0")]
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "controller_hints_plugins")
 STOCK_DIR = r"J:\GameDev\C47\mod\assets\plugins"

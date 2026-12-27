@@ -17,6 +17,7 @@ from world_items_probe import wrappers
 from item_msg_probe import send
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Trophies", "MidairGrab", "0")]   # trophy_air.rs:149 (no_plugin would crash in plugin_call; batch 7 notes)
 PLUG = os.path.join(TOOLS, "test-results", "midair_plugin")
 os.makedirs(PLUG, exist_ok=True); shutil.copy2(tc.ASI, os.path.join(PLUG, "c47menu.asi"))
 with open(os.path.join(PLUG, "c47menu.ini"), "w") as f:

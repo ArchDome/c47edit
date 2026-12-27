@@ -1,0 +1,18 @@
+# RUN_ALONE tests whose FIRST run may share this PC with run_all --share (C47_SHARE=1): one game slot, beside parallel jobs.
+# A pass counts, a failure is judged by a re-run truly alone. So a test may be listed only when another game beside it can make
+# it fail but never PASS wrongly. All of these run in lockstep, on their own plugin folder, level copy or private profile, and
+# judge only their own game's memory, scene log and window (found by its process id).
+# Never list: tests that change or read back the shared install (Hitman.cfg, scripts ini, dsound.dll, level zips), saves tests
+# (one C47Saves folder for all games), frame time / wall clock tests, focus and alt-tab tests, sound tests (three or more games
+# with sound at once can crash). Tests in LINUX_OK.txt need no entry: a lane runs them alone. (12-24, tasks/notes/faster-suite-1224.md)
+test_c5_swat_lockup
+test_c5_swat_search
+test_death_cam
+test_head_follow
+test_hud_bars
+test_laptop_previews
+test_m60_model
+test_menu_overlap
+test_stairs_walk
+test_unlocked_move
+test_walk_feet

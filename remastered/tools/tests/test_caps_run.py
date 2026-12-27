@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
+MUTATE = [("no_plugin", "c47menu")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
 headless.Game.KEYS.update({"caps": (0x14, 0x3A)})
@@ -24,7 +25,7 @@ def main():
         g.advance(1.5)
         d0 = walk()
         g.press("caps"); g.advance(0.5)
-        latched = 0 if stock else g.plugin_call(ASI, "c47menu_caps_run") >> 16
+        latched = 0 if stock or ASI not in g.plugin_handles else g.plugin_call(ASI, "c47menu_caps_run") >> 16
         d1 = walk()
         g.press("caps"); g.advance(0.5)
         d2 = walk()

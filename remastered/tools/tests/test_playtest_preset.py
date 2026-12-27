@@ -14,7 +14,7 @@ PP.INSTALLERS = os.path.join(W, "installers")
 orig_menu = open(os.path.join(game, "scripts", "c47menu.ini"), "rb").read()
 orig_gfx = open(os.path.join(game, "scripts", "c47gfx.ini"), "rb").read()
 runs = []
-def fake_install(inst, g, contracts=None):
+def fake_install(inst, g, contracts=None, show=False):
     runs.append(PP.sections(open(os.path.join(inst, "features.ini"), encoding="utf-8").read())["levels"].get("hd_textures"))
     return "Installed"
 PP.run_installer = fake_install; PP.game_running = lambda g: False
@@ -53,5 +53,44 @@ m = open(os.path.join(game, "scripts", "c47menu.ini"), encoding="latin-1").read(
 check("suspicion.harder: Detection FovH=160", PP.get_key(m, "Detection", "FovH") == "160" and len(runs) == 3)
 for n in range(8, 12): PP.link_installer(pkg, n)
 check("only the newest 3 installer copies kept", sorted(os.listdir(PP.INSTALLERS)) == ["009", "010", "011"])
+# ---- the window closed halfway, a failed install, the progress lines
+def choose(n): open(os.path.join(game, PP.CHOICE), "w").write(n + "\n")
+def said(n):
+    import contextlib, io
+    o = io.StringIO(); choose(n); msg = ""
+    with contextlib.redirect_stdout(o):
+        try: PP.apply(game)
+        except SystemExit as e: msg = str(e)
+    return o.getvalue(), msg
+st = PP.read_state(game); st["installer"] = PP.link_installer(pkg, 20); PP.write_state(game, st)
+said("none"); before = open(os.path.join(game, "scripts", "c47gfx.ini"), "rb").read()
+def cut(*a, **k): raise KeyboardInterrupt
+PP.run_installer = cut
+try: said("graphics")
+except KeyboardInterrupt: pass
+check("closed halfway: noted as unfinished", PP.read_state(game).get("unfinished") == "graphics")
+runs.clear(); PP.run_installer = fake_install; o, m = said("none")
+check("then back to the preset that was on: installed again, not trusted", runs == ["no"] and "did not get to its end" in o and "unfinished" not in PP.read_state(game))
+check("last line: Done", "Done. You can start the game." in o and not m)
+def fails(text):
+    def f(*a, **k): raise PP.InstallFailed(text)
+    return f
+PP.run_installer = fails("Game folder: x\n\nThere is not enough room on the disk.\nNothing was changed.\n\nPress Enter to close.")
+o, m = said("graphics")
+check("failed before anything changed: said so, settings as they were", "The game is as it was before." in m and "not enough room" in m and "unfinished" not in PP.read_state(game)
+      and open(os.path.join(game, "scripts", "c47gfx.ini"), "rb").read() == before)
+PP.run_installer = fails('Traceback (most recent call last):\n  File "x.py", line 3, in y\nOSError: disk full\n\nInstall failed (the lines above say where). Your original files')
+o, m = said("graphics")
+check("failed halfway: plain words, no Python lines, note kept", "OSError: disk full" in m and "Do not start the game yet" in m and "Traceback" not in m and PP.read_state(game).get("unfinished") == "graphics")
+def partly(inst, g, contracts=None, show=False): PP.NOT_DONE.append("Contracts walk: 12 levels; failed: C1_4.zip (x)"); return "Installed"
+PP.run_installer = partly; o, m = said("graphics")
+check("a part that failed is named at the end", "this part did not work" in o and "C1_4.zip" in o and "Done." not in o); PP.NOT_DONE.clear()
+w = os.path.join(game, "_c47rr_work_x"); r = os.path.join(w, "release", "C1_HongKong"); os.makedirs(r)
+for f in ("C1_1.zip", "C1_1_Laptop.zip", "C1_2.zip", "C1_3_armorysrc.zip"): open(os.path.join(r, f), "w").close()
+check("progress: the level being written does not count", PP.progress(game) == [("Building the levels", 1)])
+os.makedirs(os.path.join(w, "crouch"))
+check("progress: next step begun", [n for _, n in PP.progress(game)] == [2, 0])
+check("progress: a closed window's old work folder does not count", PP.progress(game, PP.work_folders(game)) == [])
+a = PP.lock(game); check("a second window is refused, and let in after the first", a and PP.lock(game) is None); a.close(); a = PP.lock(game); check("lock free again", a); a.close()
 shutil.rmtree(W)
 print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)

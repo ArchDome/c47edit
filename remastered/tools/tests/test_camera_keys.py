@@ -11,6 +11,9 @@ Before 2-4 (C1_2's intro cut-scene takes 47 some 30 s in): F2, F2 = cinematic (m
 (> 30 deg) and he hardly moves (< 60 cm) - tank controls; F2: over the shoulder again (mode 0), A (or D, if a wall
 blocks) held: he side-steps (> 60 cm) and keeps his heading (< 10 deg).
 --stock: without the plugin (expected to FAIL).
+--fp-off: [Menu] FirstPerson=0 (a3-camkeys): every check above must still pass (the camera keys used to be set up only
+with FirstPerson on), and at the end F1 must change nothing: the view stays third person (c47menu_cam[1] != 2) and the
+camera stays where it was (< 20 cm).
 """
 import math, os, shutil, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -19,6 +22,7 @@ import headless
 import numpy as np
 from pe_util import Bin
 
+MUTATE = [("ini", "c47menu", "Menu", "CameraModeKey", "0"), ("ini", "c47menu", "Menu", "ShoulderSwapKey", "0"), ("ini", "c47menu", "Menu", "CameraDistanceKey", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(os.path.dirname(HERE), "test-results", "camera_keys_plugins")
 ASI = os.path.join(PLUG, "c47menu.asi")
@@ -28,8 +32,9 @@ def wrap(a): return (a + 180) % 360 - 180
 
 def main():
     stock = "--stock" in sys.argv
+    fp_off = "--fp-off" in sys.argv
     os.makedirs(PLUG, exist_ok=True); shutil.copy2(SRC, ASI)
-    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nThirdPersonMode=0\n")
+    with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nThirdPersonMode=0\n" + ("FirstPerson=0\n" if fp_off else ""))
     g = headless.Game("C1_HongKong/C1_2.zip", lock=True, cmds=["god 1", "invisible 1"], plugins=[] if stock else [ASI])
     res = {}
     try:
@@ -85,15 +90,22 @@ def main():
         g.shot(os.path.join(OUT, "camera_keys_far.png"))
         print("distances: close %s, medium %s, far %s" % (fmt(close), fmt(med), fmt(far)))
         res["V: medium, far"] = med[0] > close[0] + 50 and far[0] > med[0] + 60
-        g.press("f2"); g.advance(2.0); classic = where(); m1 = slot(9) & 0xff
+        g.press("f2"); g.advance(2.0); old = where()
+        frame(); g.advance(1.0); classic = where(); m1 = slot(9) & 0xff
+        print("F2: in the walking frame from before H / V: %s; walked again: %s" % (fmt(old), fmt(classic)))
         g.shot(os.path.join(OUT, "camera_keys_classic_far.png"))
         print("F2: classic far %s mode %d" % (fmt(classic), m1))
         res["F2: classic centred"] = abs(classic[1]) < 0.08 * classic[0] + 5 and m1 == 1   # (far: the walking frame is a few deg off)
+        if fp_off:                        # FirstPerson=0: F1 is taken but does nothing
+            before = where(); g.press("f1"); g.advance(1.5); after = where(); view = slot(1)
+            moved = math.dist(before, after)
+            print("FirstPerson=0, F1: view %d, camera moved %.0f cm %s -> %s" % (view, moved, fmt(before), fmt(after)))
+            res["FirstPerson=0: F1 does nothing"] = view != 2 and moved < 20
         res["alive"] = g.alive()
     finally:
         g.close()
     print(res)
-    ok = all(res.values()) and len(res) == 7
+    ok = all(res.values()) and len(res) == (8 if fp_off else 7)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

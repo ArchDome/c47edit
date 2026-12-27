@@ -15,10 +15,12 @@ from post_common import shots, lum, hud_change, plumbing_ok
 
 RUN_ALONE = False
 LEVEL = "C1_HongKong/C1_2.zip"
+HAZE, TONE = 0x200, 0x400       # the effect bits the test switches on (c47gfx_post_set)
+MUTATE = [("const", "HAZE", 0), ("const", "TONE", 0)]   # tests/mutate.py (audit batch 9): that effect never drawn
 
 def main():
     stock = "--stock" in sys.argv
-    modes = [("off", 0, None), ("haze", 0x200, [(9, 100)]), ("tone", 0x400, [(10, 100)]), ("off2", 0, None)]
+    modes = [("off", 0, None), ("haze", HAZE, [(9, 100)]), ("tone", TONE, [(10, 100)]), ("off2", 0, None)]
     s, st = shots(LEVEL, modes, "look", stock)
     off = s["off"]; lo = lum(off)
     base = float(np.abs(s["off2"] - off).mean())

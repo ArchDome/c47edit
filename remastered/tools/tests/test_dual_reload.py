@@ -27,6 +27,7 @@ PLUG = os.path.join(TOOLS, "test-results", "dual_reload_plugin")
 SHOTS = os.path.join(TOOLS, "test-results", "dual_reload")
 SHOTS2 = os.path.join(TOOLS, "test-results", "dual_reload2")
 HERO_CLIP = 0x710
+MUTATE = [("ini", "c47menu", "Menu", "DualReloadBoth", "0")]   # the private ini's switch (= --stock's value, all checks on)
 
 def clip(g, it): return struct.unpack_from("<i", g.p.read(it, 0x100), 0xed)[0]
 

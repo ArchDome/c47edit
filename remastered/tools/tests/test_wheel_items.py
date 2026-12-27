@@ -17,6 +17,7 @@ import headless
 from test_quick_items import ASI, menu, pictures_up
 
 RUN_ALONE = "timing"  # wall-clock plugin timing
+MUTATE = [("ini", "c47menu", "Menu", "WheelItems", "0"), ("no_plugin", "c47menu")]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 
 def main():
     stock = "--stock" in sys.argv

@@ -17,7 +17,9 @@ RedDragonMember_sf_vip_Corr01Elevator (a trespass zone). Lockstep; c47menu with 
   needle  (Normal) 47 turned to face 4 ways: the needle (degrees, + = right of ahead) matches the top watcher's
           (c47menu_sus[5]: two guards see him there) real bearing
           within 20 degrees (47's right = facing + 90 in atan2(z, x) terms, checked on screenshots).
-          Also at least one direction arrow is drawn (c47menu_meter[6]); facing 90: tools/test-results/suspicion_arrows.png.
+          Also at least one direction arrow is drawn (c47menu_meter[6]) while his meter is below full, and none for HIM once
+          it is full (his object not in c47menu_arrows; fill 1000: Q47, playtest 041 owner "Once detection happens, these arrows should go away too" - before Q47
+          this check wanted an arrow at full too); facing 90: tools/test-results/suspicion_arrows.png.
           Screen side (2026-12-19, playtest 039/040 had every arrow mirrored): the same run is made first with
           DetectionArrows=0 (lockstep, same steps); at each facing where the watcher is clearly to one side (30-150
           degrees off ahead) the pixels that differ between the two screenshots near the arrow ring must lie on that
@@ -31,10 +33,14 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless
 import numpy as np
 
+RUN_ALONE = True   # judges the direction arrow from screenshots: under nightly load it saw 1-2 px instead of ~250 (2026-12-21)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 if os.environ.get("C47_SUS_ASI"): ASI = os.environ["C47_SUS_ASI"]       # a private build under test
 STOCK = "--stock" in sys.argv
-SPOT = (-2165.0, 214.0, 2782.0)                  # test_escort's spot (scratch/spot_probe.py), guard at (-2020, 200, 2733)
+# tests/mutate.py: c47menu lib.rs:494 Suspicion=0 (no hook: the warning comes at once) and lib.rs:497 DetectionArrows=0
+# (needle part: no arrow). The private ini is edited after plugin_dir writes it.
+MUTATE = [("ini", "c47menu", "Menu", "Suspicion", "0"), ("ini", "c47menu", "Menu", "DetectionArrows", "0")]
+SPOT =(-2165.0, 214.0, 2782.0)                  # test_escort's spot (scratch/spot_probe.py), guard at (-2020, 200, 2733)
 GUARD = "RedDragonMember_sf_vip_Corr01Elevator"
 CASES = [a for a in sys.argv[1:] if a in ("normal", "easy", "pro", "needle")] or ["normal", "easy", "pro", "needle"]
 DIFF = {"normal": 1, "easy": 0, "pro": 2, "needle": 1, "needle_off": 1}
@@ -69,7 +75,7 @@ def run(case):
             sus = None if STOCK else sym(g, asi, "c47menu_sus"); met = None if STOCK else sym(g, asi, "c47menu_meter")
             rd = lambda a, n, f: struct.unpack("<%d%s" % (n, f), g.p.read(a, 4 * n)) if a else (0,) * n
             g.advance(3.0); g.take_text()
-            if case.startswith("needle"): return needle(g, sus, met, rd, control=case == "needle_off")
+            if case.startswith("needle"): return needle(g, sus, met, rd, control=case == "needle_off", arr=None if STOCK else sym(g, asi, "c47menu_arrows"))
             place(g, SPOT); t0 = g.time(); hud = []; first_fill = None; full_at = None; warned = None
             while g.time() - t0 < 10.0 and warned is None:
                 g.advance(0.1); t = g.time() - t0
@@ -107,7 +113,7 @@ def arrow_side(on, off, want):
         return int(d[max(0, y - box):y + box, max(0, x - box):x + box].sum())
     return count(want), count(-want)
 
-def needle(g, sus, met, rd, control=False):
+def needle(g, sus, met, rd, control=False, arr=None):
     if STOCK: print("  needle: no plugin   <- FAIL"); return False, None, 0
     tg = [t for t in g.characters() if g.p.cstr(g.p.u32(g.p.u32(t + 0x44) + 0x34), 60) == GUARD]
     ok = bool(tg)
@@ -130,9 +136,11 @@ def needle(g, sus, met, rd, control=False):
         arrows = rd(met, 8, "i")[6]                                      # playtest 038: per-watcher direction arrows
         shot = np.array(g.shot().convert("RGB"))
         if control: OFF_SHOTS[deg] = shot; continue
-        good = fill > 0 and err < 20 and arrows >= 1
-        side_txt = ""
-        if 30 <= abs(want) <= 150:
+        full = fill >= 1000                                              # Q47: he spotted 47 - no arrow for him
+        a = rd(arr, 32, "i"); his = top and any(a[1 + 3 * i] & 0xffffffff == top for i in range(min(a[0], 8)))
+        good = fill > 0 and err < 20 and (bool(top) and not his if full else arrows >= 1)
+        side_txt = ", full: no arrow wanted" if full else ""
+        if 30 <= abs(want) <= 150 and not full:
             if deg not in OFF_SHOTS: side_txt = ", screen side: no control shot"; good = False
             else:
                 e, mi = arrow_side(shot, OFF_SHOTS[deg], want)

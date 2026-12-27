@@ -10,7 +10,9 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, pscr, rr_small_lines as M, c47spk as S
 
-REL = os.path.join(C47, "build", "release")
+STOCK = "--stock" in sys.argv   # the static part reads the clean install's levels (small_lines is a level-script feature)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)   # static part only: the live part is a compile check
+REL = os.path.join(C47, "Hitman Codename 47 GOG FRESH") if STOCK else os.path.join(C47, "build", "release")
 LEVELS = {"C1_4": "C1_HongKong/C1_4.zip", "C3_1": "C3_BudapestHotel/C3_1.zip", "C5_1": "C5_Sanitarium/C5_1.zip"}
 ok = True
 def check(name, cond, extra=""):

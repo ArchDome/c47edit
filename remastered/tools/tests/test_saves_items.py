@@ -24,6 +24,11 @@ from world_items_probe import wrappers
 from item_msg_probe import send, inv
 
 RUN_ALONE = True      # real menu route + wall-clock plugin logic
+# mutate.py: SV_SKIP 8 = the load leaves the world items out (saves.rs sv_place_living, c47menu_sv_skip) -> red at "R93
+# not in the world" / "Hardballer at its spot"; saves off = no F6 screen -> red at "saved". (no_plugin would crash:
+# Bin(ASI) + modules()["c47menu.asi"] for c47menu_ds)
+MUTATE = [("const", "SV_SKIP", 8), ("feature_off", "saves")]
+SV_SKIP = 0
 ASI = tc.ASI
 
 def world(g):
@@ -63,6 +68,7 @@ def main():
         g.press("f6"); tc.run(g, 1.2); g.press("enter"); tc.run(g, 0.8); g.press("esc"); tc.run(g, 0.8)
         checks["saved"] = len(glob.glob(os.path.join(ts.SAVES, "*.sav"))) >= 1
         loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
+        if SV_SKIP: call("c47menu_sv_skip", SV_SKIP)
         g.press("f6"); tc.run(g, 1.2); g.press("arrowdown"); tc.run(g, 0.4)
         g.take_log(); g.press("enter")
         seen = []

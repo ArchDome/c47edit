@@ -23,8 +23,23 @@ pub(crate) static RS_HWND: AtomicUsize = AtomicUsize::new(0);
 pub(crate) const TOAST_RS_ARM: usize = 5;
 pub(crate) const TOAST_RS_GO: usize = 6;
 
+// hero() is called from ~80 places, many every frame; the full object-table scan (0x40000 slots) cost ~4 ms a frame
+// in C4_1's big jungle (40% of the game thread: 165 -> ~95 fps on the PC, 60 -> 50 on the laptop; tasks/notes/
+// perf-c4-1.md). So the last live 47 is reused for up to 500 ms while it still is one; a dead or gone one never is.
+static HERO_PTR: AtomicUsize = AtomicUsize::new(0);
+static HERO_AT: AtomicUsize = AtomicUsize::new(0);
 pub(crate) unsafe fn hero(nv: &Nav) -> usize {
     let vt = rl(nv, VT_PLAYER);
+    let now = match TICKS { Some(t) => t() as usize, None => 0 };
+    let c = HERO_PTR.load(SeqCst);
+    if c != 0 && now != 0 && now.wrapping_sub(HERO_AT.load(SeqCst)) < 500 && ok(c, 0x3030) && u32at(c) == vt
+        && ((c + 0x3024) as *const i32).read_unaligned() > 0 { return c; }
+    let h = hero_scan(nv, vt);
+    let live = h != 0 && ok(h, 0x3030) && ((h + 0x3024) as *const i32).read_unaligned() > 0;
+    HERO_PTR.store(if live { h } else { 0 }, SeqCst); HERO_AT.store(now, SeqCst);
+    h
+}
+unsafe fn hero_scan(nv: &Nav, vt: usize) -> usize {
     // a restart can leave the old copy's dead 47 in the object table (C4_3: F5 / F9 were ignored for good, the first
     // match being the dead one): the one with health wins, else the first
     let (mut out, mut alive) = (0usize, 0usize);
@@ -60,6 +75,12 @@ pub(crate) unsafe fn button_named(nv: &Nav, name: &[u8]) -> Option<usize> {
     });
     hit
 }
+/// Any button of a menu is shown.
+pub(crate) unsafe fn any_button(nv: &Nav) -> bool {
+    let vt = rl(nv, VT_BUTTON); let mut hit = false;
+    for_objects(nv, &mut |b| { if !hit && u32at(b) == vt && u32at(b + 0x3c) & SHOWN != 0 { hit = true; } });
+    hit
+}
 pub(crate) unsafe fn button_shown(nv: &Nav, name: &[u8]) -> bool { button_named(nv, name).is_some() }
 /// A briefing laptop is up: its power and menu buttons are shown. laptop.rs laptop_up() watches the laptop being
 /// DRAWN, which a load's black curtain can stop (playtest 020 timing: laptop_up stayed 0 while it was up).
@@ -93,7 +114,7 @@ pub(crate) unsafe fn rs_press(h: usize, vk: usize, sc: isize) {
 }
 
 pub(crate) static RS_DBG: AtomicUsize = AtomicUsize::new(0);
-static RS_SEEN: AtomicUsize = AtomicUsize::new(0);                           // when the laptop's power button showed (| 1)
+static RS_SEEN: AtomicUsize = AtomicUsize::new(0);                           // when the laptop's power button showed (min 1; 0 = not yet)
 /// For tests: state | power button seen (bit 8) | OK seen (bit 9) | ticks run (bits 16+).
 #[no_mangle]
 pub extern "system" fn c47menu_rs() -> usize { RS_DBG.load(SeqCst) | RS_STATE.load(SeqCst) }
@@ -131,7 +152,7 @@ pub(crate) unsafe fn rs_tick(now: u32) {
                 // playtest 020 timing: a press right as the laptop came up was lost (the box came ~6 s later) - wait
                 // 800 ms after its power button shows
                 let seen = RS_SEEN.load(SeqCst);
-                if seen == 0 { RS_SEEN.store(now as usize | 1, SeqCst); RS_AT.store(now.wrapping_add(800) as usize, SeqCst); return; }
+                if seen == 0 { RS_SEEN.store(now.max(1) as usize, SeqCst); RS_AT.store(now.wrapping_add(800) as usize, SeqCst); return; }
                 rs_press(h, 0x1b, 0x01);             // power (LaptopKeys: Esc) -> "restart?" box
                 RS_SEEN.store(0, SeqCst); RS_STATE.store(2, SeqCst); RS_AT.store(now.wrapping_add(1200) as usize, SeqCst);
             } else {
@@ -193,7 +214,7 @@ pub(crate) unsafe fn rs_tick(now: u32) {
 // is gone (or after QL_UP_MS); if he is still there after QL_FALLBACK_MS (a level with no _Pre entry), the old kill +
 // death screen route runs. [Saves] QuitLevelRestart=0 = the old route always.
 pub(crate) static QL_ON: AtomicUsize = AtomicUsize::new(1);
-static QL_AT: AtomicUsize = AtomicUsize::new(0);           // tick | 1 when the keys went down (0 = none running)
+static QL_AT: AtomicUsize = AtomicUsize::new(0);           // tick (min 1) when the keys went down (0 = none running)
 static QL_HERO: AtomicUsize = AtomicUsize::new(0);         // 47 then
 static QL_UP: AtomicUsize = AtomicUsize::new(0);           // the ups were sent (1) / posted (2)
 static QL_LOAD: AtomicUsize = AtomicUsize::new(0);         // 1 = a load's (checkpoint.rs phases run on), 0 = QuickRestart
@@ -206,6 +227,13 @@ pub(crate) const WM_CK_QL_FALL: usize = 21;
 pub extern "system" fn c47menu_ql_stats() -> usize { QL_STATS.load(SeqCst) }
 #[no_mangle]
 pub extern "system" fn c47menu_ql_set(on: usize) -> usize { QL_ON.swap(on, SeqCst) }
+// Test hook (Q55, test_quick_restart): 1 = ql_start takes an EVEN tick and the worker's check runs in that same tick
+// (ql_tick right after the stamp), the case where a `now | 1` stamp read one ms in the future (u32::MAX elapsed) and
+// went straight to WM_CK_QL_FALL, the slow kill restart, about every second F9 / F11; 2 = the same with the pre-Q55
+// `now | 1` stamp (tests/mutate.py only: the test must go red). 0 = off (always, outside tests).
+static QL_SAME_TICK: AtomicUsize = AtomicUsize::new(0);
+#[no_mangle]
+pub extern "system" fn c47menu_ql_same_tick(mode: usize) -> usize { QL_SAME_TICK.swap(mode, SeqCst) }
 
 unsafe fn ql_keys(h: usize, down: bool) {
     let call = match crate::laptop::CALL_PROC { Some(c) => c, None => return };
@@ -232,9 +260,14 @@ pub(crate) unsafe fn ql_start(h: usize, load: bool) -> bool {
     if crate::laptop::CALL_PROC.is_none() || crate::laptop::OLD_PROC.load(SeqCst) == 0 { return false; }
     QL_HERO.store(hr, SeqCst); QL_UP.store(0, SeqCst); QL_LOAD.store(load as usize, SeqCst);
     RS_HWND.store(h, SeqCst);
-    QL_AT.store(now as usize | 1, SeqCst);
+    crate::saves::db_forget();                                   // the next copy of the level has its own
+    let same = QL_SAME_TICK.load(SeqCst);
+    let now = if same != 0 { (now & !1).max(2) } else { now };
+    // not now | 1: for an even now that is one ms AHEAD, so a ql_tick in the same tick read u32::MAX ms (Q55)
+    QL_AT.store(if same == 2 { now as usize + 1 } else { now.max(1) as usize }, SeqCst);   // (+ 1: the old | 1 of this even now)
     QL_STATS.fetch_add(1, SeqCst);
     ql_keys(h, true);
+    if same != 0 { ql_tick(now); }                              // the worker's check, same tick (test hook above)
     true
 }
 

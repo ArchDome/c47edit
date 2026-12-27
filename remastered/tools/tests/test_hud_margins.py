@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 MENU = os.path.join(C47, "mod", "assets", "plugins", "c47menu.asi")
 HUD = os.path.join(C47, "mod", "assets", "plugins", "c47hud.asi")
+MUTATE = [("ini", "c47menu", "Menu", "HudFixedMargins", "0")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True
 OUT = os.path.join(TOOLS, "test-results")
 S = float(os.environ.get("HUD_MARGINS_SCALE", "1.5"))     # 1 = stock positions must stay

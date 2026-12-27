@@ -81,7 +81,7 @@ unsafe fn set_scene_int(nv: &Nav, name: &[u8], v: i32) {
     set_i(st, name.as_ptr(), v, 2);
 }
 unsafe fn alive(nv: &Nav, t: usize) -> bool {
-    u32at(t) == rl(nv, VT_TLO) && ok(t, 0xa48) && *((t + 0x76e) as *const u8) != 1 && u32at(t + 0xa43) != 0
+    ok(t, 0xa48) && u32at(t) == rl(nv, VT_TLO) && *((t + 0x76e) as *const u8) != 1 && u32at(t + 0xa43) != 0   // ok() first: kept pointers
 }
 unsafe fn tlo_of_ref(nv: &Nav, r: i32) -> usize {
     let o = obj_of_ref(nv, r as u32 as usize);
@@ -92,9 +92,7 @@ unsafe fn tlo_of_ref(nv: &Nav, r: i32) -> usize {
     hit
 }
 unsafe fn root(t: usize) -> [f32; 3] {
-    let g = u32at(t + 0x44);
-    if !ok(g, 0x14) { return [0.0; 3]; }
-    [f32at(g + 8), f32at(g + 0xc), f32at(g + 0x10)]
+    crate::sedative::world_spot(t).unwrap_or([0.0; 3])   // world spot (vfunc 0x190): his group's +8 is parent-space (C1_4's CenterRoom men, ~22 m off; Antigravity 12-25)
 }
 unsafe fn item_pos(item: usize) -> [f32; 3] {
     let mut m = [0f32; 16]; let mut p = [0f32; 4];
@@ -273,10 +271,14 @@ pub(crate) unsafe fn sg_frame() {
         if r.st == 3 && ok(r.w, 0xe0) && u32at(r.w + 0x44) == u32at(h + 0x44) {    // 47 took it from him: it is his now
             *dbg(9) += 1; RECS[i] = R0; continue;
         }
-        if r.st == 3 && ok(r.w, 0xe0) && u32at(r.w + 0x44) == u32at(r.t + 0x44) { carry_pose(r.w); }
+        // (both looked at again every frame: a restart can free guard and gun with 47 back at the same address)
+        if r.st == 3 && alive(nv, r.t) && ok(r.w, 0xe0) && obj_of_ref(nv, u32at(r.w - 4)) == r.w
+            && u32at(r.w + 0x44) == u32at(r.t + 0x44) { carry_pose(r.w); }
         if r.st == 3 && (now > r.at + SG_CARRY || !alive(nv, r.t)) {
             *dbg(9) += 1;
-            let at = if ok(r.t, 0x48) { root(r.t) } else { r.spot };
+            // his vtable too, not only ok(): root() calls vfunc 0x190, and a restart's freed guard may be another
+            // object (or junk) at that address by now (Antigravity 12-25 review of a3-agfix)
+            let at = if ok(r.t, 0xa48) && u32at(r.t) == rl(nv, VT_TLO) { root(r.t) } else { r.spot };
             finish(nv, i, [at[0] + 60.0, at[1], at[2]]);
         }
     }

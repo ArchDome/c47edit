@@ -12,15 +12,18 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
 
 RUN_ALONE = False
+STOCK = "--stock" in sys.argv   # the hand-made locale as it is
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 
 def main():
     src = os.path.join(C47, "mod", "handmade", "Setup", "locale.zip")
     if not os.path.isfile(src):
         print("no hand-made locale on this machine (%s): nothing to check" % src); print("PASS"); sys.exit(0)
-    if "--stock" in sys.argv: out = src
+    if STOCK: out = src
     else:
         import build_mod as B
-        out = os.path.join(tempfile.gettempdir(), "c47_test_locale_%d.zip" % os.getpid())
+        os.makedirs(os.path.join(TOOLS, "test-results"), exist_ok=True)       # not the C: temp folder (AGENTS.md rule 1)
+        out = os.path.join(TOOLS, "test-results", "c47_test_locale_%d.zip" % os.getpid())
         B.log = lambda m: None
         B.F = B.load_features(B.FEATURES); B.F["silverballer"] = True
         B.patch_locale(src, out)

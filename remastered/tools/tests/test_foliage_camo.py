@@ -7,10 +7,11 @@ hidden. But only if you aren't making much movement."
 Live (headless, muted, god 1; the TEST install's C4_1, 47 in his jungle suit; one game; StillPercent=100 so standing
 and moving rise alike apart from the camo):
   table   the plugin found C4_1's trees and undergrowth (c47menu_spot[5] / [6] > 1000; c47menu_sp_foliage lists them).
-  tree    47 is put 70 cm from a tree that stands 7-14 m in front of a soldier (on the soldier's side of the trunk) and
+  tree    47 is put 70 cm from a tree that stands 5-14 m in front of a soldier (on the soldier's side of the trunk) and
           stands still: within 1.3 s the cover factor is CamoStill (15 %) (c47menu_spot[2]) and "HIDDEN" is drawn
-          ([14] > 0). If the soldier sees him there (meter rising), the rise rate (c47menu_spot[9]) still vs while 47
-          jitters on the spot (8 cm a frame = moving) is ~0.15 (+-25 %); reported, judged when both were measured.
+          ([14] > 0). The rise rate (c47menu_spot[9] x [11]) of a soldier who sees him there, still vs while 47 goes
+          40 cm to and fro (8 cm a frame = moving), is ~0.15 (+-25 %); up to 120 pairs of soldier and tree are tried until one sees
+          him in both phases (until 12-24 it was only judged if the first one happened to, and he never did).
   move    the jitter: the factor is back to 100 % within 0.15 s.
   leaves  low (the sneak walk, Space; c47menu's Ctrl crouch has no clips in this C4_1) beside undergrowth with no tree within 2.5 m: CamoCrouch (25 %) within 1.3 s;
           standing up there: 100 % (leaves count only crouched).
@@ -22,6 +23,7 @@ sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re"))
 import detection_rig as R
 
 STOCK = "--stock" in sys.argv
+MUTATE = [("ini", "c47menu", "Spotting", "CamoStill", "100"), ("ini", "c47menu", "Spotting", "CamoCrouch", "100")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print("%-4s %s %s" % ("ok" if cond else "FAIL", name, extra))
@@ -37,7 +39,8 @@ def wait_factor(rig, want, secs):
     return None
 
 def main():
-    sp = {"StillPercent": 100}
+    sp = {"StillPercent": 100, "PeripheryPercent": 100}      # nothing but the camo may change the rise
+    sp.update({k: 6000 for k in ("Ms2m", "Ms5m", "Ms10m", "Ms20m", "Ms30m")})     # one slow rise at any distance: time to measure
     if STOCK: sp.update({"CamoStill": 100, "CamoCrouch": 100})
     rig = R.Rig(R.C4_1, "camo", sp)
     g = rig.g
@@ -49,21 +52,29 @@ def main():
         trees = foliage(rig, 0); leaves = foliage(rig, 1)
         soldiers = [t for t in g.characters() if t != g.hero() and (R.name_of(g, t) or "").startswith("ColumbianSoldier")
                     and R.state(g, t).startswith("Guard.")]
-        # a tree 7-14 m in front of a soldier
-        pick = None
+        # trees 5-14 m in front of a soldier: up to 8 for each, the nearest to his view line first
+        per = []
         for A in soldiers:
-            gp = g.char_pos(A); fx, fz = R.view_dir(g, A)
+            gp = g.char_pos(A); fx, fz = R.view_dir(g, A); c = []
             for tp in trees:
                 dx, dz = tp[0] - gp[0], tp[2] - gp[2]; d = math.hypot(dx, dz)
-                if 700 <= d <= 1400 and abs(tp[1] - gp[1]) < 200 and (dx * fx + dz * fz) / d > math.cos(math.radians(20)):
-                    pick = (A, gp, tp, d); break
-            if pick: break
-        if not pick: check("tree: a tree in front of a soldier", False); return
-        A, gp, tp, d = pick
-        ux, uz = (gp[0] - tp[0]) / d, (gp[2] - tp[2]) / d
-        spot = (tp[0] + ux * 70.0, tp[1] + 120.0, tp[2] + uz * 70.0)
-        R.place(g, spot, math.degrees(math.atan2(uz, ux))); g.step(2)
-        hp0 = g.hero_pos()
+                if 500 <= d <= 1400 and abs(tp[1] - gp[1]) < 200 and (dx * fx + dz * fz) / d > math.cos(math.radians(35)):
+                    c.append((-(dx * fx + dz * fz) / d, tp))
+            per.append([(A, tp) for _, tp in sorted(c)[:8]])
+        picks = [x[i] for i in range(8) for x in per if i < len(x)]          # every soldier's best tree, then the second ...
+        if not picks: check("tree: a tree in front of a soldier", False); return
+        def by_tree(A, tp):
+            """47 70 cm from the tree on the soldier's side, facing him: (his spot, the way to the soldier, distance)."""
+            gp = g.char_pos(A); d = R.hdist(gp, tp); ux, uz = (gp[0] - tp[0]) / d, (gp[2] - tp[2]) / d
+            R.place(g, (tp[0] + ux * 70.0, tp[1] + 120.0, tp[2] + uz * 70.0), math.degrees(math.atan2(uz, ux))); g.step(2)
+            return g.hero_pos(), ux, uz, d
+        def rise(held, wanted):
+            """The soldier's rise scaled to one distance (rate x curve seconds), only from a frame in which one saw 47;
+            wanted: the cover factor in force when the frame began (the records come before it is worked out again)."""
+            s, h = rig.spot(), rig.sus()[1]
+            return (s[9] * s[11] / 1e6 if h != held and s[9] and s[10] == 6 and wanted else None), h
+        A, tp = picks[0]
+        hp0, ux, uz, d = by_tree(A, tp)
         print("tree at %s, %.1f m in front of %s; 47 at %s (%.0f cm from the tree)" % (
             [round(v) for v in tp], d / 100, R.name_of(g, A), [round(v) for v in hp0], R.hdist(hp0, tp)))
         hid = rig.spot()[14]
@@ -73,24 +84,35 @@ def main():
               "after %s s, factor %.2f, near tree %d" % (t_hidden, s[2] / 1000.0, s[3]))
         g.advance(0.3)
         check("tree: HIDDEN drawn", rig.spot()[14] > hid)
-        # the soldier's view of him: still, then jittering
-        r_still = r_move = None; t0 = g.time()
-        while g.time() - t0 < 3.0:
-            g.step(1); s = rig.spot(); u = rig.sus()
-            if s[9] and s[10] == 6 and s[2] <= 160: r_still = s[9]
-        moved = None; t0 = g.time(); k = 0
-        while g.time() - t0 < 1.0:
-            k += 1; off = 8.0 if k % 2 else -8.0
-            R.place(g, (hp0[0] + off * uz, hp0[1] + 30.0, hp0[2] - off * ux)); g.step(1)
-            s = rig.spot()
-            if moved is None and s[2] >= 990: moved = g.time() - t0
-            if s[9] and s[10] == 6 and s[2] >= 990: r_move = s[9]
+        # the soldiers' view of him: still, then jittering; the next soldier and tree if nobody sees him there
+        r_still = r_move = moved = None
+        for n, (A, tp) in enumerate(picks[:120]):
+            if n:                                         # seen there at all? (a record comes within 0.35 s of a look)
+                held = rig.sus()[1]; hp0, ux, uz, d = by_tree(A, tp); g.advance(1.0)
+                if rig.sus()[1] == held: continue
+                wait_factor(rig, 150, 1.5)
+            r_still = r_move = None; t0 = g.time(); held = rig.sus()[1]
+            while g.time() - t0 < 3.0:
+                f0 = rig.spot()[2]; g.step(1); r, held = rise(held, f0 <= 160)
+                if r: r_still = r
+            if n and not r_still: continue                    # (the first tree also gives the "move" case)
+            mv = None; t0 = g.time(); k = 0
+            while g.time() - t0 < 1.0:
+                # 40 cm to and fro at 8 cm a frame (240 cm/s). The plugin takes his speed from two spots 3-4 frames apart:
+                # the old jitter, left and right each frame, came out as standing still whenever it took 4
+                k += 1; off = 8.0 * (5 - abs(k % 20 - 10)); f0 = rig.spot()[2]
+                R.place(g, (hp0[0] + off * uz, hp0[1] + 30.0, hp0[2] - off * ux)); g.step(1)
+                s = rig.spot()
+                if mv is None and s[2] >= 990: mv = g.time() - t0
+                r, held = rise(held, f0 >= 960)
+                if r: r_move = r
+            if n == 0: moved = mv
+            print("  %s, tree %.1f m in front of him: rise still %s, moving %s" % (R.name_of(g, A), d / 100, r_still, r_move))
+            if r_still and r_move: break
         check("move: moving -> no camo within 0.15 s", moved is not None and moved <= 0.15, "%s s" % moved)
+        check("tree: a soldier sees him by a tree, still and moving", r_still and r_move, "%d trees tried" % (n + 1))
         if r_still and r_move:
-            print("info soldier's rise: still %.3f/s, moving %.3f/s -> x %.2f" % (r_still / 1000, r_move / 1000, r_still / r_move))
-            check("tree: rise still / moving ~ 0.15", abs(r_still / r_move - 0.15) <= 0.25 * 0.15)
-        else:
-            print("info the soldier didn't see 47 by that tree in both phases (still %s, moving %s): rate ratio not judged" % (r_still, r_move))
+            check("tree: rise still / moving ~ 0.15", abs(r_still / r_move - 0.15) <= 0.25 * 0.15, "x %.3f" % (r_still / r_move))
         # undergrowth with no tree within 2.5 m
         lp = next((p for p in leaves if all(R.hdist(p, q) > 250 for q in trees if abs(q[0] - p[0]) < 300 and abs(q[2] - p[2]) < 300)), None)
         if not lp: check("leaves: undergrowth away from trees", False); return

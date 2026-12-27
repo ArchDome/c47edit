@@ -19,6 +19,7 @@ import headless
 import numpy as np
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47menu", "Menu", "FirstPersonThirdPerson", "1"), ("ini", "c47menu", "Menu", "FirstPersonLadderThirdPerson", "1")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 
 def main():

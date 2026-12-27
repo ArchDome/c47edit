@@ -14,6 +14,7 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "OptionsRows", "0")]    # no page (the arrow itself, options.rs gl_arrow, has no switch)
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "options_pointer_plugins")
 KEYS = (207, 250)

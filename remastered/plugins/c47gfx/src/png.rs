@@ -172,11 +172,12 @@ pub unsafe fn decode(file: *mut u8, flen: usize, raw: *mut u8, raw_cap: usize, o
     while p + 12 <= flen {
         let n = be32(file.add(p)) as usize; let ty = be32(file.add(p + 4));
         let d = p + 8;
-        if d + n + 4 > flen { return None; }
+        if n > flen - d - 4 { return None; }              // (not d + n + 4 > flen: a broken length near 4 GB wraps to a small sum)
         match ty {
             0x4948_4452 => {                              // IHDR
                 if n < 13 { return None; }
                 w = be32(file.add(d)) as usize; h = be32(file.add(d + 4)) as usize;
+                if w > 0x4000 || h > 0x4000 { return None; }   // the products below stay inside 32 bits
                 let (depth, c, interlace) = (*file.add(d + 8), *file.add(d + 9), *file.add(d + 12));
                 if depth != 8 || interlace != 0 || !(c == 0 || c == 2 || c == 3 || c == 4 || c == 6) { return None; }
                 ct = c;

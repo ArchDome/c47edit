@@ -17,6 +17,7 @@ import headless
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "PauseDifficulty", "0")]    # pd_hub_up false: no stats in the hub (the hide-under-the-box fix has no switch)
 OUT = os.path.join(TOOLS, "test-results")
 VT_BUTTON = 0x0feb8be8
 

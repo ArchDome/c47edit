@@ -13,6 +13,7 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "OptionsRows", "0")]    # options.rs op_init (lib.rs: [Menu] OptionsRows): no rows, no screens
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "options_ingame_plugins")
 SOUND, KEYS = (191, 168), (207, 250)
@@ -28,6 +29,9 @@ def main():
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nSubtitles=1\n[HUD]\nCenterDot=0\n")
     with open(os.path.join(PLUG, "c47hud.ini"), "w") as f: f.write("[HUD]\nScale=auto\n")
     asi = os.path.join(PLUG, "c47menu.asi")
+    # Pistols -> 7 below also goes into the test install's Hitman.cfg when it has RR mappings (native_keys.rs nk_panel_key;
+    # test_options_menus): put it back, or every later item test gets the swapped keys.
+    cfg = os.path.join(headless.GAME, "Hitman.cfg"); cfg_keep = open(cfg, "rb").read()
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, text=True,
                       plugins=[asi, os.path.join(PLUG, "c47hud.asi")])
     res = {}
@@ -81,6 +85,7 @@ def main():
         res["alive"] = g.alive()
     finally:
         g.close()
+        open(cfg, "wb").write(cfg_keep)
     print(res)
     ok = all(res.values()) and len(res) >= 12
     print("PASS" if ok else "FAIL")

@@ -103,7 +103,11 @@ STATE = """	// R&R waiter_chat: the gossip, in-world (this waiter starts it and 
 		sleep(1.0);
 		iRRReady = Com.GetSceneInt("RR_WaiterReady");	// (a call inside a # concatenation does not compile)
 		System.print("RRWAIT placed " # iRRReady);
-%(lines)s		Dialog.RemoveText();
+%(lines)s		// the subtitle comes off only if it is still ours (RR_SubOwner, as rr_trespass / rr_free_speech; Antigravity 12-25)
+		if (Com.GetSceneInt("RR_SubOwner") == iRefThis) {
+			Com.SetSceneInt("RR_SubOwner", 0);
+			Dialog.RemoveText();
+		}
 		Com.SetSceneInt("RR_WaiterChat", 2);
 		System.print("RRWAIT done");
 		SwitchState( DoWork );
@@ -155,6 +159,7 @@ LINE = """		if (!TrackLinkObj.IsDeadBody(iRRWaiterOther)) {
 			fRRT = Dialog.ShowText("%(res)s");
 			fRRU = System.GetTime() + fRRT;
 			Com.SetSceneFloat("RR_SpeechUntil", fRRU);
+			Com.SetSceneInt("RR_SubOwner", iRefThis);
 			sleep(fRRT);
 			sleep(0.2);
 		}

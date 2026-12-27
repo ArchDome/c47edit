@@ -14,12 +14,22 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 REL = os.path.join("C1_HongKong", "C1_4.zip")
+# STOCK (the module switch): Tzun's script back to the clean install's (tzun_warnings off: no Zun* HUD lines), as test_dinner
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
+ZUN = "Scripts/C1_HongKong/C1_4_Zun.sdl"
+FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH", "C1_HongKong", "C1_4.zip")
+
+def build_copy(tool, args, p):
+    subprocess.run([sys.executable, tool] + args + ["--out", p], cwd=TOOLS, check=True, capture_output=True)
+    if STOCK:
+        import zipfile, testcopy
+        testcopy.make(p, p, drop=("C1_4_Zun.sdl",), scripts={ZUN: zipfile.ZipFile(FRESH).read(ZUN)})
 
 def main():
     speed = float(sys.argv[sys.argv.index("--speed") + 1]) if "--speed" in sys.argv else 2.0
     tool = os.path.join(TOOLS, "test_tzun_copy.py")
-    path, rel = headless.cached_level("C1_HongKong", lambda p: subprocess.run(
-        [sys.executable, tool, "--debug", "--out", p], cwd=TOOLS, check=True, capture_output=True), key=("tzun", "--debug"),
+    path, rel = headless.cached_level("C1_HongKong", lambda p: build_copy(tool, ["--debug"], p), key=("tzun", "--debug", STOCK),
         depends=[os.path.join(C47, "build", "release", REL), os.path.join(C47, "mod", "assets", "scripts", "C1_4_Zun.sdl"),
                  tool, os.path.join(TOOLS, "c47spk.py")])
     ok = False; seen = []

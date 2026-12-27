@@ -20,6 +20,8 @@ import numpy as np
 import rr_coin, rr_hear_bark
 from test_coin import POST, DIST
 
+STOCK = "--stock" in sys.argv   # Guard.sdl with rr_coin only (no bark): expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True                # as test_coin (its level and key timing)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "hear_bark_plugins")
@@ -39,7 +41,7 @@ def build_level(stock):
                  os.path.join(TOOLS, "rr_hear_bark.py")])
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     res = {}
     sp = os.path.join(headless.GAME, "Sounds", "Speech", "English.idx")
     idx = open(sp, "rb").read().decode("latin-1") if os.path.exists(sp) else ""

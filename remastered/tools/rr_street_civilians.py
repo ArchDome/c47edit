@@ -24,23 +24,33 @@ PathList2 = a ZConditionList whose GeomList holds the points: GetSeqLocation + W
 copy of one of its own condition lists, filled with our points, does nothing (the men stand at their start; the
 constructor's teleport to the first point never happens), while C1_4's original lists work. Not understood yet
 (some runtime registration of ZConditionList?); the path mode needs no list at all.
+2026-12-20 (the 5-8 m pops, test_street_civilians): a 0.1 s track showed the engine's predefined-path walker WALKS
+from an odd point to the next even one and TELEPORTS from an even point to the next odd one (path points taken in
+pairs; civilian 1: every second 4 m leg was an instant jump). So every dense point is written twice (the teleport legs
+are 0 cm). The walk legs use the pathfinder: a leg between pathfinder rooms 58 (main street west, x < 2335) and 60
+(main street east, x > 1890) went round the block (rooms 52 -> 49 -> 57, 14-18 m off the route, ~50 s): C1_4's data
+has no usable door between them on the main street (58's door at (2150, -4450), 60's at (2150, -4348)). Routes 1 and 4
+now stay on their own side of x ~1700-2600 on the main street.
 """
 import json, os, sys, tempfile, shutil
 HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 JOURNAL = os.path.join(C47, "mod", "levels", "c1_4_street_civilians.json")
+if not os.path.exists(JOURNAL):                        # inside the installer: the bundled copy (package_nexus.DATA_FILES)
+    JOURNAL = os.path.join(HERE, "c1_4_street_civilians.json")
 DONOR = "C1_HongKong/C1_1.zip"
 # (civilian from C1_1, LOD mesh, walk path from C1_1, route as (x, z) world points at street level, y = 0)
 ROUTES = [
     ("RegularAsianMale_01", "RegAsianMale01", "Pedestrian01",
-     [(-3850, -4650), (-1500, -4750), (900, -4450), (3300, -4300), (4600, -4450), (3300, -4100), (900, -4250), (-1500, -4400)]),
+     # past 47's own car (rr_own_car.py, x -232, z -4762) in the middle of the street: 2 m from its side
+     [(-3850, -4650), (-1500, -4500), (-200, -4450), (900, -4450), (1650, -4400), (900, -4250), (-1500, -4300)]),
     ("RegularAsianMale_02", "RegAsianMale02", "Pedestrian01",
      [(4650, -4600), (4650, -6000), (5800, -6750), (4300, -6950), (4500, -5500)]),
     ("RegularAsianMale_03", "RegAsianMale03", "Pedestrian01",
      [(-3850, -1200), (-3700, -3200), (-3850, -4600), (-2400, -4800), (-3950, -2200)]),
     ("RegularAsianMale_01", "RegAsianMale01", "Pedestrian01",
-     [(2750, -1200), (2750, -2800), (2700, -3800), (1500, -4450), (2850, -3300), (2800, -1800)]),
+     [(2750, -1200), (2750, -2800), (2700, -3800), (2650, -4400), (3300, -4350), (2850, -3300), (2800, -1800)]),
 ]
 
 
@@ -91,7 +101,7 @@ def journal():
         ops.append({"op": "import", "from": DONOR, "obj": "<clip>/EnemyPositions/" + path, "parent": "<clip>/EnemyPoses",
                     "name": "RRStreetWalk%d" % i, "pos": [0.0, 0.0, 0.0], "missing": "null"})
         donor_pts = [o.name for o in subtree(src, find_path(src, "<clip>/EnemyPositions/" + path))[1:]]
-        dpts = dense_route(pts, cells)
+        dpts = [p for q in dense_route(pts, cells) for p in (q, q)]   # each point twice: even -> odd legs teleport (above)
         names = list(donor_pts[:len(dpts)])
         for k in range(len(dpts) - len(names)):        # more points than the donor path has: copies of its first point
             nm = "RRPoint%03d" % (k + 1)                # (appended as the group's last children: path order = child order)

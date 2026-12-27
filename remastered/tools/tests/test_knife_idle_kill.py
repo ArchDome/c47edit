@@ -25,6 +25,7 @@ from test_saves_ragdoll import particles
 RUN_ALONE = False
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "knife_idle_kill_plugins")
+MUTATE = [("ini", "c47menu", "Throw", "WakeIdle", "0")]   # tests/mutate.py: throw_any.rs (= its --stock; batch 6 notes)
 for k, v in {"one": (0x31, 0x02), "g": (0x47, 0x22)}.items():
     headless.Game.KEYS.setdefault(k, v)
 KILLS = ("RR_StKGrd", "RR_StKCiv", "RR_StKTgt")

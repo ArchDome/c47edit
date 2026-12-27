@@ -39,8 +39,12 @@ needs `script_size_limit`). `HuntTarget` is replaced:
    everyone runs to the spot. Every move is time-limited (`RRHuntGo`), so a path error no longer ends the hunt.
 4. **Search** around the spot for `SearchS` s (default 30): walk with the gun out to random spots in a radius that
    grows from `RadiusCm` (6 m) to 2.5x, look left / right between them.
-5. **Pressure**: 47 within `SenseCm` (8 m) or `RunSenseCm` (20 m) while he runs -> the search moves to him (a few m
-   off, so it is "they heard something there", not an aimbot) and the timer restarts, up to `MaxS` (90 s).
+5. **Pressure = hearing** (since 2026-12-24; before, 47's position was read by distance alone, so a man still behind cover
+   was "sensed" 6 m off): hunt.rs `noise()` writes, every 0.25 s in which 47 moved 60-1500 cm/s and is not sneaking /
+   crouched (state bit 0x40000), the spot and time of the step (scene ints `RR_HuntNoiseX/Y/Z`, `RR_HuntNoiseT`,
+   `RR_HuntNoise` 1 = walk, 2 = run, over 215 cm/s). A searching guard takes each noise once, up to 8 s old, when it was within
+   `SenseCm` (8 m, walk) / `RunSenseCm` (20 m, run) of himself: the search moves to that spot (a few m off) and the timer
+   restarts, up to `MaxS` (90 s). Still or sneaking = nothing. Test: `test_hunt_ai.py --hearing` (a-d).
 6. **Slip away**: 47 farther than `LoseCm` (50 m) -> the search ends within 6 s; 47 in another outfit
    (`IsTarget` false) -> ends at once. Then the stock `StandDown`.
 7. Seeing 47 at any point is the stock `ObjectVisible` -> `ValidateAttack` -> `AttackTarget` (iStatus 2 is not
@@ -67,7 +71,7 @@ call but just runs its own `HuntTarget` (e.g. tower guards: stand down).
 
 ## ini keys (`[Hunt]`, c47menu.ini; written by build_mod)
 `Enabled`, `Allies=3`, `Ask=10`, `JoinCm=4000`, `FlankCm=1200`, `SearchS=30`, `MaxS=90`, `SenseCm=800`,
-`RunSenseCm=2000`, `LoseCm=5000`, `RadiusCm=600`, `ChaseDirect=1` (0 = no straight legs; see Jungle chase).
+`RunSenseCm=2000`, `LoseCm=5000`, `RadiusCm=600`, `ChaseDirect=1` (straight legs in the C4_x levels only since 2026-12-24: they go through walls, walls-water-1224.md; 2 = every level, 0 = none; see Jungle chase).
 
 **Flank points data file:** the per-level walkable points (`[Hunt_<level>]`, `Cells=N`, `C1..Cn` = "x,z,y;" metres, ~127 KB) live in `scripts/c47hunt.ini`, next to c47menu.ini (build_mod writes it from `rr_hunt_ai.ini_text`; hunt.rs `load_cells` reads it via the c47menu.ini folder). The owner-edited c47menu.ini keeps only `[Hunt]`. test_hunt_ai writes its own c47hunt.ini beside its private c47menu.ini (`[Hunt] Level=` names the level headless).
 
@@ -143,7 +147,7 @@ What changed (rr_hunt_ai.py + hunt.rs):
 - Stuck in direct mode (a run that moved < 2 m in 0.6 s; walking 40 cm) = a tree: a side point 3 m off and a little ahead,
   alternating sides, up to 8 per move, then on to the goal. Not real avoidance (no trunk knowledge in GSC): it reacts after
   the bump.
-- Goals are shifted by a per-guard random offset of +-2.5 m (`fRRSpX/Z`, direct mode only) so the squad does not converge on
+- Goals are shifted by a per-guard offset (`fRRSpX/Z`, direct mode only; meant as random +-2.5 m, really 0 until 12-24, see "What the pause was") so the squad does not converge on
   one point. Pairs closer than 1 m: 12 of 822 samples before (80 of 845 in an earlier run, one direction with the pair stuck
   on each other for 76 of 120 samples), 2 of 839 after.
 - hunt.rs writes `RR_HuntSnapX/Z` = the walkable point (c47hunt.ini cells) nearest the spot within 35 m. HuntTarget walks the
@@ -167,8 +171,37 @@ Honest summary: clumping is fixed, the chain / direct mode removes the pathfinde
 the test only fell a little because the test scenario keeps flipping guards between attack, shoot-pause and hunt (each state
 change re-asks the pathfinder), and trees still stop direct runs. **Next:** the real fix for trees is a trunk list from the
 plugin (positions come from the level objects, like the walkable cells in c47hunt.ini) with a steering push in hunt.rs, or
-snapping every goal to cells and following the pathfinder (its 1.5 s answer time is the remaining stop). Backwards running
+snapping every goal to cells and following the pathfinder. Backwards running
 needs a trace from the owner's playtest state (which state he is in).
+
+### What the pause was (2026-12-24, job 7)
+Measured with every guard's speed and animation each 0.1 s next to stamped script lines (`tools/scratch/hunt_lat/lat_run.py`; the
+"before" script: `git show 23094458:tools/rr_hunt_ai.py` into a folder, `lat_run.py 0,90 <folder>` or `test_hunt_move.py --oldai=<folder>`):
+- **The engine runs only a few script lines per frame.** From the start of RRHuntGo to its first move order 0.67-0.73 s passed at
+  30 fps and 0.35-0.38 s at 60 fps, the same in direct mode where nothing sleeps or asks the pathfinder: it was the ~60 lines of
+  set-up before the order. After "lost" another ~0.3 s went by before RRHuntGo began. One round of its loop took 0.4-0.5 s, so
+  a path error was answered with the direct run only ~0.6 s after it came. So the pathfinder is only a part of the "1.2-1.7 s".
+- After the order: 0.1-0.2 s until Run_Start, about 0.3 s more to 1 m. If he had stopped first: Run_Stop (~1 s) + Turn_135
+  (~0.7 s) + Run_Start play out before he moves. That is the engine's animation, a script can only avoid it by ordering
+  the next move before he stops.
+- Fix: `RRHuntStart` gives the order first and does the rest while he already runs (`RRHuntGo`, `RRHuntLeg`; `RRHuntHead` = the
+  caller, straight after losing 47); a path error starts the direct run at the top of the loop; a chained direct move ends 4 m before its
+  point, so the next order reaches him running.
+- `test_hunt_move.py` (e), 8 directions, 60 fps, one run each: order to 1 m moved median **1.05 s of 35 orders before (FAIL), 0.25 s of 48
+  after** (rule < 0.7). Many of the new orders reach a man who is already running (0.25 s); those above 0.3 s have a median of
+  0.65 s. Other numbers before -> after: still 106 -> 101 s, stops 70 -> 39 (in HuntTarget 43 -> 11), pairs < 1 m 48 of 751 -> 62 of 562 samples.
+- Guards < 1 m apart: 48 of 751 -> 62 of 562 samples in that one run was chance. Three runs each (start 0 / 0.37 / 0.74 s later, the
+  same 8 directions, only the move code swapped, `tools/scratch/hunt_lat/pair_run.py`): old order 123 of 2330 (5.3 %: 48 / 50 / 25), order first
+  67 of 1882 (3.6 %: 62 / 2 / 3). Most of it is the two men standing on the same spot in the stock Dist15Meters / shooting states;
+  running inside each other: 33 and 25 samples.
+- Found on the way: the per-guard offset of the goal (`fRRSpX/Z`, below "+-2.5 m") was **never set in any committed version**: always 0, so
+  two guards who start together ran one line to 47. `RRHuntLeg` now sets it: 0.3 x the leg to his own side of the line, guards take sides in turn
+  (scene int `RR_HuntSide`). Same 3 runs: 48 of 1927 (2.5 %), running inside each other 7; order to 1 m moved 0.35 s of 134 orders
+  as before, stops 106 (105), samples < 60 cm from a trunk 7 (5). The gain comes from one of the three starts.
+- Tried and failed earlier (don't repeat): running with the pathfinder off for 0.4 s and then on (the new request cancels the run),
+  every C4_1 move direct (latency still 0.6-2.6 s, more stops).
+- GSC traps met here: `return` takes a constant or a local variable, not `System.GetTime()` or a Position member (compile error, and then
+  EVERY script based on Guard.sdl drops out: "scripts in memory 4 of 16"); `tools/scratch/hunt_lat/comp_err.py` prints the errors.
 
 ## Jungle chase (playtest 035 follow-up, branch `jungle-chase`)
 Owner, 035: "Lets work on pathfinding in the jungle. Its unsatisfying that guards dont chase you." The 035 session log

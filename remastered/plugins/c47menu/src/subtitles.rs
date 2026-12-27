@@ -15,7 +15,7 @@ const STALE_MS: u32 = 15_000;
 pub(crate) static SUBS_ON: AtomicUsize = AtomicUsize::new(1);   // ini Subtitles=0 hides every line
 static SUB_WIN: AtomicUsize = AtomicUsize::new(0);
 static SUB_KEY: AtomicUsize = AtomicUsize::new(0);
-static SUB_SINCE: AtomicUsize = AtomicUsize::new(0);    // GetTickCount | 1 when this text was first seen up
+static SUB_SINCE: AtomicUsize = AtomicUsize::new(0);    // GetTickCount (max 1, stamp) when this text was first seen up
 static SUB_SCAN_AT: AtomicUsize = AtomicUsize::new(0);
 static SUB_DBG: AtomicUsize = AtomicUsize::new(0);      // for tests: lines taken off | lines held up again << 16
 // Playtest 016 (owner): "subtitles disappear too quickly - the C1_4 bartender's line only flashed". A line whose window
@@ -23,10 +23,31 @@ static SUB_DBG: AtomicUsize = AtomicUsize::new(0);      // for tests: lines take
 // a script's RemoveText) is put up again until its reading time - about the voice line's length, ~14 characters a
 // second + 0.6 s, 1.5 .. 12 s - has passed since it first showed; a new line replaces it as always.
 static LINE_KEY: AtomicUsize = AtomicUsize::new(0);     // the line seen up last
-static LINE_AT: AtomicUsize = AtomicUsize::new(0);      // GetTickCount | 1 when it first showed
+static LINE_AT: AtomicUsize = AtomicUsize::new(0);      // GetTickCount (max 1, stamp) when it first showed
 static LINE_MS: AtomicUsize = AtomicUsize::new(0);      // its reading time
 static HOLD: AtomicUsize = AtomicUsize::new(0);         // 1 = this line was put up again (once per line), 2 = taken off
 pub(crate) const WM_CK_SUBHOLD: usize = 13;             // checkpoint.rs ck_message -> sub_hold
+// Q55 (Antigravity audit; owner 041 "the subtitles don't even pop up"): the first-seen ticks are GetTickCount | 1, and
+// GetTickCount moves in 15.6 ms steps while the worker polls every ~10 ms - the next poll in the same step read the
+// elapsed time as 0xFFFFFFFF: a new line was taken off ~10 ms after it showed (STALE_MS) and a held line dropped at
+// once. Elapsed is signed and clamped now, and the stamps are now.max(1) (never ahead; stamp, a3-wrap).
+// SUB_CLOCK / SUB_OLD: test-only (c47menu_sub_clock, test_subtitle_tick.py).
+static SUB_CLOCK: AtomicUsize = AtomicUsize::new(0);    // test: the worker's clock frozen at this tick (0 = real)
+static SUB_OLD: AtomicUsize = AtomicUsize::new(0);      // test (mutate.py): the old unsigned elapsed
+fn el(now: u32, at: usize) -> u32 {
+    let d = now.wrapping_sub(at as u32);
+    if SUB_OLD.load(SeqCst) != 0 { d } else { (d as i32).max(0) as u32 }
+}
+/// A "first seen" stamp (0 = none): now.max(1), never ahead of the clock (Q55, lint_plugins i). SUB_OLD (test only)
+/// keeps the old one-ahead `| 1` stamp as well, so mutate.py's OLD_WRAP still meets the case it is about.
+fn stamp(now: u32) -> usize {
+    if SUB_OLD.load(SeqCst) != 0 { (now as usize) | 1 } else { now.max(1) as usize }
+}
+/// Test export: freeze the subtitle worker's clock at `tick` (0 = GetTickCount again); `old` != 0 = the old elapsed.
+#[no_mangle]
+pub extern "system" fn c47menu_sub_clock(tick: usize, old: usize) -> usize {
+    SUB_CLOCK.store(tick, SeqCst); SUB_OLD.store(old, SeqCst); 1
+}
 fn read_ms(len: usize) -> u32 { ((len as u32).saturating_mul(1000) / 14 + 600).clamp(1500, 12_000) }
 #[no_mangle]
 pub extern "system" fn c47menu_subtitles() -> usize { SUB_DBG.load(SeqCst) }
@@ -57,12 +78,13 @@ pub(crate) unsafe fn sub_tick(h: usize, now: u32) {
     let nv = match &NAV { Some(n) => n, None => return };
     let w = sub_window(nv, now);
     if w == 0 { SUB_SINCE.store(0, SeqCst); return; }
+    let now = match SUB_CLOCK.load(SeqCst) { 0 => now, t => t as u32 };
     if u32at(w + 0x3c) & SHOWN == 0 {
         SUB_SINCE.store(0, SeqCst);
         // taken off early: the same line (same text buffer) within its reading time -> up again (once)
         let (lk, at) = (LINE_KEY.load(SeqCst), LINE_AT.load(SeqCst));
         if SUBS_ON.load(SeqCst) != 0 && lk != 0 && key(w) == lk && at != 0 && HOLD.load(SeqCst) == 0
-            && now.wrapping_sub(at as u32) < LINE_MS.load(SeqCst) as u32 {
+            && el(now, at) < LINE_MS.load(SeqCst) as u32 {
             HOLD.store(1, SeqCst);
             (nv.post.unwrap())(h, WM_CK, WM_CK_SUBHOLD, 0);
         }
@@ -70,9 +92,9 @@ pub(crate) unsafe fn sub_tick(h: usize, now: u32) {
     }
     let k = key(w);
     if k != LINE_KEY.load(SeqCst) {                       // a new line: remember when and how long
-        LINE_KEY.store(k, SeqCst); LINE_AT.store(now as usize | 1, SeqCst);
+        LINE_KEY.store(k, SeqCst); LINE_AT.store(stamp(now), SeqCst);
         LINE_MS.store(read_ms(u32at(w + 0x7c)) as usize, SeqCst); HOLD.store(0, SeqCst);
-    } else if HOLD.load(SeqCst) == 1 && now.wrapping_sub(LINE_AT.load(SeqCst) as u32) >= LINE_MS.load(SeqCst) as u32 {
+    } else if HOLD.load(SeqCst) == 1 && el(now, LINE_AT.load(SeqCst)) >= LINE_MS.load(SeqCst) as u32 {
         HOLD.store(2, SeqCst);                            // held long enough: off again (sub_hide checks the key)
         SUB_KEY.store(k, SeqCst);
         (nv.post.unwrap())(h, WM_CK, 3, 0);
@@ -80,8 +102,8 @@ pub(crate) unsafe fn sub_tick(h: usize, now: u32) {
     }
     if SUBS_ON.load(SeqCst) == 0 { SUB_KEY.store(k, SeqCst); (nv.post.unwrap())(h, WM_CK, 3, 0); return; }   // subtitles off
     let since = SUB_SINCE.load(SeqCst);
-    if since == 0 || k != SUB_KEY.load(SeqCst) { SUB_KEY.store(k, SeqCst); SUB_SINCE.store(now as usize | 1, SeqCst); return; }
-    if now.wrapping_sub(since as u32) > STALE_MS {
+    if since == 0 || k != SUB_KEY.load(SeqCst) { SUB_KEY.store(k, SeqCst); SUB_SINCE.store(stamp(now), SeqCst); return; }
+    if el(now, since) > STALE_MS {
         SUB_SINCE.store(0, SeqCst);
         (nv.post.unwrap())(h, WM_CK, 3, 0);              // (window.rs hands WM_CK to checkpoint.rs)
     }

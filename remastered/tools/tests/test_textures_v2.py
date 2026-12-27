@@ -5,22 +5,27 @@ scripts/c47gfx.ini with TextureFolder pointed at textures_v2 (the original ini i
 loader, 40 frames, one screenshot; then once more with TextureReplace=0 (original textures). PASS per level = alive, replaced > 0, no
 unusable files (bad == 0), mean luminance within 35% of the stock run and not black / white, and the share of near-black or
 near-white pixels in the v2 shot not more than 15 points above the stock shot (a wrongly decoded texture shows up there).
-Shots + report: tools/test-results/textures_v2/. Env C47_V2_PACK=<folder> tests another pack folder."""
+Shots + report: tools/test-results/textures_v2/. Env C47_V2_PACK=<folder> tests another pack folder, as it is.
+The pack the build ships (mod/assets/textures) is tested the way the build ships it: a copy with the texture switches of mod/features.ini that are
+on (fine_dirt, smooth_signs ...: tools/c47_tex_options.py), so the signs the owner wants original have no file there."""
 import os, shutil, sys
 import numpy as np
 from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
+sys.path[:0] = [HERE, os.path.join(TOOLS, "re"), TOOLS]
 import headless
 from gfx_common import GFX, start_early, SCRIPTS
 
-RUN_ALONE = False
+RUN_ALONE = True      # it rewrites the SHARED scripts/c47gfx.ini of the test install for the whole run (batch 13, lesson 23)
+REPLACE = True        # the v2 game's TextureReplace; False = the replacement off in both games (mutate.py: expected FAIL)
+MUTATE = [("const", "REPLACE", False)]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 OUT = os.path.join(TOOLS, "test-results", "textures_v2")
 PRESET = os.path.join(TOOLS, "presets", "graphics.ini")
 # the pack folder: env C47_V2_PACK, else mod/assets/textures_v2 (Real-ESRGAN output) if it is there, else the pack the build ships
-# (mod/assets/textures = v3 since 2026-12-06: tools/c47_textures.py --pack v3), in this checkout or the one whose build is the test install (C47_GAME)
+# (mod/assets/textures = v3 since 2026-12-06: tools/c47_textures.py --pack v3), in this checkout, the one whose build is the test install (C47_GAME)
+# or the main one (a worktree has no pack of its own; it is only read: main() works on a copy)
 PACK = os.environ.get("C47_V2_PACK") or next((d for d in (os.path.join(r, "mod", "assets", n) for n in ("textures_v2", "textures")
-                                              for r in (os.path.dirname(TOOLS), os.path.dirname(os.path.dirname(headless.GAME)))) if os.path.isdir(d) and os.listdir(d)), None)
+                                              for r in (os.path.dirname(TOOLS), os.path.dirname(os.path.dirname(headless.GAME)), r"J:\GameDev\C47")) if os.path.isdir(d) and os.listdir(d)), None)
 DIRS = {"C0": "C0_Training", "C1": "C1_HongKong", "C2": "C2_RotterdamHarbor", "C3": "C3_BudapestHotel", "C4": "C4_ColombianRainForest", "C5": "C5_Sanitarium"}
 
 def shoot(lv, tag):
@@ -37,8 +42,15 @@ def stats(p):
     return float(a.mean()), float((a < 12).mean() * 100), float((a > 243).mean() * 100)
 
 def main():
+    global PACK
     levels = os.environ.get("C47_V2_LEVELS", "C0_1,C1_1").split(","); os.makedirs(OUT, exist_ok=True)
     if not PACK: print("no texture pack (mod/assets/textures_v2 or mod/assets/textures; tools/c47_textures.py --pack v3 fills it)"); print("FAIL"); sys.exit(1)
+    shipped = None
+    if not os.environ.get("C47_V2_PACK") and os.path.basename(PACK) == "textures":
+        import build_mod, c47_tex_options
+        shipped = os.path.join(OUT, "pack_as_shipped"); shutil.rmtree(shipped, ignore_errors=True)
+        for line in c47_tex_options.fill(PACK, shipped, build_mod.load_features(os.path.join(os.path.dirname(TOOLS), "mod", "features.ini"))): print(line)
+        PACK = shipped
     print("pack", PACK, len(os.listdir(PACK)), "files")
     ini = os.path.join(SCRIPTS, "c47gfx.ini"); bak = ini + ".v2_bak"
     if os.path.exists(bak): shutil.copy2(bak, ini)          # a run killed before its restore (2026-12-06 ship): the ini is still the preset; put the original back first
@@ -52,7 +64,7 @@ def main():
     try:
         for lv in levels:
             try:
-                write(True); a1, p1, t = shoot(lv, "v2")
+                write(REPLACE); a1, p1, t = shoot(lv, "v2")
                 write(False); a0, p0, _ = shoot(lv, "stock")
             except Exception as e:
                 rows.append((lv, "FAILED %r" % e)); ok = False; continue
@@ -64,6 +76,7 @@ def main():
             ok &= bool(good)
     finally:
         shutil.copy2(bak, ini); os.remove(bak)
+        if shipped: shutil.rmtree(shipped, ignore_errors=True)
     with open(os.path.join(OUT, "report.md"), "w") as f: f.write("| level | result |\n|---|---|\n" + "".join("| %s | %s |\n" % r for r in rows))
     for r in rows: print(*r)
     print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)

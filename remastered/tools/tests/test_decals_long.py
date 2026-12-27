@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 import test_lure as L
 RUN_ALONE = True      # mouse aiming (as test_lure)
+MUTATE = [("ini", "c47turn", "Physics", "DecalSeconds", "0")]   # 0 = the decal patch off (c47turn lib.rs DC_ON)
 PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 ED = 0x0ff60000
 SITES = ((0x0ff755dc, "fade start (age the oldest)"), (0x0ff75bd1, "fade start"), (0x0ff75be0, "fade start"),

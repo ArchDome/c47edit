@@ -22,8 +22,11 @@ import test_saves_drag as sd
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 if os.environ.get("C47_SUS_ASI"): ASI = os.environ["C47_SUS_ASI"]       # a private build under test
-STOCK = "--stock" in sys.argv
-CASES = [a for a in sys.argv[1:] if a in ("near", "gated", "body")] or ["near", "gated", "body"]
+STOCK = "--stock" in sys.argv     # (its --stock exits FAIL before any check: red by construction, not a proof - lesson 24)
+# tests/mutate.py: lib.rs:494 Suspicion=0 (no meter at all); [Detection] WeaponCm=100000 = a gun counts at any range (the
+# old behaviour) - only read with [Detection] Enabled=1 (detection.rs dtn_init), i.e. in the "gated" case, which goes red
+MUTATE = [("ini", "c47menu", "Menu", "Suspicion", "0"), ("ini", "c47menu", "Detection", "WeaponCm", "100000")]
+CASES =[a for a in sys.argv[1:] if a in ("near", "gated", "body")] or ["near", "gated", "body"]
 headless.Game.KEYS.setdefault("two", (0x32, 0x03))
 
 def plugin_dir(case):

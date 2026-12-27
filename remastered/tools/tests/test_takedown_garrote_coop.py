@@ -14,7 +14,10 @@ from inject import Remote
 from pe_util import Bin
 
 RUN_ALONE = True
-PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
+# tests/mutate.py: c47turn lib.rs:1620 [Garrote] PlayThrough=0 (no end-frame hooks: garrote_end 0) and c47menu takedown.rs:198
+# [Takedowns] Enabled=0 (takedown bit 31 clear). no_plugin would crash (Bin(g.plugins[...]) / modules()).
+MUTATE = [("ini", "c47turn", "Garrote", "PlayThrough", "0"), ("ini", "c47menu", "Takedowns", "Enabled", "0")]
+PL =os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 
 def plugins(turn_delay, menu_delay):
     d = os.path.join(headless.RUNS, "tdcoop_" + uuid.uuid4().hex[:6]); os.makedirs(d, exist_ok=True)

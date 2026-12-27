@@ -1,5 +1,5 @@
 """Remastered and Restored: a SECOND copy of every pistol in the laptop shop, for the game's own dual wield (owner,
-2026-12-10: "buy two of each pistol"; feature `dual_pistols`, default off; tasks/notes/a2-buymenu.md).
+2026-12-10: "buy two of each pistol"; feature `dual_pistols`, on by default since 2026-12-25; tasks/notes/a2-buymenu.md).
 
 Dual wield = in the item menu hold Tab (the mod's DualKey) and click two pistols: 47 holds both (right = the first,
 left = the second; game-checked with any two DIFFERENT pistol items). Two of the SAME item merge in the inventory, so

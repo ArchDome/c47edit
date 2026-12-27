@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = True      # menu clicks: under the full parallel suite cursor moves get lost (see HEADLESS.md)
+MUTATE = [("ini", "c47menu", "Menu", "LaptopKeys", "0"), ("no_plugin", "c47menu")]   # tests/mutate.py: lib.rs:377 (batch 6 notes)
 from PIL import Image
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
@@ -26,6 +27,7 @@ def main():
     try:
         g.capture_log()
         g.menu_start_level("C1_2"); g.advance(3); g.take_log()
+        if not stock: g.plugin_call(ASI, "c47menu_laptop_space", (3,))   # LaptopSpace off: this tests Esc = power on the briefing
         def shot(tag):
             p = os.path.join(OUT, "test_%s.png" % tag); g.shot(p)
             return np.asarray(Image.open(p).convert("L"), dtype=np.int16)

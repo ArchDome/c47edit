@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 import test_quick_items as Q
+MUTATE = [("ini", "c47menu", "Menu", "CasingLifeMul", "1")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True
 MUL = 4
 

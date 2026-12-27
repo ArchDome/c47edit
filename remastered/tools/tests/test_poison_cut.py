@@ -19,6 +19,11 @@ import headless, pscr, rr_poison_cut, c47spk as S
 
 REL = os.path.join(C47, "build", "release")
 LVL = os.path.join(REL, "C1_HongKong", "C1_4.zip")
+STOCK = "--stock" in sys.argv   # the clean install's C1_4 (poison_cut_voice off): the static checks must FAIL
+# tests/mutate.py (level-script feature, lesson 10; audit batch 9). The live part builds its test copy from the release
+# whatever STOCK says, so STOCK runs the static part only.
+MUTATE = [("const", "STOCK", True)]
+if STOCK: LVL = os.path.join(C47, "Hitman Codename 47 GOG FRESH", "C1_HongKong", "C1_4.zip")
 ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print("%-4s %s %s" % ("ok" if cond else "FAIL", name, extra))
@@ -88,5 +93,5 @@ def live():
 
 if __name__ == "__main__":
     static()
-    if "--static" not in sys.argv: live()
+    if "--static" not in sys.argv and not STOCK: live()
     print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)

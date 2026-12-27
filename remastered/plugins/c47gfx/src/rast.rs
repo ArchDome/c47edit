@@ -261,6 +261,12 @@ pub(crate) unsafe fn setup(ini: *const u8) {
             CL[3].store(gp(s, b"CharSaturation\0".as_ptr(), 100, ini).min(200) as usize, SeqCst);
             if gp(s, b"ShadowSoft\0".as_ptr(), 0, ini) != 0 { SHSOFT.store(1, SeqCst); }
             SH_ALPHA.store(gp(s, b"ShadowAlpha\0".as_ptr(), 60, ini).min(100) as usize, SeqCst);
+            // [Light] ShadowVolume / ShadowVolumeAlpha (stencil.rs; build_mod.py writes them from feature stencil_shadows,
+            // default 0 = off): never read until gfx-fix 2026-12-22 (bughunt-gfx #8), only env C47GFX_STENCIL worked. The env
+            // variables still override (stencil::setup reads them after these). Alpha 0 = stencil.rs's own default (45).
+            // (a negative value comes back as a huge u32: off / default, not the wireframe debug mode)
+            smode = match gp(s, b"ShadowVolume\0".as_ptr(), 0, ini) { v @ 0..=2 => v as usize, _ => 0 };
+            salpha = match gp(s, b"ShadowVolumeAlpha\0".as_ptr(), 0, ini) { v @ 0..=100 => v as usize, _ => 0 };
             smooth::set(gp(s, b"CharSmooth\0".as_ptr(), 0, ini) as usize);
             smooth::set_angle(gp(s, b"CharSmoothAngle\0".as_ptr(), 60, ini) as usize);
             if gp(b"Post\0".as_ptr(), b"AlphaDepth\0".as_ptr(), 1, ini) != 0 { ZW.store(1, SeqCst); }

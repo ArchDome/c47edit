@@ -15,6 +15,8 @@ Patched into the shared Guard.sdl of each level, next to rr_coin's case 21 (so i
   - Script log: RRSEC / RRSECPICK / RRSECSTORE / RRSECPUT <ref>.
 STORAGE: per level, world positions (x, y, z cm) of places where a guard puts a gun (an armoury shelf, the guard room); a level
 with no entry uses each guard's own post. The list is data, not engine: add spots as walkthroughs give them.
+He bends down with RR_PickUp_Gun (47's pick-up clip, rr_pickup_anim.py, in the level when `disarm` is on). No guard skeleton has
+Crouch_Down / Crouch_Up: until 2026-12-25 he took and put down the gun standing straight; they are only the fallback now.
 GSC: separate ifs, no else-if chains; a function after a state is a parse error (rr_disarm notes).
 """
 import os, re
@@ -35,6 +37,7 @@ MEMBERS = """
 \tfloat\tfRRStY;
 \tfloat\tfRRStZ;
 \tint\t\tiRRHaveSt;
+\tint\t\tiRRSecAnim;\t// 1 = he bent down with 47's pick-up clip (it stands him up again by itself)
 """
 
 FUNC = """
@@ -81,12 +84,14 @@ STATES = """
 \t\tiStatus = 0;
 \t\tUnLockAim();
 \t\tint iRRPath = WalkToAbsLocationWait(fRRSecX, fRRSecY, fRRSecZ);
-\t\tTrackLinkObj.PlayAnim("Crouch_Down");
+\t\tiRRSecAnim = 0;
+\t\tif (TrackLinkObj.PlayAnim("RR_PickUp_Gun")) { iRRSecAnim = 1; }
+\t\tif (iRRSecAnim == 0) { TrackLinkObj.PlayAnim("Crouch_Down"); }
 \t\tsleep(0.8);
 \t\tSystem.print("RRSECPICK " # iRefThis);
 \t\tCom.SetSceneInt("RR_SecPickReq", iRefThis);
 \t\tsleep(4.0);
-\t\tTrackLinkObj.PlayAnim("Crouch_Up");
+\t\tif (iRRSecAnim == 0) { TrackLinkObj.PlayAnim("Crouch_Up"); }
 \t\tsleep(0.6);
 \t\tswitchAbsDerivedState(Alert.StandDown);
 \t\thandleEvent(InEvent ev) {
@@ -110,8 +115,8 @@ STATES = """
 \t// R&R secure gun: carry it to the storage spot and put it down
 \tstate RRSecureStore() {
 \t\tiStatus = 0;
-\t\tTrackLinkObj.PlayAnim("Crouch_Up");
-\t\tsleep(0.7);
+\t\tif (iRRSecAnim == 0) { TrackLinkObj.PlayAnim("Crouch_Up"); }
+\t\tsleep(1.0);
 \t\tSystem.print("RRSECSTORE " # iRefThis);
 \t\tRRPickStorage();
 \t\tif (iRRHaveSt > 0) {
@@ -120,12 +125,14 @@ STATES = """
 \t\tif (iRRHaveSt == 0) {
 \t\t\tWalkToRefLocationWait(GuardPoint);
 \t\t}
-\t\tTrackLinkObj.PlayAnim("Crouch_Down");
+\t\tiRRSecAnim = 0;
+\t\tif (TrackLinkObj.PlayAnim("RR_PickUp_Gun")) { iRRSecAnim = 1; }
+\t\tif (iRRSecAnim == 0) { TrackLinkObj.PlayAnim("Crouch_Down"); }
 \t\tsleep(0.8);
 \t\tSystem.print("RRSECPUT " # iRefThis);
 \t\tCom.SetSceneInt("RR_SecPutReq", iRefThis);
 \t\tsleep(1.0);
-\t\tTrackLinkObj.PlayAnim("Crouch_Up");
+\t\tif (iRRSecAnim == 0) { TrackLinkObj.PlayAnim("Crouch_Up"); }
 \t\tsleep(0.6);
 \t\tswitchAbsDerivedState(Alert.StandDown);
 \t\thandleEvent(InEvent ev) {

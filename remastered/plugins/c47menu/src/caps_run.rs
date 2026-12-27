@@ -18,6 +18,9 @@ unsafe fn run_key(h: usize, down: bool) {
     }
 }
 
+/// mouse_turn.rs cfg_reload (a rebind on the stock key list): caps_msg reads Run's key again.
+pub(crate) fn caps_rescan() { CR_SC.store(0, SeqCst); }
+
 /// Window hook (game thread): Some = handled here.
 pub(crate) unsafe fn caps_msg(h: usize, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     if CR_SC.load(SeqCst) == 0 {

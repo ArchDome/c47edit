@@ -25,6 +25,12 @@
 //!   world position by vfunc 0x190(&matrix, &pos) (as elevator.rs geom_world). C4_1 has ~6.7k tree and ~5.4k
 //!   undergrowth objects (scan of the level, 2026-12-17: SmallTree, BigTree, TreeBig, Tree, ThinTree ...; Leaves,
 //!   Fern ...); their origins sit at the foot of the trunk / on the ground (world y 0..200).
+//! - Jungle sight (playtest 041, owner: "jungle detection ranges too long"; tasks/notes/sw-jungle.md): in the
+//!   JungleLevels (level-code prefixes, default C4_1) a soldier only fills his meter within JungleFarCm (2000) and
+//!   the whole curve is squeezed into that distance (the 30 m point lands on JungleFarCm). Farther out the engine
+//!   still "sees" 47 (Guard.sdl SetVisRange 30 m relaxed / 35-50 m alert, the jungle's fog and trees don't count)
+//!   but the record is held with no rise, so no attack from there. C4_1's ZENVIRONMENT fog ends at 18.75 m at most
+//!   (bonus-jungle.md): the player can't see a guard farther out either. JungleFarCm=0 = off (the 30 m curve).
 #![allow(unused_imports)]
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -37,6 +43,7 @@ pub(crate) struct Sp {
     pub(crate) patient_watch: bool, pub(crate) blend_cm: f32, pub(crate) blend: f32,
     pub(crate) camo_still: f32, pub(crate) camo_crouch: f32, pub(crate) camo_tree_cm: f32, pub(crate) camo_leaf_cm: f32,
     pub(crate) camo_fade: f32, pub(crate) camo_speed: f32,
+    pub(crate) jungle_far_cm: f32,
 }
 /// the distances of the curve's points (cm)
 pub(crate) const SP_DIST: [f32; 5] = [200.0, 500.0, 1000.0, 2000.0, 3000.0];
@@ -45,6 +52,7 @@ pub(crate) static mut SP: Sp = Sp {
     run: 1.7, crouch: 0.5, sneak: 0.7, still: 0.8, periph: 0.35, armed: 1.5, body: 2.5, suit: 1.0,
     patient_watch: true, blend_cm: 200.0, blend: 0.3,
     camo_still: 0.15, camo_crouch: 0.25, camo_tree_cm: 120.0, camo_leaf_cm: 150.0, camo_fade: 1.0, camo_speed: 40.0,
+    jungle_far_cm: 2000.0,
 };
 pub(crate) fn sp() -> Sp { unsafe { *core::ptr::addr_of!(SP) } }
 static mut L_HOSTILE: [u8; 64] = [0; 64];
@@ -55,13 +63,16 @@ static mut L_CAMO: [u8; 64] = [0; 64];
 static mut L_TREES: [u8; 160] = [0; 160];
 static mut L_LEAVES: [u8; 160] = [0; 160];
 static mut L_SKIP: [u8; 64] = [0; 64];
+static mut L_JUNGLE: [u8; 64] = [0; 64];
+static mut L_LEVEL: [u8; 24] = [0; 24];   // [Spotting] Level: the level code when no level scene was pushed (a headless test's level copy)
 
 /// For tests: [0] Enabled, [1] blend active, [2] camo factor x1000 (1000 = none), [3] near a tree, [4] in leaves,
-/// [5] trees found, [6] undergrowth found, [7] 47's speed cm/s, [8] patients near, [9] last spot rate x1000,
-/// [10] last spot reason, [11] last curve seconds x1000, [12] 47 in a patient outfit, [13] 47 in a camo outfit,
-/// [14] HUD hint frames, [15] hostile-suit sights
+/// [5] trees found, [6] undergrowth found, [7] 47's speed cm/s, [8] patients near, [9] spot rate x1000,
+/// [10] spot reason, [11] curve seconds x1000 ([9]-[11]: the top watcher's last, suspicion.rs export_top), [12] 47 in a patient outfit, [13] 47 in a camo outfit,
+/// [14] HUD hint frames, [15] hostile-suit sights, [16] jungle sight on (a JungleLevels level), [17] sights held past
+/// JungleFarCm (no rise), [18] the level code seen (4 bytes, e.g. "C4_1")
 #[no_mangle]
-pub static mut c47menu_spot: [u32; 16] = [0; 16];
+pub static mut c47menu_spot: [u32; 20] = [0; 20];
 pub(crate) unsafe fn spdbg(i: usize) -> *mut u32 { (core::ptr::addr_of_mut!(c47menu_spot) as *mut u32).add(i) }
 
 /// Startup: [Spotting] (read whatever [Detection] says; the defaults are the first pass in the note).
@@ -97,6 +108,7 @@ pub(crate) unsafe fn sp_init(k: *const u8) {
     t.camo_leaf_cm = get(b"CamoLeafCm\0", t.camo_leaf_cm as i32).max(0) as f32;
     t.camo_fade = ms(b"CamoFadeMs\0", t.camo_fade).max(0.01);
     t.camo_speed = get(b"CamoSpeed\0", t.camo_speed as i32).max(0) as f32;
+    t.jungle_far_cm = get(b"JungleFarCm\0", t.jungle_far_cm as i32).max(0) as f32;
     let g: FnGetPrivateProfileStringA = core::mem::transmute(gps);
     let s = |key: &[u8], def: &[u8], buf: *mut u8, n: u32| { g(b"Spotting\0".as_ptr(), key.as_ptr(), def.as_ptr(), buf, n, ini); };
     s(b"HostileSuits\0", b"Jungle\0", core::ptr::addr_of_mut!(L_HOSTILE) as *mut u8, 64);
@@ -107,6 +119,8 @@ pub(crate) unsafe fn sp_init(k: *const u8) {
     s(b"CamoTrees\0", b"BigTree,TreeBig,Tree,ThinTree,SmallTree,FallenTree,TreeCluster\0", core::ptr::addr_of_mut!(L_TREES) as *mut u8, 160);
     s(b"CamoLeaves\0", b"Leaves,Fern,Plant,ParaPlant,ParaSiteBush,Bush\0", core::ptr::addr_of_mut!(L_LEAVES) as *mut u8, 160);
     s(b"CamoSkip\0", b"TreeTop,Tree_Top,TreeTops\0", core::ptr::addr_of_mut!(L_SKIP) as *mut u8, 64);
+    s(b"JungleLevels\0", b"C4_1\0", core::ptr::addr_of_mut!(L_JUNGLE) as *mut u8, 64);
+    s(b"Level\0", b"\0", core::ptr::addr_of_mut!(L_LEVEL) as *mut u8, 24);
     *spdbg(0) = t.on as u32;
 }
 
@@ -152,6 +166,16 @@ pub(crate) fn sp_secs(dist: f32) -> f32 {
     (t.secs[4] + slope * (dist - SP_DIST[4])).min(120.0)
 }
 
+/// The seconds to fill at `dist` cm where 47 is now: the curve, or in a JungleLevels level the curve squeezed into
+/// JungleFarCm; < 0 = beyond the jungle's sight (no rise: suspicion.rs holds the record).
+pub(crate) unsafe fn sp_secs_here(dist: f32) -> f32 {
+    let t = sp();
+    if !JUNGLE_ON || t.jungle_far_cm <= 0.0 { return sp_secs(dist); }
+    if dist > t.jungle_far_cm { *spdbg(17) += 1; return -1.0; }
+    if dist <= t.instant_cm { return 0.0; }
+    sp_secs(dist * (SP_DIST[4] / t.jungle_far_cm))
+}
+
 // ---- per-frame state (game thread: sus_draw -> sp_tick) ----
 static mut HERO_P: usize = 0;
 static mut LAST_P: [f32; 3] = [0.0; 3];
@@ -165,7 +189,10 @@ static mut IN_PATIENT: bool = false;
 static mut NEAR_TREE: bool = false;
 static mut IN_LEAVES: bool = false;
 static mut BLEND_ON: bool = false;
+static mut BLEND_SENT: bool = false;          // Q57: last value written to scene int RR_Blend (again every 1 s: a level load clears it)
+static mut BLEND_AT: f32 = -100.0;
 static mut CAMO_F: f32 = 1.0;
+static mut JUNGLE_ON: bool = false;      // this level is one of JungleLevels (checked every 0.2 s: the scene can change)
 const NT: usize = 8192;
 static mut TREES: [[f32; 3]; NT] = [[0.0; 3]; NT];
 static mut LEAVES: [[f32; 3]; NT] = [[0.0; 3]; NT];
@@ -230,6 +257,15 @@ pub(crate) unsafe fn sp_tick(nv: &Nav, now: f32) {
         IN_CAMO = in_list(&*core::ptr::addr_of!(L_CAMO), hd);
         IN_PATIENT = sp_patient(hd);
         *spdbg(12) = IN_PATIENT as u32; *spdbg(13) = IN_CAMO as u32;
+        // the level code from the last pushed level scene ("c4_colombianrainforest\c4_1" -> "C4_1")
+        // (a headless test loads the level zip without pushing its scene: [Spotting] Level names it, as [Hunt] Level does)
+        JUNGLE_ON = false;
+        let l = crate::playtest::level_from_scene().unwrap_or(*core::ptr::addr_of!(L_LEVEL));
+        if l[0] != 0 {
+            JUNGLE_ON = in_list(&*core::ptr::addr_of!(L_JUNGLE), l.as_ptr() as usize);
+            *spdbg(18) = u32::from_le_bytes([l[0], l[1], l[2], l[3]]);
+        }
+        *spdbg(16) = JUNGLE_ON as u32;
         if IN_CAMO && SCAN_HERO != hero { SCAN_HERO = hero; scan_foliage(nv); }
         // low: c47menu's crouch (Ctrl; needs its clips in the level) or the stock sneak walk (Space, hero+0x3034 bit 0x40000)
         let crouch = CROUCH_ON.load(SeqCst) != 0 || u32at(hero + 0x3034) & 0x40000 != 0;
@@ -243,9 +279,7 @@ pub(crate) unsafe fn sp_tick(nv: &Nav, now: f32) {
                 if c == hero || *((c + 0x76e) as *const u8) != 0 { continue; }
                 let nm = group_name(c);
                 if !sp_patient(nm) { continue; }
-                let ch = u32at(c + 0x44);
-                if !ok(ch, 0x14) { continue; }
-                let p = [f32at(ch + 8), f32at(ch + 12), f32at(ch + 16)];
+                let p = match crate::sedative::world_spot(c) { Some(p) => p, None => continue };   // (his group's +8 is parent-space)
                 // its speed since the last look (a small table by track-link object)
                 let tab = &mut *core::ptr::addr_of_mut!(PAT);
                 let mut sp_c = 0.0f32;
@@ -262,6 +296,8 @@ pub(crate) unsafe fn sp_tick(nv: &Nav, now: f32) {
         *spdbg(8) = near;
         BLEND_ON = near > 0;
         *spdbg(1) = BLEND_ON as u32;
+        // Q57: the C5_1 SWAT script asks for no ID when a patient blends in (rr_swat_ids.py, scene int RR_Blend)
+        if BLEND_ON != BLEND_SENT || (now - BLEND_AT).abs() > 1.0 { BLEND_SENT = BLEND_ON; BLEND_AT = now; crate::rating::set_scene_int(nv, b"RR_Blend\0", BLEND_ON as i32); }
     }
     // camo: the best cover he is in, faded in over CamoFadeMs of keeping still
     let mut base = 1.0f32;

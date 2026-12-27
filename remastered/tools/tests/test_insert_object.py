@@ -8,6 +8,8 @@ import copy, os, struct, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 import c47spk as S
+STOCK = "--stock" in sys.argv   # the old c47spk Pack.LGT remap applied to the saved level: expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 6 notes: tasks/notes/test-audit-antigravity.md)
 
 def refs(lv):
     """[(object path/name, entry index path, target path/name)] for every object reference."""
@@ -50,7 +52,7 @@ def main():
     out = os.path.join(tempfile.gettempdir() if False else os.path.join(TOOLS, "re", "headless_runs"), "insert_check.zip")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     lv.save(out)
-    if "--stock" in sys.argv:                        # the old c47spk behaviour: LGT chunk ids shifted like object ids
+    if STOCK:                                        # the old c47spk behaviour: LGT chunk ids shifted like object ids
         import zipfile
         tmp = out + ".stock"
         with zipfile.ZipFile(out) as zi, zipfile.ZipFile(tmp, "w") as zo:

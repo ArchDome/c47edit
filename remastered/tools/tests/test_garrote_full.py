@@ -2,7 +2,7 @@
 [Garrote] PlayThrough=1; playtest 004: "mid-strangle you could pick up the victim's pistol and skip the rest").
 
 The real kill of test_garrote_camera (C1_4 stairs guard, wire from the item menu, fire held and released), but in the
-PLAYER's set-up: garrote_drag off (no drag patch in the level copy - the other garrote tests patch it in, and the drag
+PLAYER's set-up: no drag in the level copy (test_garrote_camera adds garrote_setup's test-only drag, and the drag
 starting at once hid this). The wire plays 47's clip "Carrot" (145 frames at 25 fps = 5.8 s); stock, the strangle bit
 (hero+0x3034 0x8000000) is cleared at clip frame 100 (end callback registered at 0xfde8198), and the last 1.8 s play
 with 47 free.
@@ -18,16 +18,17 @@ import os, struct, sys, shutil
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
+MUTATE = [("ini", "c47turn", "Garrote", "PlayThrough", "0")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = "timing"  # lockstep frame counts like the other garrote tests
 os.environ["C47_CRASHLOG"] = "0"   # c47turn's counters stay 0 with the crash catcher attached (HEADLESS.md)
 import test_garrote_camera as C
-import test_garrote_real as T
+import garrote_setup as T
 from pe_util import Bin
 
 STRANGLE = 0x8000000
 
 def level():
-    """C1_4 copy with 47 behind the stairs guard, NO drag patch (garrote_drag = no, as players get it)."""
+    """C1_4 copy with 47 behind the stairs guard, NO drag set-up (as players get it)."""
     src = os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip")
     def build(p):
         shutil.copy2(src, p); T.place_behind(p, 60.0, True)

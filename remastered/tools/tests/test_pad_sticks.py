@@ -26,6 +26,7 @@ import headless
 import numpy as np
 
 RUN_ALONE = "timing"   # the plugin polls the pad in wall-clock time
+MUTATE = [("ini", "c47menu", "Controller", "Gameplay", "0")]    # pad_game.rs:114: no walk / turn
 SRC_ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 DIR = os.path.join(headless.GAME, "padtest")      # one below the install: the plugin finds <install>\Hitman.cfg
 ASI = os.path.join(DIR, "c47menu.asi")

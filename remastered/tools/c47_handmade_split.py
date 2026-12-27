@@ -4,7 +4,7 @@ Groups (switches in mod/features.ini [base]):
   hires_weapons        HiRes item / weapon meshes ("/Items/" objects; the Silverballer parts are left to
                        model_all_levels, which transplants them into every level)
   restored_crosswalks  RoadStripe meshes (C1_2, C1_3)
-  no_invisible_walls   C1_1: NoWalk blockers removed (moved 10 km below the level - deleting objects would renumber
+  no_invisible_walls   C1_1: NoWalk blockers removed (moved 5 km below the level - deleting objects would renumber
                        every reference) and the moved sign; C1_3: the Stop_NoHero exit boxes (mesh + position)
   hires_suit           47's suit texture (Hitman_Openjacket) at 512x512 instead of 256x256 (same texture id)
   level_edits          every other changed mesh / moved object (C1_3 broken pieces and pedestrian pose, C1_4 brothel
@@ -93,6 +93,8 @@ def groups(rel, refresh=False):
         cache[rel] = compute(rel); json.dump(cache, open(CACHE, "w"), indent=1, sort_keys=True)
     return cache[rel]
 
+SUNK = -500000.0         # y of everything the build hides under a level (rr_water_walls.py too). Never near -1,000,000: the game's death scene stands there
+
 def _set_place(lv, obj, pos=None, mtx=None):
     """Give obj its own position (3 floats) and/or matrix (4 ints) entry, appended (entries can be shared)."""
     heads = bytearray(lv.phea.maindata)
@@ -138,7 +140,7 @@ def apply(rel, enabled, src_zip, out_zip, log=print):
                 h = D.header(kd[k].hoff)
                 _set_place(lv, kt[k], struct.unpack_from("<3f", dpos, h[4]), dmtx[h[3] * 16: h[3] * 16 + 16])
             for k in hide:
-                _set_place(lv, kt[k], (0.0, -1000000.0, 0.0))
+                _set_place(lv, kt[k], (0.0, SUNK, 0.0))
             nxt = os.path.join(tmpdir, "c.zip"); lv.save(nxt); cur = nxt
         for grp in enabled:
             n = sum(len(v) for v in g[grp].values())

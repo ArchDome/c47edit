@@ -20,6 +20,8 @@ PLUG = os.path.join(TOOLS, "test-results", "rating_targets_plugin")
 os.makedirs(PLUG, exist_ok=True); shutil.copy2(tc.ASI, os.path.join(PLUG, "c47menu.asi"))
 with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nRating=1\nRatingCircle=1\n" + rating_targets.ini_text())   # what build_mod.py writes
 ASI = os.path.join(PLUG, "c47menu.asi")
+# tests/mutate.py (rating.rs:113-115; audit batch 9): no target table for C1_2 / no NoRating list
+MUTATE = [("ini", "c47menu", "RatingTargets", "C1_2", ""), ("ini", "c47menu", "Rating", "NoRating", "")]
 IDX = dict(circle=0, lost=1, shots=2, disg=3, k_guard=4, k_civ=5, k_target=6, bodies=7, witnesses=8, spotted=9, alarms=10, time=11, norate=13)
 
 def main():

@@ -10,7 +10,8 @@
 //!
 //! Here (both vtable slots of the player class 0x0fec9eb4 point at our stubs):
 //!   - uses: [Syringe] Uses (default 2) per mission; a hit uses one; with none left the prepare is refused (no armed
-//!     state, so the strike does nothing) and a toast says the syringe is empty. A new mission (new CUI) refills it.
+//!     state, so the strike does nothing) and a toast says the syringe is empty. A new mission (new CUI) refills it; a
+//!     load / respawn (saves.rs restore) keeps the uses left ([Syringe] KeepOnLoad).
 //!   - sedated: the characters' dead flags (+0x76e of the track-link objects) are snapshotted just before a hit; a
 //!     character who dies within SEDATE_S seconds after it is recorded as SEDATED (not killed). rating.rs / others
 //!     ask `sd_is_sedated(tlo)`; exports for tests.
@@ -49,6 +50,7 @@ pub(crate) static SD_ON: AtomicUsize = AtomicUsize::new(0);
 static SD_USES: AtomicUsize = AtomicUsize::new(2);          // per mission
 static SD_LEFT: AtomicUsize = AtomicUsize::new(2);
 static SD_CUI: AtomicUsize = AtomicUsize::new(0);           // the mission the count belongs to
+static SD_KEEP_ON_LOAD: AtomicUsize = AtomicUsize::new(1);  // [Syringe] KeepOnLoad: a load keeps the uses left
 static SD_HIT_AT: AtomicUsize = AtomicUsize::new(0);        // game ms of the last hit | 1 (0 = none pending)
 static SD_CAND: AtomicUsize = AtomicUsize::new(0);          // the character in front at the last hit (0 = unknown)
 static SD_HITS: AtomicUsize = AtomicUsize::new(0);          // tests: hits | refusals << 16
@@ -87,6 +89,19 @@ unsafe fn refill_if_new_mission() {
         SD_LEFT.store(SD_USES.load(SeqCst), SeqCst);
         SD_NSED.store(0, SeqCst); SD_HIT_AT.store(0, SeqCst); SD_FINISHED.store(0, SeqCst); SD_FLAG_AT.store(0, SeqCst);
     }
+}
+
+static SD_LIST_CUI: AtomicUsize = AtomicUsize::new(0);      // the mission the sedated list belongs to
+static SD_KEEP_LIST: AtomicUsize = AtomicUsize::new(0);     // env C47_SED_KEEP_LIST=1 (test_syringe_restart's MUTATE): the old way
+/// Game thread, every frame: a new mission (new CUI: a restart, the next level) starts with nobody sedated. Only a syringe
+/// use emptied the list before, so rating.rs took the old names off the new run's kills (fable-weapons-1224.md 2). Its own
+/// marker, not SD_CUI: the uses keep their KeepOnLoad way. A load puts its names back after this
+/// (c47menu_sedate_restore takes the new CUI).
+unsafe fn list_if_new_mission() {
+    let cui = CUI_PTR.load(SeqCst);
+    if cui == 0 || SD_LIST_CUI.swap(cui, SeqCst) == cui || SD_KEEP_LIST.load(SeqCst) != 0 { return; }
+    SD_NSED.store(0, SeqCst); SD_HIT_AT.store(0, SeqCst); SD_CAND.store(0, SeqCst);
+    SD_FINISHED.store(0, SeqCst); SD_FLAG_AT.store(0, SeqCst);
 }
 
 unsafe extern "thiscall" fn sd_prepare(this: usize, item: usize) {
@@ -141,7 +156,9 @@ const RESOLVE: usize = 0x0fdf_3380;                        // ref -> object (fas
 /// ref): no longer sedated, so rating.rs counts him as killed; RR_SedHit not taken within SedateMs: cleared (a wire
 /// kill must not take it later).
 pub(crate) unsafe fn sd_frame() {
-    if SD_ON.load(SeqCst) == 0 || SD_POLICY.load(SeqCst) != 2 { return; }
+    if SD_ON.load(SeqCst) == 0 { return; }
+    list_if_new_mission();
+    if SD_POLICY.load(SeqCst) != 2 { return; }
     let nv = match &NAV { Some(n) => n, None => return };
     let at = SD_FLAG_AT.load(SeqCst);
     if at != 0 {
@@ -299,6 +316,22 @@ unsafe fn target_in_front(hero: usize) -> bool {
     best != 0 && is_target(group_name(best))
 }
 
+/// A character's world spot: vfunc 0x190(&matrix, &pos), as saves / checkpoint.rs / knife_aim.rs read it. His group's
+/// +8 is his spot inside its PARENT group (C1_4's men under CenterRoom, 9 to 70 m off): only when 0x190 gives no number.
+pub(crate) unsafe fn world_spot(t: usize) -> Option<[f32; 3]> {
+    let good = |p: &[f32]| p[..3].iter().all(|v| v.is_finite() && v.abs() < 1.0e7);
+    if ok(u32at(t), 0x194) {
+        let (mut m, mut q) = ([0u8; 52], [0f32; 4]);
+        let get: unsafe extern "thiscall" fn(usize, *mut u8, *mut f32) = core::mem::transmute(u32at(u32at(t) + 0x190));
+        get(t, m.as_mut_ptr(), q.as_mut_ptr());
+        if good(&q) { return Some([q[0], q[1], q[2]]); }
+    }
+    let g = u32at(t + 0x44);
+    if !ok(g, 0x14) { return None; }
+    let p = [f32at(g + 8), f32at(g + 0xc), f32at(g + 0x10)];
+    if good(&p) { Some(p) } else { None }
+}
+
 /// The living character nearest to 47 within reach (110 cm, same floor): the strike's victim. 0 = none.
 unsafe fn nearest_in_front(hero: usize) -> usize {
     let nv = match &NAV { Some(n) => n, None => return 0 };
@@ -308,9 +341,7 @@ unsafe fn nearest_in_front(hero: usize) -> usize {
     let (mut best, mut bd) = (0usize, 110.0f32 * 110.0);
     for_objects(nv, &mut |t| {
         if u32at(t) != vt || !ok(t, 0x900) || *((t + 0x76e) as *const u8) == 1 { return; }
-        let g = u32at(t + 0x44);
-        if !ok(g, 0x14) { return; }
-        let p = core::slice::from_raw_parts((g + 8) as *const f32, 3);
+        let p = match world_spot(t) { Some(p) => p, None => return };
         let d = (p[0] - hp[0]) * (p[0] - hp[0]) + (p[2] - hp[2]) * (p[2] - hp[2]);
         if d < bd && (p[1] - hp[1]).abs() < 120.0 { bd = d; best = t; }
     });
@@ -348,14 +379,35 @@ pub(crate) unsafe fn sd_tick(_now: u32) {
         found = t;
     }); }
     if found == 0 { return; }
-    let n = SD_NSED.load(SeqCst);
-    if n < MAXS {
-        SD_SED[n] = found;
-        let nm = group_name(found); SD_SEDN[n] = [0; 48];
-        let mut k = 0; while k < 47 && ok(nm + k, 1) && *((nm + k) as *const u8) != 0 { SD_SEDN[n][k] = *((nm + k) as *const u8); k += 1; }
-        SD_NSED.store(n + 1, SeqCst);
-    }
+    record(found);
     SD_HIT_AT.store(0, SeqCst);
+}
+/// Into the sedated list, by object and by group name.
+unsafe fn record(found: usize) {
+    let n = SD_NSED.load(SeqCst);
+    if n >= MAXS { return; }
+    SD_SED[n] = found;
+    let nm = group_name(found); SD_SEDN[n] = [0; 48];
+    let mut k = 0; while k < 47 && ok(nm + k, 1) && *((nm + k) as *const u8) != 0 { SD_SEDN[n][k] = *((nm + k) as *const u8); k += 1; }
+    SD_NSED.store(n + 1, SeqCst);
+}
+
+// ---- the stun gun (stungun.rs) sends people to sleep through the same path, without the syringe's doses
+/// The sleep path is in: the syringe on, TargetPolicy 2 (otherwise the hit below would kill).
+pub(crate) fn sd_sleep_ready() -> bool { SD_ON.load(SeqCst) != 0 && SD_POLICY.load(SeqCst) == 2 }
+/// Game thread: 47 hits the living character `t` with the weapon group `wref` (type 5 = damage -1) and RR_SedHit set.
+/// true = his script took the flag (it runs inside the call): he goes to sleep and is recorded as sedated.
+pub(crate) unsafe fn sd_sleep_hit(nv: &Nav, t: usize, wref: usize) -> bool {
+    refill_if_new_mission();                                // a new mission's list starts empty (also before the first syringe use)
+    let flag = scene_int(nv, b"RR_SedHit\0");               // a syringe hit still waiting for its victim keeps its flag
+    set_scene_int(nv, b"RR_SedHit\0", 1);
+    let blk: [u32; 8] = [0, 0, scene_int(nv, b"HitmanGround\0") as u32, wref as u32, 0, 0, 0, 0];
+    let h: unsafe extern "thiscall" fn(usize, u32, *const u32) -> u32 = core::mem::transmute(rl(nv, TLO_MSG));
+    h(t, u32at(t + 0x899) as u32, blk.as_ptr());
+    let took = scene_int(nv, b"RR_SedHit\0") == 0;
+    set_scene_int(nv, b"RR_SedHit\0", flag);
+    if took && !sd_is_sedated(t) { record(t); }
+    took
 }
 
 /// Was this character (track-link object) put to sleep by the syringe this mission?
@@ -398,7 +450,20 @@ pub extern "system" fn c47menu_sedate_restore(name: *const u8) -> usize {
     unsafe {
         // start over: first take the new mission (refill_if_new_mission only runs at a syringe use and would clear
         // the restored names then), so the names set next stay
-        if name.is_null() { refill_if_new_mission(); SD_NSED.store(0, SeqCst); return 0; }
+        // A load / respawn (saves.rs extra_restore, the only caller) CONTINUES the mission: the level copy is new, so
+        // the CUI is too, and refill_if_new_mission used to refill the uses here ("2 per mission" became "2 per load";
+        // bughunt-combat.md #1). [Syringe] KeepOnLoad=1 (default): take the new CUI as this mission's without a refill;
+        // 0 = the old refill (tests: mutate proof). A fresh start (no load restore) still refills at the next use.
+        if name.is_null() {
+            let cui = CUI_PTR.load(SeqCst);
+            if cui != 0 { SD_LIST_CUI.store(cui, SeqCst); }        // the names set next belong to this copy
+            if SD_KEEP_ON_LOAD.load(SeqCst) != 0 {
+                let cui = CUI_PTR.load(SeqCst);
+                if cui != 0 { SD_CUI.store(cui, SeqCst); }
+                SD_HIT_AT.store(0, SeqCst); SD_FINISHED.store(0, SeqCst); SD_FLAG_AT.store(0, SeqCst);
+            } else { refill_if_new_mission(); }
+            SD_NSED.store(0, SeqCst); return 0;
+        }
         let n = SD_NSED.load(SeqCst);
         if n >= MAXS { return n; }
         SD_SED[n] = 0; SD_SEDN[n] = [0; 48];
@@ -427,6 +492,13 @@ pub(crate) unsafe fn sd_init(dlc: usize, vprot: FnVirtualProtect, fic: usize) {
     if f(b"Syringe\0".as_ptr(), b"Enabled\0".as_ptr(), 0, ini) == 0 { return; }
     let uses = f(b"Syringe\0".as_ptr(), b"Uses\0".as_ptr(), 2, ini).clamp(1, 99) as usize;
     SD_USES.store(uses, SeqCst); SD_LEFT.store(uses, SeqCst);
+    SD_KEEP_ON_LOAD.store((f(b"Syringe\0".as_ptr(), b"KeepOnLoad\0".as_ptr(), 1, ini) != 0) as usize, SeqCst);
+    let ge = export(k, b"GetEnvironmentVariableA");
+    if ge != 0 {
+        let ge: unsafe extern "system" fn(*const u8, *mut u8, u32) -> u32 = core::mem::transmute(ge);
+        let mut b = [0u8; 4];
+        if ge(b"C47_SED_KEEP_LIST\0".as_ptr(), b.as_mut_ptr(), 4) > 0 && b[0] == b'1' { SD_KEEP_LIST.store(1, SeqCst); }
+    }
     SD_POLICY.store(f(b"Syringe\0".as_ptr(), b"TargetPolicy\0".as_ptr(), 2, ini).clamp(0, 2) as usize, SeqCst);
     SD_SEDATE_MS.store(f(b"Syringe\0".as_ptr(), b"SedateMs\0".as_ptr(), 10_000, ini).clamp(1000, 60_000) as usize, SeqCst);
     if gps != 0 {

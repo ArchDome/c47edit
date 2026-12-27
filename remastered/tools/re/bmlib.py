@@ -256,7 +256,7 @@ class BM:
         """The game's d3d9 device vtable, as bm_repl.d3d9ex_patch saw it at CreateDevice."""
         return bm_repl.DEV_VT[0]
 
-    def shot(self, name, timeout=10):
+    def shot(self, name, timeout=10, blank_ok=False):
         if not self._shot: self._install_shot()
         req, res, path = self._shot
         out = os.path.join(SHOTS, name + ".png")
@@ -265,7 +265,15 @@ class BM:
         t = time.time()
         while self.p.u32(req) and time.time() - t < timeout: time.sleep(0.02)
         hr = self.p.u32(res)
-        return out if hr == 0 and os.path.exists(out) else "shot failed hr=%#x req=%d" % (hr, self.p.u32(req))
+        if hr == 0 and os.path.exists(out):
+            # a one-colour picture raises shotcheck.BlankShot unless blank_ok=True (tasks/notes/qa-research.md #2)
+            import shotcheck
+            from PIL import Image
+            with Image.open(out) as im:
+                im.load(); prev, self._prev_shot = getattr(self, "_prev_shot", None), im.copy()
+                shotcheck.check(self._prev_shot, prev, blank_ok=blank_ok, what=name)
+            return out
+        return "shot failed hr=%#x req=%d" % (hr, self.p.u32(req))
 
 # ---------------------------------------------------------------- AI state readers (tasks/notes/re-bloodmoney-ai.md)
 def _blk(p, base, arr, shift, mask, esize, i):

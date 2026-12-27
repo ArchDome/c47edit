@@ -10,6 +10,11 @@ Shipped voiced lines with subtitles (Setup/locale.zip) that no script plays:
         (ShowID / Yell stay unused: they need per-officer challenge logic.)
 Every line goes through System.print("RRSAY <resource>") so the headless test can see the request.
 RR_SpeechUntil is set so other in-world speakers wait.
+
+NESTED_CALL (Q62, 2026-12-23): the game's script compiler fails a script that passes a native call's result straight
+into another native call's arguments: Com.SetSceneFloat("RR_SpeechUntil", System.GetTime() + fRRT + 4.0) made
+Bartender.sdl fail to compile at load from 12-19 on, so the C3_1 barman had no AI and never spoke
+(re/compile_check.py C3_1: MISSING 1). Read System.GetTime() into a local first. Proof in tasks/notes/q62-c3-1-compile.md.
 """
 import re
 
@@ -32,9 +37,15 @@ BAR_FUNC = """	// R&R cut_chats: the barman greets 47 (once, 47 within 3.5 m, no
 		Dialog.SetActorB(0);
 		System.print("RRSAY %(r1)s");
 		float fRRT = Dialog.ShowText("%(r1)s");
-		Com.SetSceneFloat("RR_SpeechUntil", System.GetTime() + fRRT + 4.0);
+		float fRRNow = System.GetTime();
+		Com.SetSceneFloat("RR_SpeechUntil", fRRNow + fRRT + 4.0);
+		Com.SetSceneInt("RR_SubOwner", iRRMe);
 		sleep(fRRT);
-		Dialog.RemoveText();
+		// the subtitle comes off only if it is still ours (RR_SubOwner, as rr_trespass / rr_free_speech; Antigravity 12-25)
+		if (Com.GetSceneInt("RR_SubOwner") == iRRMe) {
+			Com.SetSceneInt("RR_SubOwner", 0);
+			Dialog.RemoveText();
+		}
 		sleep(0.4);
 		System.print("RRSAY %(r2)s");
 		Dialog.OneLiner("%(r2)s");
@@ -68,10 +79,10 @@ def patch_swat(t):
     t, nl = _lines(t)
     if "RRSAY" in t: return t.replace("\n", nl)
     assert t.count(SWAT_ANCHOR) == 1, "SwatActivate.sdl go code not as expected"
-    code = "\t\t\t// R&R cut_chats: the dispatcher's radio call (SwatOfficer/Walkie 1-3)\n"
-    for r, n in zip(SWAT_RES, SWAT_LEN):
-        code += ('\t\t\tSystem.print("RRSAY %s");\n\t\t\tDialog.OneLiner("%s");\n'
-                 '\t\t\tCom.SetSceneFloat("RR_SpeechUntil", System.GetTime() + %.1f);\n\t\t\tsleep(%.1f);\n' % (r, r, n, n))
+    code = "\t\t\t// R&R cut_chats: the dispatcher's radio call (SwatOfficer/Walkie 1-3)\n\t\t\tfloat fRRSwNow;\n"
+    for r, n in zip(SWAT_RES, SWAT_LEN):          # time read into a local first: see NESTED_CALL above
+        code += ('\t\t\tSystem.print("RRSAY %s");\n\t\t\tDialog.OneLiner("%s");\n\t\t\tfRRSwNow = System.GetTime();\n'
+                 '\t\t\tCom.SetSceneFloat("RR_SpeechUntil", fRRSwNow + %.1f);\n\t\t\tsleep(%.1f);\n' % (r, r, n, n))
     return t.replace(SWAT_ANCHOR, SWAT_ANCHOR + code).replace("\n", nl)
 
 # C5_1 SWAT Walkie is OFF until seen live (coordinator 2026-12-19): its 20 s of sleeps sit right after the raid's

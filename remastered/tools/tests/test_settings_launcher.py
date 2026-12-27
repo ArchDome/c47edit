@@ -18,7 +18,10 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, os.path.join(T
 import headless
 import c47_settings as L
 
-RUN_ALONE = False
+RUN_ALONE = True      # part 3 resets the SHARED test install's Hitman.ini / Hitman.cfg / scripts\*.ini for its two boots:
+                      # any game started meanwhile would read them (batch 11; was False)
+STOCK = "--stock" in sys.argv   # the stock Setup.exe
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 OUT = os.path.join(TOOLS, "test-results", "settings_launcher")
 GAME = headless.GAME
 FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
@@ -27,7 +30,7 @@ FILES = ["Hitman.ini", "Hitman.cfg"] + [os.path.join("scripts", f) for f in ("c4
 def md5(p): return hashlib.md5(open(p, "rb").read()).hexdigest()
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     os.makedirs(OUT, exist_ok=True); checks = {}
     exe = os.path.join(GAME, "Setup.exe")
     if stock: exe = os.path.join(FRESH, "Setup.exe")
@@ -65,7 +68,9 @@ def main():
     plugins = [os.path.join(GAME, "scripts", n) for n in ("c47gfx.asi", "c47menu.asi", "c47hud.asi", "c47turn.asi")
                if os.path.exists(os.path.join(GAME, "scripts", n))]
     try:
-        bd, _ = L.safe_defaults(GAME); shutil.rmtree(os.path.dirname(bd), ignore_errors=True)
+        bd, _ = L.safe_defaults(GAME); shutil.rmtree(bd, ignore_errors=True)     # only this run's backup (not other backups)
+        try: os.rmdir(os.path.dirname(bd))                                          # the backups folder, if now empty
+        except OSError: pass
         for level, tag in (("C1_HongKong/C1_1.zip", "C1_1"), (None, "menu")):
             try:
                 g = headless.Game(level, res="800x600", lock=True, plugins=plugins, timeout=180)

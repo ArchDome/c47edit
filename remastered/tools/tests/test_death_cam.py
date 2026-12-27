@@ -4,7 +4,9 @@ lane 2026-12-08: a respawn took ~37 s, ~19 s of it the engine's camera on the bo
 Real route into C1_2 (as test_death_wait.py), 47 ended the way a fatal hit ends him, then:
   A) DeathCamSecs=4 (the default): the failed end is held (prompt up) within 4-6 s of game time, the engine's
      "Terminatelevel" has not run yet (the hold waits), and Enter then pushes C1_2's laptop within 8 s.
-  B) the same with Enter pressed 1 s after the death: held within 2 s.
+  B) the same with Enter pressed 2 s after the death: held within 3 s. (Until 2026-12-24 Enter at 1 s, held within 2 s: a
+     press in the first 1.5 s no longer counts - playtest 042, test_death_grace.py.)
+Both runs use GameOverScreen=0: since Q50 a death with no save is not held on the body but goes on to the laptop.
 `--stock`: DeathCamSecs=0 (the game's own camera) - expected FAIL (the hold comes at ~19 s).
 Prints the seconds of game time from the death to the hold.
 """
@@ -15,11 +17,12 @@ import headless
 from test_death_wait import kill, ASI
 
 RUN_ALONE = True      # real menu route
+MUTATE = [("ini", "c47menu", "Menu", "DeathCamSecs", "0")]
 
 def run(secs, enter_at=None):
     d = os.path.join(TOOLS, "test-results", "death_cam_%d" % secs); os.makedirs(d, exist_ok=True)
     asi = os.path.join(d, "c47menu.asi"); shutil.copy2(ASI, asi)
-    with open(os.path.join(d, "c47menu.ini"), "w") as f: f.write("[Menu]\nWaitAfterDeath=1\nDeathCamSecs=%d\n" % secs)
+    with open(os.path.join(d, "c47menu.ini"), "w") as f: f.write("[Menu]\nWaitAfterDeath=1\nDeathCamSecs=%d\nGameOverScreen=0\n" % secs)
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, plugins=[asi])
     log = lambda: [l.split(")", 1)[-1].strip() for l in g.take_log()]
     try:
@@ -28,7 +31,7 @@ def run(secs, enter_at=None):
             if s.startswith("w"): g.advance(float(s[1:]))
             else: g.press(s); g.advance(0.4)
         for k in ("arrowdown", "arrowdown", "arrowdown", "enter", "enter"): g.press(k); g.advance(0.6)
-        g.advance(4); g.press("esc"); g.advance(10); log()
+        g.advance(4); g.briefing_power(); g.advance(10); log()
         kill(g)
         held_at = None; t = 0.0; terminated = False
         while t < 25.0:
@@ -57,9 +60,9 @@ def main():
         ok = held is not None and held <= 6.0
     else:
         held, term, rel, alive = run(4)
-        held2, term2, rel2, alive2 = run(4, enter_at=1.0)
+        held2, term2, rel2, alive2 = run(4, enter_at=2.0)
         ok = (held is not None and 3.5 <= held <= 6.0 and not term and rel is not None and alive
-              and held2 is not None and held2 <= 2.0 and not term2 and rel2 is not None and alive2)
+              and held2 is not None and 2.0 <= held2 <= 3.0 and not term2 and rel2 is not None and alive2)
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

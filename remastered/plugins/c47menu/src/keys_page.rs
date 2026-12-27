@@ -12,7 +12,7 @@
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
-pub(crate) const KP_MAX: usize = 32;
+pub(crate) const KP_MAX: usize = 40;                            // 35 rows with every feature on (lean, coin, PlaytestDebug)
 /// One row: label, the key's name (zero-terminated), the options.rs rebind entry (usize::MAX = read-only here).
 pub(crate) type KeyRow = (&'static [u8], [u8; 16], usize);
 
@@ -66,10 +66,11 @@ pub(crate) unsafe fn kp_rows(out: &mut [KeyRow; KP_MAX]) -> usize {
     // moves
     add(vk_row(if CROUCH_TOGGLE.load(SeqCst) != 0 { &b"Crouch (toggle)\0"[..] } else { &b"Crouch (hold)\0"[..] }, CROUCH_KEY.load(SeqCst)));
     add(Some(text_row(b"Run on / off\0", b"Caps Lock")));
+    if crate::jump::JUMP_ON.load(SeqCst) != 0 { add(vk_row(b"Jump\0", crate::jump::JUMP_KEY.load(SeqCst))); }
     add(entry(vk_row(b"Drag body\0", DRAG_KEY.load(SeqCst)), E_DRAG));
     add(entry(vk_row(b"Take clothes\0", TAKE_KEY.load(SeqCst)), E_TAKE));
     if HC_ON.load(SeqCst) != 0 { add(cfg_row(b"Context menu (hold)\0", b"\"DoAction\"")); }
-    add(vk_row(b"Bullet time\0", BT_KEY.load(SeqCst)));
+    add(vk_row(b"Focus (slow-mo)\0", BT_KEY.load(SeqCst)));
     add(entry(vk_row(b"Fast forward (hold)\0", FF_KEY.load(SeqCst)), E_FF));
     if LEAN_ON.load(SeqCst) != 0 {
         add(cfg_row(b"Lean left\0", b"\"LeanOutLeft\""));
@@ -100,6 +101,11 @@ pub(crate) unsafe fn kp_rows(out: &mut [KeyRow; KP_MAX]) -> usize {
     // colour grade debug keys (modern.rs grade_key; Shift / Ctrl + the strength key: weaker / CRT preset)
     add(vk_row(b"Colour grade on / off\0", crate::modern::GRADE_KEY.load(SeqCst)));
     add(vk_row(b"Grade strength / CRT\0", crate::modern::GRADE_STR_KEY.load(SeqCst)));
+    add(vk_row(b"Performance readout\0", crate::perf::PO_KEY.load(SeqCst)));      // perf.rs ([Menu] PerfOverlayKey)
+    if crate::draw_dist::DD_KEYS.load(SeqCst) != 0 {
+        add(vk_row(b"Draw distance: less\0", crate::draw_dist::LESS_KEY.load(SeqCst)));
+        add(vk_row(b"Draw distance: more\0", crate::draw_dist::MORE_KEY.load(SeqCst)));
+    }
     if PT_ON.load(SeqCst) != 0 { add(vk_row(b"Playtest snapshot\0", pt_bound_key())); add(vk_row(b"Debug overlay (Ctrl+Shift)\0", pt_overlay_key())); }
     n
 }

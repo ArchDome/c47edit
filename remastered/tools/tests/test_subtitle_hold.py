@@ -18,8 +18,13 @@ from test_subtitle_clear import subtitle_window
 SHOWN = 0x100000
 LINE = b"Well - if you do have just a little spare time, I think you would find a visit to our Massage Parlor worth it."
 
+# tests/mutate.py: without c47menu (the hold, subtitles.rs LINE_* / sub_hold, has no ini switch; no_plugin would crash
+# in plugin_call, STOCK skips those reads)
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
+
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     import test_checkpoint as tc, mem
     g = headless.Game("C1_HongKong/C1_4.zip", lock=True, plugins=[] if stock else [tc.ASI])
     res = {}

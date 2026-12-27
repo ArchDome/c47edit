@@ -22,6 +22,7 @@ import headless
 import numpy as np
 
 RUN_ALONE = True      # wall-clock plugin timing (poll / grab intervals), a real menu
+MUTATE = [("ini", "c47menu", "Menu", "PlaytestDebug", "0")]    # lib.rs:613 = its --stock
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "playtest_debug_plugin")
 OUT = os.path.join(TOOLS, "test-results", "playtest_debug")
@@ -54,7 +55,8 @@ def png_ok(path):
     return w, h, float(a.mean())
 
 def newest(feed, ext, n):
-    f = sorted(glob.glob(os.path.join(feed, "%03d_*.%s" % (n, ext))))
+    # not <name>_save.*: a snapshot also copies the newest save, when an earlier test left one in C47Saves (12-24: that json was read)
+    f = sorted(p for p in glob.glob(os.path.join(feed, "%03d_*.%s" % (n, ext))) if "_save." not in os.path.basename(p))
     return f[-1] if f else None
 
 PLUG_ASI = os.path.join(PLUG, "c47menu.asi")
@@ -126,8 +128,11 @@ def main():
             checks["events: kill + hit"] = any(k == "kill" and kname[:10] in t for k, t in kinds) and any(k == "hit" for k, t in kinds)
             checks["events: the first snapshot is in the log of events"] = any(k == "snapshot" for k, t in kinds)
         # 3. pause menu
-        g.press("esc"); settle(g, 1.5)                               # the pause menu darkens the frame...
-        g.p.write(pt + 4 * 15, struct.pack("<i", 1))                 # ...and (headless has no menu pointer) the test says a menu is up
+        # headless has no menu pointer: the test says a menu is up, together with Esc as the game's pointer would. Set 1.5 s
+        # after Esc (until Q53), the plugin's 2-s periodic grab could fall in between and keep the dimmed pause menu as the
+        # "clean" frame (12-18 08:41 FAIL: brightness 38.95, frame age 47 ms - the same with the old grab order)
+        g.p.write(pt + 4 * 15, struct.pack("<i", 1))
+        g.press("esc"); settle(g, 1.5)                               # the pause menu darkens the frame
         g.press("f12"); settle(g, 1.0)
         pj3 = newest(feed, "json", 3); pp3 = newest(feed, "png", 3)
         checks["snapshot over the pause menu"] = bool(pj3 and pp3)

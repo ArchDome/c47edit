@@ -22,6 +22,7 @@ import headless
 import numpy as np
 import test_checkpoint as tc
 
+MUTATE = [("ini", "c47menu", "Menu", "Rating", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "badass_plugin")
@@ -106,10 +107,13 @@ def main():
         res["F9 brings the save's stats back"] = (s4["hs_kills"] == 2 and s4["hurt"] == 1 and s4["misses"] == 0
                                                  and s4["shots"] == s2["shots"] and s4["slips"] == 1 and s4["badass"] == 1)
         res["play time counted (ms)"] = s4["play_ms"] > 1000
-        r = call("c47menu_rating_end_test"); tc.run(g, 2.0)
-        t = call("c47menu_rating_title")
-        print("end test: LevelControl %#x, title %d slips %d badass %d" % (r, t & 0xff, (t >> 8) & 0xff, (t >> 16) & 1))
-        g.shot(os.path.join(OUT, "badass_end.png"))
+        try:
+            r = call("c47menu_rating_end_test"); tc.run(g, 2.0)
+            t = call("c47menu_rating_title")
+            print("end test: LevelControl %#x, title %d slips %d badass %d" % (r, t & 0xff, (t >> 8) & 0xff, (t >> 16) & 1))
+            g.shot(os.path.join(OUT, "badass_end.png"))
+        except OSError as e:          # the game died at the mission end (seen with [Menu] Rating=0: tests/mutate.py) - a FAIL
+            print("end test: the game died (%s)" % str(e)[:80]); t = 0
         res["end screen: Badass Assassin"] = (t & 0xff) in (5, 0) and (t >> 16) & 1 == 1
         res["alive"] = g.alive()
     finally:

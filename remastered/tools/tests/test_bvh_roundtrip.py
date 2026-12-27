@@ -17,6 +17,7 @@ import anm_expand as E
 import anm_bvh as B
 import bvh_anm as BA
 
+MUTATE = [("const", "MAX_DEG", 0.0)]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 BLENDER = r"J:\GameDev\Blender\blender.exe"
 MAX_DEG = 0.15         # key quantisation is ~0.01 deg; BVH text 4 decimals
 MAX_CM = 0.05

@@ -22,6 +22,7 @@ import headless
 import test_checkpoint as tc
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Noise", "Enabled", "0")]    # noise.rs ns_init: no rules, no stub (NS_ON 0); edited in the private PLUG ini
 PLUG = os.path.join(TOOLS, "test-results", "noise_plugin")
 STOCK_ASI = r"J:\GameDev\C47\mod\assets\plugins\c47menu.asi"
 INI = ("[Menu]\nSuspicion=1\nSuspicionMeter=1\nDifficulty=1\n"

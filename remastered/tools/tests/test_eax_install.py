@@ -15,7 +15,12 @@ sys.path.insert(0, os.path.join(TOOLS, "installer"))
 import c47rr_install as I
 
 LOADER = os.path.join(C47, "mod", "setup", "dsound.dll")
-I.DATA = os.path.join(tempfile.mkdtemp(prefix="c47eax_data_"), "data")
+import atexit
+_TMP = []                     # the temp folders go again at exit (C: is nearly full; 25 were left behind by 2026-12-21)
+def tmpdir(prefix):
+    d = tempfile.mkdtemp(prefix=prefix); _TMP.append(d); return d
+atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for d in _TMP])
+I.DATA = os.path.join(tmpdir("c47eax_data_"), "data")
 shutil.copytree(os.path.join(C47, "mod", "assets"), os.path.join(I.DATA, "assets"), ignore=shutil.ignore_patterns("plugins", "fence", "icons", "scripts"))
 
 class Sw:
@@ -28,7 +33,7 @@ ok = True
 def check(name, cond):
     global ok; ok &= bool(cond); print("%-4s %s" % ("ok" if cond else "FAIL", name))
 
-g = tempfile.mkdtemp(prefix="c47eax_game_"); shutil.copy2(LOADER, os.path.join(g, "dsound.dll")); loader = open(LOADER, "rb").read()
+g = tmpdir("c47eax_game_"); shutil.copy2(LOADER, os.path.join(g, "dsound.dll")); loader = open(LOADER, "rb").read()
 A = os.path.join(I.DATA, "assets", "dsoal")
 I.eax_reverb(g, Sw(True))
 rd = lambda f: open(os.path.join(g, f), "rb").read()
@@ -44,6 +49,6 @@ check("switched off: only dsound.dll (+ your alsoft.ini) left", sorted(os.listdi
 I.eax_reverb(g, Sw(True)); I.eax_reverb(g, None, uninstall=True)
 check("uninstall: dsound.dll is the old one again", rd("dsound.dll") == loader and "dsoal.dll" not in os.listdir(g))
 
-g2 = tempfile.mkdtemp(prefix="c47eax_none_"); I.eax_reverb(g2, Sw(True)); check("no old dsound.dll: loader placed", "dsound.dll" in os.listdir(g2))
+g2 = tmpdir("c47eax_none_"); I.eax_reverb(g2, Sw(True)); check("no old dsound.dll: loader placed", "dsound.dll" in os.listdir(g2))
 I.eax_reverb(g2, Sw(False)); check("... and removed again", os.listdir(g2) == [])
 print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)

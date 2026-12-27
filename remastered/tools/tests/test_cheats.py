@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 import test_checkpoint as tc
 
+MUTATE = [("feature_off", "cheats")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True                   # real menu route + the pause menu pointer scan runs on the wall clock
 PLUG = os.path.join(TOOLS, "test-results", "cheats_plugin")
 for c in "abcdefghijklmnopqrstuvwxyz":

@@ -19,6 +19,7 @@ import headless
 import rr_jungle_hostile as J
 
 STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 6 notes: tasks/notes/test-audit-antigravity.md)
 FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
 REL = os.path.join(C47, "build", "release")
 DIST = 600.0                    # cm from the NPC

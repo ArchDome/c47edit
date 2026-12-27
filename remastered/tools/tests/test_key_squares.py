@@ -18,6 +18,7 @@ import headless
 from test_quick_items import ASI, menu
 
 RUN_ALONE = True                     # the plugin's worker refreshes the rows on the wall clock
+MUTATE = [("ini", "c47menu", "Menu", "KeySquares", "0")]   # tests/mutate.py: lib.rs:632 SQ_ON (batch 6 notes)
 OUT = os.path.join(TOOLS, "test-results", "key_squares.png")
 
 def expect(name):

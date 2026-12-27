@@ -29,6 +29,8 @@ from gfx_common import GFX
 RUN_ALONE = False
 OUT = os.path.join(TOOLS, "test-results", "grade_match")
 GRADES = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "grades")
+CHAPTER_LUT = True              # hand the chapter's LutFile<ch> to c47gfx (the picked grade)
+MUTATE = [("const", "CHAPTER_LUT", False)]   # tests/mutate.py (audit batch 9): no LUT file -> the built-in tones
 LEVELS = {1: "C1_HongKong/C1_2.zip", 2: "C2_RotterdamHarbor/C2_2.zip", 3: "C3_BudapestHotel/C3_1.zip",
           4: "C4_ColombianRainForest/C4_1.zip", 5: "C5_Sanitarium/C5_2.zip"}
 
@@ -69,7 +71,8 @@ def chapter(ch, stock, black):
         call("c47gfx_post_set", 0); g.shot(p("raw"))
         call("c47gfx_post_lut", 6, lut_arg(g, black)); call("c47gfx_post_set", 1); g.shot(p("black"))
         call("c47gfx_preset", 1); call("c47gfx_post_set", 1); call("c47gfx_post_lut", 6, 0)
-        call("c47gfx_post_lut", ch, lut_arg(g, lut_path)); call("c47gfx_post_level", ch)
+        if CHAPTER_LUT: call("c47gfx_post_lut", ch, lut_arg(g, lut_path))
+        call("c47gfx_post_level", ch)
         g.shot(p("game"))                                # no step: shot() runs frames at dt 0 (game time stands still)
         call("c47gfx_post_set", 0); g.shot(p("raw2"))   # the raw frame again: what animated meanwhile (water, sky)
         lvl = call("c47gfx_post_count", 10); built = call("c47gfx_post_count", 12); flags = call("c47gfx_post")

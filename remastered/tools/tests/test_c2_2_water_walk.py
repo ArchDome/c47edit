@@ -14,6 +14,7 @@ import headless, rr_water_walls
 import c47spk as S
 
 ROOT = os.path.dirname(TOOLS)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 STOCK = "--stock" in sys.argv
 CH, TAG = "C2_RotterdamHarbor", "C2_2"
 START = (-7945.9, 470.0, 4579.5)           # snapshot 014 (47 stood there at y 436.7); the water surface is y 415

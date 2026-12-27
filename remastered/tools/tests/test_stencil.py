@@ -20,6 +20,10 @@ from gfx_common import GFX, start_early, baseline_ini
 RUN_ALONE = True    # loads the install's plugins; with other games running the camera started turned (2026-12-14: 33 mean diff in parallel, 0.3 alone)
 OUT = os.path.join(TOOLS, "test-results", "stencil" + ("_k" + os.environ["C47_STENCIL_KEY"] if os.environ.get("C47_STENCIL_KEY") else "") + ("_e" + os.environ["C47_STENCIL_EXT"] if os.environ.get("C47_STENCIL_EXT") else "") + ("_p" + os.environ["C47_STENCIL_PITCH"] if os.environ.get("C47_STENCIL_PITCH") else ""))
 LEVEL = "C1_HongKong/C1_4.zip"
+# tests/mutate.py: c47gfx comes in through the install's ASI loader (start_early) and the test sets C47GFX_STENCIL itself,
+# so ini / no_plugin sabotages do not reach it (lesson 34). STENCIL False = every run with C47GFX_STENCIL=0 (stencil.rs:89 MODE 0).
+STENCIL = True
+MUTATE = [("const", "STENCIL", False)]
 
 def feed_lights(g, n=40):
     """Give the plugin the casting lights of the level nearest to 47 (c47_lights.py; the engine's z is the level data's -z)."""
@@ -59,6 +63,7 @@ def main():
     only = os.environ.get("C47_STENCIL_MODES")
     for name, env in [x for x in (("wire", {"C47GFX_STENCIL": "2"}), ("vol", {"C47GFX_STENCIL": "1"}), ("vol_up", {"C47GFX_STENCIL": "1", "C47GFX_STENCIL_DIR": "1"}), ("lit", {"C47GFX_STENCIL": "1"}), ("lit_wire", {"C47GFX_STENCIL": "2"}), ("vol_d4", {"C47GFX_STENCIL": "1", "C47GFX_STENCIL_DIR": "4"}), ("vol_d5", {"C47GFX_STENCIL": "1", "C47GFX_STENCIL_DIR": "5"}), ("vol_d6", {"C47GFX_STENCIL": "1", "C47GFX_STENCIL_DIR": "6"}), ("vol_d7", {"C47GFX_STENCIL": "1", "C47GFX_STENCIL_DIR": "7"})) if not only or x[0] in only.split(",")]:
         env = dict(env, C47GFX_DEPTH="1", **key)
+        if not STENCIL: env["C47GFX_STENCIL"] = "0"
         res[name] = run(name, env)
     ok = a0
     for name, (img, info, alive) in res.items():

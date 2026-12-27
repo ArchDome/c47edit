@@ -86,7 +86,9 @@ pub(crate) unsafe fn ca_msg(h: usize, msg: u32, lp: isize) -> Option<isize> {
     None
 }
 
-/// Worker, every tick: the OS cursor is shown while active and hidden again (as many times as we showed it) after.
+/// ov_swap (game thread), every frame: the OS cursor is shown while active and hidden again (as many times as we showed
+/// it) after. ShowCursor counts per thread input state: from the worker (as before, Antigravity 12-25) it never reached
+/// the game window's cursor.
 pub(crate) unsafe fn ca_tick() {
     if CA_ON.load(SeqCst) == 0 || CA_FN_SHOW == 0 { return; }
     let show: unsafe extern "system" fn(i32) -> i32 = core::mem::transmute(CA_FN_SHOW);
@@ -119,11 +121,9 @@ pub(crate) unsafe fn ca_hooks_install(vprot: FnVirtualProtect) -> bool {
     let p = slot as *mut usize;
     if p.read() == ca_frustum as usize { return true; }
     CA_REAL_FRUSTUM = p.read();
-    let mut old = 0u32;
-    if vprot(p as *mut u8, 4, 0x04, &mut old) == 0 { return false; }
-    p.write(ca_frustum as usize);
-    vprot(p as *mut u8, 4, old, &mut old);
-    true
+    // startup-death-1224: can't fault if the loader / another patcher takes the page back (vprot.rs write_nofault)
+    let _ = vprot;
+    crate::vprot::write_slot(p, ca_frustum as usize)
 }
 
 /// Camera position and the direction through the cursor (unit); None until a frame, a frustum and a cursor are known.
@@ -146,8 +146,13 @@ unsafe fn ca_pick(cam: [f32; 3], d: [f32; 3], hero: [f32; 3]) -> [f32; 3] {
     let far = [cam[0] + d[0] * 3000.0, cam[1] + d[1] * 3000.0, cam[2] + d[2] * 3000.0];
     let nv = match &NAV { Some(n) => n, None => return far };
     let _ = nv;
-    let si = *((*(crate::first_person::FP_SCENE_IAT as *const usize)) as *const usize);
-    if crate::first_person::FP_SCENE_IAT == 0 || si < 0x10000 { return far; }
+    // checked before each read (Antigravity 12-25: the IAT slot was read before its == 0 test, the import never)
+    let iat = crate::first_person::FP_SCENE_IAT;
+    if iat == 0 { return far; }
+    let var = *(iat as *const usize);
+    if var < 0x10000 { return far; }
+    let si = *(var as *const usize);
+    if si < 0x10000 { return far; }
     let x = *((si + 0x59) as *const usize);
     if x < 0x10000 { return far; }
     let scene = *((x + 0x10a) as *const usize);

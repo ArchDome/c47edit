@@ -1,0 +1,7 @@
+# Copy to %USERPROFILE%\.wslconfig (owner OK 2026-12-22: the only small file on C: besides the WSL package).
+# Keeps the C47 WSL VM modest next to the Windows game slots, and its swap off C:.
+[wsl2]
+processors=4
+memory=8GB
+swap=4GB
+swapFile=J:\\WSL\\swap.vhdx

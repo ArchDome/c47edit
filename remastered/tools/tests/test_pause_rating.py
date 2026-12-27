@@ -16,6 +16,7 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "Rating", "0"), ("ini", "c47menu", "Menu", "PauseDifficulty", "0")]    # no rating / no hub (rating.rs:305 pd_hub_up)
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "pause_rating_plugin")
 PREF = 0x0fcc0000

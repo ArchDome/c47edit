@@ -23,6 +23,7 @@ import headless
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True                               # menu keys
+MUTATE = [("ini", "c47menu", "Menu", "NativeVersionText", "0")]   # native_ui.rs:146
 PREF = 0x0fcc0000
 
 def arg(name, default=None):
@@ -125,12 +126,12 @@ def main():
             good = good and lit > 150
             # another page of the same scene: Enter -> the profile list; the text must go with StateIntro
             keys("enter,w3")
-            lit2 = shot("_profiles"); shown2 = p.u32(obj + 0x3c) & 0x100000
+            lit2 = shot("_profiles"); shown2 = (p.u32(obj + 0x3c) & 0x100000) if obj else 0   # no object (NativeVersionText=0): FAIL, not a read crash
             print("profile list: object shown %s" % bool(shown2))
             good = good and not shown2 and lit2 < 40
             # Esc -> back to the main page: shown again
             keys("esc,w3")
-            lit3 = shot("_profiles_back"); shown3 = p.u32(obj + 0x3c) & 0x100000
+            lit3 = shot("_profiles_back"); shown3 = (p.u32(obj + 0x3c) & 0x100000) if obj else 0
             print("back from the profile list: object shown %s" % bool(shown3))
             good = good and bool(shown3) and lit3 > 150
             # Options (Right x3 + Enter: OptionsScreen.zip) and Esc back: Intro.zip is loaded again WITHOUT a new

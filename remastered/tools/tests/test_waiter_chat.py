@@ -18,7 +18,9 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, pscr, rr_waiter_chat as W, c47spk as S
 
-REL = os.path.join(C47, "build", "release")
+STOCK = "--stock" in sys.argv   # the clean install's C1_4 (feature waiter_chat off): expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
+REL = os.path.join(C47, "Hitman Codename 47 GOG FRESH") if STOCK else os.path.join(C47, "build", "release")
 LVL = os.path.join(REL, "C1_HongKong", "C1_4.zip")
 ok = True
 def check(name, cond, extra=""):
@@ -39,6 +41,7 @@ def build(p):
     z = zipfile.ZipFile(LVL); n = member(z); t = z.read(n).decode("latin-1")
     # 47 anywhere; the other waiter within 8 m instead of 4 (sooner, and the starter still has to walk up to him)
     for a, v in (("GetDistanceToObject(iRRWaiterOther) > 4.0", "8.0"), ("GetDistanceToObject(iRefHitman) > 10.0", "100000.0")):
+        if STOCK and a not in t: continue          # (the clean script has no chat to open up)
         assert t.count(a) == 1, a
         t = t.replace(a, a.split(" > ")[0] + " > " + v)
     testcopy.make(LVL, p, scripts={n: t.encode("latin-1")})
@@ -60,7 +63,7 @@ def positions(g, ws):
     return r
 
 def live():
-    path, rel = headless.cached_level("C1_HongKong", build, key=("waiter_chat", 3),
+    path, rel = headless.cached_level("C1_HongKong", build, key=("waiter_chat", 3, STOCK),
                                       depends=[LVL, os.path.join(TOOLS, "rr_waiter_chat.py"), __file__])
     said = []; errs = []; faces = []; chat = []; st = {"done": False}
     def take(g):

@@ -21,9 +21,11 @@ import headless
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True                    # laptop + Enter paging
+STOCK = "--stock" in sys.argv   # the old kept name "StateMain" (playtest 017 crash)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 6 notes; LaptopRemember=0 would stay green: the test drives the page logic through its own exports)
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     g = headless.Game("C1_HongKong/C1_4_Laptop.zip", lock=True, plugins=[ASI])
     ok = False
     try:
@@ -58,7 +60,7 @@ def main():
                 try: page()                                 # move off the page before the second reopen
                 except (RuntimeError, OSError, TimeoutError): alive = False; break
         mapok = False
-        if alive and not stock:                             # the map key's redirect writes StateLocationBase (lappage.rs)
+        if alive:                                           # (every mode: with `not stock` here --stock was red by construction) the map key's redirect writes StateLocationBase (lappage.rs)
             try: reopen("StateLocationBase"); mapok = g.alive()
             except (RuntimeError, OSError, TimeoutError): pass
             print("map key's page StateLocationBase: alive=%s" % mapok)

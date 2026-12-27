@@ -3,11 +3,14 @@
 use crate::*;
 use core::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::SeqCst};
 
-/// Laptop stub (data block d = [last tick, power requested, &GetTickCount]):
+#[path = "ls_pure.rs"] mod ls_pure;                          // pure helpers (unit-tested: tools/tests/test_plugin_units.py)
+use ls_pure::KeyVerdict;
+
+/// Laptop stub (data block d = [last tick, power requested, &GetTickCount, frames drawn]):
 ///   push esi ; mov esi,ecx
 ///   mov eax,[SYS_IAT] ; mov eax,[eax] ; mov ecx,[eax+0x59] ; mov eax,[ecx] ; call [eax+0x120]  ; scene count
 ///   cmp eax,1 ; jle skip                                                     ; main menu: leave it alone
-///   call [d+8] ; mov [d],eax                                                 ; laptop active now
+///   call [d+8] ; mov [d],eax ; inc dword [d+12]                             ; laptop active now, one more frame
 ///   cmp dword [d+4],0 ; je skip ; mov dword [d+4],0
 ///   mov ecx,[esi+0x16] ; mov eax,[ecx] ; push "StateExit" ; call [eax+0x49c] ; = the power button
 /// skip: mov eax,[esi+0x3e] ; jmp LAP_FUNC+6
@@ -22,6 +25,7 @@ pub(crate) unsafe fn build_laptop(mem: *mut u8, dlc: usize) -> usize {
     c.put(&[0x83, 0xf8, 0x01, 0x7e, 0x00]); let j1 = c.n;
     c.put(&[0xff, 0x15]); c.u32(d + 8);
     c.put(&[0xa3]); c.u32(d);
+    c.put(&[0xff, 0x05]); c.u32(d + 12);                         // inc dword [d+12]: laptop frames (the clicks wait for 2)
     c.put(&[0x83, 0x3d]); c.u32(d + 4); c.put(&[0x00]);
     c.put(&[0x74, 0x00]); let j2 = c.n;
     c.put(&[0xc7, 0x05]); c.u32(d + 4); c.u32(0);
@@ -58,7 +62,10 @@ pub(crate) unsafe fn laptop_up() -> bool {
     if DATA.is_null() { return false; }
     let t = match TICKS { Some(f) => f(), None => return false };
     let last = *DATA;
-    last != 0 && t.wrapping_sub(last) < ACTIVE_MS
+    // signed (Q58, the tick-wrap class of saves::el): the game thread can stamp a frame after `t` was read - a negative
+    // age is "just now", not 4e9 ms. Read unsigned it said "no laptop", and an Esc in that moment went to the game as a
+    // plain Esc instead of the power button (test_saves_tick_wrap: the briefing stayed up through 77 presses).
+    last != 0 && (t.wrapping_sub(last) as i32) < ACTIVE_MS as i32
 }
 /// Test export: the laptop is up (1) | its map page is up << 1.
 #[no_mangle]
@@ -101,8 +108,17 @@ pub(crate) unsafe fn lap_click_start(h: usize, name: &[u8]) -> bool {
     true
 }
 
-/// Worker side (every ~10 ms): button down, then up 30 ms later.
+/// Laptop frames drawn so far (the stub counts them; wraps).
+pub(crate) unsafe fn lap_frames() -> u32 { if DATA.is_null() { 0 } else { DATA.add(3).read_volatile() } }
+static LAP_CLK_DOWN_AT: AtomicUsize = AtomicUsize::new(0);         // tick of the button down
+static LAP_CLK_DOWN_FR: AtomicUsize = AtomicUsize::new(0);         // lap_frames() at the button down
+static LAP_CLK_CAPPED: AtomicUsize = AtomicUsize::new(0);          // tests: ups sent by the cap (no 2 frames within CAP_MS)
+
+/// Worker side (every ~10 ms): button down, then its up once the laptop has drawn 2 frames since (ls_pure click_up_due;
+/// the lead's trace 12-25: down and up 30 ms apart with no frame drawn between were lost, and the laptop stayed up).
 pub(crate) unsafe fn lap_tick(now: u32) {
+    lap_request_expire(now);
+    lsp_tick(now);
     let st = LAP_CLK_STATE.load(SeqCst);
     if st == 0 || now.wrapping_sub(LAP_CLK_AT.load(SeqCst) as u32) >= 0x8000_0000 { return; }
     let nv = match &NAV { Some(n) => n, None => { LAP_CLK_STATE.store(0, SeqCst); return } };
@@ -110,9 +126,14 @@ pub(crate) unsafe fn lap_tick(now: u32) {
     let c = click_lparam(nv, h, 0.0, 0.0);
     if st == 1 {
         crate::load_lock::lk_post(h, 0x0201, 1, c);
-        LAP_CLK_AT.store(now.wrapping_add(30) as usize, SeqCst);
+        LAP_CLK_DOWN_AT.store(now as usize, SeqCst); LAP_CLK_DOWN_FR.store(lap_frames() as usize, SeqCst);
+        LAP_CLK_AT.store(now as usize, SeqCst);
         LAP_CLK_STATE.store(2, SeqCst);
     } else {
+        let ms = now.wrapping_sub(LAP_CLK_DOWN_AT.load(SeqCst) as u32);
+        let fr = lap_frames().wrapping_sub(LAP_CLK_DOWN_FR.load(SeqCst) as u32);
+        if !ls_pure::click_up_due(ms, fr) { return; }
+        if fr < ls_pure::FRAMES_HELD { LAP_CLK_CAPPED.fetch_add(1, SeqCst); }
         crate::load_lock::lk_post(h, 0x0202, 0, c);
         LAP_CLICKS.fetch_add(if LAP_CLK_POWER.load(SeqCst) != 0 { 1 << 16 } else { 1 }, SeqCst);
         LAP_CLK_STATE.store(0, SeqCst);
@@ -145,7 +166,210 @@ pub(crate) unsafe fn laptop_back(h: usize) -> bool { lap_click_start(h, b"Button
 
 /// Laptop "power": click ButtonPower; without one, ask the stub for the power action (StateExit) directly.
 pub(crate) unsafe fn laptop_power(h: usize) {
-    if !lap_click_start(h, b"ButtonPower") && !DATA.is_null() { *DATA.add(1) = 1; }
+    if !lap_click_start(h, b"ButtonPower") { lap_request(); }
+}
+
+/// Worker, every tick: a power request belongs to the laptop that was up when it was made. An Esc right after a laptop had
+/// closed (laptop_up() stays true ACTIVE_MS longer, no button any more: a load's own repeated briefing press, or the
+/// player's) left the request standing, and the NEXT laptop, minutes later, closed on its first frame: C5_1, F9 then F11
+/// twice went straight past the briefing into the intro (044 run 12-25, test_c5_1_elevator_restart; old, 043 can too).
+/// Not in the request's first second (ls_pure::request_expires): a hitch read as "no laptop" dropped Space's start.
+unsafe fn lap_request_expire(now: u32) {
+    if DATA.is_null() { return; }
+    let ms = now.wrapping_sub(LAP_REQ_AT.load(SeqCst) as u32);
+    if !ls_pure::request_expires(DATA.add(1).read_volatile() != 0, LAP_REQ_KEEP.load(SeqCst) != 0, laptop_up(), ms) { return; }
+    DATA.add(1).write_volatile(0); LAP_EXPIRED.fetch_add(1, SeqCst);
+}
+/// The stub's power request (StateExit on the laptop's next frame), stamped for lap_request_expire.
+unsafe fn lap_request() {
+    if DATA.is_null() { return; }
+    LAP_REQ_AT.store(match TICKS { Some(t) => t(), None => 0 } as usize, SeqCst);
+    DATA.add(1).write_volatile(1);
+}
+static LAP_REQ_AT: AtomicUsize = AtomicUsize::new(0);
+static LAP_EXPIRED: AtomicUsize = AtomicUsize::new(0);
+static LAP_REQ_KEEP: AtomicUsize = AtomicUsize::new(0);
+/// Tests (test_laptop_stale_power): 1 = leave a power request now, as laptop_power does; 2 = never drop one (the old way);
+/// anything else only reads. Returns request standing (bit 0) | requests dropped so far << 1.
+#[no_mangle]
+pub extern "system" fn c47menu_lap_req(op: usize) -> usize {
+    unsafe {
+        if DATA.is_null() { return 0; }
+        if op == 1 { lap_request(); } else if op == 2 { LAP_REQ_KEEP.store(1, SeqCst); }
+        (DATA.add(1).read_volatile() != 0) as usize | LAP_EXPIRED.load(SeqCst) << 1
+    }
+}
+
+// ---------------------------------------------------------------- LaptopSpace: Space starts the mission from the briefing
+// Owner 12-25: "if esc is too much of a conflict with the laptop briefing menu why dont we make it so space bar or another
+// key skips the menu?" ([Menu] LaptopSpace=1, feature laptop_space). On the BRIEFING laptop (up, and not opened by the
+// player's laptop key: see lsp_tick) Space starts the mission and Esc does nothing; a small hint says so. The laptop the
+// player opens in a mission (I / M / ShowLaptop / the pad) and the main menu (the stub skips it: laptop_up() is false
+// there) stay as they are.
+// - Space asks the stub for StateExit (d+4), the power action, run inside the laptop's own next frame: no synthetic click
+//   that a frame-less moment can lose. A request left standing once the laptop is gone is dropped (lap_request_expire).
+// - Space held on into the mission reads "up" to the game's key polls (load_lock.rs lk_gaks / lk_gks) and its repeats
+//   and release are eaten, until the player lets go (sneak / a cut-scene skip / Continue bound to Space never see it).
+// - Esc: the plugin's own presses (load_lock lk_press: a load / QuickRestart / respawn powering the briefing) pass.
+// - the pad: unchanged (Start = Menu = the power button, B = back); the pad's posts are WM_PAD, not keys.
+// - the engine console open: Space and Esc pass.
+pub(crate) static LSP_ON: AtomicUsize = AtomicUsize::new(0);
+static LSP_KEY_AT: AtomicUsize = AtomicUsize::new(0);               // the player's laptop key: its tick (0 = none kept)
+static LSP_SEEN: AtomicUsize = AtomicUsize::new(0);                 // worker: the key's laptop has been up since the press
+static LSP_AWAY_AT: AtomicUsize = AtomicUsize::new(0);              // worker: tick | 1 it went away after that (0 = not away)
+// The mission has started (ls_pure::started_next; written by the worker only): a level's push asks for a reset.
+static LSP_STARTED: AtomicUsize = AtomicUsize::new(0);
+static LSP_B_SEEN: AtomicUsize = AtomicUsize::new(0);
+static LSP_LEVEL_PUSHED: AtomicUsize = AtomicUsize::new(0);
+static LSP_QUIET: AtomicUsize = AtomicUsize::new(0);                // ms of engine clock with no laptop up (since the push)
+static mut LSP_T_LAST: f64 = 0.0;                                   // worker only: the engine clock at its last look
+/// airport.rs am_load (game thread), every scene pushed: a mission level's own scene = a fresh start, restart or load.
+/// A level pushed (a restart / load included): its mission has not started, and a laptop key pressed before it (the I
+/// laptop a restart was chosen on) is not for this level's briefing.
+pub(crate) fn lsp_scene_pushed(s: &[u8]) {
+    if ls_pure::is_level_scene(s) { LSP_KEY_AT.store(0, SeqCst); LSP_LEVEL_PUSHED.store(1, SeqCst); }
+}
+static LSP_MASK: AtomicUsize = AtomicUsize::new(0);                 // Space started the mission and is still held
+static LSP_DBG: AtomicUsize = AtomicUsize::new(0);                  // tests: starts | Esc eaten << 8 | Space eaten << 16 | polls masked << 24
+pub(crate) fn lsp_init(on: bool) { LSP_ON.store(on as usize, SeqCst); }
+
+/// Worker, every tick: the player's laptop key is kept while its laptop is up (ls_pure::key_next). Which laptop is the
+/// briefing could not be read from the game (12-25 runs: "no living 47", "game time 0", the scene name all failed: from
+/// the menu the briefing sits on "<level>_Laptop" over a living 47 and a 13.9 s clock, the I key pushes the same scene):
+/// the mission's own laptop only opens on the player's key (I / M / ShowLaptop / the pad), so a laptop without one is
+/// the briefing (coordinator 12-26).
+unsafe fn lsp_tick(now: u32) {
+    let up = laptop_up();
+    let t = crate::saves::engine_time();
+    let tl = core::ptr::addr_of_mut!(LSP_T_LAST);
+    let dt = t - *tl; *tl = t;                                      // went back (a scene's own clock): no advance
+    let mut dt_ms = if dt > 0.0 && dt < 60.0 { (dt * 1000.0) as u32 } else { 0 };
+    if LSP_LEVEL_PUSHED.swap(0, SeqCst) != 0 {
+        dt_ms = 0;                                                  // the clock across the load is not this mission's
+        LSP_STARTED.store(0, SeqCst); LSP_B_SEEN.store(0, SeqCst); LSP_QUIET.store(0, SeqCst);
+    }
+    // the player's own laptop up (the I key, kept over a dip): the mission runs, whatever the briefing's timers say
+    if up && LSP_KEY_AT.load(SeqCst) != 0 { LSP_STARTED.store(1, SeqCst); }
+    let (st, seen, quiet) = ls_pure::started_next(LSP_STARTED.load(SeqCst) != 0, LSP_B_SEEN.load(SeqCst) != 0,
+        LSP_QUIET.load(SeqCst) as u32, up, crate::skip_hint::cs_playing(), dt_ms);
+    LSP_STARTED.store(st as usize, SeqCst); LSP_B_SEEN.store(seen as usize, SeqCst); LSP_QUIET.store(quiet as usize, SeqCst);
+    let k = LSP_KEY_AT.load(SeqCst) as u32;
+    let (k2, seen, away) = ls_pure::key_next(k, LSP_SEEN.load(SeqCst) != 0, LSP_AWAY_AT.load(SeqCst) as u32, now, up);
+    // a new press (window hook) wins: it resets seen / away itself, so they are written only while the key is still k2
+    if k2 != k && LSP_KEY_AT.compare_exchange(k as usize, k2 as usize, SeqCst, SeqCst).is_err() { return; }
+    if LSP_KEY_AT.load(SeqCst) as u32 != k2 { return; }
+    LSP_SEEN.store(seen as usize, SeqCst); LSP_AWAY_AT.store(away as usize, SeqCst);
+}
+/// Window hook, before anything else sees the key: the player asked for the laptop (lappage.rs opens_laptop).
+unsafe fn lsp_note_key(msg: u32, lp: isize) {
+    if !crate::lappage::opens_laptop(msg, lp) { return; }
+    let now = match TICKS { Some(t) => t(), None => 1 };
+    LSP_SEEN.store(0, SeqCst); LSP_AWAY_AT.store(0, SeqCst);        // its laptop is a new one, even one closed just now
+    LSP_KEY_AT.store(now.max(1) as usize, SeqCst);
+}
+/// The laptop up now is the briefing: up while the mission has not started (a level pushed, its first laptop not gone
+/// yet) and not one the player asked for (a laptop key kept, ls_pure::key_next - the I laptop opened before the
+/// briefing's away timer ran out). Without the scene-push hook (no level pushes seen): only the latter.
+pub(crate) fn lsp_briefing() -> bool {
+    LSP_ON.load(SeqCst) != 0 && unsafe { laptop_up() } && lsp_unasked()
+}
+/// The one rule for "a laptop up now is the briefing" (without the look whether one is up): lsp_briefing above, and with
+/// LaptopSpace on or off saves.rs' line for F5 / F9 there. lsp_tick and lsp_note_key run in both cases for it.
+pub(crate) fn lsp_unasked() -> bool {
+    LSP_KEY_AT.load(SeqCst) == 0 && (!crate::airport::am_hooked() || LSP_STARTED.load(SeqCst) == 0)
+}
+
+/// Start the mission from the briefing: the stub's power request (StateExit on the laptop's next frame).
+unsafe fn lsp_start() {
+    if DATA.is_null() { return; }
+    lap_request();
+    LSP_MASK.store(1, SeqCst);
+    LSP_DBG.fetch_add(1, SeqCst);
+}
+
+/// Window hook (game thread), early: Space / Esc on the briefing laptop, and a Space held on after it. Some(r) = eaten.
+pub(crate) unsafe fn lsp_msg(msg: u32, wp: usize, lp: isize) -> Option<isize> {
+    if !matches!(msg, 0x0100 | 0x0101) { return None; }
+    if LSP_ON.load(SeqCst) == 0 {                                    // the note is kept all the same (lsp_unasked)
+        if crate::first_person::CONSOLE.load(SeqCst) == 0 { lsp_note_key(msg, lp); }
+        return None;
+    }
+    let down = msg == 0x0100;
+    let repeat = down && lp & (1 << 30) != 0;
+    if crate::first_person::CONSOLE.load(SeqCst) == 0 { lsp_note_key(msg, lp); }
+    if wp == ls_pure::VK_SPACE && LSP_MASK.load(SeqCst) != 0 && !lsp_briefing() {
+        if down && !repeat { LSP_MASK.store(0, SeqCst); return None; }      // pressed anew: the player's
+        if !down { LSP_MASK.store(0, SeqCst); }
+        LSP_DBG.fetch_add(1 << 16, SeqCst);
+        return Some(0);                                                     // its repeats and its release
+    }
+    let console = crate::first_person::CONSOLE.load(SeqCst) != 0;
+    let ours = wp == ls_pure::VK_ESCAPE && crate::load_lock::lk_own_key(msg, wp);
+    let cutscene = crate::skip_hint::cs_playing();
+    if wp == ls_pure::VK_SPACE {      // tests: what the last Space saw (c47menu_laptop_space_why)
+        LSP_WHY.store(1 | (lsp_briefing() as usize) << 1 | (console as usize) << 2 | (cutscene as usize) << 3 | (down as usize) << 4
+            | (repeat as usize) << 5 | ((LSP_KEY_AT.load(SeqCst) != 0) as usize) << 6 | (laptop_up() as usize) << 7, SeqCst);
+    }
+    match ls_pure::key_verdict(true, lsp_briefing(), console, cutscene, wp, down, repeat, ours) {
+        KeyVerdict::Pass => None,
+        KeyVerdict::Start => { lsp_start(); Some(0) }
+        KeyVerdict::Eat => {
+            LSP_DBG.fetch_add(if wp == ls_pure::VK_ESCAPE { 1 << 8 } else { 1 << 16 }, SeqCst);
+            Some(0)
+        }
+    }
+}
+
+/// load_lock.rs key polls: Space as the game should read it (false = report it up). `really_down`: the real state.
+pub(crate) fn lsp_poll_space(really_down: bool) -> bool {
+    if LSP_MASK.load(SeqCst) == 0 { return really_down; }
+    if ls_pure::mask_after(true, really_down) {
+        if !lsp_briefing() { LSP_DBG.fetch_add(1 << 24, SeqCst); }
+        return false;
+    }
+    LSP_MASK.store(0, SeqCst);
+    false
+}
+
+static mut LSP_TXT: [u8; 40] = *b"Space: start the mission\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+/// The hint (overlay.rs, when no other message is up): small, bottom left, while the briefing laptop is up.
+pub(crate) unsafe fn lsp_hint() -> Option<&'static [u8]> {
+    if !lsp_briefing() { return None; }
+    Some(&*core::ptr::addr_of!(LSP_TXT))
+}
+pub(crate) fn lsp_is(t: &[u8]) -> bool { t.as_ptr() as usize == core::ptr::addr_of!(LSP_TXT) as usize }
+
+/// Tests (test_laptop_space; test_laptop_keys / _buttons use 3 to test Esc's power on the briefing): op 1 = press Space's
+/// start now (as the key does), 2 = drop the Space mask, 3 = LaptopSpace off, 4 = on; then reads:
+/// briefing (bit 0) | mask (bit 1) | switch on (bit 2) | laptop frames & 0xff << 8 | LSP_DBG starts & 0xff << 16 |
+/// Esc eaten & 0xff << 24.
+#[no_mangle]
+pub extern "system" fn c47menu_laptop_space(op: usize) -> usize {
+    unsafe {
+        if op == 1 && lsp_briefing() { lsp_start(); } else if op == 2 { LSP_MASK.store(0, SeqCst); }
+        else if op == 3 { LSP_ON.store(0, SeqCst); } else if op == 4 { LSP_ON.store(1, SeqCst); }
+        let d = LSP_DBG.load(SeqCst);
+        lsp_briefing() as usize | (LSP_MASK.load(SeqCst) & 1) << 1 | (LSP_ON.load(SeqCst) & 1) << 2 | (lap_frames() as usize & 0xff) << 8
+            | (d & 0xff) << 16 | ((d >> 8) & 0xff) << 24
+    }
+}
+static LSP_WHY: AtomicUsize = AtomicUsize::new(0);
+/// Tests: the player's laptop key kept (bit 0) | the mission started (bit 1) | game time (0.1 s, & 0xffff) << 8.
+#[no_mangle]
+pub extern "system" fn c47menu_laptop_space_run() -> usize {
+    (LSP_KEY_AT.load(SeqCst) != 0) as usize | ((LSP_STARTED.load(SeqCst) != 0) as usize) << 1
+        | ((unsafe { crate::saves::engine_time() } * 10.0) as usize & 0xffff) << 8
+}
+/// Tests: the last Space message lsp_msg saw: seen | briefing << 1 | console << 2 | cut sequence << 3 | down << 4 |
+/// repeat << 5 | the player's laptop key kept << 6 | laptop_up << 7 (0 = no Space reached it).
+#[no_mangle]
+pub extern "system" fn c47menu_laptop_space_why() -> usize { LSP_WHY.load(SeqCst) }
+/// Tests: the laptop clicks' up sent by the time cap (no 2 frames drawn within 1 s) | Space presses eaten << 16 |
+/// polls that read a held Space as up << 24.
+#[no_mangle]
+pub extern "system" fn c47menu_laptop_space_dbg() -> usize {
+    let d = LSP_DBG.load(SeqCst);
+    LAP_CLK_CAPPED.load(SeqCst) & 0xffff | ((d >> 16) & 0xff) << 16 | ((d >> 24) & 0xff) << 24
 }
 
 // ---------------------------------------------------------------- map screen: mouse-wheel zoom
@@ -216,12 +440,15 @@ pub(crate) unsafe fn build_map_zoom(mem: *mut u8, dlc: usize, vprot: FnVirtualPr
     write(slot, &(code_at as u32).to_le_bytes(), vprot, 0)
 }
 
+/// `p` is still a map page (StateLocation). MAP_DATA[10] keeps the last one's address, and map_up() stays true for
+/// ACTIVE_MS after its last frame: closing the laptop frees the page in that time, so readable is not enough.
+unsafe fn map_page(nv: &Nav, p: usize) -> bool { ok(p, 0xd0) && u32at(p) == rl(nv, VT_LOCATION) }
 /// The laptop's map screen has drawn a frame lately.
 pub(crate) unsafe fn map_up() -> bool {
     if MAP_DATA.is_null() || !laptop_up() { return false; }
     let t = match TICKS { Some(f) => f(), None => return false };
     let last = *MAP_DATA;
-    last != 0 && t.wrapping_sub(last) < ACTIVE_MS
+    last != 0 && (t.wrapping_sub(last) as i32) < ACTIVE_MS as i32
 }
 
 // Where the zoom heads (playtest 003: "into a corner" with the widescreen fix). 0x0fd37d40 keeps the map point under
@@ -239,7 +466,7 @@ pub(crate) unsafe fn map_anchor(_out: bool) {
     let this = *MAP_DATA.add(10) as usize;
     let nv = match &NAV { Some(n) => n, None => return };
     let si = u32at(nv.sysi_var);
-    if !ok(this, 0xc0) || !ok(si, 0x30) { return; }
+    if !map_page(nv, this) || !ok(si, 0x30) { return; }
     let (w, h) = (u32at(si + 0x19) as i32 as f64, u32at(si + 0x1d) as i32 as f64);
     if w < 320.0 || h < 200.0 { return; }
     let (x0, y0) = ((w - 640.0) / 2.0 + 140.0, (h - 480.0) / 2.0 + 135.0);
@@ -356,7 +583,7 @@ pub(crate) unsafe fn map_hand_click() {
     if MAP_DATA.is_null() { return; }
     let nv = match &NAV { Some(n) => n, None => return };
     let this = *MAP_DATA.add(10) as usize;
-    if !ok(this, 0xd0) || !no_tool(this) { return; }
+    if !map_page(nv, this) || !no_tool(this) { return; }
     let mut hit = 0usize;
     let vt = rl(nv, VT_BUTTON);
     for_objects(nv, &mut |p| {
@@ -387,7 +614,8 @@ pub extern "system" fn c47menu_map_pad() -> usize { MP_DBG.load(SeqCst) }
 /// LEFT stick pans too (it moved the menu pointer only; on the map page input.rs keeps it from the menu actions).
 pub(crate) unsafe fn map_pad(lx: i32, ly: i32, rx0: i32, ry0: i32, lt: u8, rt: u8, dead: i32) {
     let this = if MAP_DATA.is_null() { 0 } else { *MAP_DATA.add(10) as usize };
-    let up = map_up() && ok(this, 0xd0);
+    let nv = match &NAV { Some(n) => n, None => return };
+    let up = map_up() && map_page(nv, this);
     let mut want = 0usize;
     // the stronger stick wins per axis
     let rx = if lx.abs() > rx0.abs() { lx } else { rx0 };
@@ -399,7 +627,7 @@ pub(crate) unsafe fn map_pad(lx: i32, ly: i32, rx0: i32, ry0: i32, lt: u8, rt: u
     }
     let ours = MP_OURS.load(SeqCst);
     let was = MP_THIS.load(SeqCst);
-    if ours != 0 && was != 0 && was != this && ok(was, 0xd0) {      // another page object: let go of the old one
+    if ours != 0 && was != 0 && was != this && map_page(nv, was) {      // another page object: let go of the old one
         let p = (was + 0x9e) as *mut u8; *p &= !(ours as u8);
     }
     if !up { MP_OURS.store(0, SeqCst); MP_THIS.store(0, SeqCst); MP_DBG.store(0, SeqCst); return; }

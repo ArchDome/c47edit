@@ -41,6 +41,9 @@ static PF_DBG: AtomicUsize = AtomicUsize::new(0);           // tests: picks | de
 static mut PF_LIST: [u8; 32] = [0; 32];
 static mut PF_NAME: [u8; 64] = [0; 64];                     // the engine's profile name ("" = none yet)
 static mut PF_KEY: [u8; 40] = [0; 40];                      // its folder name
+/// The main menu's save list before any profile was picked this session: the last session's (profiles.ini [Last] Key).
+/// Only the saves' folder (pf_append_dir) and the menu route's row use it; a pick clears it.
+static mut PF_MENU_KEY: [u8; 40] = [0; 40];
 static mut PF_ORIG_DELETE: usize = 0;
 static mut PF_BASE: usize = 0;
 // the last finished mission, for the rating screen
@@ -123,8 +126,9 @@ pub(crate) unsafe fn pf_dir(b: &mut Buf, mk: bool) -> bool {
 /// For saves.rs sv_path: right after it appended "C47Saves" at out[..k], append "\<key>" (creating the folder when
 /// `mk`) and return the new length; unchanged when profiles are off or no profile is picked yet.
 pub(crate) unsafe fn pf_append_dir(out: &mut [u8; 300], k: usize, mk: bool) -> usize {
-    if PF_ON.load(SeqCst) == 0 || PF_KEY[0] == 0 { return k; }
-    let key = cstr(&*core::ptr::addr_of!(PF_KEY));
+    if PF_ON.load(SeqCst) == 0 { return k; }
+    let key = cstr(if PF_KEY[0] != 0 { &*core::ptr::addr_of!(PF_KEY) } else { &*core::ptr::addr_of!(PF_MENU_KEY) });
+    if key.is_empty() { return k; }                                  // none picked yet, no last one: the flat folder
     if k + 2 + key.len() >= 250 { return k; }
     if mk { out[k] = 0; let b = Buf { b: *out, n: k }; mkdir(&b); }
     let mut n = k;
@@ -160,6 +164,28 @@ pub(crate) unsafe fn pf_ini_get(fname: &[u8], sect: &[u8], key: &[u8], def: u32)
 pub(crate) unsafe fn pf_ini_put(fname: &[u8], sect: &[u8], key: &[u8], val: &Buf) { ini_put(fname, sect, key, val) }
 /// armory.rs: the current profile's name as the engine gave it (empty = profiles off / none picked yet).
 pub(crate) unsafe fn pf_current_name() -> [u8; 64] { if PF_ON.load(SeqCst) == 0 || PF_KEY[0] == 0 { [0; 64] } else { PF_NAME } }
+/// saves.rs sv_open_all (the main menu's Load game): no profile picked yet this session -> the last one's saves
+/// (12-25: the list was empty after every start of the game until a profile was picked).
+pub(crate) unsafe fn pf_menu_open() {
+    if PF_ON.load(SeqCst) == 0 || PF_KEY[0] != 0 { return; }
+    let mut root = Buf::new();
+    let g = k32(b"GetPrivateProfileStringA");
+    if g == 0 || !saves_root(&mut root) { return; }
+    let g: FnGetPrivateProfileStringA = core::mem::transmute(g);
+    let mut pi = Buf::new(); pi.s(&root.b[..root.n]).s(b"\\profiles.ini");
+    let mut v = [0u8; 40];
+    g(b"Last\0".as_ptr(), b"Key\0".as_ptr(), b"\0".as_ptr(), v.as_mut_ptr(), 39, pi.p());
+    // a folder name as pf_key_for makes them, and it is there (a deleted profile's was renamed)
+    if v[0] == 0 || !cstr(&v).iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'~')) { return; }
+    let mut d = Buf::new(); d.s(&root.b[..root.n]).s(b"\\").s(&v);
+    if exists(&d) { PF_MENU_KEY = v; }
+}
+/// checkpoint.rs (a load from the main menu): is `name` (a row of the stock list) the profile whose saves are listed?
+pub(crate) unsafe fn pf_is_current(name: &[u8; 64]) -> bool {
+    if name[0] == 0 { return false; }
+    let mut key = [0u8; 40]; pf_key_for(name, &mut key);
+    key == if PF_KEY[0] != 0 { PF_KEY } else { PF_MENU_KEY }
+}
 /// A hash of the current profile key (0 = profiles off / none picked) - for caches keyed by profile.
 pub(crate) unsafe fn pf_key_hash() -> usize {
     if PF_ON.load(SeqCst) == 0 || PF_KEY[0] == 0 { return 0; }
@@ -208,7 +234,7 @@ pub(crate) unsafe fn pf_frame() {
 unsafe fn pf_pick(nm: &[u8; 64]) {
     PF_NAME = *nm;
     let mut key = [0u8; 40]; pf_key_for(nm, &mut key);
-    PF_KEY = key;
+    PF_KEY = key; PF_MENU_KEY = [0; 40];
     PF_DBG.fetch_add(1, SeqCst);
     let mut root = Buf::new();
     if !saves_root(&mut root) { return; }
@@ -276,6 +302,7 @@ unsafe extern "thiscall" fn pf_delete(this: usize) {
         if mv(from.p(), to.p()) != 0 { PF_DBG.fetch_add(1 << 8, SeqCst); }
         break;
     }
+    if key == PF_MENU_KEY { PF_MENU_KEY = [0; 40]; }
     if nm == PF_NAME { PF_NAME = [0; 64]; PF_KEY = [0; 40]; }
 }
 
@@ -357,41 +384,52 @@ unsafe fn limits(tag: &[u8], diff: usize) -> [u32; 3] {
 
 fn mmss(b: &mut Buf, ms: u32) { let s = ms / 1000; b.u(s / 60).s(b":"); if s % 60 < 10 { b.s(b"0"); } b.u(s % 60); }
 
-/// rating.rs rt_panel: the profile lines under the statistics.
-pub(crate) unsafe fn pf_panel(g: &Gl, hdc: usize, cw: f32, ch: f32) {
+/// rating.rs rt_panel: how many lines pf_panel will draw (the same conditions as there).
+pub(crate) unsafe fn pf_lines() -> usize {
+    let l = &*core::ptr::addr_of!(PF_LAST);
+    if PF_ON.load(SeqCst) == 0 || !l.shown { return 0; }
+    let sa = if l.sa_n == 0 { 0 } else if sa_tip(l) { 2 } else { 1 };
+    sa + 1 + l.limit_s.iter().any(|&x| x > 0) as usize + (AIR_THIS.load(SeqCst) != 0) as usize
+}
+/// the first Silent Assassin ever (and not all of them at once): the congratulations line
+fn sa_tip(l: &Last) -> bool { l.sa_first && l.sa_n < MISSIONS.len() as u32 }
+
+/// rating.rs rt_panel: the profile lines under the statistics, from line `k` on (end_rows.rs has the places; pf_lines counts them).
+pub(crate) unsafe fn pf_panel(g: &Gl, hdc: usize, ch: f32, e: &crate::rating::end_rows::EndRows, k: &mut usize) {
     let l = &*core::ptr::addr_of!(PF_LAST);
     if PF_ON.load(SeqCst) == 0 || !l.shown { return; }
     let white = (0.92, 0.92, 0.88);
-    if AIR_THIS.load(SeqCst) != 0 {                                    // trophy_air.rs: a weapon taken midair this mission
-        let mut a = Buf::new(); a.s(b"Trophy: Midair Grab");
-        ov_draw_pos(g, hdc, &a.b, Some(cw * 0.24), Some(ch * 0.89), (0.98, 0.82, 0.30), 0.9);
+    let gold = (0.98, 0.82, 0.30);
+    let mut line = |b: &Buf, col: (f32, f32, f32)| { crate::sa_font::sf_draw(g, hdc, &b.b, None, ch * e.foot(*k), col, 0.85, crate::sa_font::SHADOW | crate::sa_font::TIGHT); *k += 1; };
+    if l.sa_n > 0 {                                                     // Silent Assassin progress
+        let total = MISSIONS.len() as u32;
+        let mut c = Buf::new();
+        if l.sa_n >= total {
+            c.s(b"Silent Assassin on all ").u(total).s(b" missions!");
+        } else if sa_tip(l) {
+            let mut a = Buf::new(); a.s(b"Congratulations! Your first Silent Assassin.");
+            line(&a, gold);
+            c.s(b"SA every mission for an exclusive weapon: ").u(l.sa_n).s(b"/").u(total);
+        } else {
+            c.s(b"Silent Assassin missions: ").u(l.sa_n).s(b"/").u(total);
+        }
+        line(&c, if l.sa_first { white } else { gold });
     }
-    let mut a = Buf::new();
-    a.s(b"Profile: ").s(&*core::ptr::addr_of!(PF_NAME)).s(b"     Best: "); mmss(&mut a, l.best_ms);
+    let mut a = Buf::new();                                             // (0.85 and three spaces: at 0.9 with five it ran out of the panel on 4:3)
+    a.s(b"Profile: ").s(&*core::ptr::addr_of!(PF_NAME)).s(b"   Best: "); mmss(&mut a, l.best_ms);
     if l.record { a.s(b"  NEW RECORD"); }
-    ov_draw_pos(g, hdc, &a.b, Some(cw * 0.24), Some(ch * 0.81), white, 0.9);
+    line(&a, white);
     if l.limit_s.iter().any(|&x| x > 0) {
         let mut b = Buf::new();
         if l.tier != 0 { b.s(b"Time trophy: ").s(TIERS[l.tier]); } else { b.s(b"No time trophy"); }
         let next = if l.tier == 0 { 3 } else { l.tier - 1 };          // the next better tier's limit
         if next >= 1 && l.limit_s[next - 1] > 0 { b.s(b"   (").s(TIERS[next]).s(b" under "); mmss(&mut b, l.limit_s[next - 1] * 1000); b.s(b")"); }
-        let col = match l.tier { 1 => (0.98, 0.82, 0.30), 2 => (0.80, 0.82, 0.86), 3 => (0.80, 0.55, 0.32), _ => white };
-        ov_draw_pos(g, hdc, &b.b, Some(cw * 0.24), Some(ch * 0.85), col, 0.9);
+        let col = match l.tier { 1 => gold, 2 => (0.80, 0.82, 0.86), 3 => (0.80, 0.55, 0.32), _ => white };
+        line(&b, col);
     }
-    if l.sa_n > 0 {                                                     // Silent Assassin progress (between the stats and the profile line)
-        let gold = (0.98, 0.82, 0.30);
-        let total = MISSIONS.len() as u32;
-        let mut c = Buf::new();
-        if l.sa_n >= total {
-            c.s(b"Silent Assassin on all ").u(total).s(b" missions!");
-        } else if l.sa_first {
-            let mut a = Buf::new(); a.s(b"Congratulations! Your first Silent Assassin.");
-            ov_draw_pos(g, hdc, &a.b, None, Some(ch * 0.735), gold, 0.85);
-            c.s(b"SA every mission for an exclusive weapon: ").u(l.sa_n).s(b"/").u(total);
-        } else {
-            c.s(b"Silent Assassin missions: ").u(l.sa_n).s(b"/").u(total);
-        }
-        ov_draw_pos(g, hdc, &c.b, None, Some(ch * 0.768), if l.sa_first { white } else { gold }, 0.85);
+    if AIR_THIS.load(SeqCst) != 0 {                                    // trophy_air.rs: a weapon taken midair this mission
+        let mut a = Buf::new(); a.s(b"Trophy: Midair Grab");
+        line(&a, gold);
     }
 }
 

@@ -16,7 +16,8 @@
 //! Guard.sdl case 33 runs rr_hunt_ai's HuntTarget sweep there. One reserve unit answers "holding" (RR_RadioHold).
 //! Test exports: c47menu_radio = [reports, replies (commit), commit events posted, holds, lost lines, last zone id,
 //! last speaker ref, voices played, voices with no sound, units resolved, frames, last committed unit (1-based),
-//! commit events accepted by none (unused), level data loaded (units count)], c47menu_radio_text = the newest line.
+//! commit events accepted by none (unused), level data loaded (units count), hash of the men found (unit, man, ordinal),
+//! how they were found (1 start positions, 2 ordinals after a load)], c47menu_radio_text = the newest line.
 #![allow(unused_imports)]
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -101,9 +102,7 @@ unsafe fn alive(nv: &Nav, t: usize) -> bool {
     t != 0 && ok(t, 0xa48) && u32at(t) == rl(nv, VT_TLO) && *((t + 0x76e) as *const u8) != 1 && u32at(t + 0xa43) != 0
 }
 unsafe fn root(t: usize) -> Option<[f32; 3]> {
-    let g = u32at(t + 0x44);
-    if !ok(g, 0x14) { return None; }
-    Some([f32at(g + 8), f32at(g + 0xc), f32at(g + 0x10)])
+    crate::sedative::world_spot(t)   // world spot (vfunc 0x190): his group's +8 is parent-space (C1_4's CenterRoom men, ~22 m off; Antigravity 12-25)
 }
 /// The character a script ref names (the TLO itself or its group; hunt.rs tlo_of_ref).
 unsafe fn tlo_of_ref(nv: &Nav, r: i32) -> usize {
@@ -134,6 +133,7 @@ unsafe fn load(nv: &Nav) {
     }
     let mut sect = [0u8; 32];
     let mut w = W { b: &mut sect, n: 0 }; w.s(b"Radio_").s(&tag);
+    CUR_SECT = sect;
     s.loaded = true;                                   // tried once per mission (no section = not a radio level)
     crate::rating::ini_str(&sect, b"Zones\0", &mut buf);
     let mut i = 0; let nz = parse_i(&buf, &mut i).unwrap_or(0).clamp(0, MAXZ as i32) as usize;
@@ -188,10 +188,46 @@ unsafe fn load(nv: &Nav) {
     let _ = nv;
 }
 
+// After a load / respawn (bughunt-ai.md 5) the men stand where the save put them, not at their start spots, so the
+// start-position match below lost or swapped C4_1's ~20 same-named "ColumbianSoldier_01" patrols (> 30 m from any
+// start = no unit; reports from the wrong unit, the wrong men committed). A fresh copy builds its object table in the
+// same order every time (saves.rs finds same-named men by that: checkpoint::ordinal), so the position match is made in
+// a copy no load ran in, each man's ordinal among the characters of his name is kept per level, and a loaded copy finds
+// his men by those ordinals. (No ordinals yet - the first copy of the run was a load - = the position match, as before.)
+static mut CUR_SECT: [u8; 32] = [0; 32];                         // the level's [Radio_<tag>] section (load)
+static mut ORD_SECT: [u8; 32] = [0; 32];                         // the level ORD was learned in ("" = none)
+static mut ORD: [[u8; MAXM]; MAXU] = [[0xff; MAXM]; MAXU];       // unit, man -> ordinal (0xff = not found)
+static mut COPY_LOADED: bool = false;                            // a load / restart / respawn ran in this copy
 /// Script refs differ per run, so each man is found by his character's name ([tlo+0x44]+0x34) and, among same-named
-/// ones (the posts' "ColumbianSoldier_01" x20), by the start position nearest to the ini's (within 30 m).
+/// ones (the posts' "ColumbianSoldier_01" x20), by the start position nearest to the ini's (within 30 m) - or, in a
+/// loaded copy, by the ordinal learned that way in a fresh one.
 unsafe fn resolve_units(nv: &Nav) {
     let s = st();
+    let list = crate::checkpoint::chars_list(nv);
+    let by_ord = COPY_LOADED && ord_known();
+    if by_ord {
+        let ord = &*core::ptr::addr_of!(ORD);
+        let mut n = 0;
+        for u in 0..s.nu {
+            for m in 0..s.units[u].n {
+                let want = s.units[u].mname[m]; let o = ord[u.min(MAXU - 1)][m] as usize;
+                let mut k = 0usize; let mut t = 0usize;
+                if o != 0xff {
+                    for &c in list {
+                        if !same_name40(group_name(c), &want) { continue; }
+                        if k == o { if ok(c, 0xa48) { t = c; } break; }
+                        k += 1;
+                    }
+                }
+                s.units[u].tlo[m] = t;
+                if t != 0 { n += 1; }
+            }
+        }
+        *dbg(9) = n; *dbg(15) = 2;
+        ord_dbg(list);
+        s.resolved = true;
+        return;
+    }
     const MAXC: usize = 160;
     let mut cs = [(0usize, 0usize, [0f32; 2], false); MAXC]; let mut nc = 0;   // (tlo, name ptr, pos, taken)
     let vt = rl(nv, VT_TLO);
@@ -201,7 +237,8 @@ unsafe fn resolve_units(nv: &Nav) {
         if !ok(g, 0x38) { return; }
         let nm = u32at(g + 0x34);
         if !ok(nm, 24) { return; }
-        cs[nc] = (t, nm, [f32at(g + 8), f32at(g + 0x10)], false); nc += 1;
+        let Some(p) = root(t) else { return };                   // the ini's places are world places (C4_3's lab, 443 m off the origin)
+        cs[nc] = (t, nm, [p[0], p[2]], false); nc += 1;
     });
     let same = |nm: usize, want: &[u8; 40]| -> bool {
         let n = zlen(want);
@@ -223,8 +260,41 @@ unsafe fn resolve_units(nv: &Nav) {
             if t != 0 { n += 1; }
         }
     }
-    *dbg(9) = n;
+    *dbg(9) = n; *dbg(15) = 1;
+    if !COPY_LOADED {                                            // a fresh copy: learn the ordinals
+        let ord = &mut *core::ptr::addr_of_mut!(ORD);
+        *ord = [[0xff; MAXM]; MAXU];
+        for u in 0..s.nu.min(MAXU) {
+            for m in 0..s.units[u].n {
+                let t = s.units[u].tlo[m];
+                ord[u][m] = if t == 0 { 0xff } else { match crate::checkpoint::ordinal(list, t) { Some(o) if o < 0xff => o as u8, _ => 0xff } };
+            }
+        }
+        ORD_SECT = CUR_SECT;
+    }
+    ord_dbg(list);
     s.resolved = true;
+}
+/// Ordinals were learned for this level (a fresh copy of it ran before in this game run).
+unsafe fn ord_known() -> bool { CUR_SECT[0] != 0 && *core::ptr::addr_of!(ORD_SECT) == *core::ptr::addr_of!(CUR_SECT) }
+/// The character name at `nm` is `want` (NUL-terminated).
+unsafe fn same_name40(nm: usize, want: &[u8; 40]) -> bool {
+    let n = zlen(want);
+    ok(nm, n + 1) && (0..n).all(|k| *((nm + k) as *const u8) == want[k]) && *((nm + n) as *const u8) == 0
+}
+/// Tests: c47menu_radio[14] = a hash of every unit's men as (unit, man, ordinal among his name) - the same in a fresh
+/// copy and after a load when the same men were found.
+unsafe fn ord_dbg(list: &[usize]) {
+    let s = st();
+    let mut h: u32 = 2166136261;
+    for u in 0..s.nu {
+        for m in 0..s.units[u].n {
+            let t = s.units[u].tlo[m];
+            let o = if t == 0 { 0xffff } else { crate::checkpoint::ordinal(list, t).unwrap_or(0xfffe) as u32 };
+            for v in [u as u32, m as u32, o] { h = (h ^ v).wrapping_mul(16777619); }
+        }
+    }
+    *dbg(14) = h as i32;
 }
 
 fn inside(z: &Zone, x: f32, y: f32) -> bool {
@@ -456,6 +526,7 @@ pub(crate) unsafe fn rd_frame() {
     let s = st(); let c = cfg();
     let now = sus_now(nv);
     if h != s.hero {                                   // a new mission / load: start over
+        COPY_LOADED = crate::load_lock::load_running(); *dbg(15) = 0;
         let keep_cfg = s.cfg_at;
         *s = St { hero: h, tag_try: -10.0, loaded: false, resolved: false, zones: [Z0; MAXZ], nz: 0, units: [U0; MAXU], nu: 0,
             grid: [0.0; 5], has_grid: false, hist: [[0.0; 2]; HIST], hn: 0, hist_at: 0.0, q: [T0; MAXQ], active: false, last_contact: false, last_at: -1000.0,
@@ -468,7 +539,13 @@ pub(crate) unsafe fn rd_frame() {
     }
     if s.nu == 0 { return; }
     *dbg(10) += 1;
-    if !s.resolved { if now > 2.0 { resolve_units(nv); } return; }
+    if !s.resolved {
+        // a load: with ordinals for this level, wait until the men are put back (then found by ordinal); without, the
+        // start-position match as before (it may still run before the replay moves them)
+        if crate::load_lock::load_running() { COPY_LOADED = true; if ord_known() { return; } }
+        if now > 2.0 { resolve_units(nv); }
+        return;
+    }
     if now - s.cfg_at > 1.0 || now < s.cfg_at {
         s.cfg_at = now;
         set_si(nv, b"RR_RadioGoS\0", c.go_s); set_si(nv, b"RR_RadioSearchS\0", c.search_s); set_si(nv, b"RR_RadioRadiusCm\0", c.radius_cm);

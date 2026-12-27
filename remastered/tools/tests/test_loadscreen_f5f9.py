@@ -16,6 +16,7 @@ already in the level-list menus, before any curtain - so the default is the plai
 import os, sys, shutil, time, glob
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE); C47 = os.path.dirname(TOOLS)
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "LoadScreen", "0")]   # lib.rs:722 ls_init (private copy: S.plugin_copy)
 NOD = "--dsoal" not in sys.argv
 GAME_SRC = os.path.join(C47, "build", "Hitman Codename 47 TEST")
 GAME_D = os.path.join(TOOLS, "test-results", "game_dsoal")
@@ -63,7 +64,7 @@ def main():
         gain0 = call("c47menu_ls_gain")
         print("OpenAL listener gain before: %s" % ("none (no OpenAL in the process)" if gain0 == 0xffff else gain0 / 1000.0))
         g.press("f5"); tc.run(g, 1.5)
-        res["saved"] = len(glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)) >= 1
+        res["saved"] = len(ts.quick_saves()) >= 1
         pos = np.array(g.hero_pos())
         loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
         res["curtain down before"] = (call("c47menu_ls") & 1) == 0

@@ -99,7 +99,7 @@ Natives (registration at decomp line ~240600): PullWeapon 0x0fdff720, HolsterWea
 ## 5. Port plan
 ### Stage 1 (first prototype): an arm hit drops the guard's gun; he runs back and picks it up
 Feature `disarm` (ini `[Disarm] Enabled=0` default off; one key per line in build_mod).
-- **Script (tools/rr_disarm.py, patches being.sdl + Armed.sdl/Guard.sdl in every level, like rr_door_notice):**
+- **Script (tools/rr_disarm.py, patches being.sdl + Armed.sdl/Guard.sdl in every level):**
   - being.sdl SE_ProjectileHit: after the damage, if still alive, `iLastHitLink == 4` (or 3), not already disarmed
     and a scene-int gate allows it (`RR_DisarmOn`): `bRRDisarmed = true; Com.SetSceneInt("RR_DisarmReq", iRefThis)`.
   - Armed.sdl `drawWeapon()`: does nothing while `bRRDisarmed` (so PullWeapon can't make a second gun).
@@ -144,7 +144,7 @@ Feature `disarm` (ini `[Disarm] Enabled=0` default off; one key per line in buil
    (scene ints RR_* are saved, but per-guard flags need a per-ref key that survives the replay) and the load must
    clear the guard's re-made gun. Coordinate with saves lane 2 before stage 1 merges; stage 1 test covers no save.
 3. Script size: being.sdl / Guard.sdl patches need `script_size_limit` like the other guard patches; GSC: separate
-   ifs, no else-if chains (rr_door_notice notes).
+   ifs, no else-if chains.
 4. The drop runs on a living, animated character: the hand/arm animation may still hold the item's slot; vfunc 0x7ac
    is what the death path calls first to detach it (not tested on the living).
 5. Item ownership: 47 picking up the gun while the guard walks to it must cancel the guard (plugin answers -1).

@@ -27,6 +27,8 @@ FRESH = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH")
 SECS = 6
 DEPTH = 60.0
 GUNS = ("Beretta92", "Hardballer", "DesertEagle", "Uzi", "HKMP5")
+STOCK = "--stock" in sys.argv   # the clean install's levels: expected FAIL (C2_2's harbour water is a floor there)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 LIFT = 200.0                                  # 47 is put this high over the water
 # (level, label, spot x, z, water surface y, floor y under it or None)
 SPOTS = [("C1_4", "sea", 0.0, 30000.0, -686.0, None),
@@ -92,7 +94,7 @@ def run_level(tag, spots, stock):
     return out
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     only = [a for a in sys.argv[1:] if not a.startswith("--")]
     levels = []
     for s in SPOTS:

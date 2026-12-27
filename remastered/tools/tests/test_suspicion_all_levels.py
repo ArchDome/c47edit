@@ -16,7 +16,10 @@ from test_suspicion import sym
 RUN_ALONE = True
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 if os.environ.get("C47_SUS_ASI"): ASI = os.environ["C47_SUS_ASI"]
-LEVELS = ["C0_1", "C1_1", "C1_2", "C1_3", "C1_4", "C4_1", "C4_2", "C4_3", "C3_1", "C2_1", "C2_2", "C5_1", "C5_2"]
+# tests/mutate.py: lib.rs:494 Suspicion=0 (no sight hook: sus[14] 0) and noise.rs:174 [Noise] Enabled=0 (no noise hook:
+# noise[6] 0; the private ini has no [Throw] section, so nothing else installs it). A smoke test: it judges the hooks and alive only.
+MUTATE = [("ini", "c47menu", "Menu", "Suspicion", "0"), ("ini", "c47menu", "Noise", "Enabled", "0")]
+LEVELS =["C0_1", "C1_1", "C1_2", "C1_3", "C1_4", "C4_1", "C4_2", "C4_3", "C3_1", "C2_1", "C2_2", "C5_1", "C5_2"]
 if "--levels" in sys.argv: LEVELS = sys.argv[sys.argv.index("--levels") + 1].split(",")
 
 def plugin_dir():

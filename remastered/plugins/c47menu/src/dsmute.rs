@@ -117,19 +117,13 @@ unsafe extern "system" fn h_play(this: usize, r1: u32, prio: u32, flags: u32) ->
 }
 
 unsafe fn patch_vt(i: usize, vt: usize) -> bool {
-    let vp = export(module(b"kernel32.dll"), b"VirtualProtect");
-    if vp == 0 { return false; }
-    let vp: FnVirtualProtect = core::mem::transmute(vp);
     let p = vt as *mut usize;
     let hooks = [h_release as usize, h_getvol as usize, h_play as usize, h_setvol as usize];
     let slots = [S_RELEASE, S_GETVOL, S_PLAY, S_SETVOL];
-    let mut old = 0u32;
-    if vp(p as *mut u8, (S_SETVOL + 1) * 4, 0x04, &mut old) == 0 { return false; }
     for k in 0..4 { REAL[i][k] = p.add(slots[k]).read(); }
     VT[i] = vt;
-    for k in 0..4 { p.add(slots[k]).write(hooks[k]); }
-    vp(p as *mut u8, (S_SETVOL + 1) * 4, old, &mut old);
-    true
+    // VT / REAL stay set if one fails: a slot already written calls through them
+    (0..4).all(|k| crate::vprot::write_slot(p.add(slots[k]), hooks[k]))
 }
 
 /// Once, from the game thread with 47 alive: hook the system DirectSound's buffer classes.

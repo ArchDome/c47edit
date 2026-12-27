@@ -20,6 +20,7 @@ import headless
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "PauseDifficulty", "0"), ("ini", "c47menu", "Menu", "PauseSaves", "0")]    # pause_diff.rs pd_init: no row / no Save row
 OUT = os.path.join(TOOLS, "test-results")
 PREF = 0x0fcc0000
 NAMES = ["Easy", "Normal", "Professional"]

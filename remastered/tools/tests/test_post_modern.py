@@ -16,6 +16,8 @@ from post_common import shots, lum, detail, hud_change, plumbing_ok
 
 RUN_ALONE = False
 LEVEL = "C1_HongKong/C1_2.zip"
+SHARP, VIG, PRESET = 0x20, 0x100, 1   # the effect bits / the preset (1 Modern) the test switches on
+MUTATE = [("const", "SHARP", 0), ("const", "VIG", 0), ("const", "PRESET", 0)]   # tests/mutate.py (audit batch 9)
 
 def ring(a):
     h, w = a.shape[:2]
@@ -28,8 +30,8 @@ def centre(a):
 
 def main():
     stock = "--stock" in sys.argv
-    modes = [("off", 0, None), ("sharp", 0x20, [(6, 100)]), ("vig", 0x100, [(7, 60)]),
-             ("modern1", 0, None, [("c47gfx_preset", (1,)), ("c47gfx_post_level", (1,))]),
+    modes = [("off", 0, None), ("sharp", SHARP, [(6, 100)]), ("vig", VIG, [(7, 60)]),
+             ("modern1", 0, None, [("c47gfx_preset", (PRESET,)), ("c47gfx_post_level", (1,))]),
              ("modern2", 0, None, [("c47gfx_post_level", (2,))]),
              ("orig", 0, None, [("c47gfx_preset", (0,))])]
     s, st = shots(LEVEL, modes, "modern", stock)

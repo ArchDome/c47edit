@@ -22,7 +22,7 @@ disarm.rs writes to scene int RR_DisarmOn ([Disarm] Chance; 0 / unset = the feat
   - Guard.sdl: AttackTarget / Guard / GuardAlert / Attacked entries send a disarmed guard back to his disarm state.
 Script log: RRDISARM / RRFETCH / RRREARMED / RRUNARMED / RRDISARMTIMEOUT <ref> (the headless test reads them).
 Test hook: scene int RR_DisarmTestLink > 0 replaces the hit's link (the test can't aim at an arm).
-GSC: separate ifs, no else-if chains (rr_door_notice).
+GSC: separate ifs, no else-if chains.
 """
 import os, re
 
@@ -136,6 +136,7 @@ ARMED_STATES = """
 \t\tif (iRRFetchPh == 2) { Com.SetSceneInt("RR_PickupReq", iRefThis); }
 \t\tif (iRRFetchPh < 2) {
 \t\t\tiRRFetchPh = 1;
+\t\t\tTrackLinkObj.EnablePathFinder(1);   // R&R: shot out of his hand on a straight hunt run (rr_hunt_ai.py): the pathfinder was off
 \t\t\tiRRPath = RunToAbsLocationWait(fRRGunX, fRRGunY, fRRGunZ);
 \t\t\tiRRFetchPh = 2;
 \t\t\t// 47's floor pick-up (rr_pickup_anim.py): the hand is at the floor at frame 20 = 0.8 s

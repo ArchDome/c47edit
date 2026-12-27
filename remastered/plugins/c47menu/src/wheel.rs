@@ -12,6 +12,8 @@
 #![allow(unused_imports)]
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+#[path = "ww_pure.rs"] mod ww_pure;                         // pure helpers (unit-tested: tools/tests/test_plugin_units.py)
+use ww_pure::{give_back, Back};
 
 pub(crate) static WW_ON: AtomicUsize = AtomicUsize::new(0);
 static WW_STATE: AtomicUsize = AtomicUsize::new(0);      // 0 idle, 1 PageDown down, 2 waiting for the menu, 3 open, 5 jump, 6 click down
@@ -28,6 +30,7 @@ static mut WW_CAT: [u8; MAXE] = [0xff; MAXE];            // quick-key slot of ea
 pub(crate) static mut WW_SLOW: f32 = 0.0;                // [Controller] WheelSlowMo percent / 100 (0 = off)
 static mut WW_SCALE_SET: f32 = 0.0;                      // the time scale we wrote (0 = none)
 static mut WW_SCALE_OLD: f32 = 1.0;
+static WW_OWED: AtomicUsize = AtomicUsize::new(0);       // 1 = closed under a freeze: WW_SCALE_OLD still to put back (ww_settle)
 
 pub(crate) unsafe fn ww_init(on: bool, slow_pct: i32) {
     WW_ON.store(on as usize, SeqCst);
@@ -40,14 +43,29 @@ unsafe fn slow(nv: &Nav, on: bool) {
     if !ok(si, 0x3994) { return; }
     let f = (si + 0x398d) as *mut f32;
     if on {
+        if WW_OWED.load(SeqCst) != 0 { hand_back(f); }             // still owed from a freeze: settle it first
         if WW_SLOW <= 0.0 || WW_SCALE_SET != 0.0 { return; }
         let cur = f.read_unaligned();
         if (cur - 1.0).abs() > 0.01 { return; }
         WW_SCALE_OLD = cur; WW_SCALE_SET = WW_SLOW; f.write_unaligned(WW_SLOW);
-    } else if WW_SCALE_SET != 0.0 {
-        if (f.read_unaligned() - WW_SCALE_SET).abs() < 0.001 { f.write_unaligned(WW_SCALE_OLD); }
-        WW_SCALE_SET = 0.0;
+    } else { hand_back(f); }
+}
+/// The wheel's slow motion handed back (ww_pure.rs give_back): restored if still ours; under a screen's freeze (F6's
+/// save screen holds our 0.25 as its "before" and writes it back on close) owed until ww_settle sees it again.
+unsafe fn hand_back(f: *mut f32) {
+    match give_back(f.read_unaligned(), WW_SCALE_SET) {
+        Back::Restore => { f.write_unaligned(WW_SCALE_OLD); WW_SCALE_SET = 0.0; WW_OWED.store(0, SeqCst); }
+        Back::Wait => WW_OWED.store(1, SeqCst),
+        Back::Done => { WW_SCALE_SET = 0.0; WW_OWED.store(0, SeqCst); }
     }
+}
+/// Game thread, every frame (ww_draw): a slow motion owed since a cancel under a freeze goes back once the freeze is.
+unsafe fn ww_settle() {
+    if WW_OWED.load(SeqCst) == 0 || WW_STATE.load(SeqCst) != 0 { return; }
+    let Some(nv) = &NAV else { return };
+    let si = u32at(nv.sysi_var);
+    if !ok(si, 0x3994) { return; }
+    hand_back((si + 0x398d) as *mut f32);
 }
 /// The wheel is up (or taking): the right stick must not turn 47.
 pub(crate) fn ww_active() -> bool { WW_STATE.load(SeqCst) != 0 }
@@ -107,6 +125,22 @@ fn bearing(x: f32, y: f32) -> f32 {
     if x < 0.0 { 6.2831853 - r } else { r }
 }
 
+/// A menu / the laptop / the console came up, or the pad went away (pad_game.rs padg_release): the wheel closes without
+/// taking anything - its ring off, the time scale back, a half-sent PageDown or click let go (Antigravity 12-25: the ring
+/// stayed drawn over the menu and the console ran at 0.25x, as ww_input only runs from the gameplay tick).
+pub(crate) unsafe fn ww_cancel(h: usize) {
+    let st = WW_STATE.swap(0, SeqCst);
+    if st == 0 { return; }
+    WW_N.store(0, SeqCst);
+    let Some(nv) = &NAV else { return };
+    match st {
+        1 => qi_key(h, 0x22, true),                                     // PageDown's key-up
+        5 => QI_REQ.store(0, SeqCst),                                   // the jump not taken
+        6 => { (nv.post.unwrap())(h, 0x0202, 0, CLICK_AT.load(SeqCst) as isize); }   // the click's button-up
+        _ => {}
+    }
+    slow(nv, false);
+}
 /// Worker, every pad poll in a mission (pad_game.rs padg_tick): `held` = the Wheel button, (rx, ry) = right stick.
 pub(crate) unsafe fn ww_input(h: usize, held: bool, rx: i32, ry: i32, now: u32) {
     if WW_ON.load(SeqCst) == 0 { return; }
@@ -151,7 +185,10 @@ pub(crate) unsafe fn ww_input(h: usize, held: bool, rx: i32, ry: i32, now: u32) 
             let sel = WW_SEL.load(SeqCst).min(n.saturating_sub(1));
             let target = WW_E[sel].0;
             let c = QI_CTL.load(SeqCst);
-            if sel != WW_HELD.load(SeqCst) && QI_HOOKED.load(SeqCst) == 1 && c != 0 && ok(c, 0x60) && u32at(c) == rl(nv, VT_SELCTL) {
+            // the row buttons were read when the wheel opened, seconds ago: ask only for one that is still in the list
+            qi_rows(nv, list);
+            let there = (0..QI_NROWS).any(|i| QI_ROWS[i].1 == target);
+            if there && sel != WW_HELD.load(SeqCst) && QI_HOOKED.load(SeqCst) == 1 && c != 0 && ok(c, 0x60) && u32at(c) == rl(nv, VT_SELCTL) {
                 QI_REQ.store(target, SeqCst);
                 QI_REQ_UNTIL.store(now.wrapping_add(500) as usize, SeqCst);
                 WW_PICKS.fetch_add(1 << 16, SeqCst);
@@ -165,7 +202,7 @@ pub(crate) unsafe fn ww_input(h: usize, held: bool, rx: i32, ry: i32, now: u32) 
             let sel = WW_SEL.load(SeqCst).min(WW_N.load(SeqCst).saturating_sub(1));
             let by = WW_E[sel].1 + 4.0;                       // the bar's picture onto the row too (as items.rs phase 6)
             ((list + 0xd4) as *mut f32).write_unaligned(by);
-            if QI_SELBAR != 0 && ok(QI_SELBAR, 0x10) { ((QI_SELBAR + 0xc) as *mut f32).write_unaligned(by); }
+            crate::items::qi_bar_poke(by);
             let mut r = [0i32; 4]; (nv.rect.unwrap())(h, &mut r);
             let cc = (((r[3] / 2) as isize) << 16) | (r[2] / 2) as isize;
             (nv.post.unwrap())(h, 0x0201, 1, cc); CLICK_AT.store(cc as usize, SeqCst);
@@ -193,6 +230,7 @@ fn sin_a(a: f32) -> f32 {
 fn cos_a(a: f32) -> f32 { sin_a(a + 1.5707963) }
 
 pub(crate) unsafe fn ww_draw(g: &Gl, hdc: usize) {
+    ww_settle();
     if WW_STATE.load(SeqCst) != 3 { return; }
     let n = WW_N.load(SeqCst);
     if n == 0 { return; }

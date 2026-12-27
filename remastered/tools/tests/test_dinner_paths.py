@@ -15,6 +15,10 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, testcopy, rr_dinner_paths
 import numpy as np
 
+# the module switch (tests/mutate.py const): the built Zun script WITHOUT the pole detour (= --stock; un-patched here
+# when the build has dinner_paths on)
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
 HERB = "Scripts/C1_HongKong/C1_4_HerbShopOwner.sdl"
 DINNER = """	state RRDinner()
 	{
@@ -48,13 +52,20 @@ def build(p, stock):
     i = t.index("\tstate "); t = t[:i] + DINNER + t[i:]
     scripts = {HERB: t.replace("\n", nl).encode("latin-1")}
     if stock:
-        if MARK in zt: raise SystemExit("--stock needs a build with dinner_paths off")
+        if MARK in zt:                  # the build has dinner_paths on: take the detour out again (rr_dinner_paths' own texts)
+            znl = "\r\n" if "\r\n" in zt else "\n"; u = zt.replace("\r\n", "\n")
+            S0 = rr_dinner_paths.STATE_HEAD
+            if u.count(rr_dinner_paths.new_text()) != 1 or u.count(S0 + rr_dinner_paths.DECL) != 1:
+                raise SystemExit("--stock: the built Zun script's pole detour is not rr_dinner_paths' current text")
+            u = u.replace(rr_dinner_paths.new_text(), rr_dinner_paths.OLD).replace(S0 + rr_dinner_paths.DECL, S0)
+            assert MARK not in u
+            scripts[rr_dinner_paths.MEMBER] = u.replace("\n", znl).encode("latin-1")
     elif MARK not in zt:
         scripts[rr_dinner_paths.MEMBER] = rr_dinner_paths.patch_text(zt).encode("latin-1")
     testcopy.make(p, p, drop=("",), scripts=scripts)
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     path, rel = headless.cached_level("C1_HongKong", lambda p: build(p, stock),
         key=("dinner_paths", stock, DINNER, rr_dinner_paths.new_text(), rr_dinner_paths.DECL),
         depends=[os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), os.path.join(TOOLS, "rr_dinner_paths.py")])

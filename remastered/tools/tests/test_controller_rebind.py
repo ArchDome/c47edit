@@ -21,6 +21,7 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Controller", "Enabled", "0")]
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "controller_rebind_plugins")
 STOCK_DIR = r"J:\GameDev\C47\mod\assets\plugins"

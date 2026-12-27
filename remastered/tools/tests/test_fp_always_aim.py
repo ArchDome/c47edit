@@ -22,6 +22,7 @@ from test_quick_items import settle, click
 from test_suspicion import place, sym, SPOT
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "FirstPersonAlwaysAim", "0")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)   (forced in both runs: the "on" run must lose the aim pose)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 headless.Game.KEYS.update({"1": (0x31, 0x02), "3": (0x33, 0x04)})
 

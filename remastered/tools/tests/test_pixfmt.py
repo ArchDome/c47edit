@@ -17,6 +17,9 @@ import headless
 from gfx_common import GFX, start_early, SCRIPTS
 
 RUN_ALONE = False
+DEPTH = "1"     # env C47GFX_DEPTH for the game (pixfmt.rs reads only "1"); a module switch: the test sets the env itself, so an
+                # env sabotage would be overwritten (lesson 2), and c47gfx comes through the install's ASI loader (no ini / no_plugin)
+MUTATE = [("const", "DEPTH", "0")]     # = the install's BetterDepth=0: the engine's own pick, the hook not patched
 OUT = os.path.join(TOOLS, "test-results", "pixfmt")
 
 def unpack(v): return (v >> 16, (v >> 8) & 0xff, v & 0xff)
@@ -24,7 +27,7 @@ def unpack(v): return (v >> 16, (v >> 8) & 0xff, v & 0xff)
 def main():
     stock = "--stock" in sys.argv
     os.makedirs(OUT, exist_ok=True)
-    os.environ["C47GFX_DEPTH"] = "1"; os.environ["C47GFX_POST"] = "16"
+    os.environ["C47GFX_DEPTH"] = DEPTH; os.environ["C47GFX_POST"] = "16"
     try: g = start_early("C1_HongKong/C1_2.zip", GFX, stock, lock=True, cmds=["god 1"])
     finally: os.environ.pop("C47GFX_DEPTH", None); os.environ.pop("C47GFX_POST", None)
     try:

@@ -4,7 +4,7 @@ import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np
 from PIL import Image
-names = ["Wall_56", "Wall_57a", "Ceiling_15", "Floor_53"]
+import c47_tex_policy as P; names = sorted(P.BOOST)
 d = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "mod", "assets", "textures")
 bad = 0
 for n in names:

@@ -88,11 +88,13 @@ unsafe extern "thiscall" fn am_load(this: usize, name: *const u8, a: u32, b: u32
     let last = core::ptr::addr_of_mut!(AM_LAST) as *mut u8;
     let n = if s.len() < 63 { s.len() } else { 63 };
     for i in 0..n { *last.add(i) = s[i]; } *last.add(n) = 0;
+    crate::laptop::lsp_scene_pushed(s);                     // LaptopSpace: a level's own scene = its mission not started
     // loadscreen.rs: the level a load restarts. Menu scenes (OptionsScreen, Intro.zip) have no folder: a load from the
     // pause menu's save screen named "optionsscreen_pre" as its level and showed no loading art (playtest 030)
     if s.iter().any(|&c| c == b'\\' || c == b'/') {
         let lv = core::ptr::addr_of_mut!(AM_LEVEL) as *mut u8;
         for i in 0..n { *lv.add(i) = s[i]; } *lv.add(n) = 0;
+        AM_LSEQ.fetch_add(1, SeqCst);
     }
     AM_SEQ.fetch_add(1, SeqCst);
     if s.len() > 4 && eq_ci(&s[s.len() - 4..], b"_pre") { AM_PRES.fetch_add(1, SeqCst); }
@@ -159,9 +161,16 @@ static AM_SEQ: AtomicUsize = AtomicUsize::new(0);
 static AM_PRES: AtomicUsize = AtomicUsize::new(0);
 /// _Pre scenes pushed so far (checkpoint.rs: a QuitLevel load that never pushed one went the death route).
 pub(crate) fn am_pre_count() -> usize { AM_PRES.load(SeqCst) & 0x7fff_ffff }
+static AM_LSEQ: AtomicUsize = AtomicUsize::new(0);
+/// Level scenes (a name with a folder: a mission, its _Pre / laptop) pushed so far - every start, restart and load of a
+/// mission pushes some; the pause hub / Options / the main menu do not. bomb_save.rs / save_state.rs: a new copy of the
+/// level, even when its 47 got the old one's address (their per-copy pointers and state are dropped then).
+pub(crate) fn am_level_seq() -> usize { AM_LSEQ.load(SeqCst) }
 /// Scenes pushed so far (loadscreen.rs: a read-back once per push).
 pub(crate) fn am_seq() -> usize { AM_SEQ.load(SeqCst) }
 pub(crate) fn am_hooked() -> bool { AM_HOOKED.load(SeqCst) != 0 }
+/// The last scene loaded has a folder (a mission / its laptop), not the pause hub / the main menu (common/clock.rs).
+pub(crate) fn am_last_level() -> bool { unsafe { crate::clock::has_folder(&*core::ptr::addr_of!(AM_LAST)) } }
 /// The last level scene pushed (a name with a folder; menu scenes skipped), lower case; 0 = none yet.
 pub(crate) unsafe fn am_level_scene(out: &mut [u8; 64]) -> usize {
     let last = &*core::ptr::addr_of!(AM_LEVEL);

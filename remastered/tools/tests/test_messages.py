@@ -3,7 +3,8 @@
 C1_2 with c47menu. The plugin draws its own text in the SwapBuffers hook (RenderOpenGL's import): a band across the
 upper middle of the screen changes far more than the rest of the picture when a message appears, and no more than the rest once it is gone:
   1. a message shown through c47menu_toast(7) ("Checkpoint saved", wall-clock 1.5 s)
-  2. holding Left Alt ("Fast forward x4"; FastForwardKey since playtest 006, WM_SYSKEYDOWN) - gone after the key-up
+  2. holding the middle mouse button ("Fast forward x4"; FastForwardKey, middle mouse since 12-23 - Left Alt is Jump) -
+     gone after the button-up
   3. V (camera view): since playtest 015 it shows NO message (counted as frames drawn, since the camera moves too)
 `--wide`: with the widescreen fix at 1280x720. `--stock`: without the plugin (expected to FAIL).
 """
@@ -14,9 +15,10 @@ import headless
 import numpy as np
 
 RUN_ALONE = True      # screenshot diffs: under the full parallel suite captures come back stale / mixed
+MUTATE = [("ini", "c47menu", "Menu", "Messages", "0")]   # lib.rs:631/747: no overlay install
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
-def alt(down):                                       # Left Alt (fast forward): WM_SYSKEYDOWN / WM_SYSKEYUP VK_MENU
-    return (0x0104 if down else 0x0105, 0x12, 1 | (0x38 << 16) | (1 << 29) | (0 if down else 3 << 30))
+def mmb(down):                                       # middle mouse (fast forward): WM_MBUTTONDOWN / WM_MBUTTONUP
+    return (0x0207 if down else 0x0208, 0x10 if down else 0, 0)
 
 def band(im):
     """The message band (rows 10-24 % from the top, middle half) and the rest of the picture, as int arrays."""
@@ -44,8 +46,8 @@ def main():
         g.advance(2); g.press("esc"); g.advance(2)
         # compare shots only a few frames apart (people walk, time passes): appearing = the band changes much more
         # than the rest of the picture; gone = two shots a couple of frames apart agree in the band
-        p0 = g.shot(); headless.u32.PostMessageW(g.hwnd, *alt(True)); g.step(4); ff = g.shot()
-        headless.u32.PostMessageW(g.hwnd, *alt(False)); g.step(4); a0 = g.shot(); g.step(2); a1 = g.shot()
+        p0 = g.shot(); headless.u32.PostMessageW(g.hwnd, *mmb(True)); g.step(4); ff = g.shot()
+        headless.u32.PostMessageW(g.hwnd, *mmb(False)); g.step(4); a0 = g.shot(); g.step(2); a1 = g.shot()
         # the toast: up to 3 tries - right after fast forward, or with people / a car passing, the rest of the picture
         # can change as much as the band in those 3 frames (merged main 2026-12-02: 1970 vs 4148); the clearest counts
         best = None
@@ -57,14 +59,14 @@ def main():
             d = diff(p1, toast)
             if best is None or d[0] - d[1] / 13.3 > best[0][0] - best[0][1] / 13.3: best = (d, diff(c0, c1))
             if d[0] > 150 and d[0] / 0.07 > 10 * d[1] / 0.93: break
-        r = {"fast forward": diff(p0, ff), "T released": diff(ff, a0), "after T up": diff(a0, a1),
+        r = {"fast forward": diff(p0, ff), "released": diff(ff, a0), "after release": diff(a0, a1),
              "toast": best[0], "toast gone": best[1]}
         for k, v in r.items(): print("%-13s text-band px %5d, elsewhere %5d" % (k, v[0], v[1]))
         dens = lambda v: (v[0] / 0.07, v[1] / 0.93)        # changed px per share of the picture
         # (the release frame comes after 4 frames at x4: the whole picture moved, so the band only has to stand out 2x)
         shown = all(r[k][0] > 150 and dens(r[k])[0] > 10 * dens(r[k])[1] for k in ("fast forward", "toast")) \
-            and r["T released"][0] > 150 and dens(r["T released"])[0] > 2 * dens(r["T released"])[1]
-        gone = all(r[k][0] < 40 or dens(r[k])[0] < 3 * dens(r[k])[1] for k in ("after T up", "toast gone"))
+            and r["released"][0] > 150 and dens(r["released"])[0] > 2 * dens(r["released"])[1]
+        gone = all(r[k][0] < 40 or dens(r[k])[0] < 3 * dens(r[k])[1] for k in ("after release", "toast gone"))
         print("shown (band changes >10x the rest) %s, gone again (band changes like the rest) %s" % (shown, gone))
         # 3. V names the view it picked: the camera moves too, so count the overlay's drawn frames instead
         n0 = g.plugin_call(ASI, "c47menu_toast", (0,)) if not stock else 0

@@ -1,4 +1,6 @@
-//! c47menu: fire-mode label (owner's FIXES "Fire mode (X): ... the weapon name shows (semi-auto) / (auto)").
+//! c47menu: the fire mode in the weapon's own name (owner's FIXES "Fire mode (X): ... the weapon name shows
+//! (semi-auto) / (auto)"; playtest 041, Q34: not a separate HUD element, "just text in the weapon text in your
+//! inventory, next to the weapon name").
 //!
 //! The game's own ToggleWeaponMode key (X; HitmanDlc 0xfde7102 sends the item in hand state message 0xb) already
 //! switches an auto-capable gun between single shots and auto. Found statically (tasks/notes/re-weapons.md):
@@ -7,13 +9,20 @@
 //!   through group vfunc 0x4ec = 0xfdaf920, which only toggles when Operation is Fullauto / Fullauto3);
 //! - the weapon group = obj_of(item+0xb9) (item vfunc 0x464 = 0xfdac8d0), a ZITEMGROUPWEAPON (vtable 0xfec827c,
 //!   class id 0x100069) with Operation {Manual, Semiauto, Fullauto, Fullauto3} at +0x138.
-//! So for a gun whose Operation is 2 or 3 (UZI, MP5, ...) this draws "(auto)" / "(semi-auto)" above the weapon box
-//! while it is in hand. ini [Menu] FireModeLabel=1 (0 = off). Drawn from overlay.rs ov_swap (game thread).
+//! The HUD's weapon box is the ZWindows group "ActiveGroup" (in "NEWWeaponDisplay", hud_edges.rs): one ZBUTTON per
+//! inventory item (named after the item, e.g. "SubHKMP5"), each with a ZCHAROBJ "ZTEXT" holding the item's display
+//! name (text pointer at +0x10b, e.g. "MP5"); HitmanDlc 0xfd163b0 shows the one of the item in hand (window vfunc 0x214)
+//! and hides the rest (found with a probe, tasks/notes/sw-firemode.md). So for a gun whose Operation is 2 or 3 (UZI,
+//! MP5, ...) this sets that ZTEXT to "<name> (auto)" / "<name> (semi-auto)" through its own SetText (vfunc 0x4e0,
+//! copies the text), and gives the previous one back its own name when another item comes into the box. The game
+//! draws it in its own font and box: nothing extra on screen. ini [Menu] FireModeLabel=1 (0 = the stock name only).
+//! Called from overlay.rs ov_swap (game thread).
 use crate::*;
 use core::sync::atomic::Ordering::SeqCst;
 
 pub(crate) static mut FM_ON: bool = true;                          // ini FireModeLabel
 const VT_WEAPON_GROUP: usize = 0x0fec827c;                         // ZITEMGROUPWEAPON (ctor 0xfdae920)
+const VT_CHAROBJ: usize = 0x0feb_4b48;                             // ZCHAROBJ (the box's "ZTEXT")
 const ITEM_MODE: usize = 0xfe;
 const ITEM_GROUP_REF: usize = 0xb9;
 const GROUP_OPERATION: usize = 0x138;
@@ -22,10 +31,11 @@ static mut FM_WAIT: u32 = 0;
 static mut FM_ITEM: usize = 0;
 static mut FM_MODE: u32 = 0xffff_ffff;
 
-/// For tests: [0] frames the label was drawn, [1] item in hand, [2] its mode (item+0xfe), [3] the gun's Operation
-/// (-1 = not a weapon), [4] mode changes seen, [5] 1 = "(auto)" was the last label, 2 = "(semi-auto)"
+/// For tests: [0] times the weapon box's name was set with the mode, [1] item in hand, [2] its mode (item+0xfe),
+/// [3] the gun's Operation (-1 = not a weapon), [4] mode changes seen, [5] 1 = " (auto)" was the last set, 2 =
+/// " (semi-auto)", [6] the weapon box ZTEXT we set (0 = none now), [7] the ActiveGroup it is in
 #[no_mangle]
-pub static mut c47menu_fm: [i32; 6] = [0, 0, 0, -1, 0, 0];
+pub static mut c47menu_fm: [i32; 8] = [0, 0, 0, -1, 0, 0, 0, 0];
 
 unsafe fn dbg(i: usize) -> *mut i32 { (core::ptr::addr_of_mut!(c47menu_fm) as *mut i32).add(i) }
 
@@ -162,28 +172,171 @@ pub(crate) unsafe fn fm_armed_tick() {
     *crate::camera::cam_slot(13) = v;
 }
 
-pub(crate) unsafe fn fm_draw(g: &Gl, hdc: usize) {
-    if !FM_ON && FM_PLAY.is_none() { return; }                     // the click works with the label off too
+// ---------------------------------------------------------------- X every time (playtest 042: "jammed")
+// Owner 042 (12:34): auto -> semi works, then after a couple of switches X stops switching back. Cause: X goes to the
+// item as state message 0xb through item vfunc 0x4a8 = HitmanDlc 0xfdad3e0, which returns at once when the item's
+// state (+0xcd) already IS the one asked for - except 5 (fire) and 0xc (release trigger), which always run. The toggle
+// leaves the state at 0xb, so the next X without a shot in between is dropped; a shot (5, then 0xc) let it work
+// again - the "jam that fixes itself" of FIXES. Fix: at 0xfdad40b (`cmp [esi+0xcd],ebx ; jne 0xfdad429`) a stub makes
+// 0xb run every time too (on to 0xfdad429, the normal path, as for a new state). The handler's case 0xb only flips
+// item+0xfe (group vfunc 0x4ec), so a repeat is a repeat toggle and nothing else.
+// ini [Menu] FireModeToggleFix=1 (0 = stock). Tests: c47menu_fm_fix() = repeat X presses let through.
+const TG_SITE: usize = 0x0fda_d40b;
+const TG_ORIG: [u8; 8] = [0x39, 0x9e, 0xcd, 0x00, 0x00, 0x00, 0x75, 0x16];
+const TG_NEW: usize = 0x0fda_d429;                                  // the normal path (the state handler runs)
+const TG_SAME: usize = 0x0fda_d413;                                 // same state: return 1
+static TG_FIXED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static TG_ON: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static TG_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// Tests: X state messages (0xb) that reached the item (0xfdad3e0), repeats or not.
+#[no_mangle]
+pub extern "system" fn c47menu_fm_calls() -> usize { TG_CALLS.load(SeqCst) }
+/// Tests: repeat X presses the stub let through | 1 << 31 when the patch is in.
+#[no_mangle]
+pub extern "system" fn c47menu_fm_fix() -> usize { TG_FIXED.load(SeqCst) & 0x7fff_ffff | TG_ON.load(SeqCst) << 31 }
+
+pub(crate) unsafe fn fm_toggle_hook(mem: *mut u8, dlc: usize, vprot: FnVirtualProtect, fic: usize, gpi: usize) -> bool {
+    if gpi == 0 || mem.is_null() { return false; }
+    let f: FnGetPrivateProfileIntA = core::mem::transmute(gpi);
+    if f(b"Menu\0".as_ptr(), b"FireModeToggleFix\0".as_ptr(), 1, core::ptr::addr_of!(INI) as *const u8) == 0 { return false; }
+    let site = rb(TG_SITE, PREF_BASE, dlc);
+    if !same(site as *const u8, &TG_ORIG) { return false; }            // unknown game version
+    let code = mem as usize;
+    let mut c = Code { b: [0; 512], n: 0 };
+    let rel = |c: &Code, to: usize| (to as i32 - (code + c.n + 4) as i32).to_le_bytes();
+    c.put(&[0x83, 0xfb, 0x0b]);                                      // cmp ebx,0xb  (ToggleWeaponMode)
+    c.put(&[0x75, 0x00]); let j1 = c.n;                              // jne stock
+    c.put(&[0xff, 0x05]); c.u32(TG_CALLS.as_ptr() as usize);         // inc [TG_CALLS]
+    c.put(&[0x39, 0x9e, 0xcd, 0x00, 0x00, 0x00]);                    // cmp [esi+0xcd],ebx
+    c.put(&[0x0f, 0x85]); let r = rel(&c, rb(TG_NEW, PREF_BASE, dlc)); c.put(&r);   // jne new (a first X: as stock)
+    c.put(&[0xff, 0x05]); c.u32(TG_FIXED.as_ptr() as usize);         // inc [TG_FIXED]  (a repeat X: stock dropped it)
+    c.put(&[0xe9]); let r = rel(&c, rb(TG_NEW, PREF_BASE, dlc)); c.put(&r);         // jmp new
+    let stock = c.n; c.b[j1 - 1] = (stock - j1) as u8;
+    c.put(&[0x39, 0x9e, 0xcd, 0x00, 0x00, 0x00]);                    // cmp [esi+0xcd],ebx
+    c.put(&[0x0f, 0x85]); let r = rel(&c, rb(TG_NEW, PREF_BASE, dlc)); c.put(&r);   // jne new
+    c.put(&[0xe9]); let r = rel(&c, rb(TG_SAME, PREF_BASE, dlc)); c.put(&r);        // jmp same
+    for i in 0..c.n { *mem.add(i) = c.b[i]; }
+    let mut j = [0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x90];
+    j[1..5].copy_from_slice(&((code as i32) - (site as i32 + 5)).to_le_bytes());
+    let ok = write(site as *mut u8, &j, vprot, fic);
+    if ok { TG_ON.store(1, SeqCst); }
+    ok
+}
+
+// ---------------------------------------------------------------- the box's name text
+static mut FT_GROUP: usize = 0;                                     // ActiveGroup
+static mut FT_OBJ: usize = 0;                                       // the ZTEXT we set (the item in hand's)
+static mut FT_ITEM: usize = 0;                                      // the item it was found for
+static mut FT_ORIG: [u8; 64] = [0; 64];                             // its own text
+static mut FT_BUF: [u8; 96] = [0; 96];
+static mut FT_FRAME: u32 = 0;                                       // frames drawn (fm_draw calls)
+static mut FT_FIND_AT: u32 = 0;
+
+unsafe fn ft_name_is(p: usize, s: &[u8]) -> bool {                  // window name (+0x34) == s (s without the 0)
+    let nm = u32at(p + 0x34);
+    ok(nm, s.len() + 1) && core::slice::from_raw_parts(nm as *const u8, s.len()) == s && *((nm + s.len()) as *const u8) == 0
+}
+
+/// The C string at the ZTEXT's text pointer (empty if unreadable).
+unsafe fn ft_text(o: usize) -> &'static [u8] {
+    let t = u32at(o + 0x10b);
+    if !ok(t, 1) { return &[]; }
+    let mut n = 0;
+    while n < 63 && ((t + n) & 0xfff != 0 || ok(t + n, 1)) && *((t + n) as *const u8) != 0 { n += 1; }   // ok() again only on a new page
+    core::slice::from_raw_parts(t as *const u8, n)
+}
+
+unsafe fn ft_set(o: usize, s: &[u8]) {
+    let b = &mut *core::ptr::addr_of_mut!(FT_BUF);
+    let n = s.len().min(b.len() - 1);
+    b[..n].copy_from_slice(&s[..n]); b[n] = 0;
+    let f: unsafe extern "thiscall" fn(usize, *const u8, usize) -> u8 = core::mem::transmute(u32at(u32at(o) + 0x4e0));
+    f(o, b.as_ptr(), 0);
+}
+
+/// Our ZTEXT still there: a ZCHAROBJ whose button is shown in the weapon box.
+unsafe fn ft_valid(nv: &Nav, o: usize) -> bool {
+    if o == 0 || !ok(o, 0x10f) || u32at(o) != rl(nv, VT_CHAROBJ) { return false; }
+    let b = u32at(o + 0x44);
+    ok(b, 0x48) && u32at(b + 0x44) == FT_GROUP && u32at(b + 0x3c) & SHOWN != 0
+}
+
+/// The shown item's ZTEXT in the weapon box (one object-table scan; at most every 8 frames while it isn't there - in
+/// frames, not ms: a probe in lockstep drew 60 frames inside one 250 ms wait and the name stayed plain).
+unsafe fn ft_find(nv: &Nav) -> usize {
+    if FT_FIND_AT != 0 && FT_FRAME.wrapping_sub(FT_FIND_AT) < 8 { return 0; }
+    FT_FIND_AT = FT_FRAME | 1;
+    if FT_GROUP == 0 || !ok(FT_GROUP, 0x48) || !ft_name_is(FT_GROUP, b"ActiveGroup") {
+        FT_GROUP = 0;
+        let mut g = 0usize;
+        for_objects(nv, &mut |p| {
+            if g == 0 && ft_name_is(p, b"ActiveGroup") {
+                let par = u32at(p + 0x44);
+                if ok(par, 0x48) && ft_name_is(par, b"NEWWeaponDisplay") { g = p; }
+            }
+        });
+        if g == 0 { return 0; }
+        FT_GROUP = g;
+    }
+    let vt = rl(nv, VT_CHAROBJ);
+    let mut found = 0usize;
+    for_objects(nv, &mut |o| {
+        if found == 0 && u32at(o) == vt && ft_valid(nv, o) { found = o; }
+    });
+    found
+}
+
+/// The item's own name back (the text we set, else leave whatever the game put there since).
+unsafe fn ft_restore(nv: &Nav) {
+    let o = FT_OBJ; FT_OBJ = 0; *dbg(6) = 0;
+    if o == 0 || !ok(o, 0x10f) || u32at(o) != rl(nv, VT_CHAROBJ) { return; }
+    let orig = &*core::ptr::addr_of!(FT_ORIG);
+    let n = orig.iter().position(|&c| c == 0).unwrap_or(0);
+    let cur = ft_text(o);
+    if cur.len() > n && cur[..n] == orig[..n] && (cur[n..] == *b" (auto)" || cur[n..] == *b" (semi-auto)") { ft_set(o, &orig[..n]); }
+}
+
+/// Every frame with an auto-capable gun in hand: its name in the weapon box carries the mode.
+unsafe fn ft_update(nv: &Nav, it: usize, mode: u32) {
+    if FT_OBJ != 0 && (FT_ITEM != it || !ft_valid(nv, FT_OBJ)) { ft_restore(nv); }
+    if FT_OBJ == 0 {
+        let o = ft_find(nv);
+        if o == 0 { return; }
+        // its own name: the text now, without a mode we added before (a restore that couldn't run)
+        let mut cur = ft_text(o);
+        for sfx in [&b" (auto)"[..], &b" (semi-auto)"[..]] {
+            if cur.len() > sfx.len() && cur.ends_with(sfx) { cur = &cur[..cur.len() - sfx.len()]; }
+        }
+        if cur.is_empty() || cur.len() > 60 { return; }
+        let orig = &mut *core::ptr::addr_of_mut!(FT_ORIG);
+        orig[..cur.len()].copy_from_slice(cur); orig[cur.len()] = 0;
+        FT_OBJ = o; FT_ITEM = it;
+    }
+    let orig = &*core::ptr::addr_of!(FT_ORIG);
+    let n = orig.iter().position(|&c| c == 0).unwrap_or(0);
+    let (sfx, id): (&[u8], i32) = if mode == 2 { (b" (auto)", 1) } else { (b" (semi-auto)", 2) };
+    let mut want = [0u8; 80];
+    want[..n].copy_from_slice(&orig[..n]); want[n..n + sfx.len()].copy_from_slice(sfx);
+    let want = &want[..n + sfx.len()];
+    *dbg(6) = FT_OBJ as i32; *dbg(7) = FT_GROUP as i32;
+    if ft_text(FT_OBJ) != want {                                    // only on a change (X, a new gun, the game reset it)
+        ft_set(FT_OBJ, want);
+        *dbg(0) += 1; *dbg(5) = id;
+    }
+}
+
+pub(crate) unsafe fn fm_draw(_g: &Gl, _hdc: usize) {
+    if !FM_ON && FM_PLAY.is_none() { return; }                     // the click works with the name text off too
     let nv = match &NAV { Some(n) => n, None => return };
     if TICKS.is_none() { return; }
-    let (it, mode, op) = match fm_gun(nv) { Some(x) => x, None => { FM_ITEM = 0; *dbg(3) = -1; return; } };
+    FT_FRAME = FT_FRAME.wrapping_add(1);
+    let gun = fm_gun(nv);
+    let (it, mode, op) = match gun { Some(x) => x, None => { FM_ITEM = 0; *dbg(3) = -1; if FM_ON { ft_restore(nv); } return; } };
     *dbg(1) = it as i32; *dbg(2) = mode as i32; *dbg(3) = op as i32;
-    if op < 2 || op > 3 { FM_ITEM = it; return; }                  // single-shot guns: nothing to toggle
+    if op < 2 || op > 3 { FM_ITEM = it; if FM_ON { ft_restore(nv); } return; }   // single-shot guns: nothing to toggle
     if it != FM_ITEM || mode != FM_MODE {
         if it == FM_ITEM && FM_MODE != 0xffff_ffff { *dbg(4) += 1; fm_click(); }   // X on the same gun: the click
         FM_ITEM = it; FM_MODE = mode;
     }
-    if !FM_ON { return; }
-    if laptop_up() { return; }                                     // playtest 007: it showed over the laptop (C4_3)
-    if HUD_OFF.load(SeqCst) == 1 { return; }                       // F4: HUD off
-    let (text, id): (&[u8], i32) = if mode == 2 { (b"(auto)\0", 1) } else { (b"(semi-auto)\0", 2) };
-    let mut r = [0i32; 4];
-    let w = (g.win_from_dc)(hdc);
-    if w == 0 || (g.client_rect)(w, &mut r) == 0 || r[2] < 64 || r[3] < 48 { return; }
-    let (cw, ch) = (r[2] as f32, r[3] as f32);
-    // the weapon box is laid out at x = width - 175 of the HUD's 640x480-style frame (c47hud), bottom right:
-    // the label goes just above it, right side of the screen
-    let s = ch / 480.0;
-    ov_draw_pos(g, hdc, text, Some(cw - 175.0 * s), Some(ch - 96.0 * s), (0.92, 0.92, 0.88), 0.8);
-    *dbg(0) += 1; *dbg(5) = id;
+    if FM_ON { ft_update(nv, it, mode); }
 }

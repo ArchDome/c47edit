@@ -10,6 +10,7 @@ binding (owner, 2026-12-06; c47menu keys_page.rs, options.rs page 4).
    (screenshot tools/test-results/keys_page.png; text pixels in both columns). A click on "Camera distance" then J
    rebinds it there (page, plugin, ini).   exit 0 = pass
 """
+import contextlib
 import os, sys, re, glob, shutil, struct
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
@@ -18,6 +19,7 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "OptionsRows", "0")]   # tests/mutate.py: lib.rs:699 op_init (batch 6 notes; the rows export itself has no switch)
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "keys_page_plugin")
 SRC = os.path.join(os.path.dirname(TOOLS), "plugins", "c47menu", "src")
@@ -38,14 +40,18 @@ KEY_ROWS = {
     "HUDToggleKey": ("Show / hide HUD", 0x73), "CheckpointSaveKey": ("Quicksave", 0x74),
     "CheckpointLoadKey": ("Quickload", 0x78), "SaveMenuKey": ("Save / load screen", 0x75),
     "QuickRestartKey": ("Restart (press twice)", 0x7a), "CrouchKey": ("Crouch (hold)", 0x11),
-    "DragKey": ("Drag body", 0x42), "TakeClothesKey": ("Take clothes", 0x54), "BulletTimeKey": ("Bullet time", 0x46),
-    "FastForwardKey": ("Fast forward (hold)", 0xa4), "DualKey": ("Dual weapons (with a slot)", 0x09),
+    "DragKey": ("Drag body", 0x42), "TakeClothesKey": ("Take clothes", 0x54), "BulletTimeKey": ("Focus (slow-mo)", 0x46),
+    "FastForwardKey": ("Fast forward (hold)", 0x04),   # middle mouse (12-23)
+    "JumpKey": ("Jump", 0xa4),                           # jump.rs, Left Alt (12-23)
+    "DualKey": ("Dual weapons (with a slot)", 0x09),
     **{"Quick%dKey" % i: ("Weapon slots", None) for i in range(1, 8)},
     "Quick8Key": ("Binoculars", 0x39),                   # playtest 018: 9 = binoculars (quick slot 8)
     "OverlayKey": ("Debug overlay (Ctrl+Shift)", None),  # only with [Menu] PlaytestDebug=1
     "SnapshotKey": ("Playtest snapshot", None),          # only with [Menu] PlaytestDebug=1
     "GradeToggleKey": ("Colour grade on / off", 0x76),   # colour grade debug keys (Ctrl+F8 = CRT preset)
     "GradeStrengthKey": ("Grade strength / CRT", 0x77),
+    "PerfOverlayKey": ("Performance readout", 0x50),    # perf.rs, P (2026-12-20)
+    "DrawDistanceLessKey": ("Draw distance: less", 0xdb), "DrawDistanceMoreKey": ("Draw distance: more", 0xdd),   # draw_dist.rs, [ ]
     "Coin.Key": ("Throw a coin", 89),                   # only with [Coin] Enabled=1
 }
 # the game's own actions the mod changes: Hitman.cfg action -> row (only listed when the feature is on)
@@ -54,7 +60,7 @@ CFG_ROWS = {"EmptyHands": "Holster", "ToggleWeaponMode": "Fire mode (semi / auto
 FIXED = {"Run on / off": "Caps Lock", "Turn left / right": "Mouse 4 / 5", "Next / previous item": "Mouse wheel"}
 
 # the plugin's own key names (options.rs vk_name) for what the test uses
-VK_NAMES = {0x09: "Tab", 0x10: "Shift", 0x11: "Ctrl", 0xa4: "L Alt", **{0x70 + i: "F%d" % (i + 1) for i in range(12)},
+VK_NAMES = {0x04: "MMB", 0x09: "Tab", 0x10: "Shift", 0x11: "Ctrl", 0xa4: "L Alt", 0xdb: "[", 0xdd: "]", **{0x70 + i: "F%d" % (i + 1) for i in range(12)},
             **{c: chr(c) for c in range(0x30, 0x3a)}, **{c: chr(c) for c in range(0x41, 0x5b)}}
 SC_NAMES = {2: "1", 3: "2", 4: "3", 5: "4", 6: "5", 7: "6", 8: "7", 9: "8", 10: "9", 11: "0", 16: "Q", 17: "W", 18: "E",
             19: "R", 20: "T", 21: "Y", 22: "U", 23: "I", 24: "O", 25: "P", 30: "A", 31: "S", 32: "D", 33: "F", 34: "G",
@@ -87,6 +93,9 @@ def main():
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f:
         f.write("[Menu]\nLean=1\n" + "".join("%s=%d\n" % (k, v) for k, v in custom.items() if k != "HUDToggleKey")
                 + "[HUD]\nHUDToggleKey=%d\n[Coin]\nEnabled=1\nKey=85\n" % custom["HUDToggleKey"])
+    cfg = os.path.join(headless.GAME, "Hitman.cfg"); cfg_keep = open(cfg, "rb").read()   # the plugin writes key changes here: put it back
+    keys = contextlib.ExitStack()    # the plugin takes its keys from Hitman.cfg (native keys): bind there, restored at the end
+    keys.enter_context(headless.cfg_keys({"RRCameraDistance": 0x47, "RRHideHUD": 0x76, "RRCrouch": 0x10}))
     asi = os.path.join(PLUG, "c47menu.asi")
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, text=True, plugins=[asi])
     try:
@@ -126,11 +135,23 @@ def main():
             if rows.get(label) != want: bad.append("%s: %r, want %r" % (label, rows.get(label), want))
         print("wrong or missing:", bad)
         res["every key, current binding"] = not bad
-        # rebind on the page: click "Camera distance" (left column, 4th row), press J -> the page, the plugin and the ini
+        # rebind on the page: click "Camera distance", press J -> the page, the plugin and the ini.
+        # The row is clicked where the plugin drew it (c47menu_op_rows: page row i = id 200 + i, menu 640x480 units),
+        # as test_native_keys_clear does. A fixed 16 px row pitch hit the row below once the page reached 31 rows
+        # (13.6 px each since the Performance readout row, d80ed59) and rebound Switch shoulder instead (Q13).
         names = [l.split("=", 1)[0] for l in text.split("\n") if "=" in l]
-        i = names.index("Camera distance"); half = (len(names) + 1) // 2
-        cx, cy = (150, 90 + 16 * i + 8) if i < half else (450, 90 + 16 * (i - half) + 8)
-        g.menu_click(cx, cy); g.advance(0.5)
+        i = names.index("Camera distance")
+        m = g.plugin_call(asi, "c47menu_op_rows", (buf, 100, 0))
+        v = struct.unpack("<%df" % (5 * min(m, 100)), g.p.read(buf, 20 * min(m, 100)))
+        rects = {int(v[5 * k]): v[5 * k + 1:5 * k + 5] for k in range(min(m, 100))}
+        if 200 + i in rects:
+            x0, y0, x1, y1 = rects[200 + i]
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            print("Camera distance = page row %d of %d, drawn at (%.1f, %.1f)-(%.1f, %.1f); click (%.1f, %.1f)" % (
+                i, len(names), x0, y0, x1, y1, cx, cy))
+            g.menu_click(cx, cy); g.advance(0.5)
+        else:                         # nothing drawn there to click: the capture stays unarmed -> FAIL below
+            print("no drawn rect for page row %d (Camera distance): row ids %s - nothing clicked" % (i, sorted(rects)))
         waiting = (opt() >> 12) & 0xf
         headless.Game.KEYS.setdefault("j", (0x4a, 0x24))
         g.press("j"); g.advance(0.5)
@@ -151,6 +172,8 @@ def main():
         res["alive"] = g.alive()
     finally:
         g.close()
+        open(cfg, "wb").write(cfg_keep)
+        keys.close()
     for k, v in res.items(): print("%-30s %s" % (k, "ok" if v else "FAIL"))
     ok = all(res.values())
     print("PASS" if ok else "FAIL")

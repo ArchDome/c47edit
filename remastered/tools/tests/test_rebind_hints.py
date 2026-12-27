@@ -17,6 +17,7 @@ RUN_ALONE = True
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "rebind_hints_plugins")
 KEYS = (207, 250)
+MUTATE = [("ini", "c47menu", "Menu", "KeyHints", "0")]   # tests/mutate.py (lib.rs:657; audit batch 9): coarse, the follow-the-rebind part has no switch
 headless.Game.KEYS.setdefault("g_key", (0x47, 0x22))
 headless.Game.KEYS.setdefault("k_key", (0x4b, 0x25))
 ROW_DRAG, ROW_TAKE = 96 + 26 + 19 * 7 + 9, 96 + 26 + 19 * 8 + 9      # options.rs KP / KROW: the panel's rows 8, 9
@@ -30,6 +31,7 @@ def main():
     for n in ("c47menu.asi", "c47hud.asi"): shutil.copy2(os.path.join(G.PLUGINS, n), os.path.join(PLUG, n))
     with open(os.path.join(PLUG, "c47menu.ini"), "w") as f: f.write("[Menu]\nKeyHints=1\n")
     with open(os.path.join(PLUG, "c47hud.ini"), "w") as f: f.write("[HUD]\nScale=auto\n")
+    cfg = os.path.join(headless.GAME, "Hitman.cfg"); cfg_keep = open(cfg, "rb").read()   # the plugin writes key changes here: put it back
     asi = os.path.join(PLUG, "c47menu.asi")
     g = headless.Game(None, lock=True, timeout=150, own_profile=True, unique_class=True, text=True,
                       plugins=[asi, os.path.join(PLUG, "c47hud.asi")])
@@ -62,6 +64,7 @@ def main():
         res["alive"] = g.alive()
     finally:
         g.close()
+        open(cfg, "wb").write(cfg_keep)
     print(res)
     ok = all(res.values()) and len(res) >= 6
     print("PASS" if ok else "FAIL")

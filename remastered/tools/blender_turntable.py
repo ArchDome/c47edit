@@ -2,10 +2,17 @@
 load screen's spinning object (c47menu loadscreen.rs; packed by tools/turntable_pack.py).
 
 J:\\GameDev\\Blender\\blender.exe -b --factory-startup -P blender_turntable.py -- OUT_DIR MODEL.glb [MODEL2.glb ...]
-    [--drop REGEX] [--frames 48] [--size 256] [--tilt 12] [--key 3.5] [--fill 1.0] [--rim 2.0] [--ambient 0.35] [--mirror]
+    [--drop REGEX] [--dedupe] [--frames 48] [--size 256] [--tilt 12] [--key 3.5] [--fill 1.0] [--rim 2.0] [--ambient 0.35] [--mirror]
   --drop     delete objects whose node name matches (e.g. ^Silencer$: the Silverballer's silencer)
   --align    object / mesh-data name regex whose long axis becomes horizontal (e.g. ^Slide$: the slide = level)
   --tilt     camera elevation in degrees (0 = side-on)
+  --dedupe   in every mesh, of two same-facing coplanar faces that overlap (planes within --dedupe-eps, default 0.05
+             model units) the smaller is lifted --dedupe-lift (0.02) along its normal: the Slide's own duplicates (top of
+             the slide) and the grip medallion's emblem z-fought at every angle (Q30, playtest 041 "shimmers and
+             z-fighting"). Nothing is deleted. Shipped turntable: --dedupe
+  --dist / --only   camera distance in model reaches (default 20; orthographic, so the picture is the same - only the
+             depth values move: tests/test_turntable_zfight.py renders twice and counts the pixels that change = depth
+             fights) / render only these frame numbers ("0,30,60")
   --mirror   mirror the model left-right first: the game's models (c47_to_glb) keep the engine's left-handed axes, so
              the owner's Silverballer.glb renders as its mirror image - "CUSTOM SLIDE" / "CALIBER .45" and the Hitman
              logo on the slide read backwards (playtest 030). Shipped turntable: --mirror.
@@ -26,6 +33,8 @@ ap.add_argument("--align", default=""); ap.add_argument("--tilt", type=float, de
 ap.add_argument("--key", type=float, default=3.5); ap.add_argument("--fill", type=float, default=1.0)
 ap.add_argument("--rim", type=float, default=2.0); ap.add_argument("--ambient", type=float, default=0.35)
 ap.add_argument("--mirror", action="store_true")
+ap.add_argument("--dist", type=float, default=20.0); ap.add_argument("--only", default="")
+ap.add_argument("--dedupe", action="store_true"); ap.add_argument("--dedupe-eps", type=float, default=0.05); ap.add_argument("--dedupe-lift", type=float, default=0.02)
 a = ap.parse_args(argv)
 os.makedirs(a.out, exist_ok=True)
 
@@ -36,6 +45,40 @@ if a.drop:
         if re.search(a.drop, o.name):
             for c in list(o.children_recursive) + [o]: bpy.data.objects.remove(c, do_unlink=True)
 meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+if a.dedupe:
+    # Q30 (playtest 041: the load-screen Silverballer "appears to have shimmers and z-fighting"). "Silverballer Slide.glb"
+    # has faces lying on other faces of the same mesh (the top of the slide; Silverballer.glb's grip medallion too); the depth
+    # test picks a different one at every angle, so a sliver along the slide flickered frame to frame (found by rendering
+    # the same frame at two camera distances: only those pixels change). Pairs of same-facing coplanar faces of one mesh
+    # that overlap (one's centre inside the other, planes within --dedupe-eps world units) are found.
+    import bmesh
+    def inside(p, f):
+        s = None; pts = [v.co for v in f.verts]
+        for i in range(len(pts)):
+            t = (pts[(i + 1) % len(pts)] - pts[i]).cross(p - pts[i]).dot(f.normal)
+            if abs(t) < 1e-9: continue
+            if s is None: s = t > 0
+            elif (t > 0) != s: return False
+        return True
+    for o in meshes:
+        bm = bmesh.new(); bm.from_mesh(o.data); bm.faces.ensure_lookup_table()
+        w = bmesh.new(); w.from_mesh(o.data); w.transform(o.matrix_world); w.faces.ensure_lookup_table()   # judged in world units
+        fs = [(f, f.calc_center_median(), f.calc_area(), {v.index for v in f.verts}) for f in w.faces]
+        small = set()
+        for i, (f, c, ar, vs) in enumerate(fs):
+            for g, cg, ag, vg in fs[i + 1:]:
+                if vs & vg or f.normal.dot(g.normal) < 0.99: continue     # same facing only (back-to-back = a thin plate's two sides)
+                if abs((c - g.verts[0].co).dot(g.normal)) > a.dedupe_eps: continue
+                if inside(c, g) or inside(cg, f): small.add(f.index if ar < ag else g.index)
+        # the smaller face (a decal - the grip medallion's emblem - or a patch) is lifted off the bigger one along its
+        # normal by --dedupe-lift world units: it wins at every angle; nothing is deleted (deleting opened holes)
+        Mi = o.matrix_world.inverted_safe().to_3x3(); lift = {}
+        for i in small:
+            for v in w.faces[i].verts: lift[v.index] = w.faces[i].normal * a.dedupe_lift
+        bm.verts.ensure_lookup_table()
+        for vi, d in lift.items(): bm.verts[vi].co += Mi @ d
+        bm.to_mesh(o.data); o.data.update()
+        print("DEDUPE", o.name, ":", len(small), "of", len(fs), "faces lifted")
 if a.mirror:                                         # x -> -x for the whole model (Blender renders negative scale with the faces right)
     flip = bpy.data.objects.new("mirror", None); bpy.context.scene.collection.objects.link(flip)
     for o in list(bpy.context.scene.objects):
@@ -79,7 +122,7 @@ height = float(max(abs(mn[2]), abs(mx[2])))
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
 bpy.context.scene.collection.objects.link(cam); bpy.context.scene.camera = cam
 cam.data.type = "ORTHO"; cam.data.ortho_scale = 2 * max(reach, height + reach * math.sin(math.radians(a.tilt))) * 1.04
-t = math.radians(a.tilt); dist = 20 * reach
+t = math.radians(a.tilt); dist = a.dist * reach
 cam.location = (0, -dist * math.cos(t), dist * math.sin(t)); cam.rotation_euler = (math.pi / 2 - t, 0, 0)
 cam.data.clip_end = 100 * reach
 
@@ -98,7 +141,7 @@ s.render.film_transparent = True
 s.render.resolution_x = s.render.resolution_y = a.size
 s.render.image_settings.file_format = "PNG"; s.render.image_settings.color_mode = "RGBA"
 s.view_settings.view_transform = "Standard"
-for i in range(a.frames):
+for i in ([int(x) for x in a.only.split(",")] if a.only else range(a.frames)):
     turn.rotation_euler = (0, 0, 2 * math.pi * i / a.frames)
     s.render.filepath = os.path.join(a.out, "frame_%03d.png" % i)
     bpy.ops.render.render(write_still=True)

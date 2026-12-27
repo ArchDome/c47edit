@@ -17,6 +17,7 @@ from test_suspicion import sym
 from test_fp_always_aim import plugin_dir
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "FirstPersonWireBack", "0")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 headless.Game.KEYS.update({"1": (0x31, 0x02)})
 
 def main():
@@ -31,7 +32,7 @@ def main():
         rd = lambda: struct.unpack("<8f", g.p.read(hands, 32))
         h = g.hero(); primed = lambda: g.p.read(h + 0x789, 1)[0]
         g.advance(3.0)
-        import test_garrote_real as T; T.to_wire(g); click(g); g.advance(1.5)   # quick key 1 = the first close-combat row (sword / Persuader since daf41e6)
+        import garrote_setup as T; T.to_wire(g); click(g); g.advance(1.5)   # quick key 1 = the first close-combat row (sword / Persuader since daf41e6)
         g.press("f1"); g.advance(1.5)
         g.shot(os.path.join(out, "before.png"))
         r = wintypes.RECT(); u32.GetClientRect(g.hwnd, ctypes.byref(r)); c = ((r.bottom // 2) << 16) | (r.right // 2)

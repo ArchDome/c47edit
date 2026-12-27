@@ -1,9 +1,9 @@
 """Automated headless test: the invisible walls by water are gone and deep water drowns 47 (switch water_walls:
-tools/rr_water_walls.py moves the walls 10 km down; c47menu Drown=1, plugins/c47menu/src/drown.rs, ends a fall out
+tools/rr_water_walls.py moves the walls 5 km down; c47menu Drown=1, plugins/c47menu/src/drown.rs, ends a fall out
 of the world).
 
 1. Data (no game): in a patched copy of each built level (C1_4, C2_1, C2_2, C4_1-C4_3) every wall rr_water_walls
-   names is 10 km down and nothing else moved (C1_4 22, C2_1 59, C2_2 78, C4 43 each - instances of 8 river tiles,
+   names is 5 km down and nothing else moved (C1_4 20, C2_1 59, C2_2 78, C4 43 each - instances of 8 river tiles,
    which share their position entries), and in C1_4 the 5 garden stream bed pieces alone lost Background 1, after a
    save and reload.
 2. Walking (one game per level, lockstep - the drown check times the fall in game time; `--stock` = walls kept, no
@@ -13,7 +13,7 @@ of the world).
             drowns: c47menu's drown count goes up and his health is 0.
    `--stock` (expected FAIL): the walls stop him on the bank, alive (measured: never > 30 cm below it).
      (One game per level: the mission ends with the drowning, so C1_4 runs twice, garden and sea.)
-   (The Rotterdam quays and the C1_4 catwalk aren't walked: the engine never lets 47 walk off a ledge, walls or not
+   (The Rotterdam quays and the C1_4 catwalk aren't walked: 47 stops at those edges, walls or not
    - tools/scratch/walkoff_probe.py - so only bodies go over there.)
 usage: python test_water_walls.py [--stock] [data] [garden sea river]
 """
@@ -26,12 +26,14 @@ import numpy as np
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 STOCK = "--stock" in sys.argv
+# STOCK: walls kept, no c47menu (the data part is skipped); [Menu] Drown=0: the walls gone but deep water not fatal
+MUTATE = [("const", "STOCK", True), ("ini", "c47menu", "Menu", "Drown", "0")]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 FRESH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "Hitman Codename 47 GOG FRESH")
 CHAPTER = {"C1_4": "C1_HongKong", "C2_1": "C2_RotterdamHarbor", "C2_2": "C2_RotterdamHarbor",
            "C4_1": "C4_ColombianRainForest", "C4_2": "C4_ColombianRainForest", "C4_3": "C4_ColombianRainForest"}
 WALKS = {   # walk: (level, wait s, start, facing deg in x/z: 0 = +x, 90 = +z)
     "garden": ("C1_4", 3.0, (-3100.0, -600.0, 5600.0), 180.0),
-    "sea": ("C1_4", 3.0, (1300.0, 50.0, 8300.0), 90.0),
+    "sea": ("C1_4", 3.0, (-1500.0, 50.0, 8900.0), 90.0),        # left of the entrance (two walls on the far right are back, 2026-12-25)
     "river": ("C4_1", 20.0, (8300.0, 300.0, -11200.0), 0.0),
 }
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -50,8 +52,9 @@ def data():
                 and o.get("Invisible") == 1 and before[i][1] > -500000}
         bg = [o.get("Background") for o in objs]
         n = rr_water_walls.apply(lv, tag)
-        import tempfile
-        t = os.path.join(tempfile.gettempdir(), "c47_test_water_walls_%s.zip" % tag); lv.save(t)
+        # under test-results, not the C: temp folder (lesson 20)
+        os.makedirs(os.path.join(TOOLS, "test-results"), exist_ok=True)
+        t = os.path.join(TOOLS, "test-results", "c47_test_water_walls_%s_%d.zip" % (tag, os.getpid())); lv.save(t)
         lv = S.Level(t); objs = [o for o in lv.objects if o.classname == "ZSTDOBJ"]; os.remove(t)
         moved = {i for i, o in enumerate(objs) if abs(pos(o)[1] - before[i][1]) > 1}
         down = all(abs(before[i][1] - pos(objs[i])[1] - rr_water_walls.DOWN) < 1 for i in want)
@@ -61,8 +64,8 @@ def data():
             rr_water_walls.deep_bed(tag, objs[i]) and objs[i].get("Background") == 0 for i in bed)
         sea = [o for o in objs if rr_water_walls.sea_plane(tag, o)]
         good &= len(sea) == (1 if tag == "C1_4" else 0) and all(o.get("NoWalk") == 0 for o in sea)   # the sea sheet lost NoWalk
-        print("  data %s: %d walls 10 km down (%d position entries moved), other objects moved: %d, floors opened %d%s" % (
-            tag, len(moved & want), n, len(moved - want), len(bed), "" if good else "   <- FAIL"))
+        print("  data %s: %d walls %.0f km down (%d position entries moved), other objects moved: %d, floors opened %d%s" % (
+            tag, len(moved & want), rr_water_walls.DOWN / 100000, n, len(moved - want), len(bed), "" if good else "   <- FAIL"))
         ok &= good
     return ok
 
@@ -98,7 +101,8 @@ def run(walk_name):
             place(g, start, deg); g.advance(1.0); bank = np.array(g.hero_pos()); d0 = drowned()
             tr = walk(g, 30.0, stop=lambda: hp() <= 0); g.advance(2.0); end = np.array(g.hero_pos())
             low = min(float(p[1]) for p in tr + [end]); dead = hp() <= 0; d1 = drowned()
-            good = dead and d1 > d0 and low < bank[1] - 1000
+            # (the sea is fatal from y -800 on, drown.rs; the others only as a fall out of the world)
+            good = dead and d1 > d0 and low < (-790 if walk_name == "sea" else bank[1] - 1000)
             print("  %s %s: bank %s, lowest %.0f, end %s, alive %s, drowned x%d%s" % (
                 tag, walk_name, [round(float(v)) for v in bank], low, [round(float(v)) for v in end], not dead, d1 - d0,
                 "" if good else "   <- FAIL"))

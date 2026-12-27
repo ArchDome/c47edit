@@ -144,7 +144,7 @@ def apply_derringer(zpath, repeat_dir, log=print, fresh=None, shot="beretta"):
     """Shot + empty + reload states for the Derringer of level `zpath` (rewritten in place). Returns a note or ''."""
     shot_wav = beretta_shot(fresh or repeat_dir, repeat_dir) if shot == "beretta" else None
     if shot_wav is None: shot_wav = "Derringer_Shot.wav"
-    if not have([f for f in DR_FILES if f != shot_wav]): return ""
+    if not have([f for f in DR_FILES if f != shot_wav]): return "NO Derringer sounds: not in this installer"
     lv, types, sndr, wav, snds, nid, names = _open(zpath, repeat_dir)
     gun = _gun(lv, "GunDerringer"); deag = _gun(lv, "GunDeserteagle")
     if gun is None or deag is None or wav is None: return ""
@@ -214,7 +214,18 @@ def apply_hero(zpath, repeat_dir, fresh_root, log=print):
     if not os.path.isfile(src_z): return ""
     lv, types, sndr, wav, snds, nid, names = _open(zpath, repeat_dir)
     tsets = sets_of(types["SETC"])
-    if wav is None or any(n == HERO_SET for _, _, n, _ in tsets): return ""
+    if wav is None: return ""
+    # 47's object ("Ground", class ZT1OBJ: SndSetRef SoundSet) names the set; the engine keeps it at hero +0x301c and the
+    # character PlaySound (0x0fdf1800) returns 0 - no sound - while it is 0. The five levels' stock SoundSet is 0, so
+    # copying the set alone left 47 mute (Q36, 2026-12-22: C1_4's PlaySound("*Pain*") returned 0 in the game).
+    heroes = [o for o in lv.objects if o.classname == "ZT1OBJ"]
+    have = next((i for _, i, n, _ in tsets if n == HERO_SET), None)
+    if have is not None:                                # set already there: only link a hero whose SoundSet is 0
+        unlinked = [o for o in heroes if not o.get("SoundSet")]
+        for o in unlinked: o.set("SoundSet", have)
+        if not unlinked: return ""
+        _write(zpath, lv, wav, names)
+        return "47 voice set linked (%d)" % len(unlinked)
     sl, stypes, ssndr, swav, ssnds, _, _ = _open(src_z, repeat_dir)
     sname = {struct.unpack("<I", ssndr.multidata[k])[0]: ssndr.multidata[k + 1].split(b"\0")[0].decode("latin-1")
              for k in range(0, len(ssndr.multidata), 2)}
@@ -260,9 +271,44 @@ def apply_hero(zpath, repeat_dir, fresh_root, log=print):
         types["SETC"].subchunks.append(c)
         row(i, n); return i
     hid = next(i for i, (n, p, s) in sset.items() if n == HERO_SET)
-    copy_set(hid)
+    new = copy_set(hid)
+    for o in heroes:
+        if not o.get("SoundSet"): o.set("SoundSet", new)
     _write(zpath, lv, wav, names)
     return "47 voice set (%d sounds)" % state["n"]
+
+# ---------------------------------------------------------------- C1_2's SWAT radio (no_swat_radio; Q37, owner 041)
+# Owner playtest 041: "C1_2 has a weird glitch that while in combat you can sometimes hear swat audio chatter".
+# Cause (stock data): a ZActionArbiter (members EventGrid, MaxCharInGrid, WarnDist, BCDelay, SNDREF BCSound) plays its
+# BCSound when its group reports a new target - HitmanDlc 0xfd91620: "ReportNewTarget" to every member, then, if
+# BCSound (+0x88) != 0, the geometry's vfunc 0x3b8 plays it at the target (and the warning line
+# AllLevels/Warnings/NearByGuards... is set up). C1_2's four gang arbiters (ActionControllerRed / Blue / BlueExitBoys /
+# Driver: Red Dragon and Blue Lotus, no police or SWAT) have BCSound = "RadioTalk", whose wave is
+# Sound\C5_Sanitarium\Waves\CutScenes\Swat_Com2.wav - C5's SWAT radio. Every other mission's arbiters have 0 (C4_2's
+# one has a Colombian guard's "Caramba"). Fix: BCSound = 0 for an arbiter whose sound's wave is a SWAT / walkie wave,
+# outside chapter 5 (C5_1's SWAT raid keeps its radio).
+SWAT_WORDS = ("swat", "walkie")
+
+def is_swat(text):
+    t = text.lower(); return any(w in t for w in SWAT_WORDS)
+
+def sound_waves(lv):
+    """{sound id: wave name} and {id: name} for the level's sound bank."""
+    _, types, sndr = R.audio(lv)
+    nm = {struct.unpack("<I", sndr.multidata[k])[0]: sndr.multidata[k + 1].split(b"\0")[0].decode("latin-1")
+          for k in range(0, len(sndr.multidata), 2)}
+    return {i: nm.get(struct.unpack("<I", m[0])[0], "?") for i, n, m in R.parse(types["SNDC"], 5)}, nm
+
+def no_swat_radio(lv, tag, log=print):
+    """BCSound -> 0 on arbiters that broadcast a SWAT radio wave (open c47spk Level, not saved). Returns a note or ''."""
+    if tag.upper().startswith("C5"): return ""
+    waves, nm = sound_waves(lv); n = 0
+    for o in lv.objects:
+        if o.classname != "ZActionArbiter": continue
+        v = o.get("BCSound")
+        if v and is_swat(waves.get(v, "") + " " + nm.get(v, "")):
+            o.set("BCSound", 0); n += 1
+    return "SWAT radio off on %d arbiter(s)" % n if n else ""
 
 # ---------------------------------------------------------------- snoring
 SNORE_FILES = ["Snore.wav"]
@@ -271,7 +317,7 @@ SNORE_SECONDS = 6.3                                                             
 
 def apply_snore(zpath, repeat_dir, log=print):
     """Add the sound RR_Snore (quiet, short range) to level `zpath`'s sound bank. Returns a note or ''."""
-    if not have(SNORE_FILES): return ""
+    if not have(SNORE_FILES): return "NO snore sound: Snore.wav is not in this installer"
     lv, types, sndr, wav, snds, nid, names = _open(zpath, repeat_dir)
     if wav is None or any(n == SNORE_NAME for _, n, _ in snds): return ""
     # params = the "Male_DieStrangled" sound's (a character voice), with a lower first value: a quiet sleeper

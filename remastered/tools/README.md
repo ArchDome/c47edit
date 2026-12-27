@@ -38,6 +38,9 @@ Shortcuts (2026-12-02, `--full` turns both off): tests whose inputs are unchange
 Live progress for a dashboard: `test-results/status.json` (`shipstatus.py`). Details: `tasks/notes/ship-speed.md`.
 Since 2026-12-03: a tree changed only in notes / tests / playtest presets keeps the build steps; the test step runs in
 the background beside package + install-check (`--serial`: one after the other).
+`python nightly_run.py YYYYMMDD` (the nightly QA routine, `tasks/routines/c47-nightly-qa.md`): holds `test-results/ship.lock`
+like a ship (other sessions' game tests wait), waits at most 15 min for running games (never ends one), builds, runs
+`tests/run_all.py` into `test-results/nightly_YYYYMMDD.txt`, releases the lock. Exit 2 = skipped, 3 = build failed.
 
 ## Playtest copy
 `python make_playtest.py new "<title>" [--check]`: fresh GOG copy + `../mod/setup` (widescreen fix, your ini/cfg) +

@@ -13,6 +13,8 @@ import io, json, os, sys, contextlib, hashlib
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
 import c47ed as E, c47lvl as L
+# the bad-op check prints c47ed's refusal ("could not convert string to float: 'x'"): expected, not a failure
+LOG_OK = ["add refuses a bad op refused: could not convert string to float"]
 
 RUNS = os.path.join(TOOLS, "re", "headless_runs")
 J = os.path.join(RUNS, "test_level_journal.json")

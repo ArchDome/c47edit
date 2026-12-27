@@ -12,18 +12,25 @@ A. primed pose (018: "a clear primed pose while G is held"): knife in hand, G he
 B. pitch (018: "can't aim up / throw in a high arc"): the camera looked up (posted mouse move: ~+27 deg) -> the throw's
    elevation = camera pitch + LiftDeg (within 3 deg), clearly above case 2's level-camera throw, and the item flies
    higher: its highest point in flight is >= 120 cm above where it left 47's hand and 60 cm above A's.
-   (Order A, B, C: C1_2's limo cutscene starts ~30 s in and blocks item picks for 15-18 s; C presses through it.)
+   (Order E, A, B, C: C1_2's limo cutscene starts ~30 s in and blocks item picks for 15-18 s; C presses through it.)
 D. G reliability: every release with an item in hand was taken (refused +0 in A-C, why = 0).
+E. focus loss while G is held (bughunt-combat.md #3: the key-up goes to another window): giveall, a knife in hand, G down 1 s
+   (raised, the held pose replaying), then WM_KILLFOCUS -> the hold is let go (dbg[67] +1): no more held-pose
+   replays in the next 1.5 s (was: every frame until G was pressed again), and nothing thrown.
+   [Throw] FocusReset=0 (the old code) -> FAIL.
 --stock: [Throw] HoldPose=0, Pitch=0 -> expected FAIL (no held pose, the throw ignores the camera).
 """
 import os, shutil, struct, sys, math
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS); sys.path.insert(0, HERE)
 import headless
+from headless import u32
 import numpy as np
 from test_throwing_knives import build_level
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47menu", "Throw", "HoldPose", "0"), ("ini", "c47menu", "Throw", "Pitch", "0"),   # batch 13 notes: tasks/notes/audit-batch13.md
+          ("ini", "c47menu", "Throw", "FocusReset", "0")]   # combat-fix: the held pose keeps replaying after focus loss
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "throw_g_plugins")
 for k, v in {"one": (0x31, 0x02), "two": (0x32, 0x03), "three": (0x33, 0x04), "g": (0x47, 0x22)}.items():
@@ -51,7 +58,7 @@ def main():
             def ta():
                 k = g.p.modules()["kernel32.dll"] + headless.Game._k32["GetProcAddress"]
                 base = g.remote.call(k, (g.plugin_handles[asi], g.remote.alloc(b"c47menu_throw\x00")))
-                return struct.unpack("<64I", g.p.read(base, 256)) if base else (0,) * 64
+                return struct.unpack("<68I", g.p.read(base, 272)) if base else (0,) * 68
             in_hand = lambda: g.plugin_call(asi, "c47menu_throw_held")
             def pitch():
                 v = struct.unpack("<16f", g.p.read(fpv, 64))
@@ -75,6 +82,31 @@ def main():
             g.advance(2); g.press("esc"); g.advance(1)
             k0 = ta(); print("installed", k0[8])
 
+            # E. focus lost while G is held - first: later in the run C1_2's cutscene and the A-C throws left quick keys
+            # doing nothing for long stretches (two runs: no item came for 6-8 presses); the knife stays in hand for A
+            # (pick's 1.5 s between presses missed the knife at the start of the run twice: a slow take-out, then the next
+            # press put it away again) - 2.5 s between presses, only while the hand is empty
+            g.advance(1.0)
+            for t in range(10):
+                if in_hand(): break
+                g.press("one"); g.advance(2.5)
+            g.advance(1.0); it = in_hand()
+            print("E. knife in hand %#x" % it)
+            if it:
+                a = ta(); g.key_down("g"); g.advance(1.0); b = ta()
+                u32.PostMessageW(g.hwnd, 0x0008, 0, 0); g.step(2); c = ta()        # WM_KILLFOCUS: the key-up never comes
+                g.advance(1.5); d = ta()
+                print("   G held 1 s: raises +%d, pose replays +%d; focus lost: let go +%d; next 1.5 s: pose replays +%d, "
+                      "throws +%d, taps +%d" % (b[51] - a[51], b[52] - a[52], c[67] - a[67], d[52] - c[52], d[1] - a[1], d[0] - a[0]))
+                res["focus: raised and held before the focus loss"] = b[51] - a[51] == 1 and b[52] - a[52] >= 10
+                res["focus: the hold let go on focus loss"] = c[67] - a[67] == 1 and d[52] - c[52] <= 1
+                res["focus: nothing thrown"] = d[1] == a[1] and d[0] == a[0]
+                # tidy: the key state, and the window active again (WM_ACTIVATEAPP 1, WM_ACTIVATE 1, WM_SETFOCUS)
+                g._keytab(0x47, False)
+                for m, w in ((0x001C, 1), (0x0006, 1), (0x0007, 0)): u32.PostMessageW(g.hwnd, m, w, 0)
+                g.step(2)
+            else: res["knife in hand (E)"] = False
+
             # A. held pose, level camera
             it = pick("one"); print("A. knife in hand %#x, camera pitch %.1f" % (it, pitch()))
             lvl = None
@@ -87,6 +119,7 @@ def main():
                 print("   raises +%d pose replays +%d throws +%d refused +%d why %d; elevation %.1f deg, flight %d ms, v0 %d, "
                       "highest point %+.0f cm over the launch" % (c[51] - a[51], c[52] - a[52], c[1] - a[1], c[2] - a[2], c[48],
                                                                  lvl["e"], c[54], c[55], top))
+                print("   (presses eaten +%d, focus let-gos +%d, clips +%d, taps +%d)" % (c[13] - a[13], c[67] - a[67], c[10] - a[10], c[0] - a[0]))
                 res["hold: one raise"] = c[51] - a[51] == 1
                 res["hold: primed pose held while G is down"] = c[52] - a[52] >= 40
                 res["hold: thrown"] = c[1] - a[1] == 1 and c[2] == a[2]
@@ -130,7 +163,7 @@ def main():
     finally:
         if os.path.exists(path): os.remove(path)
     print(res)
-    ok = all(res.values()) and len(res) >= 12
+    ok = all(res.values()) and len(res) >= 15
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

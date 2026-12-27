@@ -31,6 +31,10 @@ def check(z):
     waves = R.parse(types["WAVC"], 0); wids = [i for i, n, m in waves]
     nm.update({i: n for i, (n, m) in snds.items()})
     if "Hitman" not in sets: return False, "no Hitman set"
+    # 47 ("Ground", ZT1OBJ SndSetRef SoundSet) must NAME the set: with SoundSet 0 the engine's PlaySound returns 0 even
+    # though the set exists (Q36 2026-12-22: the five patched levels had the set but SoundSet 0 - 47 mute when hit)
+    heroes = [o.get("SoundSet") for o in lv.objects if o.classname == "ZT1OBJ"]
+    if not heroes or any(v != sets["Hitman"][1] for v in heroes): return False, "47's SoundSet %s, Hitman set %d" % (heroes, sets["Hitman"][1])
     sub = lambda n: [nm.get(x) for x in X._set_members(types["SETC"].subchunks[sets[n][0]])]
     top = sub("Hitman")
     if "Hitman_Pain" not in top or "Hitman_Die" not in top: return False, "Hitman members %s" % top
@@ -56,8 +60,11 @@ def check(z):
     if rows.count(b"Hitman") != 1 or rows.count(b"Hitman_Pain") != 1: return False, "SNDR rows %d" % rows.count(b"Hitman")
     return True, "Hitman set: %s; pain %s" % (top, pains)
 
+STOCK = "--stock" in sys.argv   # its --stock as a module switch
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
+
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     os.makedirs(OUT, exist_ok=True)
     root = FRESH if stock else __import__("headless").GAME
     ok = True; n = 0

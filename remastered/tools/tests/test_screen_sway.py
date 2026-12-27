@@ -21,6 +21,7 @@ from gfx_common import GFX
 
 RUN_ALONE = "timing"              # the plugin reads frame time on a 10 ms tick: drifts under parallel load
 VT = 0x0feb1748 - 0x0fcc0000
+MUTATE = [("ini", "c47gfx", "Window", "SwayStrength", "100"), ("env", "C47GFX_SWAY", "0")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 
 def cams(g):
     pat = np.uint32(g.p.modules()["hitmandlc.dlc"] + VT); out = []

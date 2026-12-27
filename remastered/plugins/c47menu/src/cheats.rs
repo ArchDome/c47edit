@@ -30,7 +30,7 @@ const CHEATS: [Cheat; 9] = [
     Cheat { phrase: b"somethingtotakeout", name: b"Turbo x2", on: b"#turbo\0", off: b"#normal\0" },   // the time scale (below)
     Cheat { phrase: b"kimbokastekniv", name: b"Debug mode", on: b"ip_debug 1\0", off: b"ip_debug 0\0" },
     Cheat { phrase: b"gobananas", name: b"Banana pistol", on: b"#banana\0", off: b"#nobanana\0" },   // below
-    Cheat { phrase: b"bullettime", name: b"Endless slow-mo", on: b"#slowinf\0", off: b"#slowfin\0" },   // slowmo.rs SM_INF (playtest 035)
+    Cheat { phrase: b"bullettime", name: b"Endless focus", on: b"#slowinf\0", off: b"#slowfin\0" },   // slowmo.rs SM_INF (playtest 035)
     Cheat { phrase: b"needamedic", name: b"Health and armour restored", on: b"#heal\0", off: b"" },   // one-shot refill (below)
 ];
 
@@ -106,6 +106,7 @@ pub(crate) unsafe fn ch_msg(msg: u32, wp: usize, lp: isize) -> bool {
     if !(0x41..=0x5a).contains(&wp) && msg != 0x0102 || CONSOLE.load(SeqCst) != 0 || !enabled() { return false; }
     let nv = match &NAV { Some(n) => n, None => return false };
     if pointer(nv).is_none() || sus_hero_ptr(nv) == 0 { return false; }   // the laptop / menus in a mission only
+    if crate::window::keys_screen_up() { return false; }                // not where a key is bound or typed (Options...)
     if msg == 0x0102 { return (wp as u8).is_ascii_alphabetic(); }       // their WM_CHAR too
     if msg == 0x0101 || lp & (1 << 30) != 0 { return true; }           // key-up / auto-repeat: taken, not typed
     CH_DBG.fetch_add(1, SeqCst); publish();
@@ -187,6 +188,14 @@ unsafe fn bn_write(o: usize, kind: u8, v: &[u32; 7]) {
     for (k, &f) in bn_offs(kind).iter().enumerate() { ((o + f) as *mut u32).write_unaligned(v[k]); }
 }
 
+/// `o` still has a name of its kind's list: a level change frees the objects in BN_TAB, and a slide's `set` (all zeros)
+/// matches any zeroed memory that took their place.
+unsafe fn bn_named(o: usize, kind: u8) -> bool {
+    let l: &[&[u8]] = match kind { 0 => &BN_MESH, 1 => &BN_SLIDE, _ => &BN_GUN };
+    let nm = u32at(o + 0x34);
+    l.iter().any(|s| cstr_is(nm, s))
+}
+
 unsafe fn bn_frame(nv: &Nav) {
     let want = BANANA.load(SeqCst) != 0;
     let tab = &mut *core::ptr::addr_of_mut!(BN_TAB);
@@ -202,7 +211,7 @@ unsafe fn bn_frame(nv: &Nav) {
         let mut back = 0;
         for e in tab[..*n].iter() {
             let size = if e.kind == 2 { 0x150 } else { 0x8c };
-            if ok(e.o, size) && bn_read(e.o, e.kind) == e.set { bn_write(e.o, e.kind, &e.orig); back += 1; }
+            if ok(e.o, size) && bn_named(e.o, e.kind) && bn_read(e.o, e.kind) == e.set { bn_write(e.o, e.kind, &e.orig); back += 1; }
         }
         *n = 0;
         BN_DONE.store(back << 16, SeqCst);

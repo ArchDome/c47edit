@@ -21,6 +21,7 @@ from test_holster_key import hand_types
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
+MUTATE = [("no_plugin", "c47menu")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 
 def main():
     stock = "--stock" in sys.argv; two = "--two-handed" in sys.argv
@@ -35,6 +36,8 @@ def main():
         from world_items_probe import wrappers
         from item_msg_probe import send
         g.advance(2)
+        if asi and asi not in g.plugin_handles:       # (tests/mutate.py no_plugin: FAIL by the verdict, not a KeyError)
+            raise SystemExit("c47menu not loaded: FAIL")
         h = g.hero()
         items = [w for w in wrappers(g) if w[3] != "ROOT"]
         res = []
@@ -56,6 +59,8 @@ def main():
         # a pickup that put something in his hand must be holstered by Q (or, for a rifle, moved to the left hand)
         tested = [r for r in res if r[0] not in ("-", "InvNothing")]
         ok = bool(tested) and all(r[1] for r in tested)
+    except SystemExit as e:
+        print(e)
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

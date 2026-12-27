@@ -19,6 +19,8 @@ import headless
 import c47spk as S, rr_laptop_mercers as M
 
 RUN_ALONE = True                    # real menu route
+STOCK = "--stock" in sys.argv   # the clean C1_2 laptop (CREDIT) for the run
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 6 notes)
 FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
 OUT = os.path.join(TOOLS, "test-results", "laptop_mercers")
 x0, y0, x1, y1 = M.BOX
@@ -30,7 +32,7 @@ def frame_box(zpath):
     return pal[idx][y0:y1, x0:x1].astype(float)
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     os.makedirs(OUT, exist_ok=True)
     lap = os.path.join(headless.GAME, "C1_HongKong", "C1_2_Laptop.zip")
     new_box, old_box = frame_box(lap), frame_box(os.path.join(FRESH, "C1_HongKong", "C1_2_Laptop.zip"))

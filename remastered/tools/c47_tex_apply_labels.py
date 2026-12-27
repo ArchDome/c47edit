@@ -24,7 +24,7 @@ CHAIN = {"gentle": ["gentle", "lanczos"], "anime": ["realesrgan-x4plus-anime", "
 CATEGORY_CHAIN = {"face/skin": "gentle", "hair": "gentle", "leather": "gentle", "cloth": "anime", "glass": "anime", "water": "anime", "sky": "anime",
                   "paper/text/sign": "nearest", "UI icon": "nearest", "wood": "x4plus", "brick": "x4plus", "concrete": "x4plus", "plaster": "x4plus",
                   "metal": "x4plus", "ground": "x4plus", "gun": "x4plus", "foliage": "x4plus"}
-CHAIN["x4plus2"] = ["x4plus2", "realesrgan-x4plus", "lanczos"]; CHAIN["nearest"] = ["nearest"]
+CHAIN["x4plus2"] = ["x4plus2", "realesrgan-x4plus", "lanczos"]; CHAIN["boost"] = ["boost", "x4plus2", "realesrgan-x4plus", "lanczos"]; CHAIN["nearest"] = ["nearest"]
 CAND_CHAIN = {"x4plus": ["realesrgan-x4plus", "lanczos"], "anime": ["realesrgan-x4plus-anime", "lanczos"], "animevideo": ["realesr-animevideov3", "lanczos"], "lanczos": ["lanczos"]}
 
 def main():

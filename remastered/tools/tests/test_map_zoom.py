@@ -16,6 +16,7 @@ import headless, mem
 from PIL import Image
 
 RUN_ALONE = True      # menu route by keys and cursor (see HEADLESS.md)
+MUTATE = [("ini", "c47menu", "Menu", "LaptopKeys", "0")]   # lib.rs:377 build_map_zoom (no_plugin would crash in plugin_call)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 OUT = os.path.join(TOOLS, "test-results", "map_zoom")
 VT_LOCATION = 0x0feb7798

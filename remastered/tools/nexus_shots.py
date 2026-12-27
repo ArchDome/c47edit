@@ -6,7 +6,7 @@ Shots (all with the HUD scaling plugin, like a player's install):
   laptop         C1_1 laptop shop, scaled to the screen
   warning        C1_4 lobby: a guard's in-world "leave" warning (no dialog cutscene)
   smalltalk      C1_2: a door guard's restored small talk
-  garrote        C1_4 HQ stairs: fibre-wire kill straight into dragging
+  garrote        C1_4 HQ stairs: fibre-wire kill
   views          C1_4 street: over-the-shoulder view, first person mid-shot (c47menu, V)
   clip_fps       animated first-person clip (walk, turn, look up and fire, look down and fire): webp + gif
   lure           C1_2 front door: a silenced shot into the street, the door guards come over to look
@@ -123,7 +123,7 @@ def shot_smalltalk():
         if os.path.exists(path): os.remove(path)
 
 def shot_garrote():
-    import test_garrote_real as T
+    import garrote_setup as T
     def build(path):
         shutil.copy2(os.path.join(headless.GAME, "C1_HongKong", "C1_4.zip"), path); T.place_behind(path, 60.0, True)
     path, rel = private("C1_HongKong", build)
@@ -138,7 +138,6 @@ def shot_garrote():
             u32.PostMessageW(g.hwnd, 0x0201, 1, c); g.advance(2.0)
             shot(g, "garrote_strangle")
             g.advance(2.0); u32.PostMessageW(g.hwnd, 0x0202, 0, c)
-            wait_for(g, r"RRDRAG \d+", 10, "garrote_drag", 1.5)
         finally: done(g)
     finally:
         if os.path.exists(path): os.remove(path)

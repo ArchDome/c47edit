@@ -22,6 +22,7 @@ RUN_ALONE = True
 LEVEL, ROW = "C4_1", 5
 VICTIMS, THIRD = ["ColumbianSoldier_01", "Delegation_Officer"], "Patrol_03_Officer"
 IDX = dict(k_guard=4, k_civ=5, k_target=6, time=11)
+MUTATE = [("ini", "c47menu", "Menu", "Rating", "0")]   # tests/mutate.py (audit batch 9): set-up only, RR_StKDead has no switch
 
 def main():
     stock = "--stock" in sys.argv
@@ -48,7 +49,7 @@ def main():
         call("c47menu_sv_set_difficulty", 0)
         for i in range(6):                                # the briefing laptop still up: power it
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            g.press("esc"); tc.run(g, 5.0)
+            g.briefing_power(); tc.run(g, 5.0)
         tc.run(g, 10.0)
         show("start")
         checks["start clean"] = kills() == 0
@@ -58,7 +59,7 @@ def main():
         for nm in VICTIMS: sal.kill(g, cs[nm])
         tc.run(g, 4.0); show("2 killed")
         checks["two kills"] = kills() == 2
-        sv = lambda: max([os.path.getmtime(p) for p in glob.glob(os.path.join(ts.SAVES, "**", "*_99.sav"), recursive=True)] or [0])
+        sv = lambda: max([os.path.getmtime(p) for p in ts.quick_saves()] or [0])
         m0 = sv()
         for i in range(45):                               # a dialog refuses a save by design: retry
             g.press("f5"); tc.run(g, 1.5)

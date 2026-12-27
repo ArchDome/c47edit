@@ -16,6 +16,8 @@ import c47spk as S
 
 TEST = os.path.join(C47, "build", "Hitman Codename 47 TEST")
 FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
+STOCK = "--stock" in sys.argv   # C3_1 with the playtest 015 count rule: expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 6 notes: tasks/notes/test-audit-antigravity.md)
 
 def counts(lv):
     """(header word 1, face records in XTFP)."""
@@ -45,7 +47,7 @@ def levels():
             yield os.path.relpath(z, TEST), S.Level(z)
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     bad = []; over = []; n = 0
     for name, lv in (stock_level() if stock else levels()):
         if lv.root.find("XTFP") is None: continue

@@ -19,7 +19,9 @@ const VT_EQUIP: usize = 0x0feb_69b0;
 const EQUIP_ACT_FN: usize = 0x0fd3_1670;
 const VT_BUTTON_: usize = 0x0feb_8be8;
 const CMD_PLUS: u32 = 0x4;                           // command id >> 28 of an ammo "+" button
-const LABEL_X: f32 = 500.0;                          // page position: right of the "Ammo" heading (game-checked)
+const LABEL_X: f32 = 500.0;                          // place on the 640x480 page: right of the "Ammo" heading (game-checked);
+                                                     // a wide screen centres the page (dual_buy::shop_origin): up to 043
+                                                     // the label stayed at screen x 500 and left the heading there
 const LABEL_Y: f32 = 104.0;
 const COL: u32 = 0x0090_ff90;                        // 0x00bbggrr: dual_buy's bright "[2x]" green
 const MAX_PRESSES: usize = 400;                      // per row (a step is one clip; the cap is never near this)
@@ -44,12 +46,13 @@ pub(crate) unsafe fn af_init(dlc: usize, vprot: FnVirtualProtect, fic: usize, on
     if write(sa as *mut u8, &(af_activate as usize as u32).to_le_bytes(), vprot, fic) { AF_ON.store(1, SeqCst); }
 }
 
-unsafe extern "thiscall" fn af_activate(this: usize, a: usize) {
-    let orig: unsafe extern "thiscall" fn(usize, usize) = core::mem::transmute(AF_ACT_ORIG.load(SeqCst));
-    orig(this, a);
+unsafe extern "thiscall" fn af_activate(this: usize, a: usize) -> usize {
+    let orig: unsafe extern "thiscall" fn(usize, usize) -> usize = core::mem::transmute(AF_ACT_ORIG.load(SeqCst));
+    let r = orig(this, a);                                       // al = shown (0x0fd31670), kept for the caller
     AF_STATE.store(this, SeqCst);
     // the label is made later (af_tick -> WM_AF): at Activate the page's windows are not laid out yet - a label placed
     // by their offsets then ended up on the first weapon row (test_shop_fill)
+    r
 }
 
 pub(crate) const WM_AF: u32 = 0x8000 + 0x0c4f;           // WM_APP + x: make / place the label (game thread)
@@ -102,11 +105,13 @@ unsafe fn af_label(nv: &Nav, state: usize) {
     // the "Ammo" heading line, made like dual_buy's boxes (nr_text)
     let btn = b[0].0;
     let mut c = btn; let mut par = 0usize; let mut px = 0.0f32; let mut py = 0.0f32;
+    let (ox, oy) = crate::dual_buy::shop_origin(nv);
+    let (lx, ly) = (LABEL_X + ox, LABEL_Y + oy);
     for _ in 0..6 {
         let p = u32at(c + 0x44);
         if !ok(p, 0x48) { break; }
         let (x, y, _) = ancestry(nv, c);                          // p's page position
-        if y <= LABEL_Y - 4.0 && x <= LABEL_X - 4.0 { par = p; px = x; py = y; break; }
+        if y <= ly - 4.0 && x <= lx - 4.0 { par = p; px = x; py = y; break; }
         c = p;
     }
     if par == 0 { return; }
@@ -118,7 +123,7 @@ unsafe fn af_label(nv: &Nav, state: usize) {
     let f: unsafe extern "thiscall" fn(usize, *const u8) -> usize = core::mem::transmute(u32at(u32at(fo) + 0x4b0));
     let font = f(fo, b"BankGothic12\0".as_ptr());
     if font == 0 { return; }
-    let l = nr_text(nv, par, b"RRFill\0", b"[FILL]\0".as_ptr(), font, LABEL_X - px, LABEL_Y - py);
+    let l = nr_text(nv, par, b"RRFill\0", b"[FILL]\0".as_ptr(), font, lx - px, ly - py);
     if l == 0 { return; }
     af_place(nv, l);
     let set_col: unsafe extern "thiscall" fn(usize, u32) = core::mem::transmute(u32at(u32at(l) + 0x488));
@@ -130,7 +135,8 @@ unsafe fn af_label(nv: &Nav, state: usize) {
 /// Keep the label on its page spot (its windows may still move): shift it by the miss.
 unsafe fn af_place(nv: &Nav, l: usize) {
     let (lx, ly, _) = ancestry(nv, l);
-    let (dx, dy) = (LABEL_X - (lx + f32at(l + 8)), LABEL_Y - (ly + f32at(l + 0xc)));
+    let (ox, oy) = crate::dual_buy::shop_origin(nv);
+    let (dx, dy) = (LABEL_X + ox - (lx + f32at(l + 8)), LABEL_Y + oy - (ly + f32at(l + 0xc)));
     if dx.abs() > 0.5 || dy.abs() > 0.5 {
         let pos: [f32; 3] = [f32at(l + 8) + dx, f32at(l + 0xc) + dy, f32at(l + 0x10)];
         let set_pos: unsafe extern "thiscall" fn(usize, *const f32) = core::mem::transmute(u32at(u32at(l) + 0x14c));
@@ -191,6 +197,16 @@ pub extern "system" fn c47menu_ammo_poke_state(p: usize) -> usize { AF_LABEL.sto
 #[no_mangle]
 pub extern "system" fn c47menu_ammo_state() -> usize { AF_STATE.load(SeqCst) }
 
+/// The shown label on the screen (x0, y0, x1, y1): the click test, and a target for the arrows / D-pad (menu.rs nav_step).
+pub(crate) unsafe fn af_rect(nv: &Nav) -> Option<(f32, f32, f32, f32)> {
+    if AF_ON.load(SeqCst) == 0 || AF_STATE.load(SeqCst) == 0 || !laptop_up() { return None; }
+    let l = AF_LABEL.load(SeqCst);
+    if l == 0 || !ok(l, 0x217) || u32at(l) != rl(nv, 0x0feb_4b48) || u32at(l + 0x3c) & SHOWN == 0 { return None; }
+    let (ax, ay, _) = ancestry(nv, l);
+    let (x, y) = (ax + f32at(l + 8), ay + f32at(l + 0xc));
+    Some((x, y, x + 2.0 * f32at(l + 0x20), y + 2.0 * f32at(l + 0x24).max(6.0)))
+}
+
 /// menu_proc: a left click on the shown label fills (game thread).
 pub(crate) unsafe fn af_msg(_h: usize, msg: u32, _wp: usize, _lp: isize) -> Option<isize> {
     if AF_ON.load(SeqCst) == 0 { return None; }
@@ -204,12 +220,10 @@ pub(crate) unsafe fn af_msg(_h: usize, msg: u32, _wp: usize, _lp: isize) -> Opti
     if msg == 0x0202 && AF_EAT_UP.swap(0, SeqCst) != 0 { return Some(0); }
     if msg != 0x0201 || !laptop_up() { return None; }
     let Some(nv) = &NAV else { return None };
-    let (state, l) = (AF_STATE.load(SeqCst), AF_LABEL.load(SeqCst));
-    if state == 0 || l == 0 || !ok(l, 0x217) || u32at(l) != rl(nv, 0x0feb_4b48) || u32at(l + 0x3c) & SHOWN == 0 { return None; }
+    let state = AF_STATE.load(SeqCst);
+    let (x0, y0, x1, y1) = af_rect(nv)?;
     let Some((_, px, py, _)) = pointer(nv) else { return None };
-    let (ax, ay, _) = ancestry(nv, l);
-    let (x, y, hx, hy) = (ax + f32at(l + 8), ay + f32at(l + 0xc), f32at(l + 0x20), f32at(l + 0x24));
-    if px >= x - 4.0 && px <= x + 2.0 * hx + 4.0 && py >= y - 3.0 && py <= y + 2.0 * hy.max(6.0) + 3.0 {
+    if px >= x0 - 4.0 && px <= x1 + 4.0 && py >= y0 - 3.0 && py <= y1 + 3.0 {
         af_fill(nv, state);
         AF_EAT_UP.store(1, SeqCst);
         return Some(0);
@@ -225,7 +239,8 @@ pub extern "system" fn c47menu_ammo_label() -> usize {
         let l = AF_LABEL.load(SeqCst);
         if l == 0 || !ok(l, 0x217) || u32at(l) != rl(nv, 0x0feb_4b48) || u32at(l + 0x3c) & SHOWN == 0 { return 0; }
         let (ax, ay, _) = ancestry(nv, l);
-        let (x, y) = (ax + f32at(l + 8) + f32at(l + 0x20), ay + f32at(l + 0xc) + f32at(l + 0x24));
+        let (ox, oy) = crate::dual_buy::shop_origin(nv);
+        let (x, y) = (ax + f32at(l + 8) + f32at(l + 0x20) - ox, ay + f32at(l + 0xc) + f32at(l + 0x24) - oy);
         (x.max(0.0) as usize) | (y.max(0.0) as usize) << 16
     }
 }

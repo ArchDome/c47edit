@@ -25,6 +25,7 @@ from test_profiles import key_for
 import rr_armory_groups as RA, rr_armory_previews as RP, rr_new_pistols as NP
 import c47lvl as L
 
+MUTATE = [("ini", "c47menu", "Armory", "Enabled", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True
 FRESH = LP.FRESH if os.path.isdir(LP.FRESH) else r"J:\GameDev\C47\Hitman Codename 47 GOG FRESH"
 SRC = os.path.join(FRESH, "C1_HongKong", "C1_3_Laptop.zip")

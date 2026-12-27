@@ -79,6 +79,10 @@ FUNCTION = """
 				TrackLinkObj.DisplayWarning("AllLevels/Warnings/RRAlertDoubt", 1, 0.0, 0.0, 0.0);
 				System.print("RRALERT doubt");
 				bRRAInfo = true;
+				// the hint always comes a poll before he acts: one poll can be 3 s, longer than both times at level 2
+				// (1.5 s) or in a blown outfit (0.8 s), and the two texts came in the same moment (12-25)
+				fRRASusp = fRRASpot / 2.0;
+				return;
 			}
 		}
 		if (fRRASusp > fRRASpot) {

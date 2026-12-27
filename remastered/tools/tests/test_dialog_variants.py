@@ -12,7 +12,11 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import headless, pscr, c47spk as S
 
-REL = os.path.join(C47, "build", "release")
+# the module switch (tests/mutate.py const): the static checks read the CLEAN install's levels (dialog_variants / clone_orders off) instead
+# of build/release (the live part is a compile check of the TEST install either way)
+STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]
+REL = os.path.join(C47, "Hitman Codename 47 GOG FRESH" if STOCK else os.path.join("build", "release"))
 LEVELS = {"C3_BudapestHotel/C3_1.zip": ("fritzfuchs.sdl", ['"C3_1/Dialog/Dentist/2/"', '"C3_1/Dialog/Dentist/3/"']),
           "C5_Sanitarium/C5_2.zip": ("scientist.sdl", ['"C5_2/Dialog/Professor/5/1P"', '"C5_2/Dialog/Professor/6/1P"',
                                                        '"C5_2/Dialog/Professor/8/1P"', "RRCloneSay(iRRClone, sRRAnswer);"])}

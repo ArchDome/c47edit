@@ -13,6 +13,8 @@ Now (plain nested ifs: GSC's && evaluates every operand):
   - cooldown: NewTarget(47) by a guard who sees him and every IsTarget(47) that holds (a guard recognises him) stamp
     scene float RR_ThreatSeenAt (broadcasts reach guards who can't see him: those don't stamp); IsTarget(47) more than COOLDOWN s after the last stamp forgets him (iRefTarget 0: that guard no
     longer attacks 47 on sight in that outfit). Each guard forgets on his own next check. ("RRCOOL" in the log.)
+    An engaged guard (iStatus 1, AttackTarget) forgets only on a check while he does not see 47, and then keeps
+    iRefTarget and only loses the outfit name (object-0 spam, playtest 038 / ab48528).
 Positions: GetObjectPos (cm), horizontal distance; GetDistanceToObject (m) guard -> 47.
 """
 import os
@@ -130,17 +132,21 @@ ISTARGET_NEW = """	function bool IsTarget(int rObject) {
 						Com.SetSceneFloat("RR_ThreatSeenAt", fRRNow);
 					}
 					if (fRRNow - fRRSeen > %.1f) {
-						// not while he sees 47. An engaged guard (iStatus 1) keeps iRefTarget and only loses the outfit: iRefTarget 0
-						// under a running attack made every GetDistanceToObject / GetObjectPos / LockAim in AttackTarget log
-						// "unable to locate object 0" (7448 times in playtest 038) and broadcast target 0 to the other guards
-						if (!bHitmanVisible) {
-							System.print("RRCOOL");
-							if (iStatus == 1) {
+						// An engaged guard (iStatus 1, AttackTarget) forgets only while he does not see 47, and keeps iRefTarget
+						// (he only loses the outfit): iRefTarget 0 under a running attack made every GetDistanceToObject /
+						// GetObjectPos / LockAim in AttackTarget log "unable to locate object 0" (7448 times in playtest 038)
+						// and broadcast target 0 to the other guards (ab48528). A guard not engaged forgets him even on sight
+						// (a guard who never checks while 47 is out of sight would otherwise know him for good).
+						if (iStatus == 1) {
+							if (!bHitmanVisible) {
+								System.print("RRCOOL");
 								sTargetDressName = "";
+								return false;
 							}
-							else {
-								iRefTarget = 0;
-							}
+						}
+						else {
+							System.print("RRCOOL");
+							iRefTarget = 0;
 							return false;
 						}
 					}
@@ -156,11 +162,13 @@ ISTARGET_NEW = """	function bool IsTarget(int rObject) {
 	}
 """ % COOLDOWN
 
+PAIRS = ((FUNCS_ANCHOR, FUNCS + FUNCS_ANCHOR), (EXAMINE_END_OLD, EXAMINE_END_NEW), (LOOK_OLD, LOOK_NEW),
+         (NEWTARGET_OLD, NEWTARGET_NEW), (ISTARGET_OLD, ISTARGET_NEW))
+
 def patch_guard(text):
     nl = "\r\n" if "\r\n" in text else "\n"
     t = text.replace("\r\n", "\n")
-    for old, new in ((FUNCS_ANCHOR, FUNCS + FUNCS_ANCHOR), (EXAMINE_END_OLD, EXAMINE_END_NEW), (LOOK_OLD, LOOK_NEW),
-                     (NEWTARGET_OLD, NEWTARGET_NEW), (ISTARGET_OLD, ISTARGET_NEW)):
+    for old, new in PAIRS:
         assert t.count(old) == 1, ("Guard.sdl not as expected", old[:50], t.count(old))
         t = t.replace(old, new)
     return t.replace("\n", nl)

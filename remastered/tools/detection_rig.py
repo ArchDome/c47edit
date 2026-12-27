@@ -54,7 +54,7 @@ class Rig:
         self.a_sus = sym(g, self.asi, "c47menu_sus"); self.a_spot = sym(g, self.asi, "c47menu_spot")
         self.a_met = sym(g, self.asi, "c47menu_meter")
     def sus(self): return struct.unpack("<16I", self.g.p.read(self.a_sus, 64))
-    def spot(self): return struct.unpack("<16I", self.g.p.read(self.a_spot, 64))
+    def spot(self): return struct.unpack("<20I", self.g.p.read(self.a_spot, 80))   # c47menu_spot[20] (spotting.rs)
     def meter(self): return struct.unpack("<8i", self.g.p.read(self.a_met, 32))
     def close(self): self.g.close()
 
@@ -76,7 +76,7 @@ def place(g, pos, deg=None):
     if deg is None: m = g.p.read(h + 0x8c4, 36)
     else:
         yaw = math.radians(deg - 180.0); c, s = math.cos(yaw), math.sin(yaw)
-        m = struct.pack("<9f", c, 0, s, 0, 1, 0, -s, 0, c)
+        m = struct.pack("<9f", c, 0, s, 0, 1, 0, s, 0, -c)   # mirrored (det -1) like the game's own; -s,0,c stood 47 on his head
     g.remote.call(g.p.u32(g.p.u32(h) + 0x5a0), (g.remote.alloc(m + bytes(16)), g.remote.alloc(struct.pack("<3f", *pos) + bytes(4))), this=h)
 
 def view_dir(g, tlo):

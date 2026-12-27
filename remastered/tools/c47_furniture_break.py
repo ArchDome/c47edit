@@ -8,7 +8,12 @@ The engine already knows how to break a prop (the vases, bottles and mirrors of 
         BrokenGroup (T_REF), RemainsGroup (T_REF), SndSetRef (T_SND), SndRef (T_SND), <end>
   * BrokenGroup = a ZGROUP (Create=1) of piece objects: ZSTDOBJ with routine `ZGEOM_QRigidBody 0`, each with its own mesh in the prop's local frame
     and the prop's position (the pieces are NOT re-centred: they keep the prop's frame, the engine takes the body's centre from the mesh);
-  * RemainsGroup = a ZGROUP (what stays: a stump / empty).
+  * RemainsGroup = a ZGROUP (what stays: a stump / empty);
+  * both groups stand in the level's CLIP tree (things that are made when needed), not among the live objects. The break routine (HitmanDlc
+    0x0fe6b110) makes a copy of the Broken group under the prop's parent's PARENT (so the props go into a group in
+    their room: into_group), at the group's own local position, and pushes every piece of
+    the copy that has not been started yet (geom flag 0x80000). Pieces in the live tree were started with the level and got no push:
+    only the piece the bullet itself hit fell, table legs and chair backs stayed standing (seen in the game, 2026-12-25).
 On a shot the engine shows the pieces and hides the intact mesh (the same code path as the vases: no plugin code is needed for the swap itself).
 This tool builds exactly that around a table / chair: the mesh is split into pieces (connected components - a table is a top and four legs,
 a chair its seat group and back - and then cut at the median of the longest axis until there are `TARGET` pieces), each piece becomes a
@@ -26,6 +31,7 @@ from c47mesh import mesh_raw, has_mesh
 ROOMS = ("C1-4_Restaurant1", "C1-4_Restaurant2", "CenterRoom")
 TARGET = {"Table": 5, "Chair": 4}                 # pieces per prop (at least; a table's components are already 5)
 MAX_PIECES = 8
+GROUP = "RR_Breakable"
 TEMPLATE_SHATTER = "Vase01_00"                    # Default object of a vase group: its Shatter tail (sound refs) is copied
 
 def kind(name):
@@ -88,7 +94,9 @@ def split_faces(mm, target):
     return [p for p in pieces if p]
 
 def build_piece(mm, fids):
-    """-> (verts bytes, tri idx bytes, quad idx bytes, ftx records bytes, uv bytes, n_tex_faces, nv, nq, nt): lightmap bits dropped."""
+    """-> (verts bytes, tri idx bytes, quad idx bytes, ftx records bytes, uv bytes, n_tex_faces, nv, nq, nt): lightmap bits dropped.
+    A lit face gives up its lightmap slot with them (field 3 = 0); a 0xFFFF face keeps its own, because the engine writes default
+    UVs there, and the uv bytes end with room for it (c47mesh.uv2_slots). Without that each piece wrote over the next one's UVs."""
     vid = {}; verts = []
     def vmap(i):
         if i not in vid: vid[i] = len(verts); verts.append(mm.verts[i])
@@ -96,7 +104,7 @@ def build_piece(mm, fids):
     tris = []; quads = []
     for fi in fids:
         v, rec, q = mm.faces[fi]
-        (tris if len(v) == 3 else quads).append(([vmap(i) for i in v], [(rec[0] & ~0xC0) & 0xFFFF] + rec[1:], q))
+        (tris if len(v) == 3 else quads).append(([vmap(i) for i in v], [(rec[0] & ~0xC0) & 0xFFFF] + rec[1:3] + [0 if rec[0] & 0xC0 else rec[3]] + rec[4:], q))
     ordered = tris + quads
     uvs = []; ntex = 0
     for v, rec, q in ordered:
@@ -106,7 +114,7 @@ def build_piece(mm, fids):
     return (b"".join(struct.pack("<3f", *v) for v in verts),
             b"".join(struct.pack("<3H", *[2 * i for i in v]) for v, r, q in tris),
             b"".join(struct.pack("<4H", *[2 * i for i in v]) for v, r, q in quads),
-            b"".join(struct.pack("<6H", *r) for v, r, q in ordered), struct.pack("<%df" % len(uvs), *uvs), ntex, len(verts), len(quads), len(tris))
+            b"".join(struct.pack("<6H", *r) for v, r, q in ordered), struct.pack("<%df" % len(uvs), *uvs) + bytes(32 * sum(1 for v, r, q in ordered if r[3])), ntex, len(verts), len(quads), len(tris))
 
 # ------------------------------------------------------------------ the level edit
 def obj_pos_mtx(lv, o):
@@ -123,9 +131,31 @@ def find_templates(lv):
     if not (shatter and piece and broken and remains): raise ValueError("vase templates not found in this level")
     return shatter[0], piece[0], broken[0], remains[0]
 
+def into_group(lv, T):
+    """Move the props into a group of their own in each room (GROUP, at the room's origin), as the vases stand in "Default": the engine
+    puts the pieces under the parent of the prop's parent. That has to be the room; right in a room it was the whole floor, and nothing appeared."""
+    up = {id(sc): x for x in lv.objects for sc in x.chunk.subchunks}; rooms = []
+    for o in T:
+        if up[id(o.chunk)] not in rooms: rooms.append(up[id(o.chunk)])
+    like = next(x for x in lv.objects if x.name == "Default" and x.classname == "ZGROUP" and x.path[:1] != ["<clip>"] and x.path[-1].startswith("DynShatterVase01"))
+    first = lv.root.find("XTMP").maindata[:16]
+    for room in rooms:
+        g = lv.insert_object(room, GROUP, list(lv.header(like.hoff)), copy.deepcopy(like.dbl), (0.0, 0.0, 0.0), first)
+        for o in T:
+            if up[id(o.chunk)] is room: room.chunk.subchunks.remove(o.chunk); g.chunk.subchunks.append(o.chunk); g.chunk.has_sub = True
+    # (the ids follow at the next insert_object, which numbers the tree as it finds it)
+
+def clip_parent(lv, room, t_broken):
+    """the room's own twin in the clip tree, else (CenterRoom has none) the room there that holds the vase template."""
+    twin = [x for x in lv.objects if x.name == room.name and x.path[:1] == ["<clip>"]]
+    if twin: return twin[0]
+    return next(x for x in lv.objects if x.path == t_broken.path[:-2] and x.name == t_broken.path[-2])
+
 def unique_dbl(lv, o):
     """Give o a DBL of its own (c47spk shares one DBL between objects that had the same one in the file and writes back only the first)."""
-    off = len(lv.dblbuf); lv.dblbuf = lv.dblbuf + lv._raw_dbl(o.dbloff); o.dbloff = off
+    # pdbl too: insert_object appends there, and with only dblbuf longer the next Broken group got the SAME offset as this prop, so 58 of
+    # 59 became a second Shatter object that is never created: a shot table vanished and left nothing (first game run, 2026-12-25)
+    off = len(lv.dblbuf); lv.pdbl.maindata = lv.dblbuf = lv.dblbuf + lv._raw_dbl(o.dbloff); o.dbloff = off
 
 def apply(lv, log=print):
     T = targets(lv)
@@ -137,12 +167,14 @@ def apply(lv, log=print):
     tail = copy.deepcopy(t_shatter.dbl.entries[-5:])         # BrokenGroup, RemainsGroup, SndSetRef, SndRef, <end>
     if [e[0] for e in tail] != [S.T_REF, S.T_REF, S.T_SND, S.T_SND, S.T_END]: raise ValueError("unexpected Shatter tail %s" % [e[0] for e in tail])
     lv.reorder_on_insert = True                              # headers back into depth-first order at save (the engine expects it after mid-tree inserts)
+    unturned = obj_pos_mtx(lv, t_piece)[2]                   # a vase piece is not turned against its group (verify looks at the result)
     mesh_cache = {}                                          # mesh key -> (offsets / counts per piece)
+    rooms = {id(o): [x for x in lv.objects if any(sc is o.chunk for sc in x.chunk.subchunks)][0] for o in T}
+    into_group(lv, T)
     done = []
     R = lambda t: lv.root.find(t)
     for n, o in enumerate(T):
         h, pos, mtx = obj_pos_mtx(lv, o)
-        parent = [x for x in lv.objects if any(sc is o.chunk for sc in x.chunk.subchunks)][0]
         key = tuple(h[6:13]) + (h[14],)
         if key not in mesh_cache:
             mm = read_mesh(lv, o)
@@ -153,7 +185,7 @@ def apply(lv, log=print):
                 voff = len(rev) // 4; rev += vb
                 qoff = len(caf) // 2; caf += qb
                 toff = len(caf) // 2; caf += tb
-                uv1o = len(cvu) // 4; cvu += ub; uv2o = len(cvu) // 4
+                uv1o = len(cvu) // 4; uv2o = uv1o + 8 * ntex; cvu += ub      # the texture UVs, then the lightmap slots
                 ftxo = len(xtf) + 1; xtf += struct.pack("<III", uv1o, uv2o, nt + nq) + rb
                 offs.append((voff, qoff, toff, ftxo, nv, nq, nt)); added += ntex
             for t, d in (("REVP", rev), ("CAFP", caf), ("XTFP", xtf), ("CVUP", cvu)): R(t).maindata = bytes(d)
@@ -163,16 +195,19 @@ def apply(lv, log=print):
         # groups + pieces (inserted as children of the prop's parent / of the Broken group)
         def hdr(tmpl):
             return list(lv.header(tmpl.hoff))
-        broken = lv.insert_object(parent, "Broken_%s_%03d" % (o.name, n), hdr(t_broken), copy.deepcopy(t_broken.dbl), pos, mtx)
+        clip = clip_parent(lv, rooms[id(o)], t_broken)
+        broken = lv.insert_object(clip, "Broken_%s_%03d" % (o.name, n), hdr(t_broken), copy.deepcopy(t_broken.dbl), pos, mtx)
         for j, (voff, qoff, toff, ftxo, nv, nq, nt) in enumerate(offs):
             ph = list(h); ph[1] = 0; ph[6], ph[7], ph[8], ph[9], ph[10], ph[11], ph[12] = voff, qoff, toff, ftxo, nv, nq, nt
-            lv.insert_object(broken, "%s_Piece%02d" % (o.name, j + 1), ph, copy.deepcopy(t_piece.dbl), pos, mtx)
-        remains = lv.insert_object(parent, "Remains_%s_%03d" % (o.name, n), hdr(t_remains), copy.deepcopy(t_remains.dbl), pos, mtx)
+            # at the group's own spot: the group has the prop's position and turn already (with them given twice the pieces lay ~64 m away)
+            lv.insert_object(broken, "%s_Piece%02d" % (o.name, j + 1), ph, copy.deepcopy(t_piece.dbl), (0.0, 0.0, 0.0), unturned)
+        remains = lv.insert_object(clip, "Remains_%s_%03d" % (o.name, n), hdr(t_remains), copy.deepcopy(t_remains.dbl), pos, mtx)
         # the prop itself becomes the Shatter object (own DBL; refs set now - later inserts renumber them like every other reference)
         unique_dbl(lv, o)
         o.dbl.entries[0][2] = "ZSTDOBJ_Shatter 0"
         t = copy.deepcopy(tail); t[0][2] = broken.id; t[1][2] = remains.id
         o.dbl.entries.extend(t)
+        o.dbl.flags |= t_shatter.dbl.flags                   # "has references in it": without it the engine read both groups as 0 (2026-12-25)
         lv.dirty.add(o)
         done.append((o.name, broken.name, len(offs)))
     return done
@@ -184,19 +219,28 @@ def verify(old, new, done):
     if len(new.objects) <= len(old.objects) and done: probs.append("no objects added")
     names = {d[0] for d in done}
     pieces_total = 0
-    byname = collections.defaultdict(list)
-    for o in new.objects: byname[o.name].append(o)
-    oldt = {id(x): x for x in targets(old)}
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "re")); import testcopy; W = testcopy.world_positions(new)
+    up = {id(sc): x for x in new.objects for sc in x.chunk.subchunks}; unturned = obj_pos_mtx(new, find_templates(new)[1])[2]
     for o in new.objects:
         if not (o.dbl.entries and o.dbl.entries[0][2] == "ZSTDOBJ_Shatter 0") or o.name not in names: continue
         if o.dbl.entries[-1][0] != S.T_END or o.dbl.entries[-5][0] != S.T_REF: probs.append("%s: bad tail" % o.name); continue
+        if not o.dbl.flags & 1: probs.append("%s: its references are not marked, the engine reads them as 0" % o.name); continue
         b, r = o.dbl.entries[-5][2], o.dbl.entries[-4][2]
         if b not in new.byid or r not in new.byid: probs.append("%s: refs do not resolve" % o.name); continue
         bg, rg = new.byid[b], new.byid[r]
         if bg.classname != "ZGROUP" or rg.classname != "ZGROUP": probs.append("%s: refs are not groups" % o.name); continue
+        if bg.dbl.entries[0][2] != "" or bg.get("Create") != 1: probs.append("%s: its Broken group has the settings of a %s" % (o.name, bg.dbl.entries[0][2] or "group that is not created")); continue
+        if rg.dbl.entries[0][2] != "" or rg.get("Create") != 1: probs.append("%s: Remains group settings" % o.name); continue
         kids = [x for x in new.objects if any(x.chunk is sc for sc in bg.chunk.subchunks)]
         if len(kids) < 2 or not all(k.dbl.entries[0][2] == "ZGEOM_QRigidBody 0" and has_mesh(new, k) for k in kids): probs.append("%s: pieces" % o.name); continue
         pieces_total += len(kids)
+        if bg.path[:1] != ["<clip>"] or rg.path[:1] != ["<clip>"]: probs.append("%s: its groups are live objects, not clips" % o.name); continue
+        room = up[id(o.chunk)]; g = W[up[id(room.chunk)].id]                    # the copy: under the room's parent, at the group's own position
+        _, bp, bm = obj_pos_mtx(new, bg); _, op, om = obj_pos_mtx(new, o)
+        at = [sum(bp[i] * g[i][j] for i in range(3)) + g[3][j] for j in range(3)]
+        for k in kids:
+            _, kp, km = obj_pos_mtx(new, k)
+            if max(abs(at[j] - W[o.id][3][j]) for j in range(3)) > 0.01 or bm != om or any(kp) or km != unturned: probs.append("%s: pieces do not stand where the prop does" % o.name); break
         # same faces: compare the multiset of (rounded vertex positions) of faces, original vs pieces
         def faces_of(L, ob):
             m = read_mesh(L, ob)

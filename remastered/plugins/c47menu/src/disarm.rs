@@ -13,7 +13,8 @@
 //!   - RR_PickupReq: if that item still lies where it fell (same level parent) within PickupCm of him: +0x7d2 = its ref
 //!     and its lState back to what it was in his hand; his script's drawWeapon -> PullWeapon then takes PullWeapon's
 //!     "he has an item" branch (re-parent to him, vfunc 0x7c4 into the hand) - the SAME gun, no new one. Answer 24.
-//!     Gone (47 took it) -> 23; too far -> 22 with the spot again.
+//!     Gone (47 took it, or it lies more than DeepCm under his feet: it fell into the water or off a ledge) -> 23; too far
+//!     -> 22 with the spot again.
 //! One request per frame per scene int (scripts are global); a request lost to a second guard in the same frame times
 //! out in his script and he keeps his gun (nothing was dropped). Records are forgotten when 47 changes (a load / new
 //! level) - stage 1 does not save disarm state (saves lane 2 is told; tasks/notes/disarm-pickup.md risks).
@@ -34,6 +35,7 @@ pub(crate) static DM_ON: AtomicUsize = AtomicUsize::new(0);
 static mut DM_CHANCE: i32 = 100;
 static mut DM_LEFT: i32 = 0;
 static mut DM_PICKUP_CM: f32 = 250.0;
+static mut DM_DEEP_CM: f32 = 250.0;                       // [Disarm] DeepCm: a gun this far under his feet is gone (Q48)
 static mut DM_LAND_S: f32 = 1.0;
 static mut DM_RESEND_S: f32 = 0.7;
 static mut DM_HERO: usize = 0;
@@ -53,9 +55,10 @@ static mut RECS: [Rec; N] = [R0; N];
 /// [5] pickup requests, [6] re-armed, [7] pickups refused: gone, [8] refused: too far, [9] last dropped item object,
 /// [10] last item ref, [11] last item lState before the drop, [12] last spot x (f32 bits), [13] y, [14] z,
 /// [15] last item vtable, [16] last disarmed TLO, [17] last pickup distance cm, [18] item parent after the drop,
-/// [19] test hits sent
+/// [19] test hits sent, [20] drops not done: the record table was full (N living disarmed guards)
 #[no_mangle]
-pub static mut c47menu_disarm: [u32; 20] = [0; 20];
+pub static mut c47menu_disarm: [u32; 21] = [0; 21];
+const DBG_FULL: usize = 20;
 unsafe fn dbg(i: usize) -> *mut u32 { (core::ptr::addr_of_mut!(c47menu_disarm) as *mut u32).add(i) }
 
 // Skeletons that can't pick their gun up: 47's floor pick-up is copied onto every humanoid NPC skeleton as
@@ -140,7 +143,7 @@ unsafe fn set_scene_int(nv: &Nav, name: &[u8], v: i32) {
     set_i(st, name.as_ptr(), v, 2);
 }
 unsafe fn alive(nv: &Nav, t: usize) -> bool {
-    u32at(t) == rl(nv, VT_TLO) && ok(t, 0xa48) && *((t + 0x76e) as *const u8) != 1 && u32at(t + 0xa43) != 0
+    ok(t, 0xa48) && u32at(t) == rl(nv, VT_TLO) && *((t + 0x76e) as *const u8) != 1 && u32at(t + 0xa43) != 0   // ok() first: kept pointers
 }
 /// The living character a script ref names (the ref may resolve to the TLO itself or to its group).
 unsafe fn tlo_of_ref(nv: &Nav, r: i32) -> usize {
@@ -187,6 +190,10 @@ unsafe fn drop_gun(nv: &Nav, t: usize, now: f32) -> bool {
     if !ok(item, 0xe0) { return false; }
     let vt = u32at(item);
     *dbg(9) = item as u32; *dbg(10) = iref as u32; *dbg(15) = vt as u32; *dbg(16) = t as u32;
+    // the record slot first: with all N in use by living disarmed guards there is none, and the drop is not done (the
+    // caller tells him T_NONE: he keeps his gun). It used to overwrite slot 0, whose guard then never re-armed.
+    let slot = (0..N).find(|&i| RECS[i].tlo == t).or_else(|| (0..N).find(|&i| RECS[i].tlo == 0 || !alive(nv, RECS[i].tlo)));
+    let i = match slot { Some(i) => i, None => { *dbg(DBG_FULL) += 1; return false; } };
     let state0 = u32at(item + 0xcd) as u32;
     let flags0 = u32at(item + 0x3c) as u32;                          // its geom flags in his hand (RB_BITS)
     *dbg(11) = state0;
@@ -213,8 +220,6 @@ unsafe fn drop_gun(nv: &Nav, t: usize, now: f32) -> bool {
     *((t + 0x7da) as *mut u8) = 0;
     let parent = u32at(item + 0x44);
     *dbg(18) = parent as u32;
-    let slot = (0..N).find(|&i| RECS[i].tlo == t).or_else(|| (0..N).find(|&i| RECS[i].tlo == 0 || !alive(nv, RECS[i].tlo)));
-    let i = match slot { Some(i) => i, None => 0 };
     RECS[i] = Rec { tlo: t, iref, item, parent, state0, flags0, drop_at: now, next_send: now + DM_LAND_S, asked: false };
     true
 }
@@ -248,6 +253,10 @@ unsafe fn pickup(nv: &Nav, t: usize) {
         tell(nv, t, T_NONE, root(t)); *dbg(7) += 1; RECS[i] = R0; return;     // 47 (or someone) took it
     }
     let p = item_pos(r.item); let g = root(t);
+    // Q48 (test_water_guns): a gun shot out of his hand at the quay's edge sinks in the harbour; with only the distance
+    // across tested, he stood at the edge over it and got it back from 15 m under the water. Under his feet by more than
+    // DeepCm = gone (he stays unarmed, RRUnarmed), as when 47 took it.
+    if p[1] < g[1] - DM_DEEP_CM { tell(nv, t, T_NONE, root(t)); *dbg(7) += 1; RECS[i] = R0; return; }
     let (dx, dz) = (p[0] - g[0], p[2] - g[2]);
     let d = sqrt(dx * dx + dz * dz);
     *dbg(17) = d as u32;
@@ -360,6 +369,8 @@ pub(crate) unsafe fn da_frame() {
         if r.asked || now < r.next_send { continue; }
         RECS[i].next_send = now + DM_RESEND_S;
         if now > r.drop_at + 15.0 { continue; }                        // he heard us by now (or never will)
+        let f: unsafe extern "fastcall" fn(usize) -> usize = core::mem::transmute(rl(nv, RESOLVE));
+        if f(r.iref) != r.item || !ok(r.item, 0xe0) { RECS[i] = R0; continue; }   // the gun is gone: pickup() then tells him T_NONE
         let p = item_pos(r.item);
         for k in 0..3 { *dbg(12 + k) = p[k].to_bits(); }
         tell(nv, r.tlo, T_SPOT, p);
@@ -518,6 +529,7 @@ pub(crate) unsafe fn da_init() {
     DM_CHANCE = g(b"Chance\0", 100).clamp(0, 100);
     DM_LEFT = (g(b"LeftArm\0", 0) != 0) as i32;
     DM_PICKUP_CM = g(b"PickupCm\0", 250).clamp(50, 2000) as f32;
+    DM_DEEP_CM = g(b"DeepCm\0", 250).clamp(50, 100_000) as f32;
     DM_LAND_S = g(b"LandMs\0", 1000).clamp(0, 5000) as f32 / 1000.0;
     DM_RESEND_S = g(b"ResendMs\0", 700).clamp(100, 5000) as f32 / 1000.0;
     *dbg(0) = 1;

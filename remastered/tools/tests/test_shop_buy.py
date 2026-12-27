@@ -14,7 +14,8 @@ import headless
 
 OUT = os.path.join(TOOLS, "test-results")
 CHECKBOX_X = 150                                         # Equipment page, 640x480 screenshot pixels
-ROWS = {"knife": 130, "wire": 145, "loud_silverballer": 160, "desert_eagle": 175, "silverballer": 190}
+# C1_2's list since the syringe is sold in every shop (8d61930e, 2026-12-23); the row under the Eagle is the silenced Beretta
+ROWS = {"knife": 130, "wire": 145, "syringe": 160, "loud_silverballer": 175, "desert_eagle": 190, "beretta_sd": 205}
 
 def ticked(g, name):
     p = os.path.join(OUT, "shop_buy_%s.png" % name); g.menu_point(320, 330); g.shot(p)    # cursor off the boxes

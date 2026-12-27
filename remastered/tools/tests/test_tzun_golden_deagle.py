@@ -19,7 +19,9 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, TOOLS)
 import c47spk as S, c47_glb as G, rr_detonator_grip as D
 from c47_transplant import find_by_suffix
 
-LEVEL = os.path.join(C47, "build", "release", "C1_HongKong", "C1_4.zip")
+STOCK = "--stock" in sys.argv   # the clean install's C1_4 (tzun_deagle / tzun_golden_deagle off): expected FAIL
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
+LEVEL = os.path.join(C47, "Hitman Codename 47 GOG FRESH" if STOCK else os.path.join("build", "release"), "C1_HongKong", "C1_4.zip")
 forced = "--level" in sys.argv
 if forced: LEVEL = sys.argv[sys.argv.index("--level") + 1]
 cp = configparser.ConfigParser(inline_comment_prefixes=(";",)); cp.read(os.path.join(C47, "mod", "features.ini"))

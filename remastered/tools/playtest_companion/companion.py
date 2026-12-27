@@ -91,6 +91,18 @@ def hhmmss_on(day, s):
         return None
 
 
+def file_when(p, hhmmss):
+    """The time in a file name ('193909') on the file's day; a name that is no time (Antigravity 12-25: hhmmss_on gave
+    None and the event broke) -> the file's own modified time."""
+    t = hhmmss_on(file_day(p), hhmmss)
+    if t is None:
+        try:
+            t = dt.datetime.fromtimestamp(p.stat().st_mtime)
+        except OSError:
+            t = dt.datetime.now()
+    return t
+
+
 def file_day(p):
     try:
         return dt.date.fromtimestamp(p.stat().st_mtime)
@@ -245,14 +257,14 @@ class FeedbackWatcher(threading.Thread):
             m = re.match(r"(\d{3})_(.+)_(\d{6})\.png$", name)
             if m:
                 self.seen_files.add(name)
-                when = hhmmss_on(file_day(p), m.group(3))
+                when = file_when(p, m.group(3))
                 self.emit(Event(when, "snapshot", "Screenshot %s taken (%s)" % (m.group(1), m.group(2)), p,
                                 key="snap:" + name[:-4]))
                 continue
             m = re.match(r"(crash|startup|load_diff)_(\d{6})\.txt$", name)
             if m:
                 self.seen_files.add(name)
-                when = hhmmss_on(file_day(p), m.group(2))
+                when = file_when(p, m.group(2))
                 kind = m.group(1)
                 if kind == "startup":
                     self.emit(Event(when, "launch", "Game launched", p, key="start:" + m.group(2)))
@@ -627,6 +639,7 @@ def run_gui(args):
     def save_now():
         p, cur = state["notes_path"], txt.get("1.0", "end-1c")
         if p and cur != state["saved_text"]:
+            p.parent.mkdir(parents=True, exist_ok=True)   # Feedback/ appears with the first game start (Antigravity 12-25)
             tmp = p.with_name(p.name + ".tmp")
             tmp.write_text(cur, "utf-8")
             os.replace(tmp, p)

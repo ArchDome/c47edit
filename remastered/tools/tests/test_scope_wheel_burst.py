@@ -14,19 +14,20 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); sys
 import headless
 import test_scope_zoom as Z
 RUN_ALONE = False
+MUTATE = [("ini", "c47menu", "Menu", "ScopeWheel", "0")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 
 def post(g, delta, n, frames=1):
     for _ in range(n):
         headless.u32.PostMessageW(g.hwnd, 0x020A, (delta & 0xffff) << 16, 0); g.step(frames)
 
 def binoculars(g, zoom, wheel, walk):
-    g.press("binoculars"); g.advance(1.0)
+    up = Z.binoculars_up(g)
     z0 = zoom()[0]
     post(g, 120, 8); z1 = zoom()[0]; g.advance(0.5); z2 = zoom()[0]
     post(g, -30, 4); g.step(2); z3 = zoom()[0]; g.advance(0.5); z4 = zoom()[0]
     print("binoculars: zoom %.3f; 8 fast notches up -> %.3f, 0.5 s later %.3f; 4 x delta -30 -> %.3f, 0.5 s later %.3f"
           % (z0, z1, z2, z3, z4))
-    return z0 == z0 and z1 < z0 and z2 < z1 - 0.05 and abs(z4 - z3) < 0.002
+    return up and z0 == z0 and z1 < z0 and z2 < z1 - 0.05 and abs(z4 - z3) < 0.002
 
 def sniper(g, zoom, wheel, walk):
     given = Z.give(g, "RifleR93Tactical"); g.advance(1.0)

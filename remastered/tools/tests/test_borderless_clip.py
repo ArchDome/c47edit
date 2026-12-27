@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
 from gfx_common import GFX
 
+MUTATE = [("ini", "c47gfx", "Window", "DisplayMode", "0"), ("ini", "c47gfx", "Window", "FocusFix", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 u32 = ctypes.windll.user32
 PLUG = os.path.join(TOOLS, "test-results", "borderless_plugin")
 

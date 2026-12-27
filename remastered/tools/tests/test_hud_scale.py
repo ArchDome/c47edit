@@ -12,6 +12,8 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
+MUTATE = [("no_plugin", "c47hud")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
+
 def ini_scale(path):
     c = configparser.ConfigParser(); c.read(path); return c.get("HUD", "Scale", fallback="?")
 

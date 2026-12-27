@@ -8,7 +8,7 @@ records: c47menu_noise_types, [t] = records of type t, [10 + t] = those from 47;
   2. 47 is moved 3 m from the nearest character, fires once -> a type-1 record from 47 reaches someone (baseline).
   3. 47 is moved next to someone again and drops the gun (G): every type whose count rises is printed.
 Pass = the baseline (2). The drop result (3) is the RE answer, printed, not judged:
-  - a type rises with the drop -> rank 9 is a Guard.sdl case like rr_door_notice.py (no emitter work);
+  - a type rises with the drop -> rank 9 is a new sound case in Guard.sdl (no emitter work);
   - nothing rises -> a drop makes no sound record: rank 9 needs the emitter (noise.md recipe, step 5).
 Sound.dll also brings the ASI loader, which loads the install's scripts\\c47menu.asi FIRST (this copy then found the
 game patched and stayed off: the test never passed): headless skips the install's copy (skip_scripts_asi), so this
@@ -22,6 +22,7 @@ import numpy as np
 import test_checkpoint as tc
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Noise", "Enabled", "0")]   # noise.rs: no record counting (the baseline it judges)
 PLUG = os.path.join(TOOLS, "test-results", "drop_sound_plugin")
 NAMES = {0: "other", 1: "shot", 2: "gun empty", 3: "pain", 4: "footstep", 5: "door", 6: "impact", 7: "die",
          8: "strangled", 9: "silent shot"}

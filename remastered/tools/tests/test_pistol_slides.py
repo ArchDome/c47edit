@@ -36,6 +36,8 @@ ASI = os.path.join(ROOT, "mod", "assets", "plugins", "c47menu.asi")
 OUT = os.path.join(TOOLS, "test-results", "pistol_slides")
 MAX_COVER = 0.5
 RUN_ALONE = "--game" in sys.argv        # mouse messages to the game window
+STOCK = "--stock" in sys.argv           # a private C1_4 as the build was before the fix (stockify); a module switch for mutate.py
+MUTATE = [("const", "STOCK", True)]     # PC only (scipy; remote.py keeps it off the laptop)
 
 
 def level_zips():
@@ -197,7 +199,7 @@ def game_check(level="C1_HongKong/C1_4.zip", suffix=""):
 
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     if stock:                                          # a private C1_4 as the build was before the fix
         import headless
         path, rel = headless.private_level("C1_HongKong")

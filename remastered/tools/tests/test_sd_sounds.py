@@ -24,6 +24,8 @@ ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.
 STATES = {"PosBox_MuzzleExit": "RR_SD_Shot", "Beretta92_Silenced_ReloadClipIn": "RR_SD_ClipIn",
           "Beretta92_Silenced_ReloadChamber": "RR_SD_Chamber", "Beretta92_Silenced_Empty": "RR_SD_Empty"}
 LOUD = ("GunBeretta92", "GunHardBaller", "SubUzi")
+SB = None            # None = the gun choice of mod/features.ini; True = judge the Silverballer checks whatever the build has
+MUTATE = [("const", "SB", True)]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)   # (only a proof on a build with silverballer = no, the default)
 
 def item_states(lv, gun):
     out = {}
@@ -99,7 +101,7 @@ def main():
     stock = "--stock" in sys.argv
     fresh_root = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH")
     root = fresh_root if stock else headless.GAME
-    sb = silverballer_build()
+    sb = silverballer_build() if SB is None else SB
     ok = R.available() if sb else True
     print("gun choice: %s" % ("Silverballer (the owner's sounds)" if sb else "original (the game's sounds)"))
     print("owner samples:", [os.path.basename(p) if p else None for p in R.sources()])

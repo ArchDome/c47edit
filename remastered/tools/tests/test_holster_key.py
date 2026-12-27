@@ -19,6 +19,8 @@ from test_suspicion import sym
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 RUN_ALONE = True
+# HolsterDirect=0: Q goes through the item menu again (fp_hands.rs FH_DIRECT); no_plugin: the test FAILs (not KeyError)
+MUTATE = [("ini", "c47menu", "Menu", "HolsterDirect", "0"), ("no_plugin", "c47menu")]   # tests/mutate.py (batch 5 proofs: tasks/notes/test-audit-antigravity.md)
 headless.Game.KEYS.update({"3": (0x33, 0x04), "6": (0x36, 0x07)})
 
 def hand_types(g, asi):
@@ -37,6 +39,8 @@ def main():
     ok = True
     try:
         g.advance(1.5)
+        if asi and asi not in g.plugin_handles:       # (tests/mutate.py no_plugin: FAIL by the verdict, not a KeyError)
+            print("c47menu not loaded: FAIL"); ok = False; raise SystemExit
         hero = g.hero()
         for key in ("3", "6"):
             g.press(key); settle(g, 2.0); click(g); g.advance(1.5)
@@ -64,6 +68,8 @@ def main():
             if stock_move and good:                # a second Q leaves the rifle in the left hand (not dropped)
                 g.press("holster"); settle(g, 2.5); g.advance(1.0)
                 tb, ta = hand_types(g, asi); print("  second Q: B %d A %d" % (tb, ta)); ok = ok and ta in (2, 3, 8)
+    except SystemExit:
+        pass
     finally:
         g.close()
     print("PASS" if ok else "FAIL")

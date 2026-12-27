@@ -28,6 +28,12 @@ PL = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins")
 MAX_SPEED_SD = 0.15     # relative sd of the eye's ground speed per frame while walking / running straight
 MAX_SPIKE = 1.6         # max eye step / median eye step
 
+# c47menu.ini overrides as "Key=value;Key=value" (like -iKey=value). The sabotage below is the 008/009 view, the owner's jitter:
+# the eye on 47 (FirstPersonAnchor=1) with the 22 ms low-pass (FirstPersonSmooth=1). FirstPersonSmooth alone is dead config
+# with the shipped FirstPersonAnchor=0 (the smoothing only runs on the anchor).
+INI_EXTRA = ""
+MUTATE = [("const", "INI_EXTRA", "FirstPersonAnchor=1;FirstPersonSmooth=1")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
+
 MAX_YAW_SD = 0.35       # relative sd of the yaw change per frame at a constant mouse move
 MAX_YAW_SPIKE = 2.5
 
@@ -67,6 +73,7 @@ def main():
     stock = "--stock" in sys.argv; stats = "--stats" in sys.argv; vary = "--vary" in sys.argv
     fps = float(arg("--fps", "165")); build = arg("--build"); csv = arg("--csv")
     extra = [a[2:].replace("=", " ") for a in sys.argv if a.startswith("-i")]            # -iKey=value: c47menu.ini override
+    extra += [e.replace("=", " ", 1) for e in INI_EXTRA.split(";") if "=" in e]
     plugins, tmp = ([], None) if stock else plugin_set(build)
     if tmp and extra:
         ini = os.path.join(tmp, "c47menu.ini"); lines = open(ini).read().splitlines() if os.path.exists(ini) else ["[Menu]"]

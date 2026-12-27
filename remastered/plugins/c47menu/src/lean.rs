@@ -329,7 +329,7 @@ pub(crate) unsafe fn lean_eye(ebp: usize) {
     {   // the camera's right row for lean_gate (before this frame's roll)
         let m = (ebp - 0x104) as *const f32;
         let (rx, rz) = (*m.add(6), *m.add(8)); let l = sqrt_f(rx * rx + rz * rz);
-        if l > 0.3 { LEAN_CAM_R = [rx / l, 0.0, rz / l]; LEAN_CAM_AT = now | 1; }
+        if l > 0.3 { LEAN_CAM_R = [rx / l, 0.0, rz / l]; LEAN_CAM_AT = now.max(1); }
     }
     let fp = FP_ON.load(SeqCst) == 2;
     if !fp {

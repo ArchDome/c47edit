@@ -20,6 +20,9 @@ import test_saves as ts
 import test_saves_alert as ta
 
 RUN_ALONE = True
+# mutate.py: [Saves] Members=0 (saves.rs:152) -> red at "markers back" / "members restored"; TimeRebase=0
+# (saves.rs:153, no GetTime reroute) -> red at "script time rebased"
+MUTATE = [("ini", "c47menu", "Saves", "Members", "0"), ("ini", "c47menu", "Saves", "TimeRebase", "0")]
 ASI = tc.ASI
 MARK = [0x00041357, struct.unpack("<I", struct.pack("<f", -77.25))[0], struct.unpack("<I", struct.pack("<f", 1234.5))[0]]   # a ref, 2 floats
 SMALL = 0x2468                                   # a small int: left as the fresh level has it (handles)

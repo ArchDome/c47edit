@@ -10,7 +10,7 @@ Layout:
   data/handmade/... other files (BARCODE.txt)
   data/assets/icons/*.png, data/assets/fence/C4_3.zip/Pack.SPK
 """
-import hashlib, os, shutil, subprocess, sys, zipfile
+import hashlib, os, re, shutil, subprocess, sys, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 C47 = os.path.normpath(os.path.join(HERE, ".."))
 FRESH = os.path.join(C47, "Hitman Codename 47 GOG FRESH")
@@ -18,6 +18,18 @@ HANDMADE = os.path.join(C47, "mod", "handmade")
 ASSETS = os.path.join(C47, "mod", "assets")
 NAME = "C47 Remastered and Restored"
 OUT = os.path.join(C47, "build", "nexus", NAME)
+
+# files the level scripts read at install time, put next to them inside the installer exe (relative to the repo). A module that reads
+# one from the repo needs a fallback to its own folder (tests/test_installer_data.py runs them the installer's way)
+DATA_FILES = [("tools/classes.json", "."), ("tools/levelmap_zones", "levelmap_zones"),   # rr_jungle_radio: the radio zones (037 install-check)
+              ("tools/handmade_groups.json", "."), ("tasks/notes/training-tips.md", "."),
+              ("mod/eax_tuning.ini", "."),                                      # c47_eax (eax_tuning)
+              ("mod/levels/c1_4_street_civilians.json", ".")]                   # rr_street_civilians
+
+def data_args():
+    out = []
+    for rel, dst in DATA_FILES: out += ["--add-data", os.path.join(C47, *rel.split("/")) + os.pathsep + dst]
+    return out
 
 def hidden_imports():
     """build_mod loads level scripts by name at install time, so PyInstaller can't see them: every rr_* / c47_* module
@@ -57,6 +69,24 @@ def explode(src_zip, fresh_zip, out_dir):
         os.makedirs(out_dir, exist_ok=True)
         open(os.path.join(out_dir, "__removed_members__.txt"), "w").write("\n".join(missing) + "\n")
     return w, k
+
+def player_ini(text):
+    """features.ini as players get it: without the hidden switches (installer/c47rr_labels.py HIDDEN) and their notes."""
+    sys.path.insert(0, os.path.join(HERE, "installer"))
+    from c47rr_labels import HIDDEN
+    for k in HIDDEN: text = re.sub(r"(?m)(?:^;.*\n)*^%s[ \t]*=.*\n" % re.escape(k), "", text)
+    return text
+
+def write_manifest(data):
+    """data/MANIFEST.txt: "<size><TAB><path>" of every file of data/ - the installer checks them before it starts
+    (c47rr_install.check_package: an antivirus quarantining a DLL, a cut-off extraction)."""
+    rows = []
+    for d, ds, fs in os.walk(data):
+        for f in fs:
+            p = os.path.join(d, f); rel = os.path.relpath(p, data).replace("\\", "/")
+            if rel != "MANIFEST.txt": rows.append("%d\t%s\n" % (os.path.getsize(p), rel))
+    with open(os.path.join(data, "MANIFEST.txt"), "w", encoding="utf-8", newline="\n") as f: f.write("".join(sorted(rows)))
+    return len(rows)
 
 def main():
     if os.path.isdir(OUT): shutil.rmtree(OUT)
@@ -101,15 +131,16 @@ def main():
             shutil.copy2(os.path.join(ASSETS, "scripts", f), os.path.join(data, "assets", "scripts", f))
     explode(os.path.join(ASSETS, "fence", "C4_3.zip"), os.path.join(FRESH, "C4_ColombianRainForest", "C4_3.zip"),
             os.path.join(data, "assets", "fence", "C4_3.zip"))
-    shutil.copy2(os.path.join(C47, "mod", "features.ini"), os.path.join(OUT, "features.ini"))
+    with open(os.path.join(C47, "mod", "features.ini"), encoding="utf-8") as f, open(os.path.join(OUT, "features.ini"), "w", encoding="utf-8") as g:
+        g.write(player_ini(f.read()))
     shutil.copy2(os.path.join(C47, "mod", "VERSION"), os.path.join(data, "VERSION"))   # build_mod.VERSION_FILE at install
+    write_manifest(data)
     # installer exe
     work = os.path.join(C47, "build", "pyinstaller")
     cmd = [sys.executable, "-m", "PyInstaller", "--onefile", "--console", "--noconfirm", "--name", NAME,
            "--distpath", OUT, "--workpath", work, "--specpath", work,
            "--paths", HERE, "--paths", os.path.join(C47, "..", "mind palace", "tools"),
-           "--add-data", os.path.join(HERE, "classes.json") + os.pathsep + ".", "--add-data", os.path.join(HERE, "levelmap_zones") + os.pathsep + "levelmap_zones",   # rr_jungle_radio: the radio zones (037 install-check)
-           "--add-data", os.path.join(HERE, "handmade_groups.json") + os.pathsep + ".", "--add-data", os.path.join(os.path.dirname(HERE), "tasks", "notes", "training-tips.md") + os.pathsep + ".", *hidden_imports(),
+           *data_args(), *hidden_imports(),
            os.path.join(HERE, "installer", "c47rr_install.py")]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode: print(r.stdout[-3000:], r.stderr[-3000:]); raise SystemExit("PyInstaller failed")

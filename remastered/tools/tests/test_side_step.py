@@ -23,7 +23,8 @@ import headless
 from test_fp_jitter import arg, plugin_set
 from test_walk_feet import ported_level
 
-RUN_ALONE = True
+RUN_ALONE = False     # lockstep, own plugin folder and level copy, keys posted to its own window, nothing shared (12-24)
+MUTATE = [("ini", "c47turn", "Move", "SideStep", "0")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)   # = its --nosidestep
 MIN_GAP = 10.0       # cm: the standing stance is ~21 cm between the ankles
 LIFT = 2.5           # cm
 MAX_JUMP = 12.0      # cm in one frame (the engine moves him at 30 Hz: ~6 cm a step at most; a real side-step clip made

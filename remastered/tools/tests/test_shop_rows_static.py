@@ -9,6 +9,8 @@ HitmanDlc.dlc (and the clean GOG one; Steam too when its copy is found).
      free in the pistol section; the new names are not in the table yet;
   4. the laptop shop's per-section loops stop on a row COUNT: the 25 `cmp eax, <rows>` (83 f8 nn) that shop_rows.rs
      raises sit 3..23 bytes before a start reference (24 section loops 0x0fd30c19..0x0fd312fd + 0x0fd31b7c).
+  5. the coin's row (shop_rows.rs COIN, rr_coin_item.py): the compass it copies is there, "Coin" is not, its equipment
+     bit 0x100 is free, and all rows together fit shop_rows.rs MAX_ROWS.
 exit 0 = pass
 """
 import os, re, struct, sys
@@ -61,6 +63,13 @@ def check(path):
     res["%d second copies: bits free + unique, firsts known" % len(sb)] = (
         len(set(sb)) == len(sb) and not set(sb) & used and all(b < 0x10000 for b in sb)
         and all(s in names or s in new_names for s, _, _, _ in P.SECOND))
+    import rr_coin_item as C
+    equip = [f & 0xffff for f, _ in rows if f >> 16 == 0x0080]
+    src = open(os.path.join(C47, "plugins", "c47menu", "src", "shop_rows.rs"), encoding="utf-8").read()
+    most = int(re.search(r"const MAX_ROWS: usize = (\d+)", src).group(1))
+    res["Coin: copies Compass, bit %#x free, name new" % C.BIT] = ("Compass" in names and C.ITEM not in names and C.BIT not in equip
+        and 'b"Coin\\0", b"Compass\\0", 0x0080_%04x' % C.BIT in src)
+    res["all rows fit (%d + %d of %d)" % (n, len(NEW) + len(sb) + 2, most)] = n + len(NEW) + len(sb) + 2 <= most
     print(os.path.basename(os.path.dirname(path)))
     for k, v in res.items(): print("  %-55s %s" % (k, "ok" if v else "FAIL"))
     return all(res.values())

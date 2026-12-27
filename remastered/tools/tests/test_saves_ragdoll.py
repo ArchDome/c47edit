@@ -32,6 +32,11 @@ import test_saves as ts
 import test_saves_all_levels as al
 
 RUN_ALONE = True
+# mutate.py: STOCK = its --stock (c47menu_rg_set(0): the saved ragdoll pose off, the old Die-native re-kill) -> red at
+# "ragdoll after the load" / "same pose". The ini key [Saves] SavesRagdollPose=0 can't reach it: the test sets the
+# switch itself at run time (c47menu_rg_set, ragdoll_pose.rs:62)
+MUTATE = [("const", "STOCK", True)]
+STOCK = "--stock" in sys.argv
 ASI = tc.ASI
 WHO = "AsianBodyguard_YoungGardenPtrl"
 BECOME_RAGDOLL = 0x0fe009f0                       # thiscall(TLO, float hit[6]: position, push), ret 4
@@ -98,7 +103,7 @@ def save_load(g, call, level, checks, tag):
     return cap
 
 def main():
-    stock = "--stock" in sys.argv
+    stock = STOCK
     case = sys.argv[sys.argv.index("--case") + 1] if "--case" in sys.argv else "basic"
     level = "C4_1" if case == "multi" else "C1_4"
     shutil.rmtree(ts.SAVES, ignore_errors=True)
@@ -113,7 +118,7 @@ def main():
         except KeyError: print("  (a build without ragdoll_pose.rs)")
         for i in range(6):
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            g.press("esc"); tc.run(g, 5.0)
+            g.briefing_power(); tc.run(g, 5.0)
         if case == "multi":
             tc.run(g, 30.0)                                   # C4_1's intro: 47 reads (0,0,0) until it is over
             cs = {nm: t for nm, t in tc.chars(g).items() if al.skeleton(g, t) and al.dead(g, t) is False}

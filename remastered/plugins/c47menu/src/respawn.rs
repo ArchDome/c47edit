@@ -25,6 +25,9 @@ const PROFILE_CTOR: usize = 0x0fd2_46b0;
 const VT_LO: usize = 0x0feb_0000;
 const VT_HI: usize = 0x0feb_8000;
 pub(crate) static RP_LC: AtomicUsize = AtomicUsize::new(0);         // the LevelControl seen last
+/// ini [Menu] EngineRespawnOff (default 1): 0 leaves the hooks in but skips the 0 / 0 write, so the engine's own respawn
+/// works again ("Press space to continue", Space stands 47 up). Only the tests' sabotage (tests/mutate.py, test_respawns).
+pub(crate) static RP_ZERO_ON: AtomicUsize = AtomicUsize::new(1);
 static RP_SLOTS: AtomicUsize = AtomicUsize::new(0);
 static RP_SET: AtomicUsize = AtomicUsize::new(0);                   // tests: LevelControls given 0 / 0
 pub(crate) static RP_DIFF: AtomicIsize = AtomicIsize::new(-1);                 // tests: difficulty read (-1 = unread)
@@ -90,7 +93,9 @@ unsafe extern "thiscall" fn rp_event(this: usize, ev: usize) -> usize {
 /// total = left = 0 on a LevelControl (no engine respawns).
 unsafe fn rp_zero(this: usize) {
     if ok(this, 0x3d8) {
-        if RP_LC.swap(this, SeqCst) != this { RP_SET.fetch_add(1, SeqCst); }
+        let new = RP_LC.swap(this, SeqCst) != this;       // seen even when switched off (tests read it: c47menu_lc)
+        if RP_ZERO_ON.load(SeqCst) == 0 { return; }
+        if new { RP_SET.fetch_add(1, SeqCst); }
         ((this + 0x3d0) as *mut i32).write_unaligned(0);
         ((this + 0x3d4) as *mut i32).write_unaligned(0);
     }
@@ -194,7 +199,7 @@ pub extern "system" fn c47menu_profile_difficulty() -> isize {
     unsafe { match &NAV { Some(nv) => difficulty(nv.dlc).unwrap_or(-1), None => -1 } }
 }
 /// The mission's difficulty now (0 Easy, 1 Normal, 2 Professional): what saves.rs uses.
-pub(crate) fn rp_difficulty_now() -> usize { let d = c47menu_sv_set_difficulty(1); c47menu_sv_set_difficulty(d); d }
+pub(crate) fn rp_difficulty_now() -> usize { sv_difficulty() }   // (was a swap-and-restore: raced a test's c47menu_sv_set_difficulty)
 
 /// Engine respawns left in the running mission (None = no mission seen; 0 once written).
 unsafe fn rp_left() -> Option<i32> {

@@ -18,7 +18,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import c47lvl as L
 
-LAPTOP_DEPS = ("Ammonition",)          # path parts a laptop import may pull in (everything else: null ref)
+LAPTOP_DEPS = ("Ammonition",)
+WHOLE_DEP_GROUPS = True                # a dep whose parent group the target lacks brings that group (False: the pre-042
+                                       # behaviour, "no parent ... skipped", for test_armory_traces' mutate)          # path parts a laptop import may pull in (everything else: null ref)
 
 def is_laptop(path): return "_laptop" in os.path.basename(path).lower()
 
@@ -64,6 +66,12 @@ def import_with_deps(dst, src, so, laptop, log, depth=0, seen=None):
     if tail_resolver(dst)(so): return None                    # (a dep already brought it)
     sp = parent_of(src, so)
     pid = tail_resolver(dst)(sp) if sp is not None else 0
+    if WHOLE_DEP_GROUPS and not pid and depth and sp is not None and parent_of(src, sp) is not None:
+        # a dep whose group the target lacks (the minigun's PosBox_MuzzleExit -> WeaponBulletTrace_06/MiniGunFire01;
+        # C1_4 has no WeaponBulletTrace_06): bring the whole group, which brings the dep (playtest 042: the C1_4
+        # minigun fired with no bullet trace)
+        import_with_deps(dst, src, sp, laptop, log, depth, seen)
+        return None
     if not pid:
         log("  %s: no parent for %s in the target - skipped" % (os.path.basename(dst.zpath), L.path_of(so))); return None
     parent = dst.byid[pid]
@@ -103,10 +111,11 @@ def button_donors(donors):
             if w not in out: out[w] = (z, lv, b)
     return out
 
-def apply_zip(src_zip, out_zip, donors, only=None, log=print, buttons=None):
+def apply_zip(src_zip, out_zip, donors, only=None, log=print, buttons=None, repeat_dir=None):
     """Add every donor weapon group the level lacks, and (missions) an item-menu button for every weapon group without
-    one; save to out_zip. Returns the names added (groups, and "+button Name")."""
-    dst = L.open_level(src_zip); have = weapon_groups(dst); laptop = is_laptop(src_zip); added = []
+    one; save to out_zip. Returns the names added (groups, and "+button Name"). repeat_dir: the global Repeat.PAL /
+    .DXT folder for a PackRepeat level (c47lvl.open_level; default the level's own game folder)."""
+    dst = L.open_level(src_zip, repeat_dir); have = weapon_groups(dst); laptop = is_laptop(src_zip); added = []
     for w in sorted(donors):
         if w in have or (only and w not in only): continue
         z, src = donors[w]

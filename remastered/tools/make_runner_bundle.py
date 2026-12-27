@@ -11,7 +11,13 @@ import filecmp, os, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); C47 = os.path.dirname(HERE)
 DEST = os.path.join(sys.argv[1] if len(sys.argv) > 1 else r"J:\GameDev\C47-runner", "C47")
 PARTS = ["tools", os.path.join("mod", "assets"), os.path.join("mod", "setup"), os.path.join("mod", "features.ini"),
-         "AGENTS.md", os.path.join("build", "Hitman Codename 47 TEST"), "Hitman Codename 47 GOG FRESH"]
+         "AGENTS.md", os.path.join("build", "Hitman Codename 47 TEST"), "Hitman Codename 47 GOG FRESH",
+         # read by tests too (2026-12-21 nightly: FileNotFoundError on the laptop without them): the hand-edited C47
+         # levels (test_guard_patch_stack, test_laptop_texture_ids), the EAX table (test_eax_tuning, test_feature_load),
+         # the plugins' Rust sources (test_loader_ready, test_startlog - static checks; target/ is skipped) and the
+         # training-tips table (test_training_tips, test_second_pistol_names)
+         os.path.join("mod", "handmade"), os.path.join("mod", "eax_tuning.ini"), "plugins",
+         os.path.join("tasks", "notes", "training-tips.md")]
 SKIP_DIRS = {"headless_runs", "test-results", "_downloads", "__pycache__", "target", "game-driver"}
 
 def copy_tree(src, dst):

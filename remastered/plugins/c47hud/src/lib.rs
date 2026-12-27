@@ -197,26 +197,8 @@ unsafe fn hook_window(w: &Win, hooked: &mut usize) -> bool {
     true
 }
 
-/// Parse "auto" / "1.5" / "2"; returns 0.0 for auto.
-fn parse_scale(s: &[u8]) -> f32 {
-    let mut v = 0.0f32; let mut frac = 0.0f32; let mut seen = false;
-    for &c in s {
-        match c {
-            b'0'..=b'9' => { let d = (c - b'0') as f32; if frac > 0.0 { v += d * frac; frac *= 0.1; } else { v = v * 10.0 + d; } seen = true; }
-            b'.' | b',' => { if frac == 0.0 { frac = 0.1; } }
-            0 => break,
-            _ => {}
-        }
-    }
-    if seen { v } else { 0.0 }
-}
-
-fn fmt_scale(v: f32, out: &mut [u8; 8]) {
-    // "x.yy" for 0.25 steps
-    let c = (v * 100.0 + 0.5) as u32;
-    let (i, f) = (c / 100, c % 100);
-    out[0] = b'0' + (i % 10) as u8; out[1] = b'.'; out[2] = b'0' + (f / 10) as u8; out[3] = b'0' + (f % 10) as u8; out[4] = 0;
-}
+#[path = "scale.rs"] mod scale;                         // parse_scale / fmt_scale, pure (unit-tested: tools/tests/test_plugin_units.py)
+use scale::{fmt_scale, parse_scale};
 
 unsafe fn read_scale(a: &Api) -> f32 {
     let mut buf = [0u8; 32];

@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47menu", "Menu", "MouseTurn", "0")]   # lib.rs:652 mt_init
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 u32 = ctypes.windll.user32
 

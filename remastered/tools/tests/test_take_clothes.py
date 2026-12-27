@@ -11,7 +11,7 @@ Then T again at the same body (no clothes left to take): the menu closes again w
 centred view the set-up aims for: over the shoulder, the default since 007, the camera ray passes 35 cm to the right of
 the body and the menu stays empty). `--stock`: no plugin (expected to FAIL: T is the stock game's nothing).
 """
-import os, sys, shutil
+import os, sys, shutil, time
 HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re")); sys.path.insert(0, HERE)
 import headless
@@ -22,6 +22,9 @@ RUN_ALONE = "timing"              # the plugin steps the menu on the wall clock 
 headless.Game.KEYS.setdefault("t", (0x54, 0x14))
 PLUG = os.path.join(TOOLS, "test-results", "take_clothes_plugins")
 ASI = os.path.join(PLUG, "c47menu.asi")
+# tests/mutate.py: lib.rs:549 TakeClothesKey=0 (0 = off; a key at 0 also hides its native row, so Hitman.cfg can't bind it -
+# lesson 29) and lib.rs:657 KeyHints=0 (no "Take clothes (T)" text). Its --stock exits FAIL before the checks (lesson 24).
+MUTATE = [("ini", "c47menu", "Menu", "TakeClothesKey", "0"), ("ini", "c47menu", "Menu", "KeyHints", "0")]
 
 def main():
     stock = "--stock" in sys.argv
@@ -31,6 +34,11 @@ def main():
     ok = False
     try:
         wall(g, 1.5)                                        # the key hints are written ~0.3 s after the CUI shows up
+        # ... by a scan of the process memory on the worker thread; a body copies its "Take clothes" text when the man
+        # dies, so the kill in setup() must come after the scan (a player can't kill anyone that early)
+        t0 = time.time()
+        while not stock and g.plugin_call(ASI, "c47menu_key_hints") & 0xffff < 2 and time.time() - t0 < 10: wall(g, 0.25)
+        print("key hints written %.1f s after the first 1.5 s (texts %d)" % (time.time() - t0, g.plugin_call(ASI, "c47menu_key_hints") & 0xffff if not stock else 0))
         setup(g); g.step(5)
         cui = (g.plugin_call(ASI, "c47menu_ctx") & 0x7fffffff) if not stock else 0
         if not cui: raise SystemExit("no CUI (stock run): FAIL")

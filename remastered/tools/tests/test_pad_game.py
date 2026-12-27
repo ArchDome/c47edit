@@ -20,6 +20,7 @@ PLUG = os.path.join(TOOLS, "test-results", "pad_game_plugin")
 ASI = os.path.join(PLUG, "c47menu.asi")
 
 RUN_ALONE = True      # real menu route
+MUTATE = [("ini", "c47menu", "Controller", "Gameplay", "0")]    # pad_game.rs:114: no taps posted (the no-Ctrl / no-drag checks have no switch)
 DPAD_DOWN, BACK = 0x2, 0x20
 
 def main():

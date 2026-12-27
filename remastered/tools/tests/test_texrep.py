@@ -21,9 +21,16 @@ OUT = os.path.join(TOOLS, "test-results", "texrep")
 LEVEL = "C1_HongKong/C1_4.zip"
 TEX = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "textures")
 if not os.path.isdir(TEX): TEX = r"J:\GameDev\C47\source-art\textures\upscaled\C1_4"
+# tests/mutate.py: c47gfx comes in through the install's ASI loader (start_early) and the test sets C47GFX_TEXREP itself
+# (lesson 34; baseline_ini keeps [Render] TextureReplace=0). REPLACE False = the "replaced" game without C47GFX_TEXREP
+# (texrep.rs:610): nothing replaced. Its --stock exits FAIL before the checks (lesson 24).
+REPLACE = True
+MUTATE = [("const", "REPLACE", False)]
 
 def run(tex, plug, stock):
-    if tex: os.environ["C47GFX_TEXREP"] = tex; os.environ["C47GFX_TEXLOG"] = "1"
+    if tex:
+        if REPLACE: os.environ["C47GFX_TEXREP"] = tex
+        os.environ["C47GFX_TEXLOG"] = "1"
     try: g = start_early(LEVEL, plug, stock, lock=True, cmds=["god 1"], timeout=240)
     finally: os.environ.pop("C47GFX_TEXREP", None); os.environ.pop("C47GFX_TEXLOG", None)
     try:
@@ -37,11 +44,16 @@ def run(tex, plug, stock):
 def main():
     stock = "--stock" in sys.argv
     os.makedirs(OUT, exist_ok=True)
-    tmp = tempfile.mkdtemp(prefix="c47_texrep_"); plug = os.path.join(tmp, "c47gfx.asi")
+    # plug is only a key for plugin_call (start_early maps it to the loader's copy); the folder was the C: temp folder and was never
+    # removed (lesson 20): now under test-results, removed at the end
+    tmp = tempfile.mkdtemp(prefix="c47_texrep_", dir=OUT); plug = os.path.join(tmp, "c47gfx.asi")
     shutil.copy2(GFX, plug)
     with open(os.path.join(tmp, "c47gfx.ini"), "w") as f: f.write("[Render]\nTextureReplace=0\n")
-    plain, _, _ = run(None, plug, stock)
-    rep, info, alive = run(TEX, plug, stock)
+    try:
+        plain, _, _ = run(None, plug, stock)
+        rep, info, alive = run(TEX, plug, stock)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     if stock or info is None: print("stock: no hook"); print("FAIL"); sys.exit(1)
     log = os.path.join(SCRIPTS, "c47gfx_textures.log")
     lines = open(log, errors="replace").read().splitlines() if os.path.exists(log) else []

@@ -14,6 +14,7 @@ import c47spk as S, rr_pier_ladder as P
 
 FRESH = os.path.join(os.path.dirname(TOOLS), "Hitman Codename 47 GOG FRESH")
 STOCK = "--stock" in sys.argv
+MUTATE = [("const", "STOCK", True)]       # the clean level: no second guide
 
 def place(lv, o): return struct.unpack_from("<3f", lv.root.find("SOPP").maindata, lv.header(o.hoff)[4])
 def find(lv, name, parent):
@@ -30,7 +31,8 @@ def main():
     n0 = len(lv.objects); p1 = place(lv, g1)
     done = 0 if STOCK else P.apply(lv, "C2_2")
     again = 0 if STOCK else P.apply(lv, "C2_2")
-    out = os.path.join(tempfile.gettempdir(), "pier_ladder_test.zip"); lv.dirty.add(lv.objects[0]); lv.save(out)
+    os.makedirs(os.path.join(TOOLS, "test-results"), exist_ok=True)       # (not the C: temp folder: nothing on C:)
+    out = os.path.join(TOOLS, "test-results", "pier_ladder_test.zip"); lv.dirty.add(lv.objects[0]); lv.save(out)
     l2 = S.Level(out); os.remove(out)
     g1b = find(l2, P.SRC, P.GROUP); g2 = find(l2, P.NEW, P.GROUP)
     ok = abs(gap - P.DZ) < 1 and len(lad) == 2

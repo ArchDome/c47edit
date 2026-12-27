@@ -21,6 +21,11 @@ RUN_ALONE = True
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 if os.environ.get("C47_SUS_ASI"): ASI = os.environ["C47_SUS_ASI"]
 HOSTILE = ("attack", "chase", "shoot", "alarm", "hunt", "escort", "warn", "hostile", "fight")
+# tests/mutate.py. The playtest 038 fix itself (suspicion.rs rate(): no zone = no rise in the own outfit; reacts_here) has
+# no ini switch. [Spotting] HostileSuits=Hero (spotting.rs:102) makes 47's own suit a hostile outfit, so a guard who sees
+# him fills the meter: it proves the fill / arrows checks can see a rise, not that the 038 fix is on. A code mutation
+# of rate()'s `fz` would be the real proof.
+MUTATE = [("ini", "c47menu", "Spotting", "HostileSuits", "Hero")]
 
 def plugin_dir():
     d = os.path.join(TOOLS, "test-results", "suspicion_c5_suit"); os.makedirs(d, exist_ok=True)

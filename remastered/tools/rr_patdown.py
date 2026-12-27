@@ -17,7 +17,7 @@ Now (owner's design, 2026-12-01):
   - invitation, no disguise: "Please hold. I'll have to search you." (Frisk/2) + HUD prompt. 47 walks away (leaves
     the box or gets 3.5 m off) within 3 s of the line = no search, door stays locked, HUD "No search, no entry.";
     asked again next time. Stays = the search: controls off (as C1_3), the pimp steps up (1.5 m), Frisk_Search,
-    every gun and melee weapon (and the sniper case) goes into the pimp's pocket (Item.TransferItem - killing him
+    every gun, melee weapon and syringe (and the sniper case) goes into the pimp's pocket (Item.TransferItem - killing him
     later drops nothing special, but they are his now), Frisk_Search_Ok, controls back, door unlocked for good.
     Fibre wire stays (it avoids detection). Something found -> HUD "The pimp confiscated your weapons." + his
     stock welcome line; nothing -> "Okay - move on."
@@ -30,6 +30,8 @@ Item.TransferItem(from, to, item) needs plain int variables (GeomObj.Ref() in a 
 Speech is in-world (Dialog.ShowText, no camera) and takes turns via scene float RR_SpeechUntil / RR_SubOwner
 like rr_free_speech / rr_trespass. GSC: `#` cannot concatenate a bool (signature mismatch for System.print).
 """
+import rr_weapon_names
+
 MEMBER = "Scripts/C1_HongKong/C1_4_Pimp.sdl"
 
 # every weapon item of C1_4 (ZITEMGROUPWEAPON) except the fibre wire, plus the sniper case (test_patdown checks this
@@ -38,7 +40,8 @@ WIRE = "CloseCombatPianoWire"
 CONFISCATE = ["GunHardBaller", "GunBeretta92", "GunBeretta92_Silenced", "GunDeserteagle", "GunDerringer",
               "GunSawnOffShotgun", "SubUzi", "RifleKalashnikovAK47", "RifleM16A2", "RiflePersuaderWood",
               "RifleR93Tactical", "SuitcaseSniper", "CloseCombatChineseSword", "CloseCombatKnifeKitchen",
-              "CloseCombatKnifeMeatCleaver", "CloseCombatKnifeOyabun"]
+              "CloseCombatKnifeMeatCleaver", "CloseCombatKnifeOyabun",
+              "PoisonInjection"]                        # the syringe: in every mission since the shops sell it (12-23)
 
 LINE_ASK = "AllLevels/GuardsChinese/Frisk/2/1G"          # "Please hold. I'll have to search you."
 LINE_CLEAN = "AllLevels/GuardsChinese/FriskNoAlarm/1/1G"  # "Okay - move on."
@@ -62,9 +65,9 @@ ONDEAD_NEW = """	function OnDead() {
 		RRPatRelease();
 """
 
-def _confiscate():
+def _confiscate(items):
     body = []
-    for n in CONFISCATE:
+    for n in items:
         for _ in range(2):               # two of a kind (a picked-up second pistol)
             body.append('\t\trRRi = Item.GetRef(iRefHitman, "%s");\n\t\tif (rRRi) {\n'
                         '\t\t\tItem.TransferItem(iRefHitman, rRRme, rRRi);\n\t\t\tiRRn = iRRn + 1;\n'
@@ -186,14 +189,14 @@ STATES = """	// R&R patdown: disguised as one of Lee Hong's men - waved through,
 		TrackLinkObj.FaceObject(iRefHitman);
 		TrackLinkObj.LookAt(iRefHitman);
 		RRPatSay("%(ask)s");
-		if (GeomObj.GetDistanceToObject(iRefHitman) > 350.0)
+		if (GeomObj.GetDistanceToObject(iRefHitman) > 3.5)
 			bRRPatLeft = true;
 		if (!bRRPatLeft)
 			TrackLinkObj.DisplayInfo("C1_4/Info/RRPatdownAsk", 1, 0.0, 0.0, 0.0);
 		fRRT0 = System.GetTime();
 		while (System.GetTime() - fRRT0 < 3.0) {
 			sleep(0.25);
-			if (GeomObj.GetDistanceToObject(iRefHitman) > 350.0)
+			if (GeomObj.GetDistanceToObject(iRefHitman) > 3.5)
 				bRRPatLeft = true;
 			if (bRRPatLeft) {
 				System.print("RRPAT refused");
@@ -224,17 +227,20 @@ STATES = """	// R&R patdown: disguised as one of Lee Hong's men - waved through,
 	state RRPatSearch()
 	{
 		float fRRT0;
+		float fRRDist = GeomObj.GetDistanceToObject(iRefHitman);   // (metres, like every script distance)
 		int iRRTaken;
-		System.print("RRPAT search");
+		System.print("RRPAT search, metres " # fRRDist);
 		bRRPatFrozen = true;
 		TrackLinkObj.SendCommand(iRefHitman, "msg_DisableControls");
 		fRRT0 = System.GetTime();
-		while (GeomObj.GetDistanceToObject(iRefHitman) > 150.0 && System.GetTime() - fRRT0 < 5.0) {
+		while (GeomObj.GetDistanceToObject(iRefHitman) > 1.5 && System.GetTime() - fRRT0 < 5.0) {
 			TrackLinkObj.WalkToRefLocation(iRefHitman);
 			sleep(0.1);
 		}
 		TrackLinkObj.StopMoving();
 		TrackLinkObj.FaceObject(iRefHitman);
+		fRRDist = GeomObj.GetDistanceToObject(iRefHitman);
+		System.print("RRPAT stepped up, metres " # fRRDist);
 		fRRT0 = System.GetTime();
 		PlayAnimWait("Frisk_Search");
 		System.print("RRPAT anim Frisk_Search " # iPlayAnimIdWait # " " # (System.GetTime() - fRRT0));
@@ -307,18 +313,20 @@ def _sub(text, old, new):
         raise SystemExit("rr_patdown: anchor found %d times in %s: %r" % (text.count(old), MEMBER, old[:60]))
     return text.replace(old, new)
 
-def patch_text(t):
-    """Stock C1_4_Pimp.sdl text (\\n line ends) -> patched text."""
+def patch_text(t, on=None):
+    """Stock C1_4_Pimp.sdl text (\\n line ends) -> patched text. on(key): the build's switches - weapons the new
+    Silverballers, second pistols and the Armory add are taken too (rr_weapon_names.py); None = the stock level's."""
+    items = rr_weapon_names.with_features(CONFISCATE, on) if on else CONFISCATE
     t = _sub(t, MEMBERS_OLD, MEMBERS_NEW)
     t = _sub(t, ONDEAD_OLD, ONDEAD_NEW)
     i = t.index("\tfunction OnDead()")
-    t = t[:i] + FUNCS % {"confiscate": _confiscate()} + t[i:]
+    t = t[:i] + FUNCS % {"confiscate": _confiscate(items)} + t[i:]
     t = _sub(t, WARN_OLD, WARN_NEW)
     t = _sub(t, FRIENDLY_OLD, FRIENDLY_NEW)
     t = _sub(t, STATES_ANCHOR, STATES % {"ask": LINE_ASK, "clean": LINE_CLEAN, "welcome": LINE_WELCOME} + STATES_ANCHOR)
     return t
 
-def patch(read):
+def patch(read, on=None):
     """read(zip member) -> bytes. Returns {member: new bytes}."""
     t = read(MEMBER).decode("latin-1").replace("\r\n", "\n")
-    return {MEMBER: patch_text(t).replace("\n", "\r\n").encode("latin-1")}
+    return {MEMBER: patch_text(t, on).replace("\n", "\r\n").encode("latin-1")}

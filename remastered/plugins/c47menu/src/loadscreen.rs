@@ -24,6 +24,10 @@ const SND_ASYNC: u32 = 0x1; const SND_NODEFAULT: u32 = 0x2; const SND_LOOP: u32 
 const AL_GAIN: i32 = 0x100A;
 
 pub(crate) static LS_ON: AtomicUsize = AtomicUsize::new(0);          // feature on
+/// [Menu] LoadScreenMute (default 1): the curtain mutes the game's sound (dsmute.rs: the DirectSound buffers; and OpenAL's
+/// listener gain, which reaches nothing of the game's: see dsmute.rs). 0 = the game's sound plays on under the curtain.
+/// Also test_saves_load_theme's sabotage for its mute checks (Q5).
+pub(crate) static LS_MUTE_ON: AtomicUsize = AtomicUsize::new(1);
 static LS_UP: AtomicUsize = AtomicUsize::new(0);                       // the curtain is up
 static LS_FRAMES: AtomicUsize = AtomicUsize::new(0);                   // tests: curtain frames drawn
 static LS_SHOWS: AtomicUsize = AtomicUsize::new(0);                    // tests: ls_show calls | ls_hide calls << 8
@@ -84,13 +88,13 @@ pub fn ls_show() {
         LS_SHOWS.fetch_add(1, SeqCst);
         LS_T0 = match TICKS { Some(t) => t(), None => 0 };
         LS_BAR_T0.store(0, SeqCst);
-        if al_find() {
+        if LS_MUTE_ON.load(SeqCst) != 0 && al_find() {
             // (still muted from a load whose fade runs: LS_GAIN already holds the game's own gain)
             if LS_MUTED.load(SeqCst) == 0 { let mut v = 1.0f32; (LS_GET.unwrap())(AL_GAIN, &mut v); LS_GAIN = v; }
             (LS_SET.unwrap())(AL_GAIN, 0.0);
             LS_MUTED.store(1, SeqCst); LS_MUTES.fetch_add(1, SeqCst);
         }
-        ds_mute(true);                                              // the game's DirectSound buffers (dsmute.rs)
+        if LS_MUTE_ON.load(SeqCst) != 0 { ds_mute(true); }          // the game's DirectSound buffers (dsmute.rs)
         tt_pick();                                                  // the spinning object for this load (turntable.rs)
         // the track (owner, 2026-12-10: the main menu theme, fading out as play starts): own waveOut stream (st_*) so it can
         // fade; PlaySoundA (no volume) only if the stream cannot start
@@ -101,6 +105,9 @@ pub fn ls_show() {
                 LS_TRACK.store(2, SeqCst); LS_TRACKS.fetch_add(1, SeqCst);
             }
         }
+        // playtest 042 ("I just hear the main menu theme playing"): the session log says when this theme starts / stops
+        crate::playtest::pt_event(b"music", match LS_TRACK.load(SeqCst) { 1 => &b"load theme on (curtain up, stream)"[..],
+            2 => &b"load theme on (curtain up, PlaySound)"[..], _ => &b"curtain up, no load theme"[..] });
     }
 }
 
@@ -109,7 +116,9 @@ pub fn ls_hide() {
     unsafe {
         if LS_UP.swap(0, SeqCst) == 0 { return; }
         LS_SHOWS.fetch_add(1 << 8, SeqCst);
-        ds_mute(false);
+        crate::playtest::pt_event(b"music", match LS_TRACK.load(SeqCst) { 1 => &b"load theme fading out (curtain down)"[..],
+            2 => &b"load theme stopped (curtain down)"[..], _ => &b"curtain down"[..] });
+        if LS_MUTE_ON.load(SeqCst) != 0 { ds_mute(false); }
         match LS_TRACK.swap(0, SeqCst) {
             1 if ST_RUN.load(SeqCst) != 0 => {
                 // as play starts: the theme fades out over FADE_MS while the game's sound fades back in (the stream thread)
@@ -125,6 +134,8 @@ pub fn ls_hide() {
 }
 
 pub fn ls_active() -> bool { LS_UP.load(SeqCst) != 0 }
+/// The curtain's track plays through PlaySoundA (its stream could not start): that voice is not the jingle's any more.
+pub(crate) fn ls_track_playsound() -> bool { LS_TRACK.load(SeqCst) == 2 }
 
 // ---- the track's stream: the whole .wav (PCM 16-bit) read once into memory, looped through waveOut by a thread of its own
 // (the worker can stall on game calls; a gap would click), with a gain per block. Fading: gain 1 -> 0 over FADE_MS from
@@ -134,6 +145,7 @@ const NBUF: usize = 4;
 const BUF_FRAMES: usize = 4096;                                     // ~93 ms at 44.1 kHz
 static LS_FADE_AT: AtomicUsize = AtomicUsize::new(0);               // tick | 1 the fade began (0 = playing at full volume)
 static ST_RUN: AtomicUsize = AtomicUsize::new(0);                   // the stream thread runs
+static ST_FADE_LEN: AtomicUsize = AtomicUsize::new(0);              // tests: ms from the last fade's start (ls_hide) to the stream's end
 static ST_DBG: AtomicUsize = AtomicUsize::new(0);                   // tests: blocks written | fades done << 16 | load error << 24
 static mut ST_PCM: *const i16 = core::ptr::null();
 static mut ST_FRAMES: usize = 0;
@@ -224,12 +236,15 @@ unsafe extern "system" fn st_thread(_: *mut u8) -> u32 {
     loop {
         let now = match TICKS { Some(t) => t(), None => 0 };
         let fa = LS_FADE_AT.load(SeqCst);
-        let el = if fa == 0 { 0 } else { now.wrapping_sub(fa as u32).min(FADE_MS) };
+        // (signed: fa is ls_hide's tick | 1, so in the same GetTickCount tick - or with `now` read just before the hide -
+        // now - fa is negative; unsigned it wrapped to ~4e9, min() made it FADE_MS and the theme stopped dead with no
+        // fade, about every second load. Found by test_saves_load_theme's fade length, Q5 2026-12-22)
+        let el = if fa == 0 { 0 } else { (now.wrapping_sub(fa as u32) as i32).max(0) as u32 }.min(FADE_MS);
         let g = if fa == 0 { 1.0f32 } else { 1.0 - el as f32 / FADE_MS as f32 };
         if fa != 0 && LS_MUTED.load(SeqCst) != 0 {                  // the game's sound back in over the same time
             if let Some(s) = LS_SET { s(AL_GAIN, LS_GAIN * (1.0 - g)); game_gain = true; }
         }
-        if fa != 0 && el >= FADE_MS { break; }
+        if fa != 0 && el >= FADE_MS { ST_FADE_LEN.store(now.wrapping_sub(fa as u32) as usize, SeqCst); break; }
         for i in 0..NBUF {
             if hdr[i].flags & 1 == 0 { continue; }
             if prepared[i] { up(dev, &mut hdr[i], 32); prepared[i] = false; }
@@ -254,6 +269,9 @@ unsafe extern "system" fn st_thread(_: *mut u8) -> u32 {
     ST_RUN.store(0, SeqCst);
     0
 }
+/// Tests: how long the last fade-out ran, in ms of real time (ls_hide's fade start to the stream's end; 0 = none yet). The
+/// test's own clock can't see it: its samples around the curtain's end can be seconds apart (sound=True, Q5).
+#[no_mangle] pub extern "system" fn c47menu_ls_fade_ms() -> usize { ST_FADE_LEN.load(SeqCst) }
 /// Tests: stream blocks written (low 16 bits) | fades done << 16 | load error << 24 (1 no API / path, 2 no file, 3 size, 4 alloc,
 /// 5 read, 6 not RIFF, 7 not 16-bit PCM, 8 no device, 9 no winmm) | running << 31.
 #[no_mangle] pub extern "system" fn c47menu_ls_stream() -> usize { (ST_DBG.load(SeqCst) & 0x7fff_ffff) | ST_RUN.load(SeqCst) << 31 }
@@ -479,7 +497,7 @@ pub(crate) unsafe fn ls_draw(g: &Gl, hdc: usize) -> bool {
     if art && LS_BAR_ON.load(SeqCst) != 0 {
         // the game's bar, going on from the capture's: f0 + (1 - f0) * t / (t + BAR_MS) - never quite full until play starts
         let mut t0 = LS_BAR_T0.load(SeqCst);
-        if t0 == 0 { t0 = now as usize | 1; LS_BAR_T0.store(t0, SeqCst); }
+        if t0 == 0 { t0 = now.max(1) as usize; LS_BAR_T0.store(t0, SeqCst); }
         let t = now.wrapping_sub(t0 as u32) as f32;
         let f0 = LS_BAR0.load(SeqCst) as f32 / 1000.0;
         let f = f0 + (1.0 - f0) * (t / (t + BAR_MS));

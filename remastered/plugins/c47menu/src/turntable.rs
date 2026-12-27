@@ -7,6 +7,7 @@
 //! File format: tools/turntable_pack.py (RGBA runs, rows top to bottom, power-of-two sides).
 use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+#[path = "tt_format.rs"] mod tt_format;                 // the frame runs, pure (unit-tested: tools/tests/test_plugin_units.py)
 
 type FnFindFirstA = unsafe extern "system" fn(*const u8, *mut u8) -> isize;
 type FnFindNextA = unsafe extern "system" fn(isize, *mut u8) -> i32;
@@ -33,11 +34,33 @@ static mut TT_W: usize = 0;
 static mut TT_H: usize = 0;
 static mut TT_N: usize = 0;
 static mut TT_OFF: [u32; 256] = [0; 256];               // frame data offsets in TT_MEM
+static mut TT_END: [u32; 256] = [0; 256];               // ... and where each frame's data ends (offset + its length word)
 static mut TT_PIX: *mut u8 = core::ptr::null_mut();     // one decoded frame
 static mut TT_PIX_CAP: usize = 0;
 static mut TT_TEX: u32 = 0;
 static mut TT_TEX_FRAME: usize = usize::MAX;
-static mut TT_GL: [usize; 7] = [0; 7];                   // glGenTextures glBindTexture glTexImage2D glTexParameteri glTexCoord2f glVertex2f glBlendFunc
+// gfx-fix 2026-12-22 (bughunt-gfx #1): a texture name belongs to the GL context it was made in, and TT_TEX was made
+// once per process. If RenderOpenGL ever makes a new context (its device init, 0fb728e0: GetWindowDC + wglCreateContext;
+// post.rs rebuilds on the same check), the engine hands out its own names again there - the old TT_TEX could by then be
+// a world / HUD / font texture, and the next curtain's glTexImage2D would paint the turntable frame into it. Measured
+// the same day (test_graphics_resolution part D): the in-mission live switch (Esc > Graphics > Ok, 640x480 <->
+// 720x1280) KEEPS its context - same handle, our texture still there - so that path never hit this; this is a guard.
+// The name is remembered with its context (wglGetCurrentContext) and made again when the context differs. A handle
+// value can be handed out again after the old context is deleted, so the texture also carries a mark nobody else sets:
+// GL_TEXTURE_PRIORITY = TT_MARK (neither RenderOpenGL nor our plugins call glPrioritizeTextures; default 1.0). Each
+// draw checks that TT_TEX is still a texture (glIsTexture) with that mark; if not, a new name is generated. The old
+// name is NOT deleted (in a new context it is not ours). Drivers that do not keep the priority (read back != the mark
+// on a fresh texture) fall back to the handle check alone.
+static mut TT_TEX_CTX: usize = 0;                        // the context TT_TEX was generated in
+const TT_MARK: f32 = 0.3711;
+static mut TT_MARK_OK: u8 = 2;                           // 2 not known yet, 1 the driver keeps the priority, 0 it does not
+static TT_DRAW_CTX: AtomicUsize = AtomicUsize::new(0);  // tests: the context of the last tt_draw
+static TT_GENS: AtomicUsize = AtomicUsize::new(0);      // tests: names generated (1 per context used)
+static TT_STALE: AtomicUsize = AtomicUsize::new(0);     // tests: draws that found TT_TEX not ours any more (another context: a new handle, or the mark gone)
+static TT_TAKEN: AtomicUsize = AtomicUsize::new(0);     // tests: ... of those, where the name is another texture of the current context (an engine texture)
+static TT_CLOBBER: AtomicUsize = AtomicUsize::new(0);   // tests: draws that went on to write into such a texture (only the old behaviour, TT_CTXFIX 0)
+static TT_CTXFIX: AtomicUsize = AtomicUsize::new(1);    // tests (mutation): 0 = the old behaviour, one name per process
+static mut TT_GL: [usize; 11] = [0; 11];                 // glGenTextures glBindTexture glTexImage2D glTexParameteri glTexCoord2f glVertex2f glBlendFunc wglGetCurrentContext glIsTexture glTexParameterf glGetTexParameterfv
 
 /// Worker, at start: the ini.
 pub(crate) unsafe fn tn_init(on: bool, dir: &[u8], ms: u32, size: u32) {
@@ -144,6 +167,9 @@ unsafe fn tt_read(path: &[u8; 400]) -> bool {
         let len = u32::from_le_bytes([m[o], m[o + 1], m[o + 2], m[o + 3]]) as usize;
         TT_OFF[i] = (o + 4) as u32; o += 4 + len;
         if o > size { return false; }
+        TT_END[i] = o as u32;
+        // every run inside its frame, or the file is refused (the polygon pistol then): bughunt-gfx #6
+        if !tt_format::frame_ok(m, TT_OFF[i] as usize, o) { return false; }
     }
     let need = w * hh * 4;
     if TT_PIX_CAP < need {
@@ -157,25 +183,12 @@ unsafe fn tt_read(path: &[u8; 400]) -> bool {
 }
 
 /// Frame i into TT_PIX (RGBA, rows top to bottom).
+/// The frame's own end (TT_END), never the allocation size (TT_CAP can be an earlier, bigger file's): bughunt-gfx #6.
 unsafe fn decode(i: usize) {
     let total = TT_W * TT_H;
     let px = core::slice::from_raw_parts_mut(TT_PIX, total * 4);
-    let end = if i + 1 < TT_N { TT_OFF[i + 1] as usize - 4 } else { TT_CAP.min(usize::MAX) };
-    let m = TT_MEM;
-    let mut p = TT_OFF[i] as usize; let mut q = 0usize;
-    while q < total && p + 2 <= end {
-        let k = (*m.add(p) as usize) | (*m.add(p + 1) as usize) << 8; p += 2;
-        if k & 0x8000 != 0 {
-            let n = (k & 0x7fff).min(total - q);
-            for b in &mut px[q * 4..(q + n) * 4] { *b = 0; }
-            q += n;
-        } else {
-            let n = k.min(total - q);
-            core::ptr::copy_nonoverlapping(m.add(p), px.as_mut_ptr().add(q * 4), n * 4);
-            p += 4 * k; q += n;
-        }
-    }
-    for b in &mut px[q * 4..] { *b = 0; }
+    let m = core::slice::from_raw_parts(TT_MEM, TT_END[TT_N - 1] as usize);
+    tt_format::decode_frame(m, TT_OFF[i] as usize, TT_END[i] as usize, px);
 }
 
 /// From the curtain (ls_draw), inside its y-up pixel ortho: the turntable at the bottom right. False = nothing to show
@@ -185,9 +198,10 @@ pub(crate) unsafe fn tt_draw(g: &Gl, cw: f32, ch: f32, t_ms: u32) -> bool {
     if TT_GL[0] == 0 {
         let gl = module(b"opengl32.dll");
         if gl.is_null() { return false; }
-        let n: [&[u8]; 7] = [b"glGenTextures", b"glBindTexture", b"glTexImage2D", b"glTexParameteri", b"glTexCoord2f", b"glVertex2f", b"glBlendFunc"];
-        let mut f = [0usize; 7];
-        for i in 0..7 { f[i] = export(gl, n[i]); if f[i] == 0 { return false; } }
+        let n: [&[u8]; 11] = [b"glGenTextures", b"glBindTexture", b"glTexImage2D", b"glTexParameteri", b"glTexCoord2f", b"glVertex2f", b"glBlendFunc",
+                              b"wglGetCurrentContext", b"glIsTexture", b"glTexParameterf", b"glGetTexParameterfv"];
+        let mut f = [0usize; 11];
+        for i in 0..11 { f[i] = export(gl, n[i]); if f[i] == 0 { return false; } }
         TT_GL = f;
     }
     let gen: FnGenTex = core::mem::transmute(TT_GL[0]); let bind: FnBindTex = core::mem::transmute(TT_GL[1]);
@@ -196,7 +210,32 @@ pub(crate) unsafe fn tt_draw(g: &Gl, cw: f32, ch: f32, t_ms: u32) -> bool {
     let blend: FnBlend = core::mem::transmute(TT_GL[6]);
     let ms = TT_MS.load(SeqCst) as u32;
     let fr = ((t_ms % ms) as usize * TT_N / ms as usize).min(TT_N - 1);
-    if TT_TEX == 0 { gen(1, core::ptr::addr_of_mut!(TT_TEX)); TT_TEX_FRAME = usize::MAX; }
+    let ctx = (core::mem::transmute::<usize, unsafe extern "system" fn() -> usize>(TT_GL[7]))();
+    TT_DRAW_CTX.store(ctx, SeqCst);
+    let is_tex: unsafe extern "system" fn(u32) -> u8 = core::mem::transmute(TT_GL[8]);
+    let parf: unsafe extern "system" fn(u32, u32, f32) = core::mem::transmute(TT_GL[9]);
+    let getf: unsafe extern "system" fn(u32, u32, *mut f32) = core::mem::transmute(TT_GL[10]);
+    if TT_TEX != 0 {
+        let exists = is_tex(TT_TEX) != 0;
+        let mut ours = TT_TEX_CTX == ctx && exists;
+        if ours && TT_MARK_OK == 1 {                  // same handle value: still OUR texture? (bind only names that exist: binding a free one would create it)
+            let mut p = 1.0f32;
+            bind(0x0de1, TT_TEX); getf(0x0de1, 0x8066, &mut p);         // GL_TEXTURE_PRIORITY
+            ours = (p - TT_MARK).abs() < 0.001;
+        }
+        if !ours {                                    // another context (a resolution switch since)
+            TT_STALE.fetch_add(1, SeqCst);
+            if exists { TT_TAKEN.fetch_add(1, SeqCst); }              // the name is an engine texture now
+            if TT_CTXFIX.load(SeqCst) != 0 { TT_TEX = 0; }
+            else if exists { TT_CLOBBER.fetch_add(1, SeqCst); }       // the old way kept the name and wrote into that texture
+        }
+    }
+    if TT_TEX == 0 {
+        gen(1, core::ptr::addr_of_mut!(TT_TEX)); TT_TEX_CTX = ctx; TT_TEX_FRAME = usize::MAX; TT_GENS.fetch_add(1, SeqCst);
+        bind(0x0de1, TT_TEX);
+        parf(0x0de1, 0x8066, TT_MARK);                                // the mark (a residency hint only: nothing visible)
+        if TT_MARK_OK == 2 { let mut p = 1.0f32; getf(0x0de1, 0x8066, &mut p); TT_MARK_OK = ((p - TT_MARK).abs() < 0.001) as u8; }
+    }
     bind(0x0de1, TT_TEX);                                            // GL_TEXTURE_2D (the caller's push_attrib restores the binding)
     if TT_TEX_FRAME != fr {
         decode(fr);
@@ -228,3 +267,13 @@ pub(crate) unsafe fn tt_draw(g: &Gl, cw: f32, ch: f32, t_ms: u32) -> bool {
 #[no_mangle] pub extern "system" fn c47menu_ls_tt() -> usize { TT_STAT.load(SeqCst) }
 /// Tests: *.c47tt files found | files read << 8 | read errors << 16.
 #[no_mangle] pub extern "system" fn c47menu_ls_tt_files() -> usize { TT_FILES.load(SeqCst) }
+/// Tests (bughunt-gfx #1): 0 the texture name, 1 the context it was generated in, 2 the context of the last draw,
+/// 3 names generated, 4 draws that wrote into another texture of the current context (an engine texture: only the old
+/// behaviour), 5 draws that found TT_TEX not ours any more, 6 the priority mark works on this driver (1; 0 = handle
+/// check only, 2 = not known yet), 7 draws that found the name taken by an engine texture (then a new one is made).
+#[no_mangle] pub extern "system" fn c47menu_ls_tt_gl(i: usize) -> usize {
+    unsafe { match i { 0 => TT_TEX as usize, 1 => TT_TEX_CTX, 2 => TT_DRAW_CTX.load(SeqCst), 3 => TT_GENS.load(SeqCst),
+                       4 => TT_CLOBBER.load(SeqCst), 5 => TT_STALE.load(SeqCst), 6 => TT_MARK_OK as usize, 7 => TT_TAKEN.load(SeqCst), _ => 0 } }
+}
+/// Tests (mutation proof): 0 = the old one-name-per-process behaviour, 1 = per context (default). Returns the old value.
+#[no_mangle] pub extern "system" fn c47menu_ls_tt_ctxfix(on: usize) -> usize { TT_CTXFIX.swap((on != 0) as usize, SeqCst) }

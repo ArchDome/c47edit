@@ -19,6 +19,7 @@ sys.path.insert(0, TOOLS); sys.path.insert(0, os.path.join(TOOLS, "re")); sys.pa
 import detection_rig as R
 import test_suspicion_disguise as D
 
+MUTATE = [("ini", "c47menu", "Spotting", "BlendCm", "0"), ("const", "BLEND", 1.0)]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 STOCK = "--stock" in sys.argv
 WATCHER = "SP_Portier"
 PATIENT_OUTFIT = "Madman"               # the patients' clothes (vfunc 0x504 takes "Madman"; the madmen's own names don't)

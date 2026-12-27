@@ -36,6 +36,9 @@ const SECOND: [(&[u8], &[u8], u32); 7] = [
     (b"GunDeserteagle2\0", b"GunDeserteagle\0", 0x0102_2000),
     (b"GunDerringer2\0", b"GunDerringer\0", 0x0102_4000),
 ];
+/// The coin ([Coin] Enabled=1 and Shop=1; coin.rs, tools/rr_coin_item.py): equipment section, bit 0x100 (stock: 1, 4, 8,
+/// 0x10 .. 0x80), copied from the compass. The preview distance is its own: the model is a 26 cm coin.
+const COIN: (&[u8], &[u8], u32, &[u8], f32) = (b"Coin\0", b"Compass\0", 0x0080_0100, b"Items\\Coin_Hires\0", 60.0);
 /// Armory ([Armory] Enabled=1, stage 4): the Chinese sword takes the stock table's one blank row (slot 7, close combat
 /// bit 0x80: no name, no preview), with the preview group the laptop build makes (tools/rr_armory_groups.py
 /// SWORD_HIRES) and the cleaver's preview distance.
@@ -64,13 +67,14 @@ pub(crate) unsafe fn sr_init(dlc: usize, vprot: FnVirtualProtect, gpi: usize) {
     let sb = f(b"Menu\0".as_ptr(), b"ShopSilverballers\0".as_ptr(), 0, ini) != 0;
     let sp = f(b"Menu\0".as_ptr(), b"DualBuy\0".as_ptr(), 0, ini) != 0;
     let ar = f(b"Armory\0".as_ptr(), b"Enabled\0".as_ptr(), 0, ini) != 0;
-    if !sb && !sp && !ar { return; }
+    let co = f(b"Coin\0".as_ptr(), b"Enabled\0".as_ptr(), 0, ini) != 0 && f(b"Coin\0".as_ptr(), b"Shop\0".as_ptr(), 0, ini) != 0;
+    if !sb && !sp && !ar && !co { return; }
     let t = rb(TABLE, PREF_BASE, dlc);
     // the stock rows (up to the zero row) and sanity: the first one is the Pentagon knife
     let rd = |a: usize| (a as *const u32).read_unaligned() as usize;
     if !cstr_eq(rd(t + 4), b"CloseCombatKnifePentagon\0") { return; }
     let mut n = 0usize;
-    while n < MAX_ROWS - NEW.len() - SECOND.len() - 1 && rd(t + n * ROW) != 0 { n += 1; }
+    while n < MAX_ROWS - NEW.len() - SECOND.len() - 2 && rd(t + n * ROW) != 0 { n += 1; }
     if rd(t + n * ROW) != 0 { return; }                               // no zero row where expected: leave it alone
     let copy = core::ptr::addr_of_mut!(COPY) as *mut u8;
     core::ptr::copy_nonoverlapping(t as *const u8, copy, n * ROW);
@@ -101,6 +105,11 @@ pub(crate) unsafe fn sr_init(dlc: usize, vprot: FnVirtualProtect, gpi: usize) {
     };
     if sb { for (name, like, flags, hires) in NEW.iter() { add(name, like, *flags, Some(hires)); } }
     if sp { for (name, like, flags) in SECOND.iter() { add(name, like, *flags, None); } }
+    if co {
+        add(COIN.0, COIN.1, COIN.2, Some(COIN.3));
+        let c = copy as usize;
+        if let Some(i) = (0..rows).find(|&i| cstr_eq(rd(c + i * ROW + 4), COIN.0)) { ((c + i * ROW + 12) as *mut f32).write_unaligned(COIN.4); }
+    }
     core::ptr::write_bytes(copy.add(rows * ROW), 0, ROW);              // the zero row
     // every relocated dword that holds the table's start -> the copy
     let pe = dlc + rd(dlc + 0x3c);
@@ -116,10 +125,8 @@ pub(crate) unsafe fn sr_init(dlc: usize, vprot: FnVirtualProtect, gpi: usize) {
             if e >> 12 != 3 { continue; }                                  // IMAGE_REL_BASED_HIGHLOW
             let a = dlc + page + (e & 0xfff);
             if rd(a) != t { continue; }
-            let mut old = 0u32;
-            if vprot(a as *mut u8, 4, 0x40, &mut old) == 0 { continue; }
-            (a as *mut u32).write_unaligned(copy as u32);
-            vprot(a as *mut u8, 4, old, &mut old);
+            // startup-death-1224: can't fault if the loader / another patcher takes the page back
+            if !crate::vprot::write_nofault(a as *mut u8, &(copy as u32).to_le_bytes()) { continue; }
             sites += 1;
             // the laptop's per-section shop loops (0x0fd30c19.., 0x0fd31b7c) stop on a row COUNT, not the zero row:
             // `cmp eax, 63` (83 f8 3f) a few bytes before the table reference -> the new count
@@ -127,10 +134,7 @@ pub(crate) unsafe fn sr_init(dlc: usize, vprot: FnVirtualProtect, gpi: usize) {
                 for back in 3..24usize {
                     let c = (a - back) as *mut u8;
                     if *c == 0x83 && *c.add(1) == 0xf8 && *c.add(2) as usize == n {
-                        let mut o2 = 0u32;
-                        if vprot(c.add(2), 1, 0x40, &mut o2) != 0 {
-                            *c.add(2) = rows as u8; vprot(c.add(2), 1, o2, &mut o2); counts += 1;
-                        }
+                        if crate::vprot::write_nofault(c.add(2), &[rows as u8]) { counts += 1; }
                         break;
                     }
                 }

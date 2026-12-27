@@ -18,6 +18,10 @@ import test_quick_items as Q
 import test_saves_item_menu as IM
 
 RUN_ALONE = True
+# mutate.py: SV_SKIP 64 = the load's step 2 left out (checkpoint.rs: ck_ammo + the body correction, c47menu_sv_skip)
+# -> red at "every gun's reserve as saved"
+MUTATE = [("const", "SV_SKIP", 64)]
+SV_SKIP = 0
 ASI = tc.ASI
 LEVEL = sys.argv[sys.argv.index("--level") + 1] if "--level" in sys.argv else "C1_4"
 NOT_GUNS = ("Stungun", "PianoWire", "Binoculars", "PoisonInjection", "AntiDope", "Key", "LAMP", "Group", "ChildrensBook",
@@ -49,7 +53,7 @@ def main():
         call("c47menu_sv_set_difficulty", 0)
         for i in range(6):
             if not (call("c47menu_sv_state") >> 1) & 1: break
-            g.press("esc"); tc.run(g, 5.0)
+            g.briefing_power(); tc.run(g, 5.0)
         tc.run(g, 3.0)
         tc.keep_alive(g)
         gs = guns(g)
@@ -70,6 +74,7 @@ def main():
         for nm, (w, a) in guns(g).items(): tc.set_reserve(g, w, 3)
         tc.run(g, 0.5)
         loads0 = (call("c47menu_sv_dbg") >> 8) & 0xff
+        if SV_SKIP: call("c47menu_sv_skip", SV_SKIP)
         g.take_log(); g.press("f9"); tc.run(g, 0.3)
         done = al.wait_load(g, call, loads0, LEVEL, True, [0])
         checks["load done"] = bool(done) and g.alive()

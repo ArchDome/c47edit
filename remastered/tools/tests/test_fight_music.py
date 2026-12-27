@@ -12,16 +12,31 @@ HERE = os.path.dirname(os.path.abspath(__file__)); TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
+MUTATE = [("ini", "c47menu", "FightMusic", "Enabled", "0")]   # tests/mutate.py (batch 4 proofs: tasks/notes/test-audit-antigravity.md)
 ASI = os.path.join(C47, "mod", "assets", "plugins", "c47menu.asi")
 WAV = [os.path.join(C47, "music-preview", "Romania", "Mellow Fighting.wav"),
-       os.path.join(os.path.dirname(os.path.dirname(C47)), "C47", "music-preview", "Romania", "Mellow Fighting.wav")]
+       os.path.join(os.path.dirname(os.path.dirname(C47)), "C47", "music-preview", "Romania", "Mellow Fighting.wav"),
+       # a worktree under <main>\.claude\worktrees (the laptop gets the file in its own folder: remote.FROM_MAIN)
+       os.path.join(C47.split(os.sep + ".claude" + os.sep)[0], "music-preview", "Romania", "Mellow Fighting.wav")]
 
 def main():
     stock = "--stock" in sys.argv
     src = next((w for w in WAV if os.path.exists(w)), None)
     if not src: print("FAIL: Mellow Fighting.wav not found in music-preview/"); sys.exit(1)
-    os.makedirs(os.path.join(headless.GAME, "Sounds"), exist_ok=True)
-    shutil.copy2(src, os.path.join(headless.GAME, "Sounds", "FightMusic.wav"))
+    # the plugin plays <game>\Sounds\FightMusic.wav: the shared test install has it only when the build has fight_music on
+    # (off by default). Put in for this run and taken out again afterwards (batch 4 audit: it used to stay behind).
+    wav = os.path.join(headless.GAME, "Sounds", "FightMusic.wav"); added = not os.path.exists(wav)
+    if added:
+        os.makedirs(os.path.dirname(wav), exist_ok=True); shutil.copy2(src, wav)
+    try: run(stock)
+    finally:
+        if added:
+            for _ in range(20):                      # the game process may hold it for a moment after close
+                try: os.remove(wav); break
+                except FileNotFoundError: break
+                except PermissionError: time.sleep(0.5)
+
+def run(stock):
     d = os.path.join(TOOLS, "test-results", "fight_music"); os.makedirs(d, exist_ok=True)
     asi = os.path.join(d, "c47menu.asi"); shutil.copy2(ASI, asi)
     with open(os.path.join(d, "c47menu.ini"), "w") as f:
@@ -49,7 +64,8 @@ def main():
         print("quiet at full %s, loops at low %s, stops when healed %s" % (quiet, bool(started), stopped))
     finally:
         g.close()
-    print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)
+    print("PASS" if ok else "FAIL")
+    if not ok: sys.exit(1)
 
 if __name__ == "__main__":
     main()

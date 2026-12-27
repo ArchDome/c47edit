@@ -19,6 +19,7 @@ import rating_targets, armory_lists
 from test_profiles import key_for
 from test_laptop_previews import objects
 
+MUTATE = [("ini", "c47menu", "Armory", "Enabled", "0")]   # tests/mutate.py (batch 1 proofs: tasks/notes/test-audit-antigravity.md)
 RUN_ALONE = True
 PLUG = os.path.join(TOOLS, "test-results", "armory_plugin")
 OUT = os.path.join(TOOLS, "test-results")

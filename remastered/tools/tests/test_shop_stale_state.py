@@ -20,6 +20,7 @@ RUN_ALONE = True      # menu route
 OUT = os.path.join(TOOLS, "test-results")
 SRC = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(OUT, "shop_stale_plugin")
+MUTATE = [("ini", "c47menu", "Menu", "AmmoFill", "0")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)   # set-up only: the stale-pointer guard has no switch
 
 def main():
     src = sys.argv[sys.argv.index("--asi") + 1] if "--asi" in sys.argv else SRC     # --asi: an unfixed build (expected to crash)

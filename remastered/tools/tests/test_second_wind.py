@@ -18,10 +18,17 @@ import test_checkpoint as tc
 from test_death_wait import kill
 
 RUN_ALONE = True
+MUTATE = [("feature_off", "second_wind")]   # tests/mutate.py (batch 11: tasks/notes/audit-batch11.md)
 PLUG = os.path.join(TOOLS, "test-results", "second_wind_plugin")
-os.makedirs(PLUG, exist_ok=True); shutil.copy2(tc.ASI, os.path.join(PLUG, "c47menu.asi"))
+os.makedirs(PLUG, exist_ok=True); shutil.copy2(os.environ.get("C47_SW_ASI", tc.ASI), os.path.join(PLUG, "c47menu.asi"))
 with open(os.path.join(PLUG, "c47menu.ini"), "w") as f:
     f.write("[Menu]\nWaitAfterDeath=1\n[SecondWind]\nEnabled=1\nSeconds=6\nHeadshots=3\nTimeScalePercent=25\nReviveHealth=25\nRedPercent=55\n")
+# --music N: revived at N health (default 40, the preset's), does the fight music (under 35 % of the most health he had) stop? Needs
+# Sounds/FightMusic.wav in the install (a preset install: C47_GAME).
+MUSIC = int(([a for a in sys.argv[sys.argv.index("--music") + 1:] if a.isdigit()] or ["40"])[0]) if "--music" in sys.argv else 0
+if MUSIC:
+    t = open(os.path.join(PLUG, "c47menu.ini")).read().replace("ReviveHealth=25", "ReviveHealth=%d" % MUSIC)
+    open(os.path.join(PLUG, "c47menu.ini"), "w").write(t + "[FightMusic]\nEnabled=1\nLowHealth=35\nHitSecs=0\nStopSecs=4\n")
 ASI = os.path.join(PLUG, "c47menu.asi")
 
 def hp(g):
@@ -34,7 +41,7 @@ def main():
     call = (lambda name, *a: 0) if stock else (lambda name, *a: g.plugin_call(ASI, name, a))
     try:
         tc.to_mission(g); tc.run(g, 2.0)
-        st0 = call("c47menu_sw")
+        full = hp(g); st0 = call("c47menu_sw")
         print("hooks in: %s" % (st0 >> 31))
         call("c47menu_sw_test", 1); kill(g); tc.run(g, 1.0)
         st = call("c47menu_sw"); print("after the fatal 'shot': state %d, health %d" % (st & 0xff, hp(g)))
@@ -42,6 +49,11 @@ def main():
         for _ in range(3): call("c47menu_sw_test", 2)
         tc.run(g, 1.5)
         st = call("c47menu_sw"); print("after 3 headshots: state %d, health %d, revives %d" % (st & 0xff, hp(g), (st >> 24) & 0x7f))
+        if MUSIC:
+            music = lambda: call("c47menu_fight_music") & 0x1ff; m = [music()]
+            tc.run(g, 9.0); m.append(music()); ok = (st & 0xff) == 2 and hp(g) == MUSIC and m[1] & 0xff > 0 and not m[1] >> 8
+            print("fight music (starts, playing) just after the revive %s, 9 s later %s, health %d of %d" % ((m[0] & 0xff, m[0] >> 8), (m[1] & 0xff, m[1] >> 8), hp(g), full))
+            print("PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)
         checks["3 headshots: revived at 25"] = (st & 0xff) == 2 and hp(g) == 25 and (st >> 24) & 0x7f == 1
         call("c47menu_sw_test", 1); kill(g); tc.run(g, 1.5)
         print("second fatal hit: health %d" % hp(g))

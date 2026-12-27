@@ -16,6 +16,7 @@ import headless
 import gfx_common as G
 
 RUN_ALONE = True
+MUTATE = [("ini", "c47menu", "Menu", "OptionsRows", "0")]   # op_init (lib.rs:699): weak - nr_gfx_build itself has no ini switch
 OUT = os.path.join(TOOLS, "test-results")
 PLUG = os.path.join(OUT, "native_gfx_rows_plugin")
 PREF = 0x0fcc0000

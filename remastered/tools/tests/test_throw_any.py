@@ -20,6 +20,7 @@ import numpy as np
 from test_throwing_knives import build_level
 
 RUN_ALONE = False
+MUTATE = [("ini", "c47menu", "Throw", "Enabled", "0")]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 PLUG = os.path.join(TOOLS, "test-results", "throw_any_plugins")
 for k, v in {"one": (0x31, 0x02), "two": (0x32, 0x03), "three": (0x33, 0x04), "g": (0x47, 0x22)}.items():

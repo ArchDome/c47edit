@@ -3,7 +3,7 @@
 //!
 //! The level: scene int `RR_AlertLevel` = 0 calm, 1 suspicious (bodies found / a disguise doubted / a shot heard),
 //! 2 alarm (more bodies / an alarm / several shots: lockdown). Raised from the mission counters the scripts already keep
-//! (rr_stats.py: RR_StBodies, RR_StAlarm; RR_StWit for blown disguises) and from noise.rs's heard shots; it cools
+//! (rr_stats.py: RR_StBodies, RR_StAlarm; RR_StWit for blown disguises) and from noise.rs's heard shots (scene int RR_StShotsHeard: one per shot, however many heard it); it cools
 //! down one step after [Alert] Level2CoolS / Level1CoolS seconds without a new event (0 = never). The time of the last
 //! event is the scene int `RR_AlertAt` (game seconds), so F5 / F9 restore level and timer with the other RR_ scene
 //! values (saves.rs keeps every scene value that differs from the level's start) - no saves.rs change.
@@ -24,17 +24,16 @@ use crate::*;
 use core::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 pub(crate) static AL_ON: AtomicUsize = AtomicUsize::new(0);
-pub(crate) static AL_SHOTS_HEARD: AtomicUsize = AtomicUsize::new(0);   // noise.rs: guards who heard 47's loud shots
-const TOAST_AL_1: usize = 43; const TOAST_AL_2: usize = 44; const TOAST_AL_CALM: usize = 45; const TOAST_AL_BLOWN: usize = 46; const TOAST_AL_PATROL: usize = 47;
+const TOAST_AL_1: usize = 43; const TOAST_AL_2: usize = 44; const TOAST_AL_CALM: usize = 45; const TOAST_AL_BLOWN: usize = 46;
 const MAXB: usize = 8;
 
 // [Alert] numbers (defaults in al_init)
 static mut CFG: Cfg = Cfg { l1_bodies: 1, l2_bodies: 3, l2_alarms: 1, l1_shots: 1, l2_shots: 3, cool2: 120, cool1: 300,
     lockdown: true, range1: 500, spot1: 4000, range2: 800, spot2: 1500, blown_spot: 800, blow_on_witness: true,
-    sus1: 1.4, sus2: 2.0, sus_blown: 3.0, toasts: true, witness_range: 1200, door_range: 600 };
+    sus1: 1.4, sus2: 2.0, sus_blown: 3.0, toasts: true, witness_range: 1200 };
 struct Cfg { l1_bodies: i32, l2_bodies: i32, l2_alarms: i32, l1_shots: i32, l2_shots: i32, cool2: i32, cool1: i32,
     lockdown: bool, range1: i32, spot1: i32, range2: i32, spot2: i32, blown_spot: i32, blow_on_witness: bool,
-    sus1: f32, sus2: f32, sus_blown: f32, toasts: bool, witness_range: i32, door_range: i32 }
+    sus1: f32, sus2: f32, sus_blown: f32, toasts: bool, witness_range: i32 }
 
 // what was seen last frame (a lower count = a load / a new mission: resync without raising)
 static mut SEEN: [i32; 4] = [0; 4];                 // bodies, alarms, witnesses, shots heard
@@ -124,7 +123,7 @@ pub(crate) unsafe fn al_frame() {
     let c = &*core::ptr::addr_of!(CFG);
     let now = sus_now(nv) as i32;
     let cnt = [scene_int(nv, b"RR_StBodies\0"), scene_int(nv, b"RR_StAlarm\0"), scene_int(nv, b"RR_StWit\0"),
-               AL_SHOTS_HEARD.load(SeqCst) as i32];
+               scene_int(nv, b"RR_StShotsHeard\0")];                   // noise.rs: 47's loud shots heard (once per shot)
     *dbg(7) = cnt[0]; *dbg(8) = cnt[1]; *dbg(9) = cnt[3];
     LEVEL = scene_int(nv, b"RR_AlertLevel\0").clamp(0, 2);       // (a load puts the saved value back)
     let f = AL_FORCE.swap(0, SeqCst);                               // test export: force a level (game thread)
@@ -157,11 +156,6 @@ pub(crate) unsafe fn al_frame() {
         raise(nv, 1, now);
     }
     *seen = cnt;
-    // patrol.rs: a patrol guard dead / asleep for PatrolMissS seconds missed his round (feature patrol_checkin)
-    if pc_frame(nv, now) > 0 {
-        raise(nv, 1, now);
-        if c.toasts { toast(TOAST_AL_PATROL); }
-    }
     // cool down one step
     if LEVEL > 0 && at > 0 {
         let wait = if LEVEL >= 2 { c.cool2 } else { c.cool1 };
@@ -181,7 +175,6 @@ pub(crate) unsafe fn al_frame() {
     set_scene_int(nv, b"RR_AlertSpotMs\0", spot);
     set_scene_int(nv, b"RR_DressBlown\0", WEARING_BLOWN as i32);
     set_scene_int(nv, b"RR_WitnessRange\0", c.witness_range);      // rr_witness_report.py: civilians report a gun
-    set_scene_int(nv, b"RR_DoorRange\0", c.door_range);            // rr_door_notice.py: guards check doors (alert / trespass)
     *dbg(1) = LEVEL; *dbg(5) = WEARING_BLOWN as i32;
 }
 
@@ -230,8 +223,7 @@ pub(crate) unsafe fn al_init() {
         spot2: g(b"Level2SpotMs\0", 1500), blown_spot: g(b"BlownSpotMs\0", 800), blow_on_witness: g(b"BlowOnWitness\0", 1) != 0,
         sus1: g(b"Level1Suspicion\0", 1400) as f32 / 1000.0, sus2: g(b"Level2Suspicion\0", 2000) as f32 / 1000.0,
         sus_blown: g(b"BlownSuspicion\0", 3000) as f32 / 1000.0, toasts: g(b"Messages\0", 1) != 0,
-        witness_range: g(b"WitnessRange\0", 1200), door_range: g(b"DoorRange\0", 600),
+        witness_range: g(b"WitnessRange\0", 1200),
     };
-    pc_set(g(b"PatrolMissS\0", 0));                                // patrol.rs (0 = off)
     AL_ON.store(1, SeqCst);
 }

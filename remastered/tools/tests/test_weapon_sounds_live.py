@@ -24,6 +24,8 @@ import test_checkpoint as tc
 RUN_ALONE = True
 PLUG = os.path.join(TOOLS, "test-results", "weapon_sounds_live_plugin")
 NEW = ["RifleM16A2", "RifleKalashnikovAK47"]
+STOCK = "--stock" in sys.argv   # the level without rr_weapon_sounds: expected FAIL (the imported guns are silent)
+MUTATE = [("const", "STOCK", True)]   # tests/mutate.py (batch 13 notes: tasks/notes/audit-batch13.md)
 for k, v in {"one": (0x31, 0x02), "two": (0x32, 0x03), "three": (0x33, 0x04)}.items():
     headless.Game.KEYS.setdefault(k, v)
 
@@ -85,8 +87,7 @@ def one_game(rel, asi, key2, new, res):
         g.close()
 
 def main():
-    stock = "--stock" in sys.argv
-    path, rel = build_level(stock)
+    path, rel = build_level(STOCK)
     os.makedirs(PLUG, exist_ok=True)
     shutil.copy2(tc.ASI, os.path.join(PLUG, "c47menu.asi"))
     base = open(os.path.join(headless.GAME, "scripts", "c47menu.ini"), encoding="latin-1").read()

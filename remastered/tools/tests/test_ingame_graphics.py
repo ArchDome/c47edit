@@ -12,12 +12,18 @@ sys.path.insert(0, os.path.join(TOOLS, "re"))
 import headless
 
 RUN_ALONE = True      # menu clicks: under the full parallel suite cursor moves get lost (see HEADLESS.md)
+MUTATE = [("ini", "c47menu", "Menu", "InGameGraphics", "0"), ("no_plugin", "c47menu")]   # tests/mutate.py: lib.rs:373 (batch 6 notes)
 
 ASI = os.path.join(os.path.dirname(TOOLS), "mod", "assets", "plugins", "c47menu.asi")
 GRAPHICS, SHADOWS_KNOB, SHADOWS_MIN, OK = (165, 213), (229, 226), (31, 226), (567, 387)   # 640x480 screenshot px
 
 def main():
     stock = "--stock" in sys.argv
+    # Ok on the Graphics page makes the game rewrite the test install's Hitman.cfg too; keep its exact bytes and put
+    # them back after the game closes (run_all's guard reported "LEAK: Hitman.cfg changed" in the 12-22 nightly; the
+    # same fix as test_options_menus, 1ec0ef5): later tests must not inherit this run's settings.
+    cfg = os.path.join(headless.GAME, "Hitman.cfg")
+    cfg0 = open(cfg, "rb").read() if os.path.exists(cfg) else None
     g = headless.Game(None, lock=True, timeout=120, own_profile=True, unique_class=True, plugins=[] if stock else [ASI])
     ok = False
     try:
@@ -41,6 +47,8 @@ def main():
               and t1 > t0 and g.alive())
     finally:
         g.close()
+        if cfg0 is not None and open(cfg, "rb").read() != cfg0:
+            open(cfg, "wb").write(cfg0); print("Hitman.cfg put back as it was before the test")
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 
