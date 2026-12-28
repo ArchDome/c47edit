@@ -85,3 +85,5 @@ Two reasons at once: the worse kind decides the stage, the other one only makes 
 - 2026-12-27, epilogue: "48 can see through any disguise that's a good rule."
   - Agent 48 only (the last mission). He knows 47 in any clothes, but he must still SEE him: walls, darkness and distance work as for everyone.
   Our reading, the owner may correct it: he does not climb the ladder and does not yell; he tells no other policeman, so the disguise still works on all the others.
+- 2026-12-27, stage 2's gesture: "What if its a random animation that plays for variety? We can be inspired by both the rubbing the back of the head and the hand on chin"
+  - Stage 2 (Wonders) shows one of two gestures, picked at random: hand on the chin, or rubbing the back of the head. Both mean the same; the stage, its time and its way back do not change.
