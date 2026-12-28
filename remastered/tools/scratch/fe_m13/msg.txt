@@ -1,0 +1,10 @@
+Fire escape: the four reds of 12-27 explained; the helicopter's arrival scene no longer holds 47 on the roof
+
+- rr_fire_escape.py: on the west roof, the top landing and the first flight the arrival scene (7.4 s) is left out, the
+  helicopter waits as long without it. Not played yet.
+- fire_escape_drive.py: time in which the game holds 47 is no part of a walk's limit; start_mission() waits until he has a place.
+- test_fire_escape_saves.py: starts through it (no item under the laptop: that was the crash at hitmandlc+0xe5261); the walk
+  part must save at the first F5.
+- test_fire_escape_static.py: no game; red with each of the old files.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

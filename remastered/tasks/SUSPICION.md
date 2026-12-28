@@ -87,3 +87,5 @@ Two reasons at once: the worse kind decides the stage, the other one only makes 
   Our reading, the owner may correct it: he does not climb the ladder and does not yell; he tells no other policeman, so the disguise still works on all the others.
 - 2026-12-27, stage 2's gesture: "What if its a random animation that plays for variety? We can be inspired by both the rubbing the back of the head and the hand on chin"
   - Stage 2 (Wonders) shows one of two gestures, picked at random: hand on the chin, or rubbing the back of the head. Both mean the same; the stage, its time and its way back do not change.
+- 2026-12-28, who a manhunt puts on alert (rule 10 with rule 5): "when a manhunt starts only guards who hear the news. Some kind of proximity based propigagtion I suppose"
+  - Only a guard who has heard starts at stage 2; the others go on as before. So "every guard" in rule 10 means every guard who has heard. The news goes from man to man, to those near enough.

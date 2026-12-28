@@ -1,0 +1,116 @@
+  (**(code **)(**(int **)(param_1 + 8) + 0x220))();
+  pcVar8 = s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_PICKUPITEM_0fee06bc,s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4,0x32);
+  *(undefined4 *)(param_1 + 0x28) = uVar4;
+  piVar3 = (int *)(**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0x30))();
+  ppuStack_a8 = (undefined1 **)0x0;
+  (**(code **)(*piVar3 + 0x9c))(&DAT_0fee06b8,&ppuStack_a8);
+  *(char **)(param_1 + 0x24) = pcVar8;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_RequestPointerOptions_0fee069c,
+                     s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4,0x34);
+  *(undefined4 *)(param_1 + 0xc) = uVar4;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_GivePointerOption_0fee0684,s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4,
+                     0x35);
+  *(undefined4 *)(param_1 + 0x10) = uVar4;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_PointerOptionsChanged_0fee0668,
+                     s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4,0x36);
+  *(undefined4 *)(param_1 + 0x14) = uVar4;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_UsePointerOption_0fee0650,s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4,
+                     0x37);
+  *(undefined4 *)(param_1 + 0x18) = uVar4;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_GETTARGETREF_0fee063c,s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4,0x38);
+  *(undefined4 *)(param_1 + 0x20) = uVar4;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_LOCKPOINTEROPTIONS_0fee0624,s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4,
+                     0x39);
+  *(undefined4 *)(param_1 + 0x2c) = uVar4;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_UNLOCKPOINTEROPTIONS_0fee0608,s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4
+                     ,0x3a);
+  *(undefined4 *)(param_1 + 0x30) = uVar4;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_INVENTORYREMOVE_0fee05f4,s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4,0x3c
+                    );
+  *(undefined4 *)(param_1 + 0x38) = uVar4;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_POINTEROPTIONSGRAY_0fee05dc,s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4,
+                     0x3e);
+  *(undefined4 *)(param_1 + 0x3c) = uVar4;
+  uVar4 = (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0xf8))
+                    (s_MSG_CANPICKUPITEM_0fee05c8,s_Z__Hitman_Bkgnd_Source_items_cpp_0fee05a4,0x3f);
+  *(undefined4 *)(param_1 + 0x34) = 0;
+  *(undefined4 *)(param_1 + 0x40) = uVar4;
+  ExceptionList = unaff_EDI;
+  return;
+}
+
+
+// ==== 0fcce110 FUN_0fcce110
+
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+undefined4 __thiscall FUN_0fcce110(int param_1,int param_2)
+
+{
+  char cVar1;
+  int *piVar2;
+  int iVar3;
+  undefined4 uVar4;
+  undefined4 unaff_EBX;
+  undefined4 uStack_4;
+  
+  iVar3 = *(int *)(param_2 + 0x44);
+  if (iVar3 == *(int *)(param_1 + 0x3c)) {
+    FUN_0fcce340(*(undefined4 *)(param_2 + 0x28));
+    return 0;
+  }
+  if (iVar3 == *(int *)(param_1 + 0xc)) {
+    if (*(int *)(param_1 + 0x1c) != 0) {
+      piVar2 = (int *)FUN_0fe06a10();
+      cVar1 = (**(code **)(*piVar2 + 0x324))(0x100065);
+      if ((cVar1 != '\0') && (iVar3 = (**(code **)(*piVar2 + 0x4c8))(), iVar3 == 0)) {
+        if (*(int *)(param_1 + 0x24) == 0) {
+          (**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0x30))();
+          iVar3 = FUN_0fcce570();
+          *(int *)(param_1 + 0x24) = iVar3;
+          if (iVar3 == 0) {
+            return 0;
+          }
+        }
+        piVar2 = (int *)FUN_0fe06a10();
+        if ((piVar2 != (int *)0x0) &&
+           ((**(code **)(*piVar2 + 0x268))(*(undefined4 *)(param_1 + 0x10),PTR_s_Pick_Up_0fee0564,0)
+           , *(double *)(*(int *)g_pSysInterface_exref + 0x37bd) - _DAT_0feb07b0 <
+             (double)*(float *)(param_1 + 0x34))) {
+          (**(code **)(*piVar2 + 0x268))(*(undefined4 *)(param_1 + 0x2c),0,0);
+          return 0;
+        }
+      }
+    }
+  }
+  else if (iVar3 == *(int *)(param_1 + 0x18)) {
+    piVar2 = *(int **)(param_2 + 0x28);
+    uVar4 = (**(code **)(*piVar2 + 0xb0))(s_strOption_0fee0740,2);
+    uStack_4 = 0;
+    (**(code **)(*piVar2 + 0x9c))(s_rWhosUsingOption_0fee072c,&uStack_4);
+    iVar3 = FUN_0fe76180(uVar4,PTR_s_Pick_Up_0fee0564);
+    if (iVar3 == 0) {
+      FUN_0fcce450(unaff_EBX,0);
+      return 0;
+    }
+    iVar3 = FUN_0fe76180(uVar4,PTR_s_StartInInventory_0fee0568);
+    if (iVar3 == 0) {
+      FUN_0fcce450(unaff_EBX,1);
+      return 0;
+    }
+  }
+  else if (iVar3 == *(int *)(param_1 + 0x38)) {
+    *(undefined4 *)(param_1 + 0x34) = 0;
+    if (*(int *)(param_1 + 0x24) == 0) {
+      piVar2 = (int *)(**(code **)(**(int **)(*(int *)g_pSysInterface_exref + 0x59) + 0x30))();

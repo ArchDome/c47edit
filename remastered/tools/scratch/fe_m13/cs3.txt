@@ -1,0 +1,75 @@
+MAN 4302 BlueLotusMember14_Heli
+   script {'flags': 0, 'entries': []}
+LIST 4515 CutSequence02Limo2 CutSequences
+   raw [(3, 0), (3, 1), (3, 1), (3, 0), (3, 35), (8, 4648), (3, 70), (8, 4647), (3, 115), (8, 4646), (3, 123), (8, 4648), (3, 335), (8, 4646)]
+      4519 CutSequence02Part01_01_Open [30.0, 170.0, 0.0, 0.0] ['BlueLotusMember08', 'LeaveCar_01', 'VDoor_FrontLeft']
+      4517 CutSequence02Part02_05_Open [80.0, 262.0, 0.0, 60.0] ['VDoor_BackRight', '', 'BlueLotusMember12']
+      4540 CutSequence02Part02_06_Exit [80.0, 255.0, 0.0, 0.0] ['BlueLotusMember13', 'LeaveCar_06']
+      4530 CutSequence02Part03_02_Open [100.0, 240.0, 0.0, 64.0] ['VDoor_BackLeft', '', 'BlueLotusMember09']
+      4541 CutSequence02Part03_03_Exit [100.0, 260.0, 0.0, 0.0] ['BlueLotusMember10', 'LeaveCar_03']
+      4536 CutSequence02Part04_02_Hold [240.0, 320.0, 0.0, 0.0] ['BlueLotusMember09', 'LeaveCar_02_Hold']
+      4537 CutSequence02Part05_05_Hold [262.0, 325.0, 0.0, 0.0] ['BlueLotusMember12', 'LeaveCar_05_Hold', 'VDoor_BackRight']
+      4524 CutSequence02Part06_08_Exit [220.0, 381.0, 0.0, 0.0] ['BlueLotusMember15', 'LeaveCar_08', 'VDoor_FrontRight']
+      4528 CutSequence02Part07_Neg_Exit [180.0, 355.0, 0.0, 0.0] ['RedDragon_ChiefNegotiator', 'LeaveCar_06']
+      4526 CutSequence02Part08_04_Exit [210.0, 385.0, 0.0, 0.0] ['BlueLotusMember11', 'LeaveCar_03']
+      4521 CutSequence02Part09_02_Close [320.0, 390.0, 0.0, 0.0] ['BlueLotusMember09', 'LeaveCar_02_Close', 'VDoor_BackLeft']
+      4523 CutSequence02Part10_05_Close [325.0, 405.0, 0.0, 0.0] ['BlueLotusMember12', 'LeaveCar_05_Close', 'VDoor_BackRight']
+LIST 4531 CutSequence01Limo1Cam CutSequences
+   raw [(3, 0), (3, 1), (3, 0), (3, 0)]
+      4547 CutSequence01Part00_Camera [0.0, 395.0, 0.0, 395.0] ['Camera01', '']
+LIST 4532 CutSequence01Limo1 CutSequences
+   raw [(3, 0), (3, 1), (3, 1), (3, 0), (3, 35), (8, 4599), (3, 70), (8, 4598), (3, 98), (8, 4597), (3, 123), (8, 4572), (3, 335), (8, 4597)]
+      4518 CutSequence01Part01_01_Open [20.0, 160.0, 0.0, 0.0] ['BlueLotusMember02', 'LeaveCar_01', 'VDoor_FrontLeft']
+      4516 CutSequence01Part02_05_Open [70.0, 252.0, 0.0, 60.0] ['VDoor_BackRight', '', 'BlueLotusMember05']
+      4529 CutSequence01Part03_02_Open [90.0, 230.0, 0.0, 64.0] ['VDoor_BackLeft', '', 'BlueLotusMember01']
+      4527 CutSequence01Part06_07_Exit [170.0, 345.0, 0.0, 0.0] ['BlueLotusMember07', 'LeaveCar_06']
+      4525 CutSequence01Part07_04Neg_Exit [200.0, 375.0, 0.0, 0.0] ['BlueLotusNegotiator', 'LeaveCar_03']
+      4522 CutSequence01Part10_05_Close [315.0, 395.0, 0.0, 0.0] ['BlueLotusMember05', 'LeaveCar_05_Close', 'VDoor_BackRight']
+      4520 CutSequence01Part09_02_Close [312.0, 382.0, 0.0, 0.0] ['BlueLotusMember01', 'LeaveCar_02_Close', 'VDoor_BackLeft']
+      4538 CutSequence01Part02_06_Exit [70.0, 245.0, 0.0, 0.0] ['BlueLotusMember06', 'LeaveCar_06']
+      4539 CutSequence01Part03_03_Exit [90.0, 250.0, 0.0, 0.0] ['BlueLotusMember03', 'LeaveCar_03']
+      4535 CutSequence01Part04_02_Hold [230.0, 312.0, 0.0, 0.0] ['BlueLotusMember01', 'LeaveCar_02_Hold']
+      4534 CutSequence01Part05_05_Hold [252.0, 315.0, 0.0, 0.0] ['BlueLotusMember05', 'LeaveCar_05_Hold']
+LIST 4533 CutSequence02Limo2Cam CutSequences
+   raw [(3, 0), (3, 1), (3, 0), (3, 0)]
+      4548 CutSequence02Part00_Camera [0.0, 375.0, 0.0, 395.0] ['Camera02', '']
+LIST 4542 CutSequence03HeliArrive CutSequences
+   raw [(3, 0), (3, 1), (3, 0), (3, 0)]
+      4544 CutSequence03Part01 [0.0, 186.0, 0.0, 186.0] ['BlueLotusMember14_Heli', 'Shoot_Chopper_Soldier', 'Cam_Chopper_Start']
+LIST 4543 CutSequence04HeliDie CutSequences
+   raw [(3, 0), (3, 1), (3, 0), (3, 0)]
+      4546 CutSequence04Part0_Camera [0.0, 90.0, 0.0, 90.0] ['Cam_Chopper_End', '']
+      4545 CutSequence04Part01_Soldier [0.0, 49.0, 193.0, 242.0] ['BlueLotusMember14_Heli', 'Shoot_Chopper_Soldier']
+LIST 4551 OLD_CutSequenceList_03 CutScenes/HitmanDying.zip/CutScenes
+   raw [(3, 0), (3, 1), (3, 0), (3, 1), (3, 495), (8, 0), (3, 0)]
+      4560 CutSequence_All_000 [0.0, 500.0] []
+      4558 CutSequence_Forw_25 [85.0, 500.0] []
+LIST 4552 OLD_CutSequenceList_04 CutScenes/HitmanDying.zip/CutScenes
+   raw [(3, 0), (3, 1), (3, 0), (3, 1), (3, 495), (8, 0), (3, 0)]
+      4560 CutSequence_All_000 [0.0, 500.0] []
+      4558 CutSequence_Forw_25 [85.0, 500.0] []
+LIST 4553 OLD_CutSequenceList_02 CutScenes/HitmanDying.zip/CutScenes
+   raw [(3, 0), (3, 1), (3, 0), (3, 1), (3, 495), (8, 0), (3, 0)]
+      4560 CutSequence_All_000 [0.0, 500.0] []
+      4559 CutSequence_Back_85 [85.0, 500.0] []
+      4563 CutSequence_02 [0.0, 500.0] []
+LIST 4554 CutSequenceList_02 CutScenes/HitmanDying.zip/CutScenes
+   raw [(3, 0), (3, 1), (3, 0), (3, 1), (3, 495), (8, 0), (3, 0), (3, 0), (8, 339), (3, 10), (8, 339), (3, 27), (8, 339), (3, 71)]
+      4560 CutSequence_All_000 [0.0, 500.0] []
+      4559 CutSequence_Back_85 [85.0, 500.0] []
+      4563 CutSequence_02 [0.0, 500.0] []
+LIST 4555 CutSequenceList_03 CutScenes/HitmanDying.zip/CutScenes
+   raw [(3, 0), (3, 1), (3, 0), (3, 1), (3, 495), (8, 0), (3, 0), (3, 0), (8, 345), (3, 10), (8, 345), (3, 27), (8, 345), (3, 71)]
+      4560 CutSequence_All_000 [0.0, 500.0] []
+      4558 CutSequence_Forw_25 [85.0, 500.0] []
+      4561 CutSequence_03 [0.0, 500.0, 0.0, 0.0] ['Cam_Right_OverrideBackCol', '']
+LIST 4556 CutSequenceList_04 CutScenes/HitmanDying.zip/CutScenes
+   raw [(3, 0), (3, 1), (3, 0), (3, 1), (3, 495), (8, 0), (3, 0), (3, 0), (8, 344), (3, 10), (8, 344), (3, 27), (8, 344), (3, 71)]
+      4560 CutSequence_All_000 [0.0, 500.0] []
+      4562 CutSequence_04 [0.0, 500.0, 0.0, 0.0] ['Cam_hand_OverrideBackCol', '']
+      4558 CutSequence_Forw_25 [85.0, 500.0] []
+LIST 4557 CutSequenceList_01 CutScenes/HitmanDying.zip/CutScenes
+   raw [(3, 0), (3, 1), (3, 0), (3, 1), (3, 495), (8, 0), (3, 0), (3, 0), (8, 341), (3, 10), (8, 341), (3, 27), (8, 341), (3, 71)]
+      4560 CutSequence_All_000 [0.0, 500.0] []
+      4559 CutSequence_Back_85 [85.0, 500.0] []
+      4564 CutSequence_01 [0.0, 500.0] []

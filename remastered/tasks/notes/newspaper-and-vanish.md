@@ -27,3 +27,11 @@ last scene -> NEWSPAPER -> rating screen -> laptop (pay, costs, shop). Story fir
 1 count sources (clean-scene D) -> 2 text picker, pure rules with tests -> 3 page drawn in the game from a fixed example -> 4 end-of-mission order -> 5 sketch by witnesses -> 6 "gone" places per level + the rating. All behind newspaper = no, vanish_rating = no.
 
 (Look per place, local language switch, Ghost Town rating: notes/ghost-town.md)
+
+## The paper turns from its own language into English (owner, 2026-12-28)
+"how about when you look at a paper, it shows the native language first and then fades into the translated to english text. With a small prompt at the bottom of the screen to toggle the language"
+- Every paper opens in its own language (after a mission, on the desk, on the wall), rests a moment, then its words fade into English.
+- A small prompt at the bottom of the screen switches the language at any time.
+Our choices, to be judged by eye: 1.5 s in its own language, 0.8 s fade; only the words fade, the paper, name, photo and lines stand still; the switch fades
+too, faster (0.3 s), and once the player has used it nothing changes by itself any more; closing works at any moment; no font for a language = English at once, no
+message. The cards on the wall and the paper on the desk stay in their own language: he reads it when he picks it up.

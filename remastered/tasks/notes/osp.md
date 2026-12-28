@@ -57,3 +57,8 @@
 - Every mission: at least one gun and one melee weapon that 47 can really pick up, seen in the game.
 - Tower men and officers searched in the game: binoculars and compass are there and can be taken.
 - One recovery watched from start to bridge in the game, with a clip.
+
+## State 2026-12-28 00:56 (A3's reading of join 10c)
+Winnable with nothing bought, on paper: C4_1, C4_2, C4_3, C5_1, C5_2. Not without world_weapons = yes: C1_1 (no weapon at all), C2_1 (none until Ivan comes).
+Open even then: C1_2 (no honest way without the bomb shown yet), C1_4, C1_3 / C3_1 (knife against the door search), C2_2 (330 m to the truck).
+No melee weapon even with the switch on: C2_2, C4_1, C4_2, C5_1 (at A2). Next: A3 tries the five placed weapons in the game; proven = the switch goes to yes.
