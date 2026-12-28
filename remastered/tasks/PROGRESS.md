@@ -460,3 +460,14 @@ Next: build 11e with playtest024, then tools/owed_games.txt from the top. Owner:
 Did: `next` e05db291 = join-9e5-base a90cea1b + main; full run on it from 01:36, stopped at 07:42 by the coordinator (build older than this morning's cures). Lock free at 08:03. The laptop's test install had another test's C1_4 from 02:41 to 04:02: put right.
 Evidence: 490 of 579 passed, 40 new failures against 12-27, 9 fixed; 363 tests not run; 44 laptop-only failures not judged. No red had a second run, none is confirmed. History rows of this run are lost (results kept in next's tools/test-results/n1228).
 Next: jobs NN1 to NN8 in AUTOPILOT.md, on 11d; tonight starts with tasks/notes/nightly/20261228-not-run.txt. Report: tasks/notes/nightly/20261228.md. Not committed.
+
+## 2026-12-28 08:35  c47-autopilot-morning
+Did: three clips READY in C47-wt/daily-report/tools/test-results/daily/2026-12-28 (item wheel, second wind's song, right mouse aim), coordinator told; STATUS.md rewritten; 14 dead claims dropped, 14 new jobs MR1 to MR14 in AUTOPILOT.md.
+Evidence: frames of every clip looked at; wheel and aim filmed today on join 11d (two short hidden, silent runs), the song clip is from 12-27. Seven films left out: they do not show their feature. test_ammo_take is RED on 11d; picking two pistols in the wheel failed in the film.
+Next: coordinator sends the clips and fills sent.txt; accounts 2 and 3 take the MR jobs; account 1 one job at a time (15 % used, 5 % of the week gone). Backups good at 08:17. Not committed.
+
+## 2026-12-28 08:48  c47-autopilot-shift (08:27 run)
+Did: week 16 % used, 4 % gone: one job, no helpers. MR12, clean-record ac3c44bac on join-11e: a test killed by its time limit no longer leaves its own profile in the test install (that spoiled last night's campaign tests after 07:36). `next` has its clean record back.
+Evidence: static test PASS and red on the old code; in a real game, a killed menu test and then a new game: clean. Runner tests PASS. join-11e 090ee7f45 builds (first time); the 4 statics that waited for a build, units, signatures, script parse PASS.
+Found: test_mode_start_rows disagree is red on 11e with and without this branch (C1_1 starts instead of a message; probably an old test, not proven). NN7 was already done on 11e (728aab36a).
+Next: merge clean-record into 11e and `next` before tonight's run; look at Hitman.sav on the laptop; second reader. Backups good at 08:17. No feedback on 045 newer than 12-27 00:49.
