@@ -471,3 +471,13 @@ Did: week 16 % used, 4 % gone: one job, no helpers. MR12, clean-record ac3c44bac
 Evidence: static test PASS and red on the old code; in a real game, a killed menu test and then a new game: clean. Runner tests PASS. join-11e 090ee7f45 builds (first time); the 4 statics that waited for a build, units, signatures, script parse PASS.
 Found: test_mode_start_rows disagree is red on 11e with and without this branch (C1_1 starts instead of a message; probably an old test, not proven). NN7 was already done on 11e (728aab36a).
 Next: merge clean-record into 11e and `next` before tonight's run; look at Hitman.sav on the laptop; second reader. Backups good at 08:17. No feedback on 045 newer than 12-27 00:49.
+
+## 2026-12-28 12:33  c47-autopilot-shift (12:27 run)
+Did: week 20 % used, 7 % gone: one job, no helpers, no games (account 3 has the places). Second reading of clean-record (MR12): sound, one gap found and cured, keep-cfg 0871a7752 on join-11e: a test killed by its time limit left swapped keys in the shared Hitman.cfg.
+Evidence: test_install_keep_static PASS, three rows red on join-11e; it runs in 29 s instead of 55. Shared-writes test and nine statics PASS. Merges clean with join-11e, menu-mission and next. None of the changed game tests was played.
+Next: merge keep-cfg into the join the night run takes; then test_keys_page and test_native_keys_clear. Backups: the local one good at 12:17, the GitHub one REFUSED at 12:17 (a first name in a scratch file, nothing went out; the coordinator took the name out), last good 10:17: look at the 14:17 line. No feedback on 045 newer than 12-27 00:49.
+
+## 2026-12-28 13:50  c47-autopilot-shift (10:27 run)
+Did: one job, no helpers (week 16 % used, 6 % gone). NN5, branch menu-mission on join-11e, tests only: the red menu tests were test faults, not mod faults (no engine record, LaptopSpace off, a wait in game time, the test's own kill shown as a crash, title art and kerb judged as our text).
+Evidence: played PASS: lean_route, mode, challenges, paper at both sizes, pie 640, mode_start_rows, mom_game, exit_vs_crash. pie 1920 hung once on the laptop (no 120 frames in 240 s), passed alone on the PC. test_strict_checks_static PASS: another mission started is still red. Single runs.
+Next: merge menu-mission into the join for the night run. Open: campaign 640 "rename" 1.67, probably the title face; the laptop hang. Slip: two games of mine ran at once for about a minute at 13:20 (PC and laptop).
