@@ -4,6 +4,9 @@
 1. Every guard in a watchtower carries binoculars in his inventory.
 2. The lead man of a jungle patrol, the officer, also carries a compass.
 3. The miser playstyle: EVERY mission can be beaten with nothing bought in the laptop shop.
+3a. (later the same evening) "Lets have the GPS tracker be the only exception, thats the only thing you need to buy to beat the game. No car bomb the
+   player can find tho in the mission, you have to buy it." So: the GPS transmitter (C2_1) stays in the shop at its price, no copy in the world, not
+   given for free. The car bomb exists only in the shop, and C1_2 must still be beatable without it (another way: knife, rifle, disguise).
 4. Every mission has weapons in the world that 47 can pick up, and among them at least one melee weapon.
 5. The placements that exist stay; we add to them, in places that make logical sense.
 6. Jungle: the crashed ammo stashes also hold weapons. The harder a stash is to reach, the stronger what is in it may be

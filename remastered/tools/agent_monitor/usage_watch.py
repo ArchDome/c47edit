@@ -1,13 +1,13 @@
 """Usage of our Claude accounts per 5-hour period.  python usage_watch.py show | watch [hours]
 watch reads every 5 min and ENDS (so that the coordinator wakes) with a line when: a period closed (REPORT), an account is much too slow (SLOW, 1.5 h
 and 3 h into a period), is close to its line (NEAR), or gives no numbers for 40 min (SILENT). Start it again after each. Every message once per period.
-Log: tasks/usage/periods.csv (account, period end, percent used, target). Targets: A2 80 by day (the owner wants 20 % left), 95 at night (23:00-07:00, owner 2026-12-27), A3 95, A1 95 (A1 also has a week)."""
+Log: tasks/usage/periods.csv (account, period end, percent used, target). Targets: A2 98 day and night (owner 2026-12-27 19:40: the full limit), A3 95, A1 95 (A1 also has a week)."""
 import csv, datetime, json, os, subprocess, sys, time
 HOME = os.path.join(os.path.expanduser("~"), ".claude", "state"); ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STATE = os.path.join(HOME, "usage-watch.json"); LOG = os.path.join(ROOT, "tasks", "usage", "periods.csv"); FIVE = 18000
-TARGET = {"A1": 95, "A2": 80, "A3": 95}
+TARGET = {"A1": 95, "A2": 98, "A3": 95}
 def tgt(a, t):                                                     # the line at time t (a period: the time it ends)
-    h = datetime.datetime.fromtimestamp(t).hour; return 95 if a == "A2" and (h >= 23 or h < 7) else TARGET[a]
+    return TARGET[a]
 hm = lambda t: datetime.datetime.fromtimestamp(t).strftime("%a %H:%M")
 def local(f):
     d = json.load(open(os.path.join(HOME, f), encoding="utf-8")); w = d["limits"]["five_hour"]; s = d["limits"].get("seven_day") or {}
