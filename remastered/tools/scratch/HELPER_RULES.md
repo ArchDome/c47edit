@@ -11,3 +11,7 @@ Read J:/GameDev/C47/AGENTS.md first. Then:
 - Commit by file name (never -a; leave mod/assets/dsoal/c47load.dll): `git -c user.name=ArchDome -c user.email=ArchDome@users.noreply.github.com commit`, last line `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. No merge, no push. Never kill processes by name. No deleting outside your worktree.
 - test_plugin_units has one red row that is always red here: "a shipped .c47tt checked".
 - No shortcuts: say what is proven, what is only read, what is guessed. Report in at most 20 lines, plain words: branch head, what works, what the game test must show and its exact command, open choices for the owner, what you are unsure of. A note in tasks/notes/<name>.md.
+
+- NEVER `cmd //c "start ..."` or `start` in a .cmd file: Git Bash breaks the quotes and Windows puts an error window ("cannot find \\\\") on the owner's screen (12-28 17:24). Low priority = `nice -n 19 <program>`; long jobs = nowin.py.
+
+- End ONLY a program you started, by the pid noted at its start ($!), after a look at its command line; never a pid picked from a list by name (12-28 17:47: a helper ended the live helper page that way). Never end owner_guard, owner_first, quiet_tests, other_game, a2mail, usage_watch, server.py.

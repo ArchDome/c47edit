@@ -44,9 +44,12 @@ def step(st, now, R):
             if abs(r["end"] - (old or 0)) > 900: s.update(end=r["end"], said=[])       # a new period (the reset time may move by seconds)
             s["pct"] = r["pct"]; gone = FIVE - (r["end"] - now); f = forecast(r, now)
             if now - r["at"] > 5400 if a == "A1" else now - r["at"] > 2400: once("silent", "SILENT " + line(a, r, now)); continue
+            for w in (80, 95):                                     # 12-28: account 2 stopped for two days at its weekly limit and nobody had been told
+                if (r["week"] or 0) >= w and s.get("week_said", 0) < w: s["week_said"] = w; ev.append("WEEK " + line(a, r, now))
+            if (r["week"] or 0) < 50: s["week_said"] = 0
             if r["pct"] >= tgt(a, now) - 5: once("near%d" % tgt(a, now), "NEAR " + line(a, r, now))
             for h in (1.5, 3):
-                if gone >= h * 3600 and f < tgt(a, r["end"]) * 0.7 and not (a == "A1" and (r["week"] or 0) > 80): once("slow%s" % h, "SLOW " + line(a, r, now))
+                if gone >= h * 3600 and f < tgt(a, r["end"]) * 0.7 and a != "A1": once("slow%s" % h, "SLOW " + line(a, r, now))
         elif "idle" not in s["said"] and (not r or now - r["end"] > 1200): s["said"].append("idle"); ev.append("SILENT " + line(a, r, now))
     return ev
 def main():
