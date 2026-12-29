@@ -39,3 +39,48 @@ gate_lesson. 4 played from the menu: no buddy, buddy, password, password + walk 
   Recorded very quietly (peak -31 dB), raised here. Rhythm close to the Russian's. Build: rr_voice.py packs it as a new speech file, played by 47 in the TRY beat.
 - Second take from the owner: own/gate_47_take2.wav (and _deeper): 0.94 s of voice like the Russian's, recorded 11 dB louder than the first. The owner picks.
 - OWNER PICKED the second take, normal pitch ("The new take"): mod/assets/sounds/own/C2_2_GatePassword_47.wav (raw one beside it). FINAL for the TRY beat.
+
+## Step 1 done: which clips the clean game has (shift, 2026-12-29 16:35; read from the level, the scripts and English.bin, no game run)
+**There is ONE Russian clip in the whole game: the password.** Every other line of the Russians is spoken in ENGLISH. So beat 1 cannot be "Russian speech with our
+subtitles" from the game's own clips: the worker and the guard act it with gestures, and the only voice is the password at the gate.
+(Searched by name in all 12 mission levels; two small ones, the C5_1 lift scene and the end film, could not be read by the tool.)
+
+A. Sounds in C2_2's own bank, played with TrackLinkObj.PlaySound. A man can only say what is in his voice set.
+"Harbour" = set EuropeanGuard-C2, 46 men: all 15 gate guards, all patrols, the snipers on land, 3 of the crew who stand guard. "Ship" = set ShipCrewMember, 16 men on the ship.
+Words: Whisper on this PC, one run each in three language settings; where the settings agree the words are sure enough, else marked (?).
+| Clip | Seconds | Words | Who can say it | Used today in C2_2 |
+|---|---|---|---|---|
+| Russian_PassWord (Rus_new.wav) | 1.00 | the password | Harbour, not the ship's crew | SayPassword: 10 patrol men (C, C2, D, D2, G, G2, H, H2, L, L2) at the end of a walk within 3 m of a gate guard |
+| EuropeanGSkrid1 | 1.13 | "Out of my way, moron!" | Harbour, Ivan | NEVER |
+| EuropeanGSkrid2 | 1.23 | "Don't stand so close to me." | Harbour, Ivan | NEVER |
+| EuropeanGSkrid4 | 1.67 | "Find another place to hang around." | Harbour, Ivan | NEVER |
+| EuropeanGSkrid5 | 0.67 | "Move it, buddy." | Harbour, Ivan | NEVER |
+| EuropeanGAttack1 | 1.02 | "Die, you bastard!" (?) | Harbour, Ship, Ivan, Boris, Captain | *Attack*: one of the five by chance, at most every 5 s in the whole level |
+| EuropeanGAttack3 | 1.42 | "Weapon! Weapon! Watch out!" | same | same |
+| EuropeanGAttack4 | 1.31 | "We have a situation here." | same | same |
+| EuropeanGAttack5 | 1.36 | "Hey! Alarm! Alarm!" | same | same |
+| EuropeanGAttack7 | 0.54 | "Gun!" (?) | same | same |
+| ShipCMemberSkrid1 / 2 / 3 | 1.65 / 2.47 / 1.29 | as lines 1, 3, 5 of the bodyguard below | Ship, Boris, Captain | NEVER (no script here asks for *Skrid*; C1_4's and C5_1's scripts do) |
+Also: sniper.sdl and Guard.sdl ask for "*Hey*"; no sound of that name is in these sets, so by reading nothing is heard.
+
+B. Speech lines with the game's own subtitle (English.bin, played by Dialog). Any Enemy.sdl man: at each start he gets the bodyguard's (RB) or the sailor's (RS) voice, half and half.
+| Line C2_2/Dialog/Russian.../ | Seconds RB / RS | Text | Used today |
+|---|---|---|---|
+| 1/1 | 1.91 / 1.49 | "Hey! What are you doing here?" | DenyAccess, gate guards (half) |
+| 1/3 | 2.69 / 2.70 | "You have no right to be here. Leave NOW!" | DenyAccess, gate guards (half) |
+| 1/2 | 3.65 / 3.00 | "This area is off limit! Leave the ship NOW!" | DenyAccess, men who are no gate guards |
+| 1/4 | 3.71 / 3.16 | "Stop! What are you doing here? Leave this ship fast!" | DenyAccess, men who are no gate guards |
+| 1/5 | 1.56 / 1.17 | "Hey! Stow away!" | never as this line |
+| 2/1 to 2/6 | 1.17 to 1.97 / 1.06 to 2.03 | where he is on the ship (engine room, bridge, deck, gangways, pantry, cargo) | attack shouts once 47 is on the ship; 2/1 RB also Ivan's |
+| Boris/1B/1 | 5.98 | "One small button to press - and boom what a mess!" | in no script or level file I could find |
+
+C. What fits which beat (proposal; principle: use what the game already has, and the world gives the clue, not a text)
+- SHOW: the password clip alone, said by the guard. Two harbour men can do it. A worker in orange must be given the set EuropeanGuard-C2 if he shall speak at all.
+- Clue c, the man who comes alone and is turned away: "Find another place to hang around." or "Move it, buddy." Never heard in this level, right tone. "Move it, buddy" even has the hint in it; nobody has to explain it.
+- TRY: the owner's own take, final.
+- FAIL: silence, then 1/1 "Hey! What are you doing here?" with the gun out, then 1/3 "You have no right to be here. Leave NOW!". Nearest thing to "Who is this?!"; that exact
+  sentence does not exist. Draws or goes on: "Weapon! Weapon! Watch out!" (EuropeanGAttack3), then the normal attack.
+  Not at the gate: 1/2, 1/4 and 1/5, they speak of the ship.
+Mind: DenyAccess speaks at most every 10 s in the whole level (DialogTimeStamp). At the gate he has just been refused, that would swallow the FAIL line: the new beat needs to set its own time.
+NOT PROVEN: that PlaySound finds one clip by its full name inside a sub-set (known only for patterns such as *Pain*); how the clips sound next to each other in tone and loudness (nobody has listened).
+Step 2 (beats TRY and FAIL, switch gate_password) can start. Tools: tools/scratch/russian_clips.py (bank, all, speech), rc_men.py, rc_gate.py; the clips for listening: tools/test-results/gatepw/mo12 (never leave this PC).

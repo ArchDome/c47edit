@@ -1,0 +1,347 @@
+types ['WAVC', 'SNDC', 'SETC', 'MTLS', 'MMPS', 'ROMS']
+SETS [(1287, 'Steps_Carpet-L'), (1288, 'Steps_Carpet-R'), (1289, 'Steps_Stone-L'), (1290, 'Steps_Stone-R'), (1291, 'Steps_Dirt-L'), (1292, 'Steps_Dirt-R'), (1293, 'Steps_Gravel-L'), (1294, 'Steps_Gravel-R'), (1295, 'Steps_Linoleum-L'), (1296, 'Steps_Linoleum-R'), (1297, 'Steps_Asphalt-L'), (1298, 'Steps_Asphalt-R'), (1299, 'Steps_Metal-L'), (1300, 'Steps_Metal-R'), (1301, 'Steps_Water-L'), (1302, 'Steps_Water-R'), (1303, 'Steps_Wood-L'), (1304, 'Steps_Wood-R'), (1305, 'Impact_Cardboard'), (1306, 'Impact_Dirt'), (1307, 'Impact_Flesh'), (1308, 'Impact_Glass'), (1309, 'Impact_Metal'), (1310, 'Impact_Pottery'), (1311, 'Impact_Stone'), (1312, 'Impact_Water'), (1313, 'Impact_Wood'), (1314, 'Impact_Glass_small'), (1315, 'Impact_Undefined'), (1316, 'Rustle_Leaves'), (1318, 'Steps_Barefoot-L'), (1319, 'Steps_Barefoot-R'), (1322, 'Water_Dripping_Hard+Soft'), (1323, 'CeramicSmall'), (1324, 'Bodyfall'), (1325, 'Metal_Squeak'), (1327, 'Fluoresent_Blink'), (1331, 'Hitman'), (1332, 'Hitman_Die'), (1333, 'Hitman_Pain'), (1335, 'EuropeanCivilian_Panic'), (1336, 'EuropeanCivilian_Pain'), (1337, 'EuropeanCivilian_DieNormal'), (1338, 'EuropeanCivilian_DieStrangled'), (1344, 'EuropeanGuard-C2'), (1345, 'EuropeanGuard-C2_Attack'), (1346, 'EuropeanGuard-C2_Skrid'), (1347, 'EuropeanGuard-C2_Pain'), (1348, 'EuropeanGuard-C2_DieNormal'), (1349, 'EuropeanGuard-C2_DieStrangled'), (1365, 'Rats'), (1373, 'Boris'), (1374, 'Ivan'), (1375, 'ShipCrewMember'), (1376, 'ShipCrewMember_Skrid'), (1377, 'Captain'), (1378, 'GuardDog'), (1379, 'GuardDog_Pain'), (1380, 'GuardDog_DieNormal'), (1381, 'GuardDog_Idle'), (1382, 'GuardDog_Attack'), (1383, 'GuardDog_Steps'), (1384, 'HarborMiscDistant'), (1389, 'InfoDisplaySounds')]
+  set Hitman_Die inside ['Hitman']
+  set Hitman_Pain inside ['Hitman']
+  set EuropeanCivilian_Panic inside ['Boris', 'Captain']
+  set EuropeanCivilian_Pain inside ['Captain']
+  set EuropeanCivilian_DieNormal inside ['Captain']
+  set EuropeanCivilian_DieStrangled inside ['Captain']
+  set EuropeanGuard-C2_Attack inside ['Boris', 'Captain', 'EuropeanGuard-C2', 'Ivan', 'ShipCrewMember']
+  set EuropeanGuard-C2_Skrid inside ['EuropeanGuard-C2', 'Ivan']
+  set EuropeanGuard-C2_Pain inside ['Boris', 'EuropeanGuard-C2', 'Ivan', 'ShipCrewMember']
+  set EuropeanGuard-C2_DieNormal inside ['Boris', 'EuropeanGuard-C2', 'Ivan', 'ShipCrewMember']
+  set EuropeanGuard-C2_DieStrangled inside ['Boris', 'EuropeanGuard-C2', 'Ivan', 'ShipCrewMember']
+  set ShipCrewMember_Skrid inside ['Boris', 'Captain', 'ShipCrewMember']
+  set GuardDog_Pain inside ['GuardDog']
+  set GuardDog_DieNormal inside ['GuardDog']
+  set GuardDog_Idle inside ['GuardDog']
+  set GuardDog_Attack inside ['GuardDog']
+  set GuardDog_Steps inside ['GuardDog']
+   843 Air_Vent                            2.22 s  Sound\C1_HongKong\C1_3\Waves\BACKGROUND\Vent_Exterior.wav    
+  1086 AK-47_Clip-In                       0.37 s  Sound\AllLevels\Waves\Shots\AK-47\Clip_In_AK.wav             
+  1087 AK-47_Clip-Out                      0.62 s  Sound\AllLevels\Waves\Shots\AK-47\Clip_Out_AK.wav            
+  1083 AMT_Chamber                         0.28 s  Sound\AllLevels\Waves\Shots\Pistol_AMT\Chambering_AMT.wav    
+  1084 AMT_Clip-In                         0.31 s  Sound\AllLevels\Waves\Shots\Pistol_AMT\Clip_In_AMT.wav       
+  1082 AMT_Shot                            0.38 s  Sound\AllLevels\Waves\Shots\Pistol_AMT\Shot_AMT.wav          
+   884 Bam!                                2.34 s  Sound\C0_Traning\Waves\Cut_Scenes\C0_1_Intro\Metal_Bam.wav   
+  1102 Beretta - Chambering                0.29 s  Sound\AllLevels\Waves\Shots\Beretta\Beretta_Chambering.wav   
+  1100 Beretta - Clip-In                   0.63 s  Sound\AllLevels\Waves\Shots\Beretta\Beretta_Clip_In.wav      
+  1099 Beretta - Shot                      0.43 s  Sound\AllLevels\Waves\Shots\Beretta\Beretta_Shot2.wav        
+   876 Biip_2                              0.04 s  Sound\AllLevels\Waves\Laptop\Biip_2.wav                      
+   792 Biip_Standard                       0.08 s  Sound\C2_RotterdamHarbour\CutScenes\Trackingdevice_Biip.wav  
+   856 Biip_Standard_2                     0.08 s  Sound\AllLevels\Waves\Machines\Biip_Standard_2.wav           
+   964 Biip_X                              0.08 s  Sound\AllLevels\Waves\CutScenes\Biip_X.wav                   
+  1129 Binoc_Humm                          0.62 s  Sound\AllLevels\Waves\Laptop\HummNoise.wav                   
+  1130 Binoc_Noise                         0.94 s  Sound\AllLevels\Waves\Machines\Binoc_Noise.wav               
+  1128 Binoc_Turn_On                       0.76 s  Sound\AllLevels\Waves\Machines\Binoc_TurnOn2.wav             
+  1131 Binoc_Zoom_In                       0.27 s  Sound\AllLevels\Waves\Machines\Zoom_In.wav                   
+  1132 Binoc_Zoom_Out                      0.32 s  Sound\AllLevels\Waves\Machines\Zoom_Out.wav                  
+   968 Blip_OK                             0.24 s  Sound\AllLevels\Waves\Laptop\L1-Select_1.wav                 
+   804 Body_Drag                           2.00 s  Sound\AllLevels\Waves\Human\BoDrag.wav                       Hitman
+   905 BodyDrop_Water                      0.82 s  Sound\AllLevels\Waves\Human\Body_Drop_Water.wav              
+   672 BodyFall1                           0.84 s  Sound\AllLevels\Waves\Human\BodyFall_1.wav                   Bodyfall
+   673 BodyFall2                           0.63 s  Sound\AllLevels\Waves\Human\BodyFall_2.wav                   Bodyfall
+   793 BodyFall3                           0.55 s  Sound\AllLevels\Waves\Human\BodyFall_3.wav                   Bodyfall
+   794 BodyFall4                           0.51 s  Sound\AllLevels\Waves\Human\BodyFall_4.wav                   Bodyfall
+   902 Breaking                            1.60 s  Sound\AllLevels\Waves\CutScenes\Breaking.wav                 
+   889 Bump                                0.29 s  Sound\C3_ThermalBath\Waves\CutScenes\Bump.wav                
+   852 Button                              0.07 s  Sound\C0_Traning\Waves\Targets\Button_Call_Target_5.wav      
+   888 CameraCut_08a                       0.86 s  Sound\AllLevels\Waves\CameraCuts\Cut_08a.wav                 
+   790 CameraCut_10                        0.54 s  Sound\AllLevels\Waves\CameraCuts\Cut_10.wav                  
+  1066 Can_1                               0.76 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Can1.wav                HarborMiscDistant
+  1067 Can_2                               0.60 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Can2.wav                HarborMiscDistant
+  1068 Can_3                               0.83 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Can3.wav                HarborMiscDistant
+   977 Car_Away_long                       3.06 s  Sound\C3_ThermalBath\Waves\CutScenes\car_away_long.wav       
+   808 Car_Door_Close                      0.27 s  Sound\AllLevels\Waves\Machines\Car_Door_Close.wav            
+  1072 Car_Door_CloseX                     0.27 s  Sound\AllLevels\Waves\Machines\Car_Door_Close.wav            
+   807 Car_Door_Open                       0.62 s  Sound\AllLevels\Waves\Machines\Car_Door_Open.wav             
+  1071 Car_Door_OpenX                      0.62 s  Sound\AllLevels\Waves\Machines\Car_Door_Open.wav             
+   811 Car_Engine_Running                  1.42 s  Sound\AllLevels\Waves\Machines\Car_Engine.wav                
+  1070 Car_TryStart                        0.83 s  Sound\C2_RotterdamHarbour\CutScenes\Car_TryStart.wav         
+   872 CarCrash1                           0.50 s  Sound\AllLevels\Waves\CutScenes\Car_Crash_1.wav              
+   873 CarCrash2                           0.33 s  Sound\AllLevels\Waves\CutScenes\Car_Crash_2.wav              
+   874 CarCrash3                           0.74 s  Sound\AllLevels\Waves\CutScenes\Car_Crash_3.wav              
+   674 Cardboard_Impact_1                  0.23 s  Sound\AllLevels\Waves\Impacts\Cardboard_1-DR_84-2.wav        Impact_Cardboard
+   675 Cardboard_Impact_2                  0.25 s  Sound\AllLevels\Waves\Impacts\Cardboard_2-DR_84-7.wav        Impact_Cardboard
+   705 Cardboard_Impact_3                  0.39 s  Sound\AllLevels\Waves\Impacts\Cardboard_3-DR_84-1.wav        Impact_Cardboard
+   875 CarDebris                           1.24 s  Sound\AllLevels\Waves\CutScenes\Car_Debris.wav               
+  1043 Cat_Miau_1                          0.96 s  Sound\C2_RotterdamHarbour\CutScenes\Cat_Miau_1.wav           HarborMiscDistant
+  1063 Cat_Miau_2                          1.50 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Cat_Miau_2a.wav         HarborMiscDistant
+  1064 Cat_Miau_3                          0.86 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Cat_Miau_3.wav          HarborMiscDistant
+  1065 Cat_Miau_4                          0.80 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Cat_Miau_5a.wav         HarborMiscDistant
+  1061 Chain1                              0.29 s  Sound\C2_RotterdamHarbour\CutScenes\Chain1.wav               
+  1062 Chain2                              0.22 s  Sound\C2_RotterdamHarbour\CutScenes\Chain2.wav               
+   695 Clothes_1                           3.80 s  Sound\AllLevels\Waves\Human\Clothes_1.wav                    Hitman
+   895 Clothes_1a                          0.32 s  Sound\AllLevels\Waves\CutScenes\Clothes_1a.wav               
+   976 Clothes_1aX                         0.32 s  Sound\AllLevels\Waves\CutScenes\Clothes_1a.wav               
+   696 Clothes_2                           2.06 s  Sound\AllLevels\Waves\Human\Clothes_2.wav                    Hitman
+  1058 Crash1                              0.52 s  Sound\C2_RotterdamHarbour\CutScenes\mix1.wav                 
+  1160 Death1_L                           12.82 s  Sound\AllLevels\Waves\DeathJingles\SoftPad_L.wav             
+  1161 Death1_R                           12.82 s  Sound\AllLevels\Waves\DeathJingles\SoftPad_R.wav             
+  1162 Death2_L                           17.15 s  Sound\AllLevels\Waves\DeathJingles\2DeathChoirEnsemble_L.wav 
+  1163 Death2_R                           17.15 s  Sound\AllLevels\Waves\DeathJingles\2DeathChoirEnsemble_R.wav 
+  1143 DefaultDropSoundGun                 0.40 s  Sound\AllLevels\Waves\Shots\Gun_Drop6.wav                    
+  1142 DefaultDropSoundRifle               0.53 s  Sound\AllLevels\Waves\Shots\Gun_Drop5.wav                    
+  1019 Diesel_Engine                       4.28 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Ship\Rumble_Ship_2.wav  
+   676 Dirt_Impact_1                       0.19 s  Sound\AllLevels\Waves\Impacts\Dirt_Hit_11-SH.wav             Impact_Dirt
+   677 Dirt_Impact_2                       0.21 s  Sound\AllLevels\Waves\Impacts\Dirt_Hit_14-SH.wav             Impact_Dirt
+   706 Dirt_Impact_3                       0.19 s  Sound\AllLevels\Waves\Impacts\Dirt_Hit_15-SH.wav             Impact_Dirt
+   707 Dirt_Impact_4                       0.23 s  Sound\AllLevels\Waves\Impacts\Dirt_Hit_4-SH.wav              Impact_Dirt
+   708 Dirt_Impact_5                       0.16 s  Sound\AllLevels\Waves\Impacts\Dirt_Hit_8-SH.wav              Impact_Dirt
+   697 Dog_Bark_1                          0.35 s  Sound\AllLevels\Waves\Animals\Dog_Bark_1.wav                 GuardDog_Attack,GuardDog_Idle
+   698 Dog_Bark_2                          0.44 s  Sound\AllLevels\Waves\Animals\Dog_Bark_2.wav                 GuardDog_Attack
+   844 Dog_Distant_1                       1.56 s  Sound\C1_HongKong\C1_4\Waves\BG-Random\Dog_Distant_1.wav     HarborMiscDistant
+   845 Dog_Distant_2                       0.42 s  Sound\C1_HongKong\C1_4\Waves\BG-Random\Dog_Distant_2.wav     HarborMiscDistant
+   846 Dog_Distant_4                       0.40 s  Sound\C1_HongKong\C1_4\Waves\BG-Random\Dog_Distant_4.wav     HarborMiscDistant
+   847 Dog_Distant_5                       0.40 s  Sound\C1_HongKong\C1_4\Waves\BG-Random\Dog_Distant_5.wav     HarborMiscDistant
+   699 Dog_Growl_1                         0.99 s  Sound\AllLevels\Waves\Animals\Dog_Growl_1.wav                GuardDog_Attack,GuardDog_Idle
+   729 Dog_Whine_1                         1.17 s  Sound\AllLevels\Waves\Animals\Dog_Whine_1.wav                GuardDog_Pain
+   730 Dog_Whine_2                         0.70 s  Sound\AllLevels\Waves\Animals\Dog_Whine_2.wav                GuardDog_DieNormal
+   605 Door_Metal_Close                    0.78 s  Sound\AllLevels\Waves\Doors\Door_Metal_1_Close.wav           
+   607 Door_Metal_Large_Close              1.19 s  Sound\AllLevels\Waves\Doors\Door_Metal_Large_Close.wav       
+   608 Door_Metal_Large_Open               1.13 s  Sound\AllLevels\Waves\Doors\Door_Metal_Large_Open.wav        
+   606 Door_Metal_Open                     0.74 s  Sound\AllLevels\Waves\Doors\Door_Metal_1_Open.wav            
+   609 Door_Sliding_large                  2.02 s  Sound\AllLevels\Waves\Doors\Door_Sliding_large.wav           
+   930 EuropeanCDie1                       0.45 s  Sound\AllLevels\Waves\Human\European Civilians\Shot\5C.wav   EuropeanCivilian_DieNormal
+   931 EuropeanCDie2                       0.55 s  Sound\AllLevels\Waves\Human\European Civilians\Shot\6C.wav   EuropeanCivilian_DieNormal
+   927 EuropeanCPain1                      0.32 s  Sound\AllLevels\Waves\Human\European Civilians\Shot\1C.wav   EuropeanCivilian_Pain
+   928 EuropeanCPain2                      0.79 s  Sound\AllLevels\Waves\Human\European Civilians\Shot\3C.wav   EuropeanCivilian_Pain
+   929 EuropeanCPain3                      0.63 s  Sound\AllLevels\Waves\Human\European Civilians\Shot\4C.wav   EuropeanCivilian_Pain
+   923 EuropeanCPanic1                     0.95 s  Sound\AllLevels\Waves\Human\European Civilians\1C.wav        EuropeanCivilian_Panic
+   924 EuropeanCPanic2                     0.79 s  Sound\AllLevels\Waves\Human\European Civilians\4C.wav        EuropeanCivilian_Panic
+   926 EuropeanCPanic4                     0.74 s  Sound\AllLevels\Waves\Human\European Civilians\6C.wav        EuropeanCivilian_Panic
+   940 EuropeanGAttack1                    1.02 s  Sound\AllLevels\Waves\Human\European Guards\Action\3G.wav    EuropeanGuard-C2_Attack
+   942 EuropeanGAttack3                    1.42 s  Sound\AllLevels\Waves\Human\European Guards\Into Alarm\4G.wav EuropeanGuard-C2_Attack
+   943 EuropeanGAttack4                    1.31 s  Sound\AllLevels\Waves\Human\European Guards\Into Alarm\5G.wav EuropeanGuard-C2_Attack
+   944 EuropeanGAttack5                    1.36 s  Sound\AllLevels\Waves\Human\European Guards\Into Alarm\6G.wav EuropeanGuard-C2_Attack
+   946 EuropeanGAttack7                    0.54 s  Sound\AllLevels\Waves\Human\European Guards\Into Alarm\8G.wav EuropeanGuard-C2_Attack
+   956 EuropeanGDie1                       0.75 s  Sound\AllLevels\Waves\Human\European Guards\Shot\5G.wav      EuropeanGuard-C2_DieNormal
+   957 EuropeanGDie2                       0.51 s  Sound\AllLevels\Waves\Human\European Guards\Shot\6G.wav      EuropeanGuard-C2_DieNormal
+   953 EuropeanGPain1                      0.44 s  Sound\AllLevels\Waves\Human\European Guards\Shot\1G.wav      EuropeanGuard-C2_Pain
+   954 EuropeanGPain2                      0.48 s  Sound\AllLevels\Waves\Human\European Guards\Shot\3G.wav      EuropeanGuard-C2_Pain
+   955 EuropeanGPain3                      0.37 s  Sound\AllLevels\Waves\Human\European Guards\Shot\4G.wav      EuropeanGuard-C2_Pain
+   947 EuropeanGSkrid1                     1.13 s  Sound\AllLevels\Waves\Human\European Guards\Repel\1G.wav     EuropeanGuard-C2_Skrid
+   948 EuropeanGSkrid2                     1.23 s  Sound\AllLevels\Waves\Human\European Guards\Repel\2G.wav     EuropeanGuard-C2_Skrid
+   950 EuropeanGSkrid4                     1.67 s  Sound\AllLevels\Waves\Human\European Guards\Repel\7G.wav     EuropeanGuard-C2_Skrid
+   951 EuropeanGSkrid5                     0.67 s  Sound\AllLevels\Waves\Human\European Guards\Go Away\1G.wav   EuropeanGuard-C2_Skrid
+   898 Exp_Rumble_1                        2.93 s  Sound\AllLevels\Waves\CutScenes\Exp_Rumble.wav               
+   899 Exp_Rumble_2                        2.72 s  Sound\AllLevels\Waves\CutScenes\Exp_Rumble_2.wav             
+   840 Explosion_Large                     4.21 s  Sound\AllLevels\Waves\Shots\Explosion_large_1a.wav           
+  1057 Fall                                0.23 s  Sound\C2_RotterdamHarbour\CutScenes\fall.wav                 
+  1056 Fingers_Tumbling                    0.74 s  Sound\C2_RotterdamHarbour\CutScenes\Fingers_Tumbling.wav     
+   900 Flame_Swoosh_1                      2.23 s  Sound\AllLevels\Waves\CutScenes\Flame_Swoosh_1.wav           
+   901 Flame_Swoosh_2                      0.58 s  Sound\AllLevels\Waves\CutScenes\Flame_Swoosh_2.wav           
+   802 Flames                              3.94 s  Sound\AllLevels\Waves\BackGround\Flame.wav                   
+  1034 Flames_Oil_Barrel                   3.60 s  Sound\C3_ThermalBath\Waves\Fireplace.wav                     
+   678 Flesh_Impact_1                      0.18 s  Sound\AllLevels\Waves\Impacts\Flesh_1-DR1_85-4.wav           Impact_Flesh
+   679 Flesh_Impact_2                      0.21 s  Sound\AllLevels\Waves\Impacts\Flesh_3-DR1_85-11.wav          Impact_Flesh
+   709 Flesh_Impact_3                      0.13 s  Sound\AllLevels\Waves\Impacts\Flesh_4-DR1_85-5.wav           Impact_Flesh
+   710 Flesh_Impact_4                      0.15 s  Sound\AllLevels\Waves\Impacts\Flesh_5-DR1_85-12.wav          Impact_Flesh
+   858 Fluoresent_Blink_1                  0.10 s  Sound\C0_Traning\Waves\Fluoresent_Light\Fluoresent_Blink_01.wav Fluoresent_Blink
+   859 Fluoresent_Blink_2                  0.11 s  Sound\C0_Traning\Waves\Fluoresent_Light\Fluoresent_Blink_08.wav Fluoresent_Blink
+   860 Fluoresent_Blink_3                  0.17 s  Sound\C0_Traning\Waves\Fluoresent_Light\Fluoresent_Blink_10.wav Fluoresent_Blink
+   861 Fluoresent_Blink_4                  0.27 s  Sound\C0_Traning\Waves\Fluoresent_Light\Fluoresent_Blink_11.wav Fluoresent_Blink
+   862 Fluoresent_Blink_5                  0.15 s  Sound\C0_Traning\Waves\Fluoresent_Light\Fluoresent_Blink_18.wav Fluoresent_Blink
+  1032 Foghorn                             3.51 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Ship_Fog-Horn3.wav      
+  1123 Franchi_Shot                        0.99 s  Sound\AllLevels\Waves\Shots\Franchi_Shot-auto_2.wav          
+  1014 FXHitman                            1.36 s  Sound\AllLevels\Waves\CutScenes\FX_Bump_Low.wav              
+  1015 FXHitman_Low                        1.36 s  Sound\AllLevels\Waves\CutScenes\FX_Bump_Low.wav              
+  1042 Garbage_Can                         0.36 s  Sound\C2_RotterdamHarbour\CutScenes\Garbage_Can.wav          
+  1119 Garrote                             0.59 s  Sound\AllLevels\Waves\Shots\Garrote.wav                      
+   743 Glass-small_Impact_1                0.62 s  Sound\AllLevels\Waves\Impacts\Glass-small_1.wav              Impact_Glass_small
+   744 Glass-small_Impact_2                0.67 s  Sound\AllLevels\Waves\Impacts\Glass-small_2.wav              Impact_Glass_small
+   745 Glass-small_Impact_3                0.82 s  Sound\AllLevels\Waves\Impacts\Glass-small_3.wav              Impact_Glass_small
+   681 Glass_Impact_2                      0.96 s  Sound\AllLevels\Waves\Impacts\Glass-PE28_38.wav              
+   959 Gravel_Loose                        2.38 s  Sound\C4_RainForest\Waves\CutScenes\Gravel_Loose.wav         
+  1036 GuardDog_Step_1                     0.07 s  Sound\AllLevels\Waves\Animals\Dog_Step_1.wav                 GuardDog_Steps
+  1037 GuardDog_Step_2                     0.08 s  Sound\AllLevels\Waves\Animals\Dog_Step_2.wav                 GuardDog_Steps
+  1038 GuardDog_Step_3                     0.07 s  Sound\AllLevels\Waves\Animals\Dog_Step_3.wav                 GuardDog_Steps
+  1039 GuardDog_Step_4                     0.06 s  Sound\AllLevels\Waves\Animals\Dog_Step_4.wav                 GuardDog_Steps
+  1040 GuardDog_Step_5                     0.07 s  Sound\AllLevels\Waves\Animals\Dog_Step_5.wav                 GuardDog_Steps
+  1041 GuardDog_Step_6                     0.07 s  Sound\AllLevels\Waves\Animals\Dog_Step_6.wav                 GuardDog_Steps
+  1088 Gun_Empty                           0.14 s  Sound\AllLevels\Waves\Shots\Gun_Empty.wav                    
+  1145 Gun_Silenced                        0.41 s  Sound\AllLevels\Waves\Shots\Gun_Silenced.wav                 
+  1045 Handle                              0.61 s  Sound\C2_RotterdamHarbour\CutScenes\Handle.wav               
+  1016 Harbour_Ambience                    5.99 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Harbour_1.wav           
+   768 Heartbeat-Long                      0.59 s  Sound\AllLevels\Waves\Human\Heartbeat-long.wav               
+   767 Heartbeat-Short                     0.37 s  Sound\AllLevels\Waves\Human\Heartbeat-short.wav              
+   907 HitmanDie1                          0.46 s  Sound\AllLevels\Waves\Hitman\Shot\1H.wav                     Hitman_Die
+   908 HitmanDie2                          0.44 s  Sound\AllLevels\Waves\Hitman\Shot\2H.wav                     Hitman_Die
+   909 HitmanDie5                          0.67 s  Sound\AllLevels\Waves\Hitman\Shot\5H.wav                     Hitman_Die
+   910 HitmanPain3                         0.30 s  Sound\AllLevels\Waves\Hitman\Wound\3H.wav                    Hitman_Pain
+   911 HitmanPain5                         0.45 s  Sound\AllLevels\Waves\Hitman\Wound\5H.wav                    Hitman_Pain
+   912 HitmanPain6                         0.31 s  Sound\AllLevels\Waves\Hitman\Wound\6H.wav                    Hitman_Pain
+  1121 HKMP5_Chambering                    0.24 s  Sound\AllLevels\Waves\Shots\HKMP5_Chambering.wav             
+  1120 HKMP5_Shot                          0.38 s  Sound\AllLevels\Waves\Shots\HKMP5_Shot.wav                   
+  1140 HolsterGun                          0.46 s  Sound\AllLevels\Waves\Shots\Gun_Back_2.wav                   
+  1157 InfoSound                           0.31 s  Sound\AllLevels\Waves\Machines\InfoInterface2.wav            InfoDisplaySounds
+  1059 Kvas                                0.27 s  Sound\C2_RotterdamHarbour\CutScenes\kvas.wav                 
+   750 Leaves_Rustle_1                     1.34 s  Sound\AllLevels\Waves\Steps\Leaves_Rustle_1.wav              Rustle_Leaves
+   751 Leaves_Rustle_2                     1.52 s  Sound\AllLevels\Waves\Steps\Leaves_Rustle_2.wav              Rustle_Leaves
+   752 Leaves_Rustle_3                     1.15 s  Sound\AllLevels\Waves\Steps\Leaves_Rustle_3.wav              Rustle_Leaves
+  1108 M16_Chambering                      0.33 s  Sound\AllLevels\Waves\Shots\M-16\M16_Chambering.wav          
+  1106 M16_Clip-In                         0.84 s  Sound\AllLevels\Waves\Shots\M-16\M16_Clip_In.wav             
+  1107 M16_Clip-Out                        0.38 s  Sound\AllLevels\Waves\Shots\M-16\M16_Clip_Out.wav            
+  1092 M16_Shot                            0.52 s  Sound\AllLevels\Waves\Shots\M-16\Shot_M16.wav                
+   903 Male_DieStrangled                   1.51 s  Sound\AllLevels\Waves\Human\Male_Strangling.wav              EuropeanCivilian_DieStrangled,EuropeanGuard-C2_DieStrangled
+   682 Metal_Impact_1                      1.13 s  Sound\AllLevels\Waves\Impacts\Metal_2-DR1_82-3.wav           Impact_Metal
+   683 Metal_Impact_2                      0.86 s  Sound\AllLevels\Waves\Impacts\Metal_3-DR1_82-4.wav           Impact_Metal
+   713 Metal_Impact_3                      0.79 s  Sound\AllLevels\Waves\Impacts\Metal_5-DR1_83-1.wav           Impact_Metal
+   714 Metal_Impact_4                      0.65 s  Sound\AllLevels\Waves\Impacts\Metal_6-DR1_81-6.wav           Impact_Metal
+   715 Metal_Impact_5                      0.89 s  Sound\AllLevels\Waves\Impacts\Metal_7-DR1_81-8.wav           Impact_Metal
+   716 Metal_Impact_6                      0.99 s  Sound\AllLevels\Waves\Impacts\Metal_8-PE28_72-10.wav         Impact_Metal
+   717 Metal_Impact_7                      0.75 s  Sound\AllLevels\Waves\Impacts\Metal_9-PE28_72-9.wav          Impact_Metal
+   958 Metal_Klang                         1.10 s  Sound\C0_Traning\Waves\Cut_Scenes\C0_1_Intro\Metal_Klang.wav 
+   821 Metal_Squeak_1                      0.58 s  Sound\C0_Traning\Waves\Elevator\Metal_Squeak_1.wav           HarborMiscDistant,Metal_Squeak
+   822 Metal_Squeak_2                      1.19 s  Sound\C0_Traning\Waves\Elevator\Metal_Squeak_2.wav           HarborMiscDistant,Metal_Squeak
+   823 Metal_Squeak_3                      1.00 s  Sound\C0_Traning\Waves\Elevator\Metal_Squeak_3.wav           HarborMiscDistant,Metal_Squeak
+   824 Metal_Squeak_4                      0.22 s  Sound\C0_Traning\Waves\Elevator\Metal_Squeak_4.wav           HarborMiscDistant,Metal_Squeak
+   825 Metal_Squeak_5                      1.30 s  Sound\C0_Traning\Waves\Elevator\Metal_Squeak_5.wav           HarborMiscDistant,Metal_Squeak
+  1053 MetalSqueak2_LOW                    6.03 s  Sound\C2_RotterdamHarbour\CutScenes\MetalSqueak2-LOW.wav     
+  1054 MetalSqueak6_LOW                    1.07 s  Sound\C2_RotterdamHarbour\CutScenes\MetalSqueak6-LOW.wav     
+  1134 MinigunEmpty                        1.86 s  Sound\AllLevels\Waves\Shots\MiniGun\Whine_Mini.wav           
+  1126 MinigunFire                         1.28 s  Sound\AllLevels\Waves\Shots\MiniGun\MinigunFiring.wav        
+  1155 MinigunSpinIn                       1.00 s  Sound\AllLevels\Waves\Shots\MiniGun\MinigunSpinIn.wav        
+  1156 MinigunSpinOut                      2.00 s  Sound\AllLevels\Waves\Shots\MiniGun\MinigunSpinOut.wav       
+  1075 Missile                             0.18 s  Sound\C1_HongKong\C1_4\Waves\BackGround\Power_Generator.wav  
+  1078 Persuader_Chamber                   0.50 s  Sound\AllLevels\Waves\Shots\Shotgun\Shotgun_Chambering.wav   
+  1079 Persuader_Loading                   0.32 s  Sound\AllLevels\Waves\Shots\Shotgun\Loading.wav              
+  1104 Persuader_Loading_2                 0.36 s  Sound\AllLevels\Waves\Shots\Shotgun\Loading_2.wav            
+  1077 Persuader_Shot                      1.09 s  Sound\AllLevels\Waves\Shots\Shotgun\Shot-SH_Shotgun.wav      
+  1139 PullGun                             0.52 s  Sound\AllLevels\Waves\Shots\Gun_Out_2.wav                    
+  1135 PullKnife                           0.41 s  Sound\AllLevels\Waves\Shots\Kinfe_Out.wav                    
+  1091 R93_Chamber                         1.11 s  Sound\AllLevels\Waves\Shots\R93_Chambering.wav               
+  1110 R93_Loading                         0.20 s  Sound\AllLevels\Waves\Shots\R93_Loading.wav                  
+   988 Rat1                                0.46 s  Sound\AllLevels\Waves\BackGround\Rat16.wav                   Rats
+   989 Rat2                                0.28 s  Sound\AllLevels\Waves\BackGround\Rat52.wav                   Rats
+   990 Rat3                                0.23 s  Sound\AllLevels\Waves\BackGround\Rat532.wav                  Rats
+   991 Rat4                                0.66 s  Sound\AllLevels\Waves\BackGround\Rat4.wav                    Rats
+   992 Rat5                                0.31 s  Sound\AllLevels\Waves\BackGround\Rat6.wav                    Rats
+   965 Rumble_X                            2.86 s  Sound\AllLevels\Waves\BackGround\Rumble_NZ_Low.wav           
+   997 Russian_PassWord                    1.00 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Rus_new.wav             EuropeanGuard-C2
+   868 Seagulls                            5.24 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Seagulls.wav            
+  1136 SheatKnife                          0.36 s  Sound\AllLevels\Waves\Shots\Kinfe_Back.wav                   
+  1089 Shell_Empty                         0.50 s  Sound\AllLevels\Waves\Shots\Shell-pat1.wav                   
+  1109 Shell_Empty - Wood                  0.50 s  Sound\AllLevels\Waves\Shots\Shell_Wood.wav                   
+  1114 Shell_Empty_Large                   0.48 s  Sound\AllLevels\Waves\Shots\Shell-Large.wav                  
+  1115 Shell_Empty_Large - Wood            0.48 s  Sound\AllLevels\Waves\Shots\Shell-Large_Wood.wav             
+  1116 Shell_Empty_Plastic                 0.14 s  Sound\AllLevels\Waves\Shots\Shell-Plastic.wav                
+  1046 Ship_Engine_Start                   7.24 s  Sound\C2_RotterdamHarbour\CutScenes\Ship_Engine_Start.wav    
+  1076 Ship_Engine_Steam                   1.10 s  Sound\AllLevels\Waves\BackGround\Gas2.wav                    
+  1030 Ship_Sonar                          3.99 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Ship\Sonar_Loop.wav     
+  1050 ShipCMemberSkrid1                   1.65 s  Sound\C2_RotterdamHarbour\Mission C2_2\RussianBodyguard\1\1RB.wav ShipCrewMember_Skrid
+  1051 ShipCMemberSkrid2                   2.47 s  Sound\C2_RotterdamHarbour\Mission C2_2\RussianBodyguard\1\3RB.wav ShipCrewMember_Skrid
+  1052 ShipCMemberSkrid3                   1.29 s  Sound\C2_RotterdamHarbour\Mission C2_2\RussianBodyguard\1\5RB.wav ShipCrewMember_Skrid
+  1090 Silencer_Shot-hard                  0.24 s  Sound\AllLevels\Waves\Shots\Shot_Silencer_Single.wav         
+  1073 Silo_Rumble                         2.86 s  Sound\AllLevels\Waves\BackGround\Rumble_NZ_Low.wav           
+  1113 SniperScopeClick                    0.09 s  Sound\AllLevels\Waves\Shots\Scope_Click.wav                  
+  1023 SOS_Morse                           2.07 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Ship\SOS.wav            
+  1024 SOS_Morse_2                         2.19 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Ship\SOS_Morse.wav      
+   826 Steam                               1.10 s  Sound\AllLevels\Waves\BackGround\Gas.wav                     
+  1033 Steam_Whistle                       1.27 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Ship_Steam-Whistle2.wav 
+   758 Steps_Bare-foot_L1                  0.34 s  Sound\AllLevels\Waves\Steps\Bare-footed_L_1.wav              Steps_Barefoot-L
+   759 Steps_Bare-foot_L2                  0.38 s  Sound\AllLevels\Waves\Steps\Bare-footed_L_2.wav              Steps_Barefoot-L
+   760 Steps_Bare-foot_L3                  0.38 s  Sound\AllLevels\Waves\Steps\Bare-footed_L_3.wav              Steps_Barefoot-L
+   761 Steps_Bare-foot_R1                  0.33 s  Sound\AllLevels\Waves\Steps\Bare-footed_R_1.wav              Steps_Barefoot-R
+   762 Steps_Bare-foot_R2                  0.40 s  Sound\AllLevels\Waves\Steps\Bare-footed_R_2.wav              Steps_Barefoot-R
+   763 Steps_Bare-foot_R3                  0.36 s  Sound\AllLevels\Waves\Steps\Bare-footed_R_3.wav              Steps_Barefoot-R
+   618 Steps_Carpet_L1                     0.20 s  Sound\AllLevels\Waves\Steps\Carpet_Left_1-SH.wav             Steps_Carpet-L
+   619 Steps_Carpet_L2                     0.20 s  Sound\AllLevels\Waves\Steps\Carpet_Left_2-SH.wav             Steps_Carpet-L
+   620 Steps_Carpet_L3                     0.21 s  Sound\AllLevels\Waves\Steps\Carpet_Left_3-SH.wav             Steps_Carpet-L
+   621 Steps_Carpet_R1                     0.19 s  Sound\AllLevels\Waves\Steps\Carpet_Right_1-SH.wav            Steps_Carpet-R
+   622 Steps_Carpet_R2                     0.19 s  Sound\AllLevels\Waves\Steps\Carpet_Right_2-SH.wav            Steps_Carpet-R
+   623 Steps_Carpet_R3                     0.21 s  Sound\AllLevels\Waves\Steps\Carpet_Right_3-SH.wav            Steps_Carpet-R
+   624 Steps_Concrete_L1                   0.38 s  Sound\AllLevels\Waves\Steps\Concrete_Left_1.wav              Steps_Stone-L
+   625 Steps_Concrete_L2                   0.38 s  Sound\AllLevels\Waves\Steps\Concrete_Left_2.wav              Steps_Stone-L
+   626 Steps_Concrete_L3                   0.42 s  Sound\AllLevels\Waves\Steps\Concrete_Left_3.wav              Steps_Stone-L
+   627 Steps_Concrete_R1                   0.39 s  Sound\AllLevels\Waves\Steps\Concrete_Right_1.wav             Steps_Stone-R
+   628 Steps_Concrete_R2                   0.46 s  Sound\AllLevels\Waves\Steps\Concrete_Right_2.wav             Steps_Stone-R
+   629 Steps_Concrete_R3                   0.39 s  Sound\AllLevels\Waves\Steps\Concrete_Right_3.wav             Steps_Stone-R
+   630 Steps_Dirt_L1                       0.37 s  Sound\AllLevels\Waves\Steps\Dirt_Left_1.wav                  Steps_Dirt-L
+   631 Steps_Dirt_L2                       0.39 s  Sound\AllLevels\Waves\Steps\Dirt_Left_2.wav                  Steps_Dirt-L
+   632 Steps_Dirt_L3                       0.47 s  Sound\AllLevels\Waves\Steps\Dirt_Left_3.wav                  Steps_Dirt-L
+   633 Steps_Dirt_R1                       0.49 s  Sound\AllLevels\Waves\Steps\Dirt_Right_1.wav                 Steps_Dirt-R
+   634 Steps_Dirt_R2                       0.47 s  Sound\AllLevels\Waves\Steps\Dirt_Right_2.wav                 Steps_Dirt-R
+   635 Steps_Dirt_R3                       0.43 s  Sound\AllLevels\Waves\Steps\Dirt_Right_3.wav                 Steps_Dirt-R
+   757 Steps_Gravel_L1                     0.49 s  Sound\AllLevels\Waves\Steps\Gravel_Left_1.wav                Steps_Gravel-L
+   636 Steps_Gravel_L2                     0.47 s  Sound\AllLevels\Waves\Steps\Gravel_Left_2.wav                Steps_Gravel-L
+   637 Steps_Gravel_L3                     0.49 s  Sound\AllLevels\Waves\Steps\Gravel_Left_3.wav                Steps_Gravel-L
+   638 Steps_Gravel_R1                     0.39 s  Sound\AllLevels\Waves\Steps\Gravel_Right_1.wav               Steps_Gravel-R
+   639 Steps_Gravel_R2                     0.49 s  Sound\AllLevels\Waves\Steps\Gravel_Right_2.wav               Steps_Gravel-R
+   640 Steps_Gravel_R3                     0.59 s  Sound\AllLevels\Waves\Steps\Gravel_Right_3.wav               Steps_Gravel-R
+   641 Steps_Linoleum_L1                   0.61 s  Sound\AllLevels\Waves\Steps\Linoleum_Left_1.wav              Steps_Linoleum-L
+   642 Steps_Linoleum_L2                   0.52 s  Sound\AllLevels\Waves\Steps\Linoleum_Left_2.wav              Steps_Linoleum-L
+   643 Steps_Linoleum_L3                   0.52 s  Sound\AllLevels\Waves\Steps\Linoleum_Left_3.wav              Steps_Linoleum-L
+   644 Steps_Linoleum_R1                   0.47 s  Sound\AllLevels\Waves\Steps\Linoleum_Right_1.wav             Steps_Linoleum-R
+   645 Steps_Linoleum_R2                   0.43 s  Sound\AllLevels\Waves\Steps\Linoleum_Right_2.wav             Steps_Linoleum-R
+   646 Steps_Linoleum_R3                   0.51 s  Sound\AllLevels\Waves\Steps\Linoleum_Right_3.wav             Steps_Linoleum-R
+   647 Steps_Road_L1                       0.34 s  Sound\AllLevels\Waves\Steps\Road_Left_1.wav                  Steps_Asphalt-L
+   648 Steps_Road_L2                       0.35 s  Sound\AllLevels\Waves\Steps\Road_Left_2.wav                  Steps_Asphalt-L
+   649 Steps_Road_L3                       0.36 s  Sound\AllLevels\Waves\Steps\Road_Left_3.wav                  Steps_Asphalt-L
+   650 Steps_Road_R1                       0.39 s  Sound\AllLevels\Waves\Steps\Road_Right_1.wav                 Steps_Asphalt-R
+   651 Steps_Road_R2                       0.34 s  Sound\AllLevels\Waves\Steps\Road_Right_2.wav                 Steps_Asphalt-R
+   652 Steps_Road_R3                       0.42 s  Sound\AllLevels\Waves\Steps\Road_Right_3.wav                 Steps_Asphalt-R
+   653 Steps_Steel_L1                      0.53 s  Sound\AllLevels\Waves\Steps\Steel_Left_1.wav                 Steps_Metal-L
+   654 Steps_Steel_L2                      0.48 s  Sound\AllLevels\Waves\Steps\Steel_Left_2.wav                 Steps_Metal-L
+   655 Steps_Steel_L3                      0.51 s  Sound\AllLevels\Waves\Steps\Steel_Left_3.wav                 Steps_Metal-L
+   656 Steps_Steel_R1                      0.51 s  Sound\AllLevels\Waves\Steps\Steel_Right_1.wav                Steps_Metal-R
+   657 Steps_Steel_R2                      0.53 s  Sound\AllLevels\Waves\Steps\Steel_Right_2.wav                Steps_Metal-R
+   658 Steps_Steel_R3                      0.47 s  Sound\AllLevels\Waves\Steps\Steel_Right_3.wav                Steps_Metal-R
+   659 Steps_Water_L1                      0.56 s  Sound\AllLevels\Waves\Steps\Water_Left_1.wav                 Steps_Water-L
+   660 Steps_Water_L2                      0.49 s  Sound\AllLevels\Waves\Steps\Water_Left_2.wav                 Steps_Water-L
+   661 Steps_Water_L3                      0.51 s  Sound\AllLevels\Waves\Steps\Water_Left_3.wav                 Steps_Water-L
+   662 Steps_Water_R1                      0.62 s  Sound\AllLevels\Waves\Steps\Water_Right_1.wav                Steps_Water-R
+   663 Steps_Water_R2                      0.59 s  Sound\AllLevels\Waves\Steps\Water_Right_2.wav                Steps_Water-R
+   664 Steps_Water_R3                      0.60 s  Sound\AllLevels\Waves\Steps\Water_Right_3.wav                Steps_Water-R
+   665 Steps_Wood_L1                       0.50 s  Sound\AllLevels\Waves\Steps\Wood_Left_1.wav                  Steps_Wood-L
+   666 Steps_Wood_L2                       0.45 s  Sound\AllLevels\Waves\Steps\Wood_Left_2.wav                  Steps_Wood-L
+   667 Steps_Wood_L3                       0.51 s  Sound\AllLevels\Waves\Steps\Wood_Left_3.wav                  Steps_Wood-L
+   668 Steps_Wood_R1                       0.46 s  Sound\AllLevels\Waves\Steps\Wood_Right_1.wav                 Steps_Wood-R
+   669 Steps_Wood_R2                       0.48 s  Sound\AllLevels\Waves\Steps\Wood_Right_2.wav                 Steps_Wood-R
+   670 Steps_Wood_R3                       0.46 s  Sound\AllLevels\Waves\Steps\Wood_Right_3.wav                 Steps_Wood-R
+   686 Stone_Impact_1                      1.24 s  Sound\AllLevels\Waves\Impacts\Stone-DR1_71-3.wav             Impact_Stone
+   687 Stone_Impact_2                      0.50 s  Sound\AllLevels\Waves\Impacts\Stone-DR1_73-4.wav             Impact_Stone
+   719 Stone_Impact_3                      0.66 s  Sound\AllLevels\Waves\Impacts\Stone-DR1_75-7.wav             Impact_Stone
+   720 Stone_Impact_4                      0.52 s  Sound\AllLevels\Waves\Impacts\Stone-DR1_76-2.wav             Impact_Stone
+   721 Stone_Impact_5                      0.68 s  Sound\AllLevels\Waves\Impacts\Stone-DR1_77-1.wav             Impact_Stone
+   722 Stone_Impact_6                      0.47 s  Sound\AllLevels\Waves\Impacts\Stone-PE11_45.wav              Impact_Stone
+  1138 SwingKnife                          0.20 s  Sound\AllLevels\Waves\Shots\Knife_Swing.wav                  
+  1044 Tik                                 0.12 s  Sound\C2_RotterdamHarbour\CutScenes\Tik.wav                  
+   850 Toilet_Cisterne                     1.00 s  Sound\AllLevels\Waves\BackGround\Running_Water_Sink.wav      
+   892 Trackingdevice_Place                0.14 s  Sound\C2_RotterdamHarbour\CutScenes\Trackingdevice_Place.wav 
+   746 Undefined_Impact_1                  0.66 s  Sound\AllLevels\Waves\Impacts\Undefined_Material_Hit_1.wav   CeramicSmall,Impact_Glass,Impact_Pottery,Impact_Undefined
+   747 Undefined_Impact_2                  0.46 s  Sound\AllLevels\Waves\Impacts\Undefined_Material_Hit_2.wav   CeramicSmall,Impact_Glass,Impact_Pottery,Impact_Undefined
+   748 Undefined_Impact_3                  0.77 s  Sound\AllLevels\Waves\Impacts\Undefined_Material_Hit_3.wav   CeramicSmall,Impact_Glass,Impact_Pottery,Impact_Undefined
+  1094 UZI_Chamber                         0.33 s  Sound\AllLevels\Waves\Shots\Uzi\Chambering_UZI.wav           
+  1081 UZI_Clip-In                         0.65 s  Sound\AllLevels\Waves\Shots\Uzi\Clip_in.wav                  
+  1105 UZI_Clip-Out                        0.26 s  Sound\AllLevels\Waves\Shots\Uzi\UZI_Clip_Out.wav             
+  1133 Walther_Snip_Shot                   0.92 s  Sound\AllLevels\Waves\Shots\Walther_Sniper_Shot.wav          
+  1158 WarningSound                        1.16 s  Sound\AllLevels\Waves\Machines\AlarmInterface.wav            InfoDisplaySounds
+   773 Water_Drop_Hard_1                   0.08 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_01.wav Water_Dripping_Hard+Soft
+   774 Water_Drop_Hard_2                   0.14 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_02.wav Water_Dripping_Hard+Soft
+   775 Water_Drop_Hard_3                   0.06 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_11.wav Water_Dripping_Hard+Soft
+   776 Water_Drop_Hard_4                   0.09 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_04.wav Water_Dripping_Hard+Soft
+   777 Water_Drop_Hard_5                   0.06 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_05.wav Water_Dripping_Hard+Soft
+   778 Water_Drop_Hard_6                   0.11 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_06.wav Water_Dripping_Hard+Soft
+   779 Water_Drop_Hard_7                   0.19 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_07.wav Water_Dripping_Hard+Soft
+   780 Water_Drop_Hard_8                   0.09 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_08.wav Water_Dripping_Hard+Soft
+   781 Water_Drop_Soft_1                   0.08 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_01.wav Water_Dripping_Hard+Soft
+   782 Water_Drop_Soft_2                   0.14 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_02.wav Water_Dripping_Hard+Soft
+   783 Water_Drop_Soft_3                   0.06 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_11.wav Water_Dripping_Hard+Soft
+   784 Water_Drop_Soft_4                   0.09 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_04.wav Water_Dripping_Hard+Soft
+   785 Water_Drop_Soft_5                   0.06 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_05.wav Water_Dripping_Hard+Soft
+   786 Water_Drop_Soft_6                   0.11 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_06.wav Water_Dripping_Hard+Soft
+   787 Water_Drop_Soft_7                   0.19 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_07.wav Water_Dripping_Hard+Soft
+   788 Water_Drop_Soft_8                   0.09 s  Sound\AllLevels\Waves\BackGround\Water_Drops\Water_Drip_08.wav Water_Dripping_Hard+Soft
+   725 Water_Impact_1                      0.26 s  Sound\AllLevels\Waves\Impacts\WaterHit1-SH.wav               Impact_Water
+   726 Water_Impact_2                      0.36 s  Sound\AllLevels\Waves\Impacts\WaterHit2-SH.wav               Impact_Water
+   727 Water_Impact_3                      0.19 s  Sound\AllLevels\Waves\Impacts\WaterHit3-SH.wav               Impact_Water
+   728 Water_Impact_4                      0.25 s  Sound\AllLevels\Waves\Impacts\WaterHit4-SH.wav               Impact_Water
+  1069 Water_Pier_Habour                   5.65 s  Sound\C1_HongKong\C1_4\Waves\Cut_Scene\Water_Pier-6035_7.wav 
+  1074 Water_Spline                        5.74 s  Sound\C2_RotterdamHarbour\C2_1\Waves\Water_Waves.wav         
+   970 Wind_Variation_Low                 10.57 s  Sound\AllLevels\Waves\BackGround\Vind_2.wav                  
+  1055 WireSwing                           0.27 s  Sound\C2_RotterdamHarbour\CutScenes\WireSwing.wav            
+   688 Wood_Impact_1                       0.38 s  Sound\AllLevels\Waves\Impacts\Wood_1-DR1_79-2.wav            Impact_Wood
+   689 Wood_Impact_2                       0.39 s  Sound\AllLevels\Waves\Impacts\Wood_2-DR1_79-3.wav            Impact_Wood
+   723 Wood_Impact_3                       0.35 s  Sound\AllLevels\Waves\Impacts\Wood_3-DR1_79-5.wav            Impact_Wood
+   724 Wood_Impact_4                       0.49 s  Sound\AllLevels\Waves\Impacts\Wood_4-DR1_79-6.wav            Impact_Wood

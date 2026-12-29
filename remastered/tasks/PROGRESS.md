@@ -532,3 +532,9 @@ Did: week 31 % used, 22 % gone: one job, no helpers, no games, no build. The rev
 Evidence: c47menu compiles on both; animals branch: units PASS, script parse 0 problems, signatures PASS on both; of 289 statics 2 want a build, contract_cast is red on join-11f too, two outdated pins mended and green. NOT PLAYED.
 Next: coordinator takes badass-par-animals with a3-jungle-three; games in tasks/notes/badass-par-review.md there, two of them still need a test written. Owner: is 8 kills right for C5_2?
 Backups good at 12:17, both. No feedback on 045 newer than the blowpipe picture of 12-29 01:41.
+
+## 2026-12-29 16:40  c47-autopilot-shift (16:26 run)
+Did: week 32 % used, 24 % gone: two light jobs (MO12, MO14), no helpers, no games, no build. MO12: the game holds ONE Russian clip, the password; all other lines of the Russians are English, so the gate scene is acted, not spoken in Russian. Four voiced brush-offs of the gate men ("Move it, buddy.") are never played in C2_2 and fit the man who is turned away.
+Evidence: tables in tasks/notes/c2_2-gate-password.md (words by Whisper on this PC; nobody has listened). MO14 on the 11h build: 17 of 19 rows PASS, attract_demos has no recordings, items_use_small_crosshair FAILS on three ammo types nobody holds; 25 runs in tools/test-results/mo14, table in never-green-20261229.md.
+Next: MO16 (gate, beats TRY and FAIL) after join-11g; MO17 small. Whether PlaySound finds a clip by its full name is not proven.
+Backups good at 16:18, both. No feedback on 045 newer than the blowpipe picture of 12-29 01:41.

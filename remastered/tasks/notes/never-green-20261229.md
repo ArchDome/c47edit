@@ -329,3 +329,24 @@ States: **green on 11h** = a game PASS since 23e3fc942 (12-28 23:02) in a tree t
 - guards_045 rows: passes case by case (tasks/notes/guards-045.md), no single full-file PASS.
 - Fixes without a switch inside saves.rs / c47turn may be missing or only partly exercised.
 - Left out as off by default with no switch: AmmoFromSameGun=0, BackSnap=0. stencil_shadows is off.
+
+## MO14: the cheap rows, run without a game (shift 12-29 16:40, on c51-status 18e1b3b03, release built 12-28 23:46 = 11h)
+Logs: tools/test-results/mo14 (main checkout). "Red control" = the same test on the clean game's files, which must FAIL.
+| Row | Test | 11h | Red control |
+|---|---|---|---|
+| Rust panic notes; loop/lock caps | test_panic_note, test_memory_guard | PASS, PASS (source and runner only; no panic was made) | none run |
+| attract_demos | test_attract_demos | **SKIP: there are no recordings, so the switch does nothing** | - |
+| c4_1_typo, menu_label_fix | test_menu_label_typo | PASS | FAIL, right |
+| deal_load | test_deal_load | PASS | FAIL, right |
+| handmade_levels, level_edits, no_invisible_walls, restored_crosswalks | test_handmade_groups | PASS, 304 changes in 13 levels | FAIL, right |
+| handmade_locale, loud_name | test_silverballer_names | PASS (tests the function with silverballer=yes, not this build, where it is no) | FAIL, right |
+| small_crosshair_all_levels | test_small_crosshair | PASS for this half: small in all 13 levels | FAIL, right |
+| items_use_small_crosshair | test_small_crosshair | **FAIL in C0_1, C1_4, C2_2, C4_1, C4_2, C5_2**, see below | FAIL, right |
+| max_graphics | test_first_resolution | PASS, but it covers only the way back at uninstall. The quality lines checked by hand: the 8 lines go in, a second run changes nothing | `--stock` PASSES: no red control exists |
+| model_all_levels | test_pistol_models_all_levels | PASS, 13 levels | FAIL, right |
+| no_swat_radio | test_no_swat_c1_2 | PASS | FAIL, right |
+| pier_ladder | test_pier_ladder | PASS (guide stands; climbing needs a game) | FAIL, right |
+| silenced_stats | test_silenced_stats | PASS; does nothing in this build because silverballer = no | FAIL, right |
+| rr_gun_lists | test_gun_lists | PASS, 32 of 32 questions | FAIL (--old), right |
+The one FAIL: AmmoSword, AmmoBlowDart and AmmoMachinegun still point at the old big crosshair. The armory step (rr_armory_groups) brings these ammo groups in AFTER
+patch_level has moved the pointers. All weapons are right. By reading a player sees nothing, ammo is never held in the hand; not tried in a game. Stops no playtest.
