@@ -1,43 +1,43 @@
-2026-12-28 08:35 (morning page)
+2026-12-29 08:35 (morning page)
 
 ## New since yesterday
-None of this is in a playtest build yet. Each point was seen working in the game by a test, on one of this week's joined builds.
-- The whole loop runs: new profile, first mission, newspaper, payout, rating, hideout, next mission. (The test ended the mission itself, it did not play it.) It also works with a controller alone.
-- 47's hideout has the newspaper wall with real pages.
-- Hold Tab: a wheel for your items (today's first video).
-- The dead stay dead after a load, even when there are more than 64 of them.
-- Your saves from playtest 045 in Lee Hong's mansion are found by the new version.
-- If you go bankrupt, the page now has working buttons: do the mission again, or load a save.
+None of this is in a playtest build yet. Each point was seen working in the game by a test.
+- After a load, guards who had their gun out shoot again. Yesterday they stood there with empty hands.
+- First mission: if the target escapes, the game now says "The target got away." before "Mission failed".
+- Going home between missions works, also when you pause at home and come back.
+- Guards can hit a crouching 47. How hard those fights are is not judged yet.
+- Patrols keep walking after a load, as in the original game. Checked in two missions.
 
 No playtest needed today.
 
 ## Being built now
-- The next joined build. It is built, and its first tests are running. Your 60 notes from playtest 045 were checked one by one: 15 are done and tested, 35 are built but not yet tested together or still switched off, 10 are partly done, not started or wait for you.
-- Guards who hit a crouching 47: built. The fights with it have not been judged yet.
-- Second wind gets a proper box with three heads, so you notice it. Built, not played yet.
-- Bigger text and signs for playing from the couch. Built, not played yet.
+- The next test build. It is built, and its tests are running. Rule since last night: what no test has ever seen working stays switched off in your playtest.
+- 47's hideout: the wall papers, the laptop screen and the first view get repaired. A test found them blank or wrong last night.
+- Your wishes from last night, in this order: the knife throw, the camera with 47's head on the crosshair, the right mouse button that only aims, the blowpipe in both hands. The others are on the job list with your words.
 
 ## Stuck
-- A fault that is also in 045: after a load, a guard who had his gun out can stand there with empty hands and not shoot. The repair comes first today; no new playtest before it works.
-- Taking only the ammo from a gun like yours does not work yet. Its test failed this morning.
-- Several things never ran at all until this morning, because the game drops a script with a typing error without saying so: the helicopter hunt, the quiet way to Boris, the guard who walks into the laundry room. All were switched off, so you never met them. The errors are repaired; the tests start over.
-- The night test was stopped at 07:42, because its build was already out of date. 490 of 579 tests passed, 363 did not run. Many of the red ones are faults of the tests, not of the game.
-- Backups: the online copy failed three times yesterday (12:17, 14:17, 22:17), and three backups were skipped during the night test. The last good one is from 08:17 today, both copies. See question 5.
-- Scheduled runs: none failed and none waits for a click. One shift did not start last evening at 20:26. The log gives no reason; the work was on hold then because of the command windows over your game.
+- Mission with the police raid (the one before the last): if you save and load during the raid, all 13 policemen stand still for good. Playtest 045 has this too, so do not save during that raid. The cause is partly known, there is no repair yet. No new playtest before it works.
+- A save made in the hideout, loaded from the main menu, ends on a "mission failed" page and you cannot go on. Your money is safe in the save. The repair is planned for this morning.
+- The night tests: 36 of 65 passed, 11 gave no answer, 18 failed. About 150 more did not run in the night, because two mistakes in the waiting list held them up. Both are mended, and those tests are running now. Several failures were faults of the tests, not of the game.
+- The first tests of the new keys, the controller layout and the bigger menu text failed this morning. It is not known yet whether the game or the tests are wrong.
+- Scheduled runs: none failed and none waits for a click. This morning's work shift (08:26) had not started yet at 08:35; probably it waits for this report to end. Backups: all good since yesterday 14:17, the last one at 08:17 today.
 
 ## How full the limits were used
-- This account: 15 % of the new week is used, and about 5 % of the week is gone. That is too fast, so for now it does one job at a time until the week catches up.
-- In the last full 5-hour period the three accounts used 75 %, 42 % and 58 %. The goal was 95 % or more, so tokens were left unused on the second and third account. Many jobs there wait for a free place to run the game.
-- What I changed: 14 new jobs are listed, several of them without the game, so those two accounts have work while they wait.
+- This account: 31 % of the week is used, and 19 % of the week is gone. That is still too fast. It does one job at a time until the week catches up, so its 5-hour periods stay mostly empty on purpose (20 %, 12 % and 7 %).
+- Second account (laptop): its weekly limit ran out yesterday around 16:00. It is back tomorrow, 30 December, at 20:00. Its jobs went to the third account.
+- Third account: 94 to 96 % in each of the last three periods, so nothing was left unused there.
+- What I changed: 15 new jobs are listed, four of them without the game, so work goes on while the game places are full.
 
 ## Decisions for you (one word is enough)
 1. Second wind brings 47 back, but a guard can shoot him dead again within a second. Give him 2 seconds in which nothing hurts him? (yes / no) Recommended: yes.
-2. Should holding Tab open the item wheel in the next test build? (yes / no) Recommended: yes. See the first video.
-3. Should guards run up to your cover, as in yesterday's third video? (yes / no) Recommended: yes. It is switched on for the next test build unless you say no.
-4. 47's jacket has dark blotches with the original textures: (A) the sharper suit back, or (B) the game's own suit with the blotches. Recommended: A.
+2. 47's jacket has dark blotches with the original textures: (A) the sharper suit back, or (B) the game's own suit with the blotches. Recommended: A.
+3. First mission: the talk between the two gang men often never starts, in the original game too. We can make it start every time, but then the target leaves about 2 minutes later. Switch that on? (yes / no) Recommended: no, you keep more time.
+4. May a headshot end the fight with Pablo early? (yes / no) Recommended: no, you wanted him to say all his lines.
 5. May the repair go into the main version that lets the backup on your own drives run during the night test too? (yes / no) Recommended: yes.
 
-At least 14 more wait from the last days, among them: comparing the two ways of throwing, bodies that ride along in the lift, a sign at the laundry stairs, and the ways into the drug lord's mansion in the suit. About 50 older questions wait too, some probably answered since.
+The item wheel and the guards who run up to your cover stay switched on for the next test build, unless you say no.
+At least 14 more questions wait from the last days, among them darker menu letters, bodies that ride along in the lift and a sign at the laundry stairs. About 50 older ones wait too, some probably answered since.
 
 ## Pictures and videos
-Three videos are ready for your phone: the item wheel, second wind with your song, and aiming with the right mouse button. Seven older films were left out because they do not show their feature clearly; most of them are to be filmed again.
+Two videos went to your phone this morning: the way from one mission to the next, and the training course in the hideout. One question belongs to them: is the time in the training course big enough on your phone? (yes / bigger)
+Two other films were left out because they do not show their feature (the longer jump, the scope). They are to be filmed again.

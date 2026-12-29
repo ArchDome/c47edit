@@ -516,3 +516,13 @@ Did: week 30 % used, 16 % gone: one job, no helpers, no games, no build. Second 
 Evidence: three unit tests red on 4c59c5a24, green now; c47menu compiles, signatures and 48 statics PASS, units PASS but the .c47tt row (wants a build); 48 different real Hitman.sav files pass its check. NOT PLAYED, switch off.
 Next: merge safe-save-read instead of a3-safe-save; its two game proofs; the completely full disk is open (account 3).
 Backups good at 04:17, both. Newest feedback on 045 is the blowpipe picture of 12-29 01:41, already a job; that session closed cleanly.
+
+## 2026-12-29 08:36  c47-autopilot-morning
+Did: two clips READY in C47-wt/daily-report/tools/test-results/daily/2026-12-29 (the new loop, training course), sent by the coordinator at 08:26; STATUS.md rewritten; 9 dead claims settled (3 done, 6 open again) and 15 new jobs MO1 to MO15 in AUTOPILOT.md.
+Evidence: frames of both clips looked at; jump_side, camera045_scope and two older takes looked at and left out. Nothing filmed today: the game places were full with the playtest blockers. Week 31 % used, 19 % gone.
+Next: account 3 cures the C5_1 raid and the hideout save, then MO1 and MO2; account 1 one NO GAME job at a time (MO12, MO14, MO15). Backups good at 08:17, both. Not committed.
+
+## 2026-12-29 08:34  c47-autopilot-shift (08:26 run)
+Did: week 31 % used, 19 % gone: one job (MO15), no helpers, no games, no build. The five night tests that ended in a traceback: all were faults of the tests or their set-up, none of the mod. Four cured on traceback-tests 08f2ec6aa (tests and tools/re only); hideout_desk page and next by account 3's own commit, picked in.
+Evidence: on the 11h levels C5_2 has the wall once and --stock has none, 47 stands where penetration wants him with only the couch in the line, dummy_course's part without a game 25 of 25, hideout_room 26 of 26 and ending_film 7 of 7 (both stopped by the same fault before); a new static check is red on the old KeyError. NOT PROVEN: the games themselves.
+Next: account 3 merges it into a3-runs-11h (no clash) and plays the 7 commands in tasks/notes/traceback-tests.md there. Backups good at 08:17, both. Newest feedback on 045 is still the blowpipe picture of 12-29 01:41, already a job.
