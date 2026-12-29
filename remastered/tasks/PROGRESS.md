@@ -492,3 +492,9 @@ Did: week 25 % used, 9 % gone: one job, no helpers, no games. left-behind be3baf
 Evidence: c47menu and c47gfx compile, units PASS (149 programs, about 40 s now), signatures, 2 new statics (red with --old), presets, installer cases PASS. NOTHING PLAYED.
 Found: the old guard would have refused every real pick-up while the plugin had no object lookup; cured. Not every one of the 212 branches was compared line by line (list in its note).
 Next: coordinator merges it before the next playtest build; games in tasks/notes/left-behind.md there. Backups good at 16:17, both. No feedback on 045 newer than 12-27 00:49.
+
+## 2026-12-28 20:45  c47-autopilot-shift (20:26 run)
+Did: week 28 % used, 12 % gone: one job, no helpers, no games, no build. gate-11h e4e2b3725 on join-11f b05ef2726: the branch checked before the 11h build, and one cure: a man the level hides at its start (C5_1's SWAT) and 47 killed before F5 was, by reading, an invisible body after F9; the save now keeps that he was drawn.
+Evidence: four plugins compile (c47menu again after the cure), script parse 0 problems in 19050 scripts, signatures PASS, statics 282 of 288 (four want a build, one out of date and mended, low_prio red once and 3 of 3 since, cause not known); after the cure 115 statics and the units PASS but the .c47tt row (wants a build). The cure is NOT PLAYED, the fault never seen in a game.
+Slip: my parse test beside all statics ate the memory while the owner played; account 3's two game queues were killed. I read the new rules only at 20:43 and ran more tests after 20:35 against them.
+Next: coordinator merges gate-11h into 11h; games test_load_states4.py dead, then dead --nofix. Backups good at 20:17, both. No feedback on 045 newer than 12-27 00:49.
