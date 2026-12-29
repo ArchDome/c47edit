@@ -510,3 +510,9 @@ Did: only read, by tonight's rule in AUTOPILOT.md: no merge into `next`, no buil
 Evidence: tasks/notes/nightly/20261229-routine.md. No suite results yet; C1_1's talk is still lost from the menu (2 of 2, known, account 3 has it); hotel_marks was at load 1 of 25.
 Found: 15 of the 363 leftover lines carry an argument, run_all --list leaves them out: seven tests would not run (load_wake, pause_stats_wide, saves_stairs_lead, installer_data, pickup_anim_check, lei_gate, fire_escape).
 Next: account 3 runs those seven by bare name; the morning shift judges 20261229.md against 12-28 and turns confirmed reds into jobs. Not committed.
+
+## 2026-12-29 04:36  c47-autopilot-shift (04:26 run)
+Did: week 30 % used, 16 % gone: one job, no helpers, no games, no build. Second reading of a3-safe-save (the profile file written safely): three cures on branch safe-save-read affa95dd0.
+Evidence: three unit tests red on 4c59c5a24, green now; c47menu compiles, signatures and 48 statics PASS, units PASS but the .c47tt row (wants a build); 48 different real Hitman.sav files pass its check. NOT PLAYED, switch off.
+Next: merge safe-save-read instead of a3-safe-save; its two game proofs; the completely full disk is open (account 3).
+Backups good at 04:17, both. Newest feedback on 045 is the blowpipe picture of 12-29 01:41, already a job; that session closed cleanly.
