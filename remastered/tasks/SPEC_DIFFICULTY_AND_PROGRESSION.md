@@ -169,7 +169,7 @@ Guards:    Fast escalation; hostile
 *(Note: when Permadeath is ticked alongside Easy or Normal, the right-hand panel's `Respawns:` line should display
 `0 (Permadeath)` so the rules stay honest on screen.)*
 
-### Free play and campaign history (owner, 2026-11-30)
+### Free play and campaign history (owner, 2026-11-30; CHANGED 2026-12-29: see notes/free-play.md)
 - **Free play** unlocks once a campaign is complete: replay any mission. Each entry starts 47 with a small fixed
   amount of money.
 - "Mercers" is the name of ALL money: the game's own mission money (the laptop's "Credit" is renamed to Mercers)

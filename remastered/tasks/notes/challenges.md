@@ -54,7 +54,7 @@ Missions without a target or without a rating (training, parts of the jungle): o
 | C3_1 Hotel | Room Service | kill Frantz in his own room with nobody hearing it |
 | | Steam | the brother dies in the sauna |
 | | Nothing to Declare at the Door | bring no weapon through the metal detector, use only what the hotel has |
-| | Flowers for Room 202 | bring the shotgun in the flower box, never fire it |
+| | Say It with Flowers | kill Frantz Fuchs with the shotgun from the flower box (owner 2026-12-29; reward: the flower box, ica-box.md) |
 | C2_1 Gunrunner | Good Reception | transmitter on the car, nobody knows you were there |
 | | Crane Operator | do it from up on the crane [crane climbing] |
 | | Let Sleeping Dogs Lie | no dog barks, no dog dies |

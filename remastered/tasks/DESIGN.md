@@ -227,3 +227,10 @@ suspicion memo to defer to these decisions. In World of Assassination I liked ho
 - 12-28: a debugging tool stays a plain tool (4x/8x time): no clever safety stops, it leaves before the release.
 - 12-28, parkour: "Ideally all of our parkour sections look somewhat natural." Too many docks on the C2_2 water route: use such things sparingly, spread buoys over the whole level, never in a row on one spot. Why: the player should find the way in the place, not see a course somebody built (same as the rocks: fewer, bigger, farther apart).
 - 2026-12-29, rewards: the way you play earns the matching tool (quiet track: sleeping gas; loud track: two MP5Ks, then a silenced shotgun); the card shows the weapon's outline first, so you know what you play for.
+- 2026-12-29, collecting: the challenge list itself is the hint that a mission hides something; one find counts everywhere, so nobody repeats work.
+- 2026-12-29, Free Play: starts empty, challenges fill it; a mission's purse is the best the player ever brought there, so a good campaign pays twice.
+- 2026-12-29, jaguar: the lazy way past a puzzle may exist, but it must cost a lot; and a scene must not rescue the player from a danger he ignored.
+- 2026-12-29, teaching: a funny failure teaches better than a tip: 47's accent at the gate makes the player remember to find a companion.
+- 2026-12-29, RULE, puzzles: "respect the player's intelligence and not give hints on HOW to solve the mission ... but I want to give lots of clues to figure it out." Clues live in the world (what people do, say, where things lie). Text on the screen may name a key, never the solution, on every difficulty.
+- 2026-12-29, animals: killing one always costs something, but there is a clean tool for it, hidden on a guard. A penalty should come with a cleverer way round it.
+- 2026-12-29, long guns: bring everything, but getting it into the place is the game. The box is safe and far; carrying one is a choice you see in the laptop.

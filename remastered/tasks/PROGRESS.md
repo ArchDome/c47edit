@@ -498,3 +498,15 @@ Did: week 28 % used, 12 % gone: one job, no helpers, no games, no build. gate-11
 Evidence: four plugins compile (c47menu again after the cure), script parse 0 problems in 19050 scripts, signatures PASS, statics 282 of 288 (four want a build, one out of date and mended, low_prio red once and 3 of 3 since, cause not known); after the cure 115 statics and the units PASS but the .c47tt row (wants a build). The cure is NOT PLAYED, the fault never seen in a game.
 Slip: my parse test beside all statics ate the memory while the owner played; account 3's two game queues were killed. I read the new rules only at 20:43 and ran more tests after 20:35 against them.
 Next: coordinator merges gate-11h into 11h; games test_load_states4.py dead, then dead --nofix. Backups good at 20:17, both. No feedback on 045 newer than 12-27 00:49.
+
+## 2026-12-29 00:34  c47-autopilot-shift (00:26 run)
+Did: week 28 % used, 14 % gone: one job, no helpers, no games, no build. Second reading of badass-par b2132dd25; it found that an installer packed from join-11f fails for every player (a table missing from the package since 12-28 12:36), and badass-par added a second one. Cured: installer-tables 3c4797eaf (on join-11f) and badass-par-pack 73a501623 (on badass-par).
+Evidence: new test_installer_ini_static PASS on both branches, red with --stock; six related statics PASS; the two merge clean. Shown in an imitated installer folder: no real installer was made, test_rating_on_laptop (changed) not played.
+Next: coordinator merges installer-tables before any 11h package or playtest, badass-par-pack in place of badass-par; then package_nexus.py + test_install_cli.py. Owner: Badass in C2_1 needs 14 of 15 men, recommended 10.
+Backups good at 00:17. No feedback on 045 newer than 12-27 00:49.
+
+## 2026-12-29 01:10  c47-autopilot-nightly (01:03 run)
+Did: only read, by tonight's rule in AUTOPILOT.md: no merge into `next`, no build, no full run. Account 3 tests the 11h build itself until morning.
+Evidence: tasks/notes/nightly/20261229-routine.md. No suite results yet; C1_1's talk is still lost from the menu (2 of 2, known, account 3 has it); hotel_marks was at load 1 of 25.
+Found: 15 of the 363 leftover lines carry an argument, run_all --list leaves them out: seven tests would not run (load_wake, pause_stats_wide, saves_stairs_lead, installer_data, pickup_anim_check, lei_gate, fire_escape).
+Next: account 3 runs those seven by bare name; the morning shift judges 20261229.md against 12-28 and turns confirmed reds into jobs. Not committed.
