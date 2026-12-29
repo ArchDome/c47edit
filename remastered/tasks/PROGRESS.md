@@ -526,3 +526,9 @@ Next: account 3 cures the C5_1 raid and the hideout save, then MO1 and MO2; acco
 Did: week 31 % used, 19 % gone: one job (MO15), no helpers, no games, no build. The five night tests that ended in a traceback: all were faults of the tests or their set-up, none of the mod. Four cured on traceback-tests 08f2ec6aa (tests and tools/re only); hideout_desk page and next by account 3's own commit, picked in.
 Evidence: on the 11h levels C5_2 has the wall once and --stock has none, 47 stands where penetration wants him with only the couch in the line, dummy_course's part without a game 25 of 25, hideout_room 26 of 26 and ending_film 7 of 7 (both stopped by the same fault before); a new static check is red on the old KeyError. NOT PROVEN: the games themselves.
 Next: account 3 merges it into a3-runs-11h (no clash) and plays the 7 commands in tasks/notes/traceback-tests.md there. Backups good at 08:17, both. Newest feedback on 045 is still the blowpipe picture of 12-29 01:41, already a job.
+
+## 2026-12-29 12:50  c47-autopilot-shift (12:26 run)
+Did: week 31 % used, 22 % gone: one job, no helpers, no games, no build. The review findings on "Badass Assassin needs the par": one run never gets both titles, C5_2 has its own rule (8 kills), sleepers and animals no longer spoil the count, a load no longer doubles the dead. Branches badass-par-pack 5316670b5 and, with the animals, badass-par-animals 7d32cf58c.
+Evidence: c47menu compiles on both; animals branch: units PASS, script parse 0 problems, signatures PASS on both; of 289 statics 2 want a build, contract_cast is red on join-11f too, two outdated pins mended and green. NOT PLAYED.
+Next: coordinator takes badass-par-animals with a3-jungle-three; games in tasks/notes/badass-par-review.md there, two of them still need a test written. Owner: is 8 kills right for C5_2?
+Backups good at 12:17, both. No feedback on 045 newer than the blowpipe picture of 12-29 01:41.
