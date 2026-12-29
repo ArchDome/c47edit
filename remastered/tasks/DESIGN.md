@@ -180,6 +180,9 @@ random target to kill, along with random NPC assassins in the mission who are se
 - Same root as "read the guard, not the bar": skill is looking, not knowing by heart. Randomness may be hard, never unfair.
 
 ### The jungle is one mission (owner, 2026-12-26, about 22:10)
+CORRECTED by the owner 2026-12-29: "the three jungle mission still count as their own missions btw! I just mean you don't go back to the
+safehouse and you keep the loadout from the last. But every mission should still have that end mission scoring and a newspaper."
+So: own score, own pay and bill, own newspaper, own challenges for C4_1, C4_2, C4_3; joined are only the loadout and no hideout between.
 "It's essentially one big mission separated into multiple levels. 47 picks his loadout in C4_1 and then all weapons are kept and carried over."
 - Campaign: one loadout for C4_1 to C4_3, no shop in between; money, fines and limits count over all three. In free play each of them gets the laptop shop.
 
@@ -223,3 +226,4 @@ suspicion memo to defer to these decisions. In World of Assassination I liked ho
 - 12-28: The owner thought about "only Codename 47 may be needed", then took it back: keep what we have, spend the time on what is new.
 - 12-28: a debugging tool stays a plain tool (4x/8x time): no clever safety stops, it leaves before the release.
 - 12-28, parkour: "Ideally all of our parkour sections look somewhat natural." Too many docks on the C2_2 water route: use such things sparingly, spread buoys over the whole level, never in a row on one spot. Why: the player should find the way in the place, not see a course somebody built (same as the rocks: fewer, bigger, farther apart).
+- 2026-12-29, rewards: the way you play earns the matching tool (quiet track: sleeping gas; loud track: two MP5Ks, then a silenced shotgun); the card shows the weapon's outline first, so you know what you play for.
