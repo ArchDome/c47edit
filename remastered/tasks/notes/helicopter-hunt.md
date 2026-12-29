@@ -40,3 +40,9 @@ Picture: helicopter-hunt/roof-cover.png (calculated, not played). Tool: fire-esc
 ## Proof
 Hidden behind a unit through one whole sweep (moving round it) = alive, helicopter goes to Search; standing in the open = seen; the way down and out to the exit while it
 searches; from each of the three roofs; F5 / F9 in every phase; three difficulties; a clip for the owner.
+OWNER 2026-12-29: on Professional TWO helicopters; and the rule "shooter dead = it leaves" as in C2_2 (c2_2-searchlight.md). Cover must be calculated again for two.
+## C4_1 has one as well (owner 2026-12-29)
+The river helicopter: soldier script C4_1_SoldierInRiverHeli.sdl (ColombianHelicopter, an ArmedPerson, so a shooter is on board), its own controller, path RiverHelicopterPath, HelicopterController / Helicopter as single scene ints, victim = 47.
+By walkthrough-c4_1.md it uses the soldiers' rule (a gun, knife or wire in the hand breaks the disguise). Same rules as the other two: shooter dead = it leaves; Professional = two (second flies the river the other way round,
+half a round apart, so there is always a gap to cross). By day: no searchlight. The scene names only one helicopter: the second needs its own ints. The chopper that brings 47 stays single. C4_2 / C4_3: only a sound and the
+arrival model's name, no hunting helicopter found. To check in the game: what the river helicopter does today when its soldier dies.

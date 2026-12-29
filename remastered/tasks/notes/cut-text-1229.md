@@ -23,3 +23,28 @@ Used by now in our build: waiters, Tzun, Ivan 2-5, barman, dentist 2-3, dogs, SW
 Not cut although the search lists them (names put together while running): Pablo's taunts, limo driver, C1_2 guards, sailors, bath attendants.
 Recorded voices in English.bin: the inner speech (AllLevels/Hitman/IntroSpeak/1, about 30 s; the text is longer, compare by ear), the C4_1 guard chats, both Kovacs versions, the bellboy's question. NO voice: the C5_1
 deja vu line, the receptionist's answer (needs a recording), all laptop and debriefing texts.
+## OWNER 2026-12-29: "Lets use all of these finds!!" - where each one goes
+1. **"I'm a killer" speech = the escape film of the epilogue** (owner). The recording is 29.5 s and by its pauses ends with "easier and more difficult than you might imagine"; the rest of the text (science, religion) was
+   never recorded, so subtitles show only the spoken part. The film (door, stairs, sunlight) must be at least 32 s long: first words when he is alone on the stairs, the last sentence as the light takes the picture, no other
+   talk, music low under it. Skipping the film stops the voice. Not in the Italy ending or when 48 / the police win.
+2. **Professor's two letters: real items.** In the original Lee Hong, Boris, Frantz and Pablo's levels have their letters as items; C5_1 and C5_2 have none: these two are only text. Put them where Dr. Kovacs is (on his body, second one on his desk),
+   same envelope item as the others, readable, then in the laptop's letter list. Not needed for anything.
+3. **C5_2 laptop:** above.
+4. **C1_4 laptop news.** Page 1 when 47 has the jade figure: who the herbalist is, bring it to him. Page 2 only AFTER he has delivered it: the secret way marked on the map (earned, so no hint on how), Lee Hong's page.
+   A quiet beep + the small "new message" sign; he reads it when he likes. "Diana's letter" on page 2 is empty in the original: leave it out.
+5. **Debriefings** C1_1-C1_4, C3_1: one sentence above the sum on the payout screen (payout-screen.md). Clean text = nobody but the needed dead; messy = else. Fill in the real number of dead; correct the original's spelling
+   (costumer). C3_1's messy one and the missions from C2_1 on do not exist: our own short sentences, or none (ask when it is seen).
+6. **Jungle guards' four chats:** pairs in C4_1, never while alarmed, each once per visit. "I found the idol" lines: only if a patrol really finds it, else with the recovered stash (check the words fit).
+7. **Kovacs' other two versions:** first campaign as today, then by chance; the first two lines need their real words (listen).
+8. **Deja vu line (C5_1 start):** no recording: owner may record it. Text as is.
+9. **Bellboy and receptionist (C3_1):** question is recorded, the answer (the key lies by the vacuum cleaner) is not: needs a voice. Heard only when 47 stands near; check in game that it is true.
+Order: 3, 2, 6, 9 (level data, small) / 4, 5 with the laptop and payout work / 1 with the epilogue.
+## CHANGED 02:26 after A3's check (replaces "Build" above): no laptop SCENE for C5_2
+C5_1's end loads C5_2_Pre directly (fixed in the game's program). A real laptop scene would need a rename trick and would bring C5_1's map, target and Equipment pages, with the risk of handing out the kit twice. So: our own
+page in the laptop's look on C5_2_Pre: ABORT, then Diana's letter, texts read from the language file. A3 checks if the page can wait there and where C5_1's payout is shown.
+Professor's letters: need two new item rows + two item groups + ProfAss.sdl; readable when picked up, no laptop list. After the hideout week.
+## FINAL 02:28: the message comes at C5_1's WON end (held already): paper, rating panel, (payout), ABORT, Diana's letter, then C5_2. Not from the mission list, Free Play, F11 or a save: C5_2_Pre cannot be held.
+Found on the way: C5_1 has no pay row, and its stock end writes 13000 credits into the record: would overwrite the campaign's balance. A3 cures the balance; pay for C5_1 = the owner's decision, proposal from the model.
+## OWNER 2026-12-29: C5_1 pays NOTHING. The $100.000 is the bait (the mission is called "The Setup"), 47 is on the run afterwards.
+So: no pay row, balance after C5_1 = balance before (minus what he bought for it), the same for C5_2. Follows from it (my reading): the Agency has dropped him, so no cleaners and no cleaning bill for C5_1 / C5_2 either, no bankruptcy there.
+Rating, Silent Assassin / Badass, paper and notoriety count as everywhere. The briefing keeps promising $100.000. No payout page; instead one line on the ABORT page: "Reward: $100.000 - PAYMENT CANCELLED".

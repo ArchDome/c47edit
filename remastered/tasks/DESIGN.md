@@ -234,3 +234,6 @@ suspicion memo to defer to these decisions. In World of Assassination I liked ho
 - 2026-12-29, RULE, puzzles: "respect the player's intelligence and not give hints on HOW to solve the mission ... but I want to give lots of clues to figure it out." Clues live in the world (what people do, say, where things lie). Text on the screen may name a key, never the solution, on every difficulty.
 - 2026-12-29, animals: killing one always costs something, but there is a clean tool for it, hidden on a guard. A penalty should come with a cleverer way round it.
 - 2026-12-29, long guns: bring everything, but getting it into the place is the game. The box is safe and far; carrying one is a choice you see in the laptop.
+- 2026-12-29, C5_1: the biggest reward of the game is a lie. The story may use the money system too: the numbers on the laptop are part of the plot.
+- 2026-12-29, helicopter: a machine is beaten part by part (light, shooter), and each part changes how it behaves. Harder difficulty = more of the same thing, not other rules.
+- 2026-12-29, skins: rewards may be pure fun. Looks never change the rules; what you win in one mode shows in all of them.

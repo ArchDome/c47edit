@@ -10,3 +10,10 @@ The 12-24 comparison is dropped, never scored. One branch from join-11f, account
 5 test_disarm (N10): he picks up a gun 1.7 m away. Now free to judge.
 6 Lee Hong's bodyguards on time: ab-p-enforcer 43512bbb5 or ab-l-enforcer f8aa04400. Warn 1-3 s, attack 4-7 s. Run each one's test on both patches, take the
   one that passes more, or the smaller if equal. Check it against suspicion_stages.
+Status 2026-12-29 (account 3, branch a3-throw-fixes from join-11f, not merged):
+- 1 done, c42e3871a. Proven red then green with a STAND-IN only: the test export c47menu_throw_test_stale puts a counting object at the body's
+  address (test_throw_stale_body, C1_2). The field moment itself (3 of 19 Linux runs) was NOT reproduced. One run each.
+- 2 done, 765c7c858. test_throw_hand_read red then green in C5_1 and C2_2 (one run each). C1_4's restaurant is VOID: +0x4c held the Uzi there in both
+  tries, so no red was possible; it runs only when named. Whether messy seed 101's "took AmmoMagnum, held() reads 'PianoWire'" was this: open until
+  seed 101 runs again with 765c7c858.
+- Counts as done once test_throw_any, test_throw_g, test_throw_repeat, knife_flight and test_disarm have run on the branch.
