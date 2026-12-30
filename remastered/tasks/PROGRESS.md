@@ -544,3 +544,8 @@ Did: week 33 % used, 26 % gone: one light job (MO17), no helpers, no games, no f
 Evidence: those seven levels and C4_3 built with the 11h switches, the other six taken from the 11h build: test_small_crosshair PASS 14 of 14, red on the old build and with --stock; on three levels compared object by object only the ammo groups differ; patch_anchors and three weapon statics PASS. My first version crashed with the armory on; found by that build, cured.
 Next: goes into 11h2, not tonight's playtest build (a player sees no difference). Then MO16's part without a game, or MO3's poses.
 Backups good at 20:17, both. No feedback on 045 newer than the blowpipe picture of 12-29 01:41.
+
+## 2026-12-30 01:15  c47-autopilot-nightly (01:03 run)
+Did: no full run, no merges, no build, no ship.lock: the coordinator said hold (account 3 tests build 4 for the playtest), now every night until the line in AUTOPILOT.md goes. Read build 4's results; note notes/nightly/20261230-routine.md, job NT1.
+Evidence: one run, A3_f5.log: C1_4 dock guard, F5 in the first warning, F9 = attack at once, 47 dead in 11 s. Leaving after the first line works (A2). Without god mode the game ended with INT3 about 20 s after 47's death (known).
+Next: account 3 repeats the F5 run and settles NT1 before the owner is asked for the playtest. `next` stays at e05db291b. Backups good at 00:17, both.
