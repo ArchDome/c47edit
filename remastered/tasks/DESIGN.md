@@ -238,3 +238,4 @@ suspicion memo to defer to these decisions. In World of Assassination I liked ho
 - 2026-12-29, helicopter: a machine is beaten part by part (light, shooter), and each part changes how it behaves. Harder difficulty = more of the same thing, not other rules.
 - 2026-12-29, skins: rewards may be pure fun. Looks never change the rules; what you win in one mode shows in all of them.
 - 2026-12-30, reloading: "On professional 47 never reloads on his own, you must hit r yourself." Harder means 47 does less for you: keeping count of your bullets is part of the skill.
+- 2026-12-30, aiming: "The right click isn't just an aiming camera, it should also raise the gun." 47 aims because the player aims, never because of the view he is in: one button, one meaning, in every camera.

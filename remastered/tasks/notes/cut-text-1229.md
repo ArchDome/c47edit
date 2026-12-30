@@ -16,7 +16,7 @@ Also fits: Agent 48 and the ending; the ICA box stays out of C5_2 (the Agency ha
 | Laptop pages DURING C1_4: the herbalist, then the secret way through the cellar marked on the map | laptop during missions: Diana's news after a step |
 | 47's thoughts at the start of C5_1 (deja vu, "not even supposed to have feelings"), and a long inner speech about being a killer | C5_1 start; trailer or ending |
 | Dr. Kovacs / 47: two other versions of the talk (47 remembers the needle) | C5_1, by chance or on a second campaign; first lines need a new text (marked deprecated) |
-| C4_1 guards: four short chats, two men who find the idol | patrols in the jungle; the idol lines for stash recovery |
+| C4_1 guards: four short chats (ALREADY PLAYED by guard_chat, rr_guard_chat.py, on since 12-03; see item 6), two men who find the idol | patrols in the jungle; the idol lines for stash recovery |
 | C3_1: bellboy asks for the master key, told where it lies | a CLUE that is a voice, exactly the owner's rule on puzzles |
 | C1_4: joke password | already in the owner's plan |
 Used by now in our build: waiters, Tzun, Ivan 2-5, barman, dentist 2-3, dogs, SWAT, professor 6 / 8.
@@ -34,7 +34,7 @@ deja vu line, the receptionist's answer (needs a recording), all laptop and debr
    A quiet beep + the small "new message" sign; he reads it when he likes. "Diana's letter" on page 2 is empty in the original: leave it out.
 5. **Debriefings** C1_1-C1_4, C3_1: one sentence above the sum on the payout screen (payout-screen.md). Clean text = nobody but the needed dead; messy = else. Fill in the real number of dead; correct the original's spelling
    (costumer). C3_1's messy one and the missions from C2_1 on do not exist: our own short sentences, or none (ask when it is seen).
-6. **Jungle guards' four chats:** pairs in C4_1, never while alarmed, each once per visit. "I found the idol" lines: only if a patrol really finds it, else with the recovered stash (check the words fit).
+6. **Jungle guards' four chats:** pairs in C4_1, never while alarmed, each once per visit. CORRECTION (account 3, 12-30 13:53): the four chats are not unused: guard_chat (tools/rr_guard_chat.py, on by default since 12-03, test_guard_chat.py) plays C4_1/Dialog/Guard/1-4, the next unheard chat at any two calm soldiers within 5 m. The coordinator's decision 12-30: guard_chat stays; MP7 adds to it only (stop voice and text when one man is no longer calm, hurt or dead, then the chat counts as heard; the level's own post pairs where one is near; once a visit over F5/F9). Data: notes/mp7-jungle-chats.md. "I found the idol" lines: only if a patrol really finds it, else with the recovered stash (check the words fit).
 7. **Kovacs' other two versions:** first campaign as today, then by chance; the first two lines need their real words (listen).
 8. **Deja vu line (C5_1 start):** no recording: owner may record it. Text as is.
 9. **Bellboy and receptionist (C3_1):** question is recorded, the answer (the key lies by the vacuum cleaner) is not: needs a voice. Heard only when 47 stands near; check in game that it is true.

@@ -571,3 +571,9 @@ Next: the coordinator sends the clips and asks for the yes to playtest build 5; 
 Did: week 40 % used, 33 % gone, over the 14 % a day: one job (MO4b), no helpers, no full build. The options' key list has a second column: Key 1 | Key 2, by mouse, arrows and pad; Ok keeps, Cancel forgets; a key taken from another row says from where. Branch keys-page-2 e72674830 on join-11h2. On the way: arrow keys were written as numpad keys, cured.
 Evidence: test_second_keys_page PASS (red with the switch off), keys_page, second_keys move + list, mouse_keys, options_pointer PASS; units and statics PASS; pictures and clip looked at. native_keys 1 red and key_presets 5 reds, both the same with 11h2's own plugin (its install has the new key set). NOT PROVEN: a real keyboard and pad, the page from the pause menu, a full build.
 Next: account 3 takes it into 11h2; then MO6 (pad_layout), MO9. Backups good at 08:17, both. No feedback on 045 newer than 12-29 01:42.
+
+## 2026-12-30 12:35  c47-autopilot-shift (12:26 run)
+Did: week 41 % used, 36 % gone, over the 14 % a day: one job (MP9), no helpers, no build. 258 places in the tests give a key again until it works and say nothing, 48 of them F5 (up to 45 times). Now every headless game prints which key it needed more than once, run_all lists F5 / F9 of passed tests too, and a new silent loop is red. Branch silent-repeats 664679398 on join-11h2.
+Evidence: test_silent_repeat_static PASS, with the old quick_save put back FAIL; one hidden game printed F5 x4 in a loop, nothing for a held W; six run_all tests and two statics PASS. NOT PROVEN: no run_all with real game tests yet, so which tests truly need a second F5 is open.
+Next: account 3 merges it into 11h2 and reads the F5 list of its next run; then MP11 or the first half of MP7 (both without a game).
+Backups good at 12:17, both. No feedback on 045 newer than 12-29 01:42.
