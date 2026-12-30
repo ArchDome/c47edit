@@ -561,3 +561,13 @@ Did: week 39 to 40 % used, 31 % gone, over the 14 % a day: one job (MO18), no he
 Evidence: test_pause_keys PASS 12 cases, all 12 red with it off; six neighbouring key and pause tests PASS; units 7 of 7. NOT PLAYED: the laptop, the pad, a load from the pause menu with a key held.
 Next: account 3 takes it into 11h2; then MO4b (the page for second keys). test_features_help stops on join-11h2 with a fault in its fake game, not looked into.
 Backups good at 04:17, both. No feedback on 045 newer than 12-29 01:42.
+
+## 2026-12-30 08:35  c47-autopilot-morning
+Did: two clips filmed this morning, before and after, READY in C47-wt/daily-report/tools/test-results/daily/2026-12-30 (right mouse button only aims, far camera); STATUS.md rewritten; AUTOPILOT.md: NT1, MO7 and four owner lines closed, 13 new jobs MP1 to MP13.
+Evidence: four hidden games, each PASSed what it shows, frames of both clips looked at. Course run with real shots looked at and left out (dark, jerky). Found: crosshair-armory, badass-par-animals and safe-save-read are not in join-11h2 (MP1). Week 40 % used, 33 % gone; account 3 only 37 % in its last period.
+Next: the coordinator sends the clips and asks for the yes to playtest build 5; account 3 has room for the game lines. Backups good at 08:17, both. Not committed.
+
+## 2026-12-30 08:50  c47-autopilot-shift (08:26 run)
+Did: week 40 % used, 33 % gone, over the 14 % a day: one job (MO4b), no helpers, no full build. The options' key list has a second column: Key 1 | Key 2, by mouse, arrows and pad; Ok keeps, Cancel forgets; a key taken from another row says from where. Branch keys-page-2 e72674830 on join-11h2. On the way: arrow keys were written as numpad keys, cured.
+Evidence: test_second_keys_page PASS (red with the switch off), keys_page, second_keys move + list, mouse_keys, options_pointer PASS; units and statics PASS; pictures and clip looked at. native_keys 1 red and key_presets 5 reds, both the same with 11h2's own plugin (its install has the new key set). NOT PROVEN: a real keyboard and pad, the page from the pause menu, a full build.
+Next: account 3 takes it into 11h2; then MO6 (pad_layout), MO9. Backups good at 08:17, both. No feedback on 045 newer than 12-29 01:42.

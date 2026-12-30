@@ -237,3 +237,4 @@ suspicion memo to defer to these decisions. In World of Assassination I liked ho
 - 2026-12-29, C5_1: the biggest reward of the game is a lie. The story may use the money system too: the numbers on the laptop are part of the plot.
 - 2026-12-29, helicopter: a machine is beaten part by part (light, shooter), and each part changes how it behaves. Harder difficulty = more of the same thing, not other rules.
 - 2026-12-29, skins: rewards may be pure fun. Looks never change the rules; what you win in one mode shows in all of them.
+- 2026-12-30, reloading: "On professional 47 never reloads on his own, you must hit r yourself." Harder means 47 does less for you: keeping count of your bullets is part of the skill.
