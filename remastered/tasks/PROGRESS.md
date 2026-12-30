@@ -577,3 +577,9 @@ Did: week 41 % used, 36 % gone, over the 14 % a day: one job (MP9), no helpers, 
 Evidence: test_silent_repeat_static PASS, with the old quick_save put back FAIL; one hidden game printed F5 x4 in a loop, nothing for a held W; six run_all tests and two statics PASS. NOT PROVEN: no run_all with real game tests yet, so which tests truly need a second F5 is open.
 Next: account 3 merges it into 11h2 and reads the F5 list of its next run; then MP11 or the first half of MP7 (both without a game).
 Backups good at 12:17, both. No feedback on 045 newer than 12-29 01:42.
+
+## 2026-12-30 16:52  c47-autopilot-shift (16:26 run)
+Did: week 42 % used, 38 % gone, over the 14 % a day: one job (MO9), no helpers. On Mom and Easy a short line names the jump key near a jump (C1_1 roof, C1_4 rocks, C2_2 landing), at most 3 times, never after he has jumped. Branch key-tips a8497dd65 on join-11h2, switch key_tips, off.
+Evidence: test_key_tips PASS in C1_1 and C1_4, --stock FAIL; units, signatures, ini and installer statics PASS; clip and pictures looked at (the clip found the line coming up too late; cured). NOT PROVEN: a real profile's file, the pad's words, C2_2, a build with it on. test_training_wall gives no verdict, the same with 11h2's own plugin; two statics are red on 11h2 itself (named at MO9).
+Next: account 3 takes it into 11h2 and looks at those three tests; then MP4, MO8's films or MP12.
+Backups good at 16:17, both. No feedback on 045 newer than 12-29 01:42.
