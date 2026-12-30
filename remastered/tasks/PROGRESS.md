@@ -555,3 +555,9 @@ Did: week 36 to 39 % used, 29 % gone: five jobs with up to three helpers. MO1 fa
 Evidence: each with a game test that is red on the old plugin or with the switch off and PASS now; pictures and clip frames looked at. Branches far-camera, rmb-aims-only, two-keys, blowpipe-hold, c52-laptop; open points at each MO line in AUTOPILOT.md.
 Not proven: nothing is built together; two-keys has test_native_keys and test_key_presets red in a copied install; blowpipe and ABORT page with saves of older builds.
 Next: into 11h2 (two small clashes named in the log), then MO4b (the page) and MO18 (walks on after the pause menu). Backups good at 02:17, both. No feedback on 045 newer than 12-29 01:42.
+
+## 2026-12-30 04:52  c47-autopilot-shift (04:26 run)
+Did: week 39 to 40 % used, 31 % gone, over the 14 % a day: one job (MO18), no helpers, no full build. W let go in the pause menu no longer leaves 47 walking when it shuts; nor does W held through it and let go later. A fault of the original game (seen with no plugin). Branch pause-keys 9c4b7a126 on join-11h2.
+Evidence: test_pause_keys PASS 12 cases, all 12 red with it off; six neighbouring key and pause tests PASS; units 7 of 7. NOT PLAYED: the laptop, the pad, a load from the pause menu with a key held.
+Next: account 3 takes it into 11h2; then MO4b (the page for second keys). test_features_help stops on join-11h2 with a fault in its fake game, not looked into.
+Backups good at 04:17, both. No feedback on 045 newer than 12-29 01:42.
