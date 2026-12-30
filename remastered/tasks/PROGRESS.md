@@ -538,3 +538,9 @@ Did: week 32 % used, 24 % gone: two light jobs (MO12, MO14), no helpers, no game
 Evidence: tables in tasks/notes/c2_2-gate-password.md (words by Whisper on this PC; nobody has listened). MO14 on the 11h build: 17 of 19 rows PASS, attract_demos has no recordings, items_use_small_crosshair FAILS on three ammo types nobody holds; 25 runs in tools/test-results/mo14, table in never-green-20261229.md.
 Next: MO16 (gate, beats TRY and FAIL) after join-11g; MO17 small. Whether PlaySound finds a clip by its full name is not proven.
 Backups good at 16:18, both. No feedback on 045 newer than the blowpipe picture of 12-29 01:41.
+
+## 2026-12-29 20:42  c47-autopilot-shift (20:26 run)
+Did: week 33 % used, 26 % gone: one light job (MO17), no helpers, no games, no full build. The armory's sword, blow dart and machine-gun ammo now use the small crosshair, in six missions and in the hideout (the test had never opened that one). Branch crosshair-armory 4a2955e14, on a3-runs-11h.
+Evidence: those seven levels and C4_3 built with the 11h switches, the other six taken from the 11h build: test_small_crosshair PASS 14 of 14, red on the old build and with --stock; on three levels compared object by object only the ammo groups differ; patch_anchors and three weapon statics PASS. My first version crashed with the armory on; found by that build, cured.
+Next: goes into 11h2, not tonight's playtest build (a player sees no difference). Then MO16's part without a game, or MO3's poses.
+Backups good at 20:17, both. No feedback on 045 newer than the blowpipe picture of 12-29 01:41.
