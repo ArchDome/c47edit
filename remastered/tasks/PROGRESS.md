@@ -549,3 +549,9 @@ Backups good at 20:17, both. No feedback on 045 newer than the blowpipe picture 
 Did: no full run, no merges, no build, no ship.lock: the coordinator said hold (account 3 tests build 4 for the playtest), now every night until the line in AUTOPILOT.md goes. Read build 4's results; note notes/nightly/20261230-routine.md, job NT1.
 Evidence: one run, A3_f5.log: C1_4 dock guard, F5 in the first warning, F9 = attack at once, 47 dead in 11 s. Leaving after the first line works (A2). Without god mode the game ended with INT3 about 20 s after 47's death (known).
 Next: account 3 repeats the F5 run and settles NT1 before the owner is asked for the playtest. `next` stays at e05db291b. Backups good at 00:17, both.
+
+## 2026-12-30 02:50  c47-autopilot-shift (00:26 run)
+Did: week 36 to 39 % used, 29 % gone: five jobs with up to three helpers. MO1 far camera off his head; MO2 right button only aims; MO3 blowpipe with both hands and at his mouth, with a clip; MO10 the ABORT page after C5_1; MO4 the core of a second key. FOUND and cured: 47 spins for ever after A / D in the cinematic camera (since 12-28); handed over, account 3 put it into join-11g for tonight's build.
+Evidence: each with a game test that is red on the old plugin or with the switch off and PASS now; pictures and clip frames looked at. Branches far-camera, rmb-aims-only, two-keys, blowpipe-hold, c52-laptop; open points at each MO line in AUTOPILOT.md.
+Not proven: nothing is built together; two-keys has test_native_keys and test_key_presets red in a copied install; blowpipe and ABORT page with saves of older builds.
+Next: into 11h2 (two small clashes named in the log), then MO4b (the page) and MO18 (walks on after the pause menu). Backups good at 02:17, both. No feedback on 045 newer than 12-29 01:42.
