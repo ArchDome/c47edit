@@ -1,4 +1,5 @@
 New: the title asks Campaign or Free Play, and a new game goes straight into the first mission.
+> **NOT READY since 12-31 07:25: F9 after dying in the hideout leaves the loading picture up for ever (5d). Wait for 5e.**
 New: a won mission ends with a front page about it. Then your rating and your pay come up on the laptop.
 New: no guard shoots before his bar is full. An alarm no longer makes guards see through your suit faster.
 New: when you are dead, F9 and the save list still work. After a load 47 drops nothing, and guards go on with what they were doing.
