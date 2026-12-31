@@ -600,3 +600,9 @@ Did: week 44 % used, 43 % gone, over the 14 % a day: one job (MO13, blood trail)
 Evidence: test_blood_trail PASS in 10 of 10 cases, --stock FAIL; units, signatures, own static PASS; pictures looked at: marks lie there, but on steps and street one hardly sees them. NOT PROVEN: save and load of a trail (its test cannot work in C1_2, reason in its head), footprints, a full build, a clip.
 Next: account 3 takes it into the next build; MO13b (make the trail visible, load test in C1_4, clip). Tests where guards must see something with "invisible 1" on can never pass: notes/blood-trail-2.md.
 Backups good at 00:17, all three. No feedback on 045 newer than 12-29 01:42.
+
+## 2026-12-31 05:02  c47-autopilot-shift (04:26 run)
+Did: week 45 % used, 45 % gone, at the 14 % a day: one job (MO13b), no helpers, no build. The blood trail needs no new paint: it reads at once on steps, street and carpet; in the old picture 47 and the body stood in front of it. Its save / load test now plays C1_4. Branch blood-trail-3 a3e1c32ab (tests, clip, notes; no plugin change); the feature stays off.
+Evidence: test_blood_trail_load PASS, --stock FAIL; test_blood_trail trail + gap, own static PASS; clip 21.5 s SHOWN, frames looked at. Two other statics are red as before (11 and 5, not from this branch). NOT PROVEN: 47 crouching while he wipes (this build has no crouch clips), footprints, a full build.
+Next: account 3 merges it. On the menu route "invisible 1" reads back 0.0, so guards see 47: other tests may suffer. The load test prints the body's height at the save and after the load (9 -> 52 cm today): a check for the cure of the upright bodies (keep-split-2).
+Backups good at 04:17, both. No feedback on 045 newer than 12-29 01:42.

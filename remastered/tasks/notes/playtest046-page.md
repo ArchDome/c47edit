@@ -24,6 +24,7 @@ Known: C3_1 only: if you win but dead civilians cost so much that you can not af
 Known: 47 lets go of a body at an elevator door, as in the original game. Taking bodies along is switched off for now: they could fall down the shaft.
 Known: after you load a save, bodies that already lay there can not be dragged. (In 045 they very likely stood up half way after a load; now they lie.)
 Known: the newspaper goes on with any key, the walking keys too. Let go of them when the mission ends. (From the wall at home you can read it again.)
+Known: the green Silent Assassin circle covers the first letters of long subtitles, and it stays on in cutscenes. Cured for the next one.
 
 Checked against playtest024_trial.ini:
 (Tree J:/GameDev/C47-wt/a3-lod2, read only: join-11g 529222087, preset tools/presets/playtest/playtest024_trial.ini. A switch with no line in the preset comes from mod/features.ini; every value below was also read in the merged file the build used, tools/test-results/j11g/b4/features_trial_merged.ini. "New" = not on in playtest 045's preset, playtest023.ini at 615173dbb "Merge pt-1227-round2 into main for playtest 045", 12-26.)
