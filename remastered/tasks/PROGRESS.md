@@ -606,3 +606,8 @@ Did: week 45 % used, 45 % gone, at the 14 % a day: one job (MO13b), no helpers, 
 Evidence: test_blood_trail_load PASS, --stock FAIL; test_blood_trail trail + gap, own static PASS; clip 21.5 s SHOWN, frames looked at. Two other statics are red as before (11 and 5, not from this branch). NOT PROVEN: 47 crouching while he wipes (this build has no crouch clips), footprints, a full build.
 Next: account 3 merges it. On the menu route "invisible 1" reads back 0.0, so guards see 47: other tests may suffer. The load test prints the body's height at the save and after the load (9 -> 52 cm today): a check for the cure of the upright bodies (keep-split-2).
 Backups good at 04:17, both. No feedback on 045 newer than 12-29 01:42.
+
+## 2026-12-31 08:28  c47-autopilot-morning
+Did: three clips READY in C47-wt/daily-report/tools/test-results/daily/2026-12-31 (gun turning in the item wheel and the end page after a death at home, both filmed this morning on build 10; sneaking with the controller, filmed 12-30), main chat told; STATUS.md rewritten; AUTOPILOT.md: 9 dead claims closed or dropped, 16 new jobs MQ1 to MQ16.
+Evidence: frames of all three finished clips looked at; five older clips looked at and left out, they do not show their feature. Our film tool plays wall-clock things almost twice too fast (150 pictures for 9 s): corrected by hand, job MQ10. Week 45 % used, 47 % gone: up to 3 helpers a shift again. Not proven: the end page after a real death with the case.
+Next: the main chat sends the clips; account 3 explains build 10's four reds (MQ1), then 046. Backups good at 08:17, both. Scheduled runs: none failed; the 08:20 shift had not started at 08:25. Not committed.
