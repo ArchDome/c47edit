@@ -22,7 +22,9 @@ Known: 47 lets go of a body at an elevator door, as in the original game. Taking
 Known: after you load a save, bodies that already lay there can not be dragged. (In 045 they very likely stood up half way after a load; now they lie.)
 Known: a gun from the shop comes empty when its Ammo box says 0000, as in the original game. Press Fill to buy rounds.
 Known: an alarm raised before you save can stay up too long after you load that save. If you then load an older save too, guards can stay silent for a while (by the code, not seen in a game; cured in the next build).
-Known: in C1_1, about 80 seconds after you load a save, the two limousines arrive again and both short films (15 s each) play again. You cannot steer meanwhile, but nobody can hurt you either; a fight goes on right after the film. The first car's guards are pulled to it and walk back. 045 does the same. Cured in the next build.
+Known: in C1_1, about 80 seconds after you load a save, the two limousines arrive again and both short films (15 s each) play again. You cannot steer meanwhile, but nobody can hurt you either; a fight goes on right after the film. The first car's guards are pulled to it and walk back. 045 does the same. Cured in the next build. If you save DURING one of these films, guards can stand stiffly at the car after the load until the film has come again.
+Known: a save made in 045 loads, but in C1_1 it keeps the old fault: guards who were already out are invisible and see nothing until the cars come again. New saves are fine.
+Known: the newspaper sometimes says things that did not happen, for example that a body was moved. Cured in a later build.
 
 Checked against playtest025_10p.ini:
 (Tree b9-prep e516fe40d, preset tools/presets/playtest/playtest025_10p.ini = 5d's preset (playtest024_trial at f54207e83) + pro_reload = yes, died_page = no, look_after_load = no. The inis were rendered with tools/tests/player_ini.py on that tree. Line-by-line evidence: tasks/notes/a2-046-page/NOTE.md.)

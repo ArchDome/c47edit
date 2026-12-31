@@ -59,6 +59,23 @@ SELF_CODE = (
     "print('%s pid %d window %d visible %d' % (sys.argv[1], os.getpid(), 1 if h else 0, 1 if h and u.IsWindowVisible(ctypes.c_void_p(h)) else 0), flush=True)\n"
     "if sys.argv[1] == 'child': subprocess.call([sys.executable, '-c', open(sys.argv[2]).read(), 'grandchild', sys.argv[2]])\n")
 
+A3PC = r"J:\GameDev\C47-wt\long-sleep\tools\test-results\a3pc.py"
+
+def wait_for_build(argv, f):
+    """12-31: a waiting build needs a gap without test games. A clip or a game test started here waits while a build
+    holds account 3's lock (a3pc.py --build-held: exit 1). At most 2 hours; no answer = go."""
+    name = next((os.path.basename(x) for x in argv if x.lower().endswith(".py")), "")
+    if not name.startswith(("clip_", "test_")) or any(w in name for w in ("static", "units", "parse")): return
+    if not os.path.exists(A3PC): return
+    told = False
+    for _ in range(240):
+        try: rc = subprocess.run([PYTHON, A3PC, "--build-held"], creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode
+        except Exception: return
+        if rc != 1: return
+        if not told: f.write("nowin: %s waits, a build runs\n" % time.strftime("%H:%M:%S")); f.flush(); told = True
+        time.sleep(30)
+
 def main():
     a = sys.argv[1:]
     def opt(name):
@@ -78,6 +95,7 @@ def main():
     env = dict(os.environ, C47_NOWIN="1")              # a queue can check it is under the hidden console
     env["PATH"] = PYDIR + os.pathsep + env.get("PATH", "")
     with open(log, "a", encoding="utf-8", errors="replace") as f:
+        if not selftest: wait_for_build(cmd, f)
         f.write("nowin: %s start %s (cwd %s)\n" % (time.strftime("%H:%M:%S"), cmd, cwd or os.getcwd())); f.flush()
         try:
             p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
