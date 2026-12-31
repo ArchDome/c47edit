@@ -589,3 +589,14 @@ Did: week 43 % used, 41 % gone, over the 14 % a day: one job (MO6), no helpers, 
 Evidence: test_pad_layout --player PASS in all four parts, --stock FAIL, the pair row red with the cure off; item_wheel, holster_key, holster_after_pickup, keys_page, controller_rebind, units, signatures PASS; pictures and a 15 s clip looked at. test_dual_quickkeys FAIL, the same two rows with 11h2's own plugin. NOT PROVEN: a real pad, a full build with the switch on.
 Next: account 3 takes it into 11h2; the coordinator decides on pad_new_layout; then MO8's jump and scope films, MO13 or MP12.
 Backups good at 20:17, both. No feedback on 045 newer than 12-29 01:42.
+
+## 2026-12-31 01:10  c47-autopilot-nightly
+Did: no merges, builds or full run: the hold in AUTOPILOT.md ("EVERY NIGHT until this line is taken out") still stands; `next` stays e05db291b. Read account 3's list on 11h2 build 8 (5a5f69edc) and wrote the note.
+Evidence: 9 of 26 passed, 8 failed, 9 gave no verdict; 2 new reds (pad_layout, run without --player; win_home_twice), economy_afford down from 4 reds to 1. tasks/notes/nightly/20261231.md. I started no game.
+Next: jobs NU1 (economy_afford), NU2 (pad_layout) and NU3 (win_home_twice) for account 3; build 9 is being put together. Backups good at 00:17. The coordinator: take the hold line out when the nightly should run again.
+
+## 2026-12-31 01:55  c47-autopilot-shift (00:26 run)
+Did: week 44 % used, 43 % gone, over the 14 % a day: one job (MO13, blood trail), no helpers. Found and cured: a patrolling guard who noticed a trail said yes and walked his round on, 12.8 m past it. A begun trail is now wiped before a nearer new one. The four old reds were the test's. Branch blood-trail-2 cd17195e2 on join-11h2; the feature stays off.
+Evidence: test_blood_trail PASS in 10 of 10 cases, --stock FAIL; units, signatures, own static PASS; pictures looked at: marks lie there, but on steps and street one hardly sees them. NOT PROVEN: save and load of a trail (its test cannot work in C1_2, reason in its head), footprints, a full build, a clip.
+Next: account 3 takes it into the next build; MO13b (make the trail visible, load test in C1_4, clip). Tests where guards must see something with "invisible 1" on can never pass: notes/blood-trail-2.md.
+Backups good at 00:17, all three. No feedback on 045 newer than 12-29 01:42.
