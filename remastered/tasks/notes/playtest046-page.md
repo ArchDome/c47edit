@@ -19,6 +19,8 @@ Known: a hit with the pump shotguns (SPAS-12, Persuader) counts as a missed shot
 Known: if you open the save screen (F6) while you hold the right mouse button, 47 may go on aiming when you close it. Click the right button once.
 Known: if you turn the mouse wheel or press a number key in the first two seconds after a load, the gun you had in your hand may not come back. Take it again.
 Known: in first person a shot can land beside the crosshair, most of all up close. 045 had this too.
+Known: after a load, guards on long patrols (seen in C4_3) can walk to another point of their route than the one they were heading for. 045 most likely too.
+Known: C3_1 only: if you win but dead civilians cost so much that you can not afford the next job (3 or more on Professional, 5 or more on Normal), "Redo mission" takes you on to C2_1 without enough money. Load a save instead.
 
 Checked against playtest024_trial.ini:
 (Tree J:/GameDev/C47-wt/a3-lod2, read only: join-11g 529222087, preset tools/presets/playtest/playtest024_trial.ini. A switch with no line in the preset comes from mod/features.ini; every value below was also read in the merged file the build used, tools/test-results/j11g/b4/features_trial_merged.ini. "New" = not on in playtest 045's preset, playtest023.ini at 615173dbb "Merge pt-1227-round2 into main for playtest 045", 12-26.)

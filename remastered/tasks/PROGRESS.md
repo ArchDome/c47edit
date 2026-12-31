@@ -583,3 +583,9 @@ Did: week 42 % used, 38 % gone, over the 14 % a day: one job (MO9), no helpers. 
 Evidence: test_key_tips PASS in C1_1 and C1_4, --stock FAIL; units, signatures, ini and installer statics PASS; clip and pictures looked at (the clip found the line coming up too late; cured). NOT PROVEN: a real profile's file, the pad's words, C2_2, a build with it on. test_training_wall gives no verdict, the same with 11h2's own plugin; two statics are red on 11h2 itself (named at MO9).
 Next: account 3 takes it into 11h2 and looks at those three tests; then MP4, MO8's films or MP12.
 Backups good at 16:17, both. No feedback on 045 newer than 12-29 01:42.
+
+## 2026-12-30 21:25  c47-autopilot-shift (20:26 run)
+Did: week 43 % used, 41 % gone, over the 14 % a day: one job (MO6), no helpers, no full build. The new controller layout is green with real taps; its old reds were the test's. Cured on the way: the Controller buttons page (31 rows ran into each other, now two pages) and a fault of the original game, keyboard too: after a pair of guns the next pick gave nothing. Branch pad-layout-2 43f4f6bd8 on join-11h2.
+Evidence: test_pad_layout --player PASS in all four parts, --stock FAIL, the pair row red with the cure off; item_wheel, holster_key, holster_after_pickup, keys_page, controller_rebind, units, signatures PASS; pictures and a 15 s clip looked at. test_dual_quickkeys FAIL, the same two rows with 11h2's own plugin. NOT PROVEN: a real pad, a full build with the switch on.
+Next: account 3 takes it into 11h2; the coordinator decides on pad_new_layout; then MO8's jump and scope films, MO13 or MP12.
+Backups good at 20:17, both. No feedback on 045 newer than 12-29 01:42.
