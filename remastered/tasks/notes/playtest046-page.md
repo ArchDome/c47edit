@@ -1,4 +1,4 @@
-> **NOT READY YET. Page checked against b9-prep e516fe40d (12-31 09:03); take this line and the evidence block off before sending.**
+> **NOT READY YET. Page checked against b9-prep 76992e8c6, package 4b97dc9e (12-31 16:24); take this line and the evidence block off before sending.**
 New: the title asks Campaign or Free Play, and a new game goes straight into the first mission.
 New: a won mission ends with a front page about it. Then your rating and your pay come up on the laptop.
 New: no guard shoots before his bar is full. An alarm no longer makes guards see through your suit faster.
@@ -10,6 +10,7 @@ New: on Professional 47 never reloads by himself. An empty gun clicks until you 
 New: Badass Assassin also needs a number of dead guards in each mission.
 New: every animal you kill costs a fee and Silent Assassin. The jaguar in C4_2 costs a large fine.
 New: an F5, F6, F9 or restart key that does nothing now says why.
+New: the arrow keys no longer skip The Setup in the old mission list.
 Try the mouse: middle button = left hand, Mouse 4 / 5 = time 4x / 8x, hold H = camera behind 47, hold F1 = film camera. F2 and I open the laptop.
 Try the item wheel: tap Tab for your items page. Hold Tab, point with the mouse, scroll for the next of a kind, let go to take it.
 Try sprint and jump: sprint is the run key plus a direction. Hold Left Alt, let go to jump. A running jump carries about 4.5 m.
@@ -20,13 +21,15 @@ Known: in first person a shot can land beside the crosshair, most of all up clos
 Known: after a load, guards on long patrols (seen in C4_3) may walk to another point of their route. A cure is in, not yet seen in a game.
 Known: 47 lets go of a body at an elevator door, as in the original game. Taking bodies along is switched off for now: they could fall down the shaft.
 Known: after you load a save, bodies that already lay there can not be dragged. (In 045 they very likely stood up half way after a load; now they lie.)
-Known: a gun from the shop comes empty when its Ammo box says 0000, as in the original game. Press Fill to buy rounds.
+Known: a gun from the shop comes empty when its Ammo box says 0000, as in the original game. Press Fill to buy rounds. In C2_1 the shop has a Hardballer ticked with 0000 rounds.
 Known: an alarm raised before you save can stay up too long after you load that save. If you then load an older save too, guards can stay silent for a while (by the code, not seen in a game; cured in the next build).
-Known: in C1_1, about 80 seconds after you load a save, the two limousines arrive again and both short films (15 s each) play again. You cannot steer meanwhile, but nobody can hurt you either; a fight goes on right after the film. The first car's guards are pulled to it and walk back. 045 does the same. Cured in the next build. If you save DURING one of these films, guards can stand stiffly at the car after the load until the film has come again.
+Known: in C1_1, about 80 seconds after you load a save, the two limousines arrive again and both short films (17 s each) play again. You cannot steer meanwhile, but nobody can hurt you either; a fight goes on right after the film. The first car's guards are pulled to it and walk back. 045 does the same. Cured in the next build. If you save DURING one of these films, guards can stand stiffly at the car after the load until the film has come again.
+Known: Esc on the Campaign / Free Play page leads to the old title menu, with the old profile page and mission list. They work.
 Known: a save made in 045 loads, but in C1_1 it keeps the old fault: guards who were already out are invisible and see nothing until the cars come again. New saves are fine.
 Known: the newspaper sometimes says things that did not happen, for example that a body was moved. Cured in a later build.
+Known: after the last mission the game still ends as in the original. The new endings are not in yet.
 
 Checked against playtest025_10p.ini:
 (Tree b9-prep e516fe40d, preset tools/presets/playtest/playtest025_10p.ini = 5d's preset (playtest024_trial at f54207e83) + pro_reload = yes, died_page = no, look_after_load = no. The inis were rendered with tools/tests/player_ini.py on that tree. Line-by-line evidence: tasks/notes/a2-046-page/NOTE.md.)
-Cured since 5d, so no longer on the page: the C5_1 rating page, the faint "Front pages", R with two pistols, the crash at quit, the campaign page's done count, the number keys below row 28, the pump shotguns as misses, aiming on after F6, "Redo mission" after a bankrupt C3_1, the newspaper turning on walking keys, the Silent Assassin circle over subtitles.
+Cured since 5d, so no longer on the page: the C5_1 rating page, the faint "Front pages", R with two pistols, the crash at quit, the campaign page's done count, the number keys below row 28, the pump shotguns as misses, aiming on after F6, "Redo mission" after a bankrupt C3_1, the newspaper turning on walking keys, the Silent Assassin circle over subtitles. The Setup in the level list.
 Left off on purpose (off in the preset): hud_couch, menu_tv, pad_new_layout, training_jump, footprints, blood_trail, bullet_penetration, limo_wait, pablo_fight, mouth_sync, high_places, first_shot_bend, c52_laptop, second_keys, key_tips, save_safe, debrief_text, ica_box, gate_password, wheel_3d, weapon_skins, gold_deagle_skin, blowpipe_hold, dynamic_camera, c4_2_escape, flee_hits, look_after_load, died_page.
