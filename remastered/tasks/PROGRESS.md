@@ -641,3 +641,9 @@ Did: no night run, merge or build: the "EVERY NIGHT" hold in AUTOPILOT.md still 
 Evidence: package 14p (for 046) 10 of 19 cases PASS; all 9 reds are one fault: C1_1 saved before the negotiators meet, then F9 = they never meet. 13p has it too (4 of 4), F11 helps. Four of last night's reds are green.
 Next: account 2's cure a2-talk-load for build 11; commit probe_talk_load.py (only in a temp folder). Coordinator: take the hold out once 046 is packed (MQ16), `next` is four days old.
 Backups good at 00:17. Not committed.
+
+## 2027-01-01 03:48  c47-autopilot-shift (00:26 run)
+Did: nothing merged; four branches on join8 e6fd81ca1, switches off: searchlight 21c00b1e9 (C2_2 alarm), skins-film 9626eddfc (gold Desert Eagle from its page; 4 faults cured), laptop-news 0eca57635 (C1_4's two cut messages), warn-load b323efbb9 (no switch off: FAULT CURED, F9 during a must-finish film could lose the load and restart the mission; in build 11, by reading not in 046). Second reading of the talk cure: notes/review-talk-cure-0101.md.
+Evidence: test_searchlight, test_skins_choice (37 rows), test_laptop_news, test_f9_film (7 of 7, slow 3 of 3) PASS, each red with its thing off (f9: 1 slow load); C1_1's lost guard warning PASS. Clips looked at: searchlight, skins_choice, laptop_news.
+Next: join11 takes the four (one clash: test_scene_budget_static RATCHET 230). NOT PROVEN: a full build with all four, the three warning rows on the cured plugin, skin bar letters broken up at 640x480. OWNER: searchlight look; C1_4's plain line about the passage or only the map mark.
+Backups good at 02:17. No feedback on 045 newer than 12-29 01:42. Week 56 % used, 58 % gone. Slip: my note first said 046 had the F9 fault; corrected after reading its code.
