@@ -1,4 +1,4 @@
-> **NOT READY: F9 before the meeting in C1_1 can keep it away (14p, 21e27a7b). Take this line and the evidence block off before sending.**
+> **READY (01-01 00:58) for package 14p: zip 21e27a7b. Take this line and the evidence block off before sending.**
 New: the title asks Campaign or Free Play, and a new game goes straight into the first mission.
 New: a won mission ends with a front page about it. Then your rating and your pay come up on the laptop.
 New: no guard shoots before his bar is full. An alarm no longer makes guards see through your suit faster.
@@ -29,6 +29,7 @@ Known: in C1_1, about 80 seconds after you load a save, the two limousines arriv
 Known: Esc on the Campaign / Free Play page leads to the old title menu, with the old profile page and mission list. They work.
 Known: a save made in 045 loads, but in C1_1 it keeps the old fault: guards who were already out are invisible and see nothing until the cars come again. New saves are fine.
 Known: in C1_1 the meeting could stay away for ever in earlier builds. Cured, but if a save from 045 already waits for it, start the mission again.
+Known, important: in C1_1, do not load a save made before the two gang men start talking. After F9 they wait for ever. Press F11 twice to start the mission again. Saves during the talk or after the kill are fine. Very likely the same in 045; a cure comes in the next build.
 Known: the newspaper sometimes says things that did not happen, for example that a body was moved. Cured in a later build.
 Known: a subtitle can come back for a moment after its line was cut off, and the round lamp can cover the start of a subtitle with two rows. Cured in the next build.
 Known: after the last mission the game still ends as in the original. The new endings are not in yet.

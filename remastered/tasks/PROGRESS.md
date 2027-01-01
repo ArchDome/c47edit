@@ -635,3 +635,9 @@ Did: nothing merged; on b11 a50e9dd2c: die-hard 9f620d34d (the cheat "die hard";
 Evidence: test_die_hard 5 of 5 PASS, off: 4 FAIL, kill VOID; compile_check 14 of 14; test_maze_course 42 of 42; test_guard_patch_stack C1_4 to C5_2 PASS. READY, NOT SENT, looked at: contract_shuffle, contract_cast (C47-wt/crouch-hit-clip/tools/test-results/clips).
 Next: account 2 takes the four branches; MQ26 (film with sound). NOT PROVEN: how 47's lines sound, a save / load in the mode, the three other branches in one full build. OWNER: the boat storyboard, the rifle's look, a dart in a man, subtitles for 47's remarks (the original has none).
 Backups good at 22:17, both. No feedback on 045 newer than 12-29 01:42. Week 53 % used, 56 % gone. Slips: two helpers each started one compile or game while account 3's build held the lock; I ran two checks beside my own build, which stopped it.
+
+## 2027-01-01 01:12  c47-autopilot-nightly
+Did: no night run, merge or build: the "EVERY NIGHT" hold in AUTOPILOT.md still stands. Judged the results that are there; note nightly/20270101.md; jobs NV1, NV2 new, NU1, NU3 closed.
+Evidence: package 14p (for 046) 10 of 19 cases PASS; all 9 reds are one fault: C1_1 saved before the negotiators meet, then F9 = they never meet. 13p has it too (4 of 4), F11 helps. Four of last night's reds are green.
+Next: account 2's cure a2-talk-load for build 11; commit probe_talk_load.py (only in a temp folder). Coordinator: take the hold out once 046 is packed (MQ16), `next` is four days old.
+Backups good at 00:17. Not committed.
