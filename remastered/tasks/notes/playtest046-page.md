@@ -1,4 +1,4 @@
-> **READY, WAITS FOR THE OWNER'S YES (01-01 11:50): package 15p, zip a254c13381a3625d90158c5c5c0e808f, a3-keysrow test-results/p15/nexus15p, checker 15.**
+> **READY, WAITS FOR THE OWNER'S YES (01-01 11:50, confirmed 16:45 after messy101 on it: no lost save, no lost item, no crash): package 15p, zip a254c13381a3625d90158c5c5c0e808f, a3-keysrow test-results/p15/nexus15p, checker 15.**
 New: the title asks Campaign or Free Play, and a new game goes straight into the first mission.
 New: a won mission ends with a front page about it. Then your rating and your pay come up on the laptop.
 New: no guard shoots before his bar is full. An alarm no longer makes guards see through your suit faster.
@@ -25,8 +25,10 @@ Known: 47 lets go of a body at an elevator door, as in the original game. Taking
 Known: after you load a save, bodies that already lay there can not be dragged. (In 045 they very likely stood up half way after a load; now they lie.)
 Known: a gun from the shop comes empty when its Ammo box says 0000, as in the original game. Press Fill to buy rounds. In C2_1 the shop has a Hardballer ticked with 0000 rounds.
 Known: an alarm raised before you save can stay up too long after you load that save. If you then load an older save too, guards can stay silent for a while (by the code, not seen in a game; cured in the next build).
+Known: in a few missions (seen once in C1_4, in an old version) F9 or the save list may not show your newest save, because the people in the level have changed since it was made. The save is not lost. Cured in a later build. (By the code; not seen in this version or in 045, which works the same way.)
 Known, important: in C1_1, walk away from the kerb in the first minute. 47 starts where the first limousine drives: if he still stands there after about 67 seconds it runs him over and the mission fails. After you load a save the 67 seconds start again. The original game does the same.
 Known: the Statistics page counts too much after a load: the kills and alarms in a save are counted again each time you load it. The mission rating uses its own count (by the code, not seen in a game; cured in the next version).
+Known: once in a while the pause menu or the options can stand open right after a load. Press Esc, then go on; F9 says "Close the menu to load" while it is open (seen once in a long test of this version).
 Known: in C1_1, about 80 seconds after you load a save, the two limousines arrive again and both short films (17 s each) play again. You cannot steer meanwhile, but no guard can hurt you either; a fight goes on right after the film. The first car's guards are pulled to it and walk back. 045 does the same. Cured in the next build. If you save DURING one of these films, guards can stand stiffly at the car after the load until the film has come again.
 Known: Esc on the Campaign / Free Play page leads to the old title menu, with the old profile page and mission list. They work.
 Known: a save made in 045 loads, but in C1_1 it keeps the old fault: guards who were already out are invisible and see nothing until the cars come again. New saves are fine.
