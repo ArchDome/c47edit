@@ -1,4 +1,4 @@
-> **READY (12-31 19:00) for package 12p: b9-prep 9052ca3df, zip 92d6dad4. Take this line and the evidence block off before sending.**
+> **NOT READY: waits for package 13p (home lifts shut off). Take this line and the evidence block off before sending.**
 New: the title asks Campaign or Free Play, and a new game goes straight into the first mission.
 New: a won mission ends with a front page about it. Then your rating and your pay come up on the laptop.
 New: no guard shoots before his bar is full. An alarm no longer makes guards see through your suit faster.
@@ -19,7 +19,8 @@ Known: a mansion guard who drew on you once draws again at once if you come back
 Known: if you use the mouse wheel, a number key or the holster key in the first seconds after a load, the gun you had does not come back by itself. Take it again.
 Known: in first person a shot can land beside the crosshair, most of all up close. 045 had this too.
 Known: after a load, guards on long patrols (seen in C4_3) may walk to another point of their route. A cure is in, not yet seen in a game.
-Known: the elevators in the hideout are not tested. The original training level has the same ones. Press F5 before you ride one, then F9 brings you back if you get stuck.
+Known: the elevators in the hideout are shut off for now. One of them went up but not down again, so 47 could not get back to his laptop.
+Known: in the hideout only, the plain Beretta 92 is drawn without its slide until the first shot, as in the original game. The Desert Eagle can also look wrong while it fires (by the files, not seen in a game). Cured in the next build.
 Known: 47 lets go of a body at an elevator door, as in the original game. Taking bodies along is switched off for now: they could fall down the shaft.
 Known: after you load a save, bodies that already lay there can not be dragged. (In 045 they very likely stood up half way after a load; now they lie.)
 Known: a gun from the shop comes empty when its Ammo box says 0000, as in the original game. Press Fill to buy rounds. In C2_1 the shop has a Hardballer ticked with 0000 rounds.
