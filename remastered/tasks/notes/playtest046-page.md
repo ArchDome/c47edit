@@ -1,4 +1,4 @@
-> **NOT READY (01-01 10:03): 15p (zip a254c133) is built, its game rows run until ~11:30.**
+> **READY, WAITS FOR THE OWNER'S YES (01-01 11:50): package 15p, zip a254c13381a3625d90158c5c5c0e808f, a3-keysrow test-results/p15/nexus15p, checker 15.**
 New: the title asks Campaign or Free Play, and a new game goes straight into the first mission.
 New: a won mission ends with a front page about it. Then your rating and your pay come up on the laptop.
 New: no guard shoots before his bar is full. An alarm no longer makes guards see through your suit faster.
@@ -25,13 +25,16 @@ Known: 47 lets go of a body at an elevator door, as in the original game. Taking
 Known: after you load a save, bodies that already lay there can not be dragged. (In 045 they very likely stood up half way after a load; now they lie.)
 Known: a gun from the shop comes empty when its Ammo box says 0000, as in the original game. Press Fill to buy rounds. In C2_1 the shop has a Hardballer ticked with 0000 rounds.
 Known: an alarm raised before you save can stay up too long after you load that save. If you then load an older save too, guards can stay silent for a while (by the code, not seen in a game; cured in the next build).
-Known: in C1_1, about 80 seconds after you load a save, the two limousines arrive again and both short films (17 s each) play again. You cannot steer meanwhile, but nobody can hurt you either; a fight goes on right after the film. The first car's guards are pulled to it and walk back. 045 does the same. Cured in the next build. If you save DURING one of these films, guards can stand stiffly at the car after the load until the film has come again.
+Known, important: in C1_1, walk away from the kerb in the first minute. 47 starts where the first limousine drives: if he still stands there after about 67 seconds it runs him over and the mission fails. After you load a save the 67 seconds start again. The original game does the same.
+Known: in C1_1, about 80 seconds after you load a save, the two limousines arrive again and both short films (17 s each) play again. You cannot steer meanwhile, but no guard can hurt you either; a fight goes on right after the film. The first car's guards are pulled to it and walk back. 045 does the same. Cured in the next build. If you save DURING one of these films, guards can stand stiffly at the car after the load until the film has come again.
 Known: Esc on the Campaign / Free Play page leads to the old title menu, with the old profile page and mission list. They work.
 Known: a save made in 045 loads, but in C1_1 it keeps the old fault: guards who were already out are invisible and see nothing until the cars come again. New saves are fine.
 Known: in C1_1 the meeting could stay away for ever in earlier builds. Cured, but if a save from 045 already waits for it, start the mission again.
 Known, important: in C1_1, do not load a save made before the two gang men start talking. After F9 they wait for ever. Press F11 twice to start the mission again. Saves during the talk or after the kill are fine. Very likely the same in 045; a cure comes in the next build.
 Known: the newspaper sometimes says things that did not happen, for example that a body was moved. Cured in a later build.
 Known: a subtitle can come back for a moment after its line was cut off, and the round lamp can cover the start of a subtitle with two rows. Cured in the next build.
+Known: if second wind starts while the slow motion of Instinct runs, the picture is slower than it should be. The song and your time stay the same. Cured in the next build.
+Known: the first shots after a load, or after you take a gun, may be missing from your accuracy (by the code, not seen in a game). Cured in the next build.
 Known: after the last mission the game still ends as in the original. The new endings are not in yet.
 
 Checked against playtest025_10p.ini:
