@@ -653,3 +653,8 @@ Did: nothing merged; five branches on b11-j10: lift-let-go 1b6b6fa16 (bodies in 
 Evidence: test_elevator_body_ride --lose, _drag_inout, test_high_places, test_black_views, test_coin_stays, test_two_hand_pose, test_divider_drop, test_bloody_outfit, test_load_view PASS, the cures red when off. Clips READY, NOT SENT, looked at: black_sky, lift_body_middle, coin_keep (shows the coin in his hand, hardly the throw).
 Next: account 2 joins the five (coin-film needs a level build; scene int limit 236 with laptop-news); MQ31, 32, 34, 36, 37 are new. high_places and elevator_body_ride may go on. NOT PROVEN: a full build with them, C5_1's lift, loads from the menu for load-view, 47's remark after a kill heard by nobody.
 Backups good at 06:17, both. No feedback on 045 newer than 12-29 01:42. Week 60 % used, 61 % gone. OWNER: nine small questions on blood (bloody-outfit-2.md). Slip: two of my coin pictures rounds rested on wrong guesses (part order, moving it in memory) before the cause was read.
+
+## 2027-01-01 08:30  c47-autopilot-morning
+Did: four clips READY in C47-wt/daily-report/tools/test-results/daily/2027-01-01 (body in the C1_4 lift, basement coin trick, C2_1's black sky before / now, searchlight helicopter); STATUS.md rewritten; AUTOPILOT.md: 14 new jobs MS1 to MS14, six old lines closed from the log.
+Evidence: frames of all four finished clips looked at; no game started. Week 60 % used, 62 % gone; accounts 2 and 3 ended their last periods at 8 to 32 %, cause open (MS12). Scheduled runs: none failed; the 08:20 shift had not started at 08:21. Backups good at 08:17, both.
+Next: the main chat sends the clips and fills sent.txt; 046 waits for the F9 measurement in bullet time. Not committed.

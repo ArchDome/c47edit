@@ -1,4 +1,4 @@
-> **NOT READY (01-01 08:05): F9 during bullet time on Easy may crawl or give up (14p); A3 measures, 15p is being prepared.**
+> **NOT READY (01-01 10:03): 15p (zip a254c133) is built, its game rows run until ~11:30.**
 New: the title asks Campaign or Free Play, and a new game goes straight into the first mission.
 New: a won mission ends with a front page about it. Then your rating and your pay come up on the laptop.
 New: no guard shoots before his bar is full. An alarm no longer makes guards see through your suit faster.
