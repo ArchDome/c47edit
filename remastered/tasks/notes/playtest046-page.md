@@ -1,4 +1,4 @@
-> **NOT READY (01-02 06:40). Will be package 16s = 16r + door cure a3-16s-door (c0a501496); waits for its rows, the package and the owner's yes. 15p and 16r are superseded.**
+> **NOT READY (01-02 10:56). = package 16s v5 (a3-16s-door bb134a1a6, c47menu 466c1ef4); waits for its last rows, the gate letter and the owner's yes. It is the SAFE FALLBACK for 2027-01-10; 15p and 16r are superseded.**
 New: the title asks Campaign or Free Play, and a new game goes straight into the first mission.
 New: a won mission ends with a front page about it. Then your rating and your pay come up on the laptop.
 New: no guard shoots before his bar is full. An alarm no longer makes guards see through your suit faster.
@@ -33,6 +33,8 @@ Known, important: in C1_1, walk away from the kerb in the first minute. 47 start
 Known: the Statistics page counts too much after a load: the kills and alarms in a save are counted again each time you load it. The mission rating uses its own count (by the code, not seen in a game; cured in the next version).
 Known: once in a while the pause menu or the options can stand open right after a load. Press Esc, then go on; F9 says "Close the menu to load" while it is open (seen once in a long test of this version).
 Known: in C1_1, about 80 seconds after you load a save, the two limousines arrive again and both short films (17 s each) play again. You cannot steer meanwhile, but no guard can hurt you either; a fight goes on right after the film. The first car's guards are pulled to it and walk back. 045 does the same. Cured in the next build. If you save DURING one of these films, guards can stand stiffly at the car after the load until the film has come again.
+Known: in C1_2, if you press F9 during the limousine film, the save loads only when the film is over (up to about 25 seconds). Nothing is broken, just wait.
+Known: in C5_2, don't save while you stand in the doorway of a double door. After loading, 47 can be stuck in it; load an older save then. Other doors were cured. The cure for these comes in the next version.
 Known: Esc on the Campaign / Free Play page leads to the old title menu, with the old profile page and mission list. They work.
 Known: a save made in 045 loads, but in C1_1 it keeps the old fault: guards who were already out are invisible and see nothing until the cars come again. New saves are fine.
 Known: in C1_1 the meeting could stay away for ever in earlier builds. Cured, but if a save from 045 already waits for it, start the mission again.
@@ -44,6 +46,6 @@ Known: the first shots after a load, or after you take a gun, may be missing fro
 Known: after the last mission the game still ends as in the original. The new endings are not in yet.
 
 Checked against playtest025_10p.ini:
-(Tree b9-prep e516fe40d, preset tools/presets/playtest/playtest025_10p.ini = 5d's preset (playtest024_trial at f54207e83) + pro_reload = yes, died_page = no, look_after_load = no. The inis were rendered with tools/tests/player_ini.py on that tree. Line-by-line evidence: tasks/notes/a2-046-page/NOTE.md.)
+(16s is built from a3-16s-door bb134a1a6 with this preset, checked line by line 01-02. Older note: tree b9-prep e516fe40d, preset tools/presets/playtest/playtest025_10p.ini = 5d's preset (playtest024_trial at f54207e83) + pro_reload = yes, died_page = no, look_after_load = no. The inis were rendered with tools/tests/player_ini.py on that tree. Line-by-line evidence: tasks/notes/a2-046-page/NOTE.md.)
 Cured since 5d, so no longer on the page: the C5_1 rating page, the faint "Front pages", R with two pistols, the crash at quit, the campaign page's done count, the number keys below row 28, the pump shotguns as misses, aiming on after F6, "Redo mission" after a bankrupt C3_1, the newspaper turning on walking keys, the Silent Assassin circle over subtitles. The Setup in the level list.
 Left off on purpose (off in the preset): hud_couch, menu_tv, pad_new_layout, training_jump, footprints, blood_trail, bullet_penetration, limo_wait, pablo_fight, mouth_sync, high_places, first_shot_bend, c52_laptop, second_keys, key_tips, save_safe, debrief_text, ica_box, gate_password, wheel_3d, weapon_skins, gold_deagle_skin, blowpipe_hold, dynamic_camera, c4_2_escape, flee_hits, look_after_load, died_page.
