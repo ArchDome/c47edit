@@ -670,3 +670,9 @@ Did: nothing merged; on b11-j10: lift-others c4223c253 (C5_1's elevator carries 
 Evidence: test_elevator_body_ride, _saves, test_epilogue_end, test_laundry_guard_game, test_patrol_again (3 difficulties, F5 / F9), test_waist_height_static PASS, each cure red when off. Clips looked at, NOT SENT: ending, patrol_again, bloody_outfit.
 Next: MU2 to MU7; MU3 (second reader) before lift-others joins. NOT PROVEN: a full build with these, the platform elevator behind C1_4's HQ (bodies fall through), laundry save, a real controller. MQ11 stays red: a save keeps no stance.
 Backups good at 14:17, both. No feedback on 045 newer than 12-29 01:42. Week 67 % used, 66 % gone. Slips: the elevator helper's "stopped" test ran on for 12 minutes beside mine; I first took its game for an orphan and nearly stopped it.
+
+## 2027-01-01 19:45  c47-autopilot-shift (16:27 run)
+Did: nothing merged by the shift. cut-none bbb1d2611 (a key pressed during a cut scan was lost; already in b11-j12), stance-save f278fac21 (a save keeps 47's stance), c22-shadow-gun 8492f03ba (test read the wrong hand), storage-door 30c958ea7 (Boris waits while 47 is at the door).
+Evidence: test_cut_none_game 6/6, old plugin loses 4 of 6; test_pad_layout --part save 15/15, --part stance 20/20, crouch picture seen, red with the switch off; shadow gun and loud shot PASS. Found by the check: stance and build 14 used the same save bit (23), moved to 24-27.
+Next: stance's four test runs (sneak part, crouch, crouch_toggle, saves) before its join, MU8 (silent shot red), MU7 replay, MU6 clip. NOT PROVEN: storage door test never ended in PASS, no laundry clip, no full build with these.
+Backups good at 18:17, both. Week 69 % used. No feedback newer than 12-29 01:42. Slips: a whole-disk search ran over 2 minutes; a helper's game was stopped in mid-run (pid).
