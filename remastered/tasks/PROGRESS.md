@@ -682,3 +682,8 @@ Did: nothing merged. mission-name 93df7e489 (new find: C2_2's saves were named C
 Evidence: test_saves_main_menu_load_c22 FAIL on build 14's plugin, PASS cured; pad_layout sneak, crouch, crouch_toggle, saves PASS; quiet_way door + doorsave PASS, red with the old limit; laundry save 8/8; rack 2 of 100 red (piano wire gives no prompt).
 Next: MU10's three owed tests, MU8's case silent lowered, MS3. NOT PROVEN: MU8's cure never played, no full build with these, 046 not run for the C2_2 fault (same code). OWNER: may F5 refuse in C1_2's limo scene while 47 can walk; should a raised gun give him away in the dark at any distance.
 Backups good at 20:17, both. Week 71 % used. No feedback newer than 12-29 01:42. Slips: worktree_setup started a build outside the gate for about a minute (stopped); one test run void, a helper swapped the plugin under it; one test expectation changed after seeing it fail, written in the note.
+
+## 2027-01-02 01:20  c47-autopilot-nightly
+Did: no merge, build or night run (the "EVERY NIGHT" line in AUTOPILOT.md stands; `next` still e05db291b). Read account 3's games on build 15 and 16r; note nightly/20270102.md, jobs NW1 to NW4.
+Evidence: 15 of 22 cases passed, 6 new failures (3 cause open, 3 the tests' side), 2 fixed (C1_1 talk after F9, Pablo's AI). 16r has no red left by its newest tests; F5 while walking puts 47 about 44 cm back (15p: 17).
+Next: 16r's sprint and doorway rows, then NW1 (F9 dead in C1_2, listed as VOID by mistake). MQ16: the night run stays off until the coordinator takes the line out. Backups good at 00:18. Not committed.
