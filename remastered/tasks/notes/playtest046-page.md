@@ -1,8 +1,10 @@
-> **READY, WAITS FOR THE OWNER'S YES (01-01 11:50, confirmed 16:45 after messy101 on it: no lost save, no lost item, no crash): package 15p, zip a254c13381a3625d90158c5c5c0e808f, a3-keysrow test-results/p15/nexus15p, checker 15.**
+> **NOT READY (01-02 06:40). Will be package 16s = 16r + door cure a3-16s-door (c0a501496); waits for its rows, the package and the owner's yes. 15p and 16r are superseded.**
 New: the title asks Campaign or Free Play, and a new game goes straight into the first mission.
 New: a won mission ends with a front page about it. Then your rating and your pay come up on the laptop.
 New: no guard shoots before his bar is full. An alarm no longer makes guards see through your suit faster.
 New: when you are dead, F9 and the save list still work. After a load 47 drops nothing, and guards go on with what they were doing.
+New: a save in which 47 could not walk after the load lets him walk again.
+New: a load brings 47 back right beside an open door without trapping him there. [ONLY IF 16s IS GREEN]
 New: the original run and textures, the pistol whip, an Instinct bar for slow motion (F), more loose weapons, loading tips.
 New: in first person the gun hangs low; hold the right mouse button to raise it, in every view.
 New: the right mouse button only aims. It never opens the action list; hold E for that.
@@ -15,6 +17,8 @@ Try the mouse: middle button = left hand, Mouse 4 / 5 = time 4x / 8x, hold H = c
 Try the item wheel: tap Tab for your items page. Hold Tab, point with the mouse, scroll for the next of a kind, let go to take it.
 Try sprint and jump: sprint is the run key plus a direction. Hold Left Alt, let go to jump. A running jump carries about 4.5 m.
 Try the way home: after a win 47 goes to his hideout. E reads the paper, the laptop starts the next mission. Hold Esc 1 s on the front page to go straight home (by the code, not yet tried in a game).
+Known: if you save while walking, 47 stands up to one step further back after the load.
+Known: should 47 ever be unable to walk after a load, load an older save from the list (F6). F9 alone brings the same save back.
 Known: a mansion guard who drew on you once draws again at once if you come back within 2 minutes, and warns. Come back a second time within those 2 minutes and he attacks.
 Known: if you use the mouse wheel, a number key or the holster key in the first seconds after a load, the gun you had does not come back by itself. Take it again.
 Known: in first person a shot can land beside the crosshair, most of all up close. 045 had this too.
@@ -25,7 +29,6 @@ Known: 47 lets go of a body at an elevator door, as in the original game. Taking
 Known: after you load a save, bodies that already lay there can not be dragged. (In 045 they very likely stood up half way after a load; now they lie.)
 Known: a gun from the shop comes empty when its Ammo box says 0000, as in the original game. Press Fill to buy rounds. In C2_1 the shop has a Hardballer ticked with 0000 rounds.
 Known: an alarm raised before you save can stay up too long after you load that save. If you then load an older save too, guards can stay silent for a while (by the code, not seen in a game; cured in the next build).
-Known, important: do not load a C2_2 save from the main menu. C2_2's saves stand under C2_1's name there, and loading one starts the wrong mission. Loading inside C2_2 (F9) is not affected by this. (Seen in a newer test version; this version has the same code. A cure is ready.)
 Known, important: in C1_1, walk away from the kerb in the first minute. 47 starts where the first limousine drives: if he still stands there after about 67 seconds it runs him over and the mission fails. After you load a save the 67 seconds start again. The original game does the same.
 Known: the Statistics page counts too much after a load: the kills and alarms in a save are counted again each time you load it. The mission rating uses its own count (by the code, not seen in a game; cured in the next version).
 Known: once in a while the pause menu or the options can stand open right after a load. Press Esc, then go on; F9 says "Close the menu to load" while it is open (seen once in a long test of this version).
