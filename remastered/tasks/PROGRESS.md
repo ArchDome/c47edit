@@ -687,3 +687,10 @@ Backups good at 20:17, both. Week 71 % used. No feedback newer than 12-29 01:42.
 Did: no merge, build or night run (the "EVERY NIGHT" line in AUTOPILOT.md stands; `next` still e05db291b). Read account 3's games on build 15 and 16r; note nightly/20270102.md, jobs NW1 to NW4.
 Evidence: 15 of 22 cases passed, 6 new failures (3 cause open, 3 the tests' side), 2 fixed (C1_1 talk after F9, Pablo's AI). 16r has no red left by its newest tests; F5 while walking puts 47 about 44 cm back (15p: 17).
 Next: 16r's sprint and doorway rows, then NW1 (F9 dead in C1_2, listed as VOID by mistake). MQ16: the night run stays off until the coordinator takes the line out. Backups good at 00:18. Not committed.
+
+## 2027-01-02 03:11  c47-autopilot-shift (00:27 run)
+Did: nothing merged. mission-name: two of three owed tests done. lift-feet 1a301b2ec (new: 47 stood 42 cm in the lift's floor after F9 in C0_1, cause shown, cure built). Second reading of stance-save: TAKE (notes/review-shift-0102.md). rack-take ad6ef2cf7: the test aims anew.
+Evidence: test_saves_main_menu_load_c22 --old and _c5 PASS; test_lift_feet red on the old plugin, all rows ok on the cure's first draft (run marked VOID by the runner, file changed while it waited).
+Next: read shift0102.log and shift0102_rest.log in mission-name/tools/test-results: ten tests run on by themselves until 07:30 (dark shot, lift-feet on its final plugin, load_guard, rack). NOT PROVEN: lift-feet's final plugin and c22-shadow-gun in any game.
+Backups good at 02:17. Week 72 % used, 72 % gone. No feedback newer than 12-29 01:42. 046's gate (16r) had the game places from 01:24 on.
+Slips: I changed the queue script while it ran, so the rack run took 40 minutes of a game place for nothing; the helper built once outside the gate (five runs VOID) and did not mention the VOID mark.
