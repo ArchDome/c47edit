@@ -700,3 +700,8 @@ Did: nothing merged into main. c22-shadow-gun 7a3472e71 (a guard noticed 47 in t
 Evidence: test_c22_shadow 18 of 18, same expectation, red on three older plugins; rack 30 of 30; on the join's own plugin 25cad567 test_lift_feet (C0_1, C5_1), test_elevator_body_saves and the dark shot PASS; units, 427 signatures PASS.
 Next: PW2 (second reader for both cures), build_mod of b16-extra, PW1 (Pablo's fight: 135 health lost before his first aimed round). NOT PROVEN: Pablo walked in or beaten (MS2 stopped), b16-extra built or on the whole plugin set, the Stun gun's E once gave the wire (1 of 3).
 Backups good at 06:17, both. Week 74 % used, 74 % gone. No feedback newer than 12-29 01:42. 046 waits for account 3's door cure. Slips: I first noted the rack as passed though one piece had come by another's E, corrected; a search over all worktrees ran 2 minutes.
+
+## 2027-01-02 08:30  c47-autopilot-morning
+Did: four clips made and handed over in C47-wt/daily-report/tools/test-results/daily/2027-01-02 (ending, guards after an alarm, laundry, coin throw), sent by the main chat at 08:25; STATUS.md rewritten; AUTOPILOT.md: 14 new jobs MT1 to MT14, no dead claims found.
+Evidence: frames of all four finished clips looked at (the corrected clip 2: its new last picture); no game started. Week 74 % used, 76 % gone. Scheduled runs: none failed; the 08:20 shift had not started at 08:22. Backups good at 08:17, both.
+Next: 046 waits for the door cure's last rows and package 16s; MT1, MT12 first. Not committed. Slip: clip 2 first said the alarm is gone after F9 (old note, not checked against the code); it was sent, then replaced, the owner was told. MT13 is the job against it.
